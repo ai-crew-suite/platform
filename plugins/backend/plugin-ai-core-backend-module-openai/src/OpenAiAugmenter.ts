@@ -1,5 +1,6 @@
 /*
  * Copyright 2024 Larder Software Limited
+ * Copyright 2026 Webstack Builders, Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,29 +20,59 @@ import {
   EmbeddingsConfig,
 } from '@webstackbuilders/plugin-ai-core-backend-module-retrieval-augmenter';
 
+const DEFAULT_OPENAI_EMBEDDINGS_MODEL = 'text-embedding-3-small';
+
+/**
+ * Configuration used to create OpenAI embedding clients.
+ */
 export type OpenAiConfig = {
+  /** OpenAI embeddings model name. Defaults to `text-embedding-3-small`. */
   modelName?: string;
+  /** Optional API key; omitted values use the OpenAI SDK environment defaults. */
   openAiApiKey?: string;
+  /** Number of documents to embed per OpenAI request. LangChain defaults to `512`. */
   batchSize?: number;
+  /** Optional dimensions override for models that support shortened embeddings. */
   embeddingsDimensions?: number;
+  /** Optional OpenAI-compatible base URL, such as an enterprise proxy endpoint. */
   openAiBaseUrl?: string;
 };
 
+export type OpenAiAugmenterConfig = EmbeddingsConfig & {
+  /** OpenAI model and client options. */
+  config: OpenAiConfig;
+};
+
+/**
+ * Vector augmentation indexer backed by OpenAI embeddings.
+ *
+ * The indexer delegates document loading and vector persistence to the shared
+ * retrieval augmenter base class while configuring LangChain's OpenAI
+ * embeddings client from Backstage app config.
+ */
 export class OpenAiAugmenter extends DefaultVectorAugmentationIndexer {
-  constructor(
-    config: EmbeddingsConfig & {
-      config: OpenAiConfig;
-    },
-  ) {
+  constructor(config: OpenAiAugmenterConfig) {
+    if (config.config.batchSize !== undefined && config.config.batchSize <= 0) {
+      config.logger.error('OpenAI embeddings batchSize must be greater than 0.');
+      throw new Error('OpenAI embeddings batchSize must be greater than 0.');
+    }
+
+    if (
+      config.config.embeddingsDimensions !== undefined &&
+      config.config.embeddingsDimensions <= 0
+    ) {
+      config.logger.error('OpenAI embeddings dimensions must be greater than 0.');
+      throw new Error('OpenAI embeddings dimensions must be greater than 0.');
+    }
+
+    const modelName = config.config.modelName?.trim() || DEFAULT_OPENAI_EMBEDDINGS_MODEL;
     const embeddings = new OpenAIEmbeddings({
       configuration: {
         baseURL: config.config.openAiBaseUrl,
       },
-      openAIApiKey: config.config.openAiApiKey, // In Node.js defaults to process.env.OPENAI_API_KEY
-      batchSize: config.config.batchSize, // Default value if omitted is 512. Max is 2048
-      modelName: config.config.modelName
-        ? config.config.modelName
-        : 'text-embedding-3-small',
+      openAIApiKey: config.config.openAiApiKey,
+      batchSize: config.config.batchSize,
+      modelName,
       dimensions: config.config.embeddingsDimensions,
     });
     super({ ...config, embeddings });
