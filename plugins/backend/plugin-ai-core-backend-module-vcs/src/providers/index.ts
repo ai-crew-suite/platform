@@ -15,6 +15,7 @@
  */
 export { AzureDriver } from './azure';
 export { GitHubDriver } from './github';
+export { GitLabDriver } from './gitlab';
 export type {
   PullRequestSummary,
   RepositoryMetadata,
