@@ -13,8 +13,7 @@
     "ai-crew-suite",
     "ai-core",
     "vcs",
-    "aws",
-    "codecommit",
+    "gerrit",
     "git"
   ],
   "publishConfig": {
