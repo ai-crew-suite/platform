@@ -53,6 +53,7 @@
   },
   "dependencies": {
     "@backstage/backend-plugin-api": "backstage:^",
+    "@backstage/integration": "backstage:^",
     "@langchain/core": "^1.2.3",
     "i18next": "26.3.6",
     "vitest": "^4.1.10"
