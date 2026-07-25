@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// plugins/backend/plugin-ai-core-backend-module-cloud-providers-aws/src/module.ts
 import { coreServices, createBackendModule } from '@backstage/backend-plugin-api';
 import { DefaultAwsCredentialsManager } from '@backstage/integration-aws-node';
 import { cloudDriversExtensionPoint } from '@webstackbuilders/plugin-ai-core-node';
