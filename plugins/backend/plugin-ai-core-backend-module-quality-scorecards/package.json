@@ -11,7 +11,8 @@
     "backend",
     "webstack-builders",
     "ai-crew-suite",
-    "ai-core"
+    "ai-core",
+    "quality scorecards"
   ],
   "publishConfig": {
     "access": "public",
