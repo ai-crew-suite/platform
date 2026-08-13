@@ -17,5 +17,4 @@
 
 export * from './service';
 export * from './service/PgVectorStore';
-export * from './service/PgAgentRuntimeStore';
 export * from './@types';

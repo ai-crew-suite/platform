@@ -14,20 +14,38 @@
  * limitations under the License.
  */
 
-import { resolvePackagePath } from '@backstage/backend-plugin-api';
+import { existsSync } from 'fs';
+import { resolve as resolvePath } from 'path';
 import { Knex } from 'knex';
+
+/**
+ * Locates the packaged migrations directory relative to this file.
+ *
+ * `resolvePackagePath` from `@backstage/backend-plugin-api` cannot resolve
+ * workspace packages under Yarn PnP (the resolution issuer is the API package
+ * itself), so the directory is found by probing the two layouts this module
+ * runs from: bundled (`dist/index.cjs.js`) and source (`src/database`).
+ */
+const findMigrationsDir = (): string => {
+  const candidates = [
+    resolvePath(__dirname, '..', 'migrations'),
+    resolvePath(__dirname, '..', '..', 'migrations'),
+  ];
+  const match = candidates.find(dir => existsSync(dir));
+  if (!match) {
+    throw new Error(
+      `Could not locate the pgvector migrations directory from ${__dirname}`,
+    );
+  }
+  return match;
+};
 
 /**
  * Applies the packaged pgvector module database migrations to the provided
  * Backstage database client.
  */
 export async function applyDatabaseMigrations(knex: Knex): Promise<void> {
-  const migrationsDir = resolvePackagePath(
-    '@webstackbuilders/plugin-ai-core-backend-module-storage-pgvector',
-    'migrations',
-  );
-
   await knex.migrate.latest({
-    directory: migrationsDir,
+    directory: findMigrationsDir(),
   });
 }

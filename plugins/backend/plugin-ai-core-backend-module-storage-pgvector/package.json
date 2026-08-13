@@ -4,7 +4,7 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "license": "Apache-2.0",
-  "description": "PostgreSQL pgvector storage adapter module for the AI Crew Suite, handling vector indices, checkpoint serialization, and persistent memory matrices.",
+  "description": "PostgreSQL pgvector vector store for the AI Crew Suite, providing embedding persistence and metadata-filtered similarity search.",
   "keywords": [
     "backstage",
     "backstage-plugin-module",
@@ -14,8 +14,7 @@
     "ai-core",
     "postgresql",
     "pgvector",
-    "vector-storage",
-    "checkpoint-store"
+    "vector-storage"
   ],
   "publishConfig": {
     "access": "public",
