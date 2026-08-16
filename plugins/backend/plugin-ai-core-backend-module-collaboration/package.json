@@ -1,5 +1,5 @@
 {
-  "name": "@webstackbuilders/backstage-plugin-ai-core-backend-module-collaboration",
+  "name": "@webstackbuilders/plugin-ai-core-backend-module-collaboration",
   "description": "The collaboration backend module for the ai-core plugin.",
   "version": "0.0.1",
   "main": "src/index.ts",
@@ -32,7 +32,7 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/webstackdev/ai-crew-suite",
-    "directory": "plugins/backend/ai-core-backend-module-collaboration"
+    "directory": "plugins/backend/plugin-ai-core-backend-module-collaboration"
   },
   "files": [
     "dist",
@@ -52,11 +52,11 @@
   "dependencies": {
     "@backstage/backend-plugin-api": "backstage:^",
     "@backstage/config": "backstage:^",
-    "@webstackbuilders/plugin-ai-core-node": "workspace:^",
-    "vitest": "^4.1.10"
+    "@webstackbuilders/plugin-ai-core-node": "workspace:^"
   },
   "devDependencies": {
     "@backstage/backend-test-utils": "backstage:^",
-    "@backstage/cli": "backstage:^"
+    "@backstage/cli": "backstage:^",
+    "vitest": "^4.1.10"
   }
 }

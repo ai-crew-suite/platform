@@ -16,6 +16,7 @@
  */
 export * from './agent';
 export * from './cloud';
+export * from './collaboration';
 export * from './qualityScorecards';
 export * from './rag';
 export * from './run';
