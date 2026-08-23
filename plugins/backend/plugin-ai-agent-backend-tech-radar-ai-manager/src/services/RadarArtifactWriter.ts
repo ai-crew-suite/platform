@@ -8,7 +8,15 @@
  */
 import type { AgentEvent } from '@webstackbuilders/plugin-ai-core-node';
 import type { RadarAnalysis } from '../workflow/state';
+
 /** Artifact kind emitted for deterministic radar analyses. */
 export const RADAR_ANALYSIS_ARTIFACT = 'radar-analysis';
+
 /** Creates the replayable serialized radar analysis event. */
-export const radarAnalysisArtifact = (runId: string, analysis: RadarAnalysis): AgentEvent => ({ type: 'artifact', data: { runId, kind: RADAR_ANALYSIS_ARTIFACT, ref: JSON.stringify(analysis) } });
+export const radarAnalysisArtifact = (
+  runId: string,
+  analysis: RadarAnalysis,
+): AgentEvent => ({
+  type: 'artifact',
+  data: { runId, kind: RADAR_ANALYSIS_ARTIFACT, ref: JSON.stringify(analysis) },
+});
