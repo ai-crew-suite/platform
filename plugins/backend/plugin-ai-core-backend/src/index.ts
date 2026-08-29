@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
-export * from './service';
 export * from './@types';
+export * from './service';
+export * from './utils';
 export { ragAiPlugin as default } from './plugin';
