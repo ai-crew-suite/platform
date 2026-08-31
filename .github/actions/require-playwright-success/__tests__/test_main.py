@@ -15,7 +15,9 @@ def load_module():
     import importlib.util
     import sys
 
-    spec = importlib.util.spec_from_file_location("require_playwright_success", module_path)
+    spec = importlib.util.spec_from_file_location(
+        "require_playwright_success", module_path
+    )
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -54,7 +56,9 @@ def test_fetch_workflow_runs_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def fake_urlopen(_req, timeout: int):
         assert timeout == 30
-        return FakeResponse({"workflow_runs": [{"head_sha": "x", "conclusion": "success"}]})
+        return FakeResponse(
+            {"workflow_runs": [{"head_sha": "x", "conclusion": "success"}]}
+        )
 
     monkeypatch.setattr(module.urllib.request, "urlopen", fake_urlopen)
 
