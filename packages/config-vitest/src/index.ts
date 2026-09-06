@@ -13,16 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { defineConfig, UserConfig } from 'vitest/config';
+import { defineConfig } from 'vitest/config';
 
-export const baseBackendConfig: UserConfig = defineConfig({
+export type VitestConfigShape = ReturnType<typeof defineConfig>;
+
+export const baseBackendConfig: VitestConfigShape = defineConfig({
   test: {
     environment: 'node',
     passWithNoTests: true,
   },
 });
 
-export const baseFrontendConfig: UserConfig = defineConfig({
+export const baseFrontendConfig: VitestConfigShape = defineConfig({
   test: {
     environment: 'jsdom',
     passWithNoTests: true,
