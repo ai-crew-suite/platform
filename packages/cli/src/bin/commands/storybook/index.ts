@@ -15,26 +15,33 @@
  */
 import { Command } from 'commander';
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import { getWorkspaceContext } from '../../utils/workspace.js';
 
 const program = new Command();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 program
   .name('storybook')
-  .description('Boot up the localized interactive Storybook documentation server')
+  .description('Boot up the consolidated interactive Storybook documentation server')
   .allowUnknownOption(true)
   .action(() => {
     const context = getWorkspaceContext();
-    console.log(`${chalk.green('📖 AI CREW SUITE: Spinning up central Storybook environment workspace...')}`);
+    console.log(`${chalk.green('📖 AI CREW SUITE: Spinning up self-contained Storybook platform...')}`);
 
+    const internalConfigDir = path.resolve(__dirname, 'config');
     const forwardedArgs = process.argv.slice(3);
 
-    // Securely invoke the task specifically targetting the infra package via Turbo natively
-    const result = spawnSync('yarn', ['turbo', 'run', 'storybook', '--filter=@ai-crew-suite/storybook-workspace-infra', ...forwardedArgs], {
+    const result = spawnSync('yarn', ['storybook', 'dev', '-p', '6006', '--config-dir', internalConfigDir, ...forwardedArgs], {
       stdio: 'inherit',
       shell: true,
-      cwd: context.repoRoot
+      cwd: path.resolve(__dirname, '../../../../'), // packages/cli
+      env: {
+        ...process.env,
+        AI_CREW_SUITE_REPO_ROOT: context.repoRoot
+      }
     });
 
     process.exit(result.status ?? 0);
