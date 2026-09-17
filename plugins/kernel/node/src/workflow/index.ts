@@ -14,5 +14,6 @@
  * limitations under the License.
  */
 
+export * from './BaseGraphRunner';
 export * from './errors';
 export * from './validation';
