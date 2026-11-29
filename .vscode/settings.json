@@ -45,6 +45,7 @@
     "exfiltration",
     "HITL",
     "IDOR",
-    "PITR"
+    "PITR",
+    "reauthentication"
   ]
 }

@@ -1,0 +1,66 @@
+# ADRs — Architecture Decision Index
+
+**Status:** Active architectural ledger
+
+This directory (`docs/adr/`) holds **accepted, immutable Architecture Decision Records (`ADR-###-<slug>.md`)**.
+
+An `ADR-###` captures the final architectural choice, rationale, rejected alternatives, and system-wide consequences for high-impact structural boundaries. Exploratory comparisons, interface prototypes, and multi-subsystem investigations happen first in [`docs/rfc/`](../rfc/00-RFC-INDEX.md) (`RFC-###`) and graduate here only once resolved.
+
+## What Belongs in an ADR
+
+ If a decision satisfies **two or more** of the criteria below, it belongs in an `ADR-###`:
+
+- **High Cost of Reversal:** Changing your mind six months from now requires rewriting multiple subsystems, migrating persisted Temporal workflow histories/Mem0 schemas, or breaking Backstage plugin contracts.
+- **Cross-Subsystem Coupling (`BD-##` / `OWN-##`):** Two or more of the 7 subsystems must agree on a runtime contract, data format, or source of truth.
+- **Non-Obvious Trade-offs Rejected:** There were multiple viable architectural options, and future engineers will otherwise ask *"Why didn't we just do X?"* and accidentally re-introduce a flaw.
+- **Security, Compliance, or Determinism Invariants:** The choice enforces a platform-wide guarantee (e.g., Temporal replay determinism, ZDR routing rules, or never persisting ephemeral tokens into Mem0).
+
+## Key ADRs for this Project
+
+- **Determinism Boundary:** How Vercel AI SDK calls and tool executions are wrapped inside Temporal Activities so workflow replay never breaks.
+- **State & Memory Lifecycle:** What lives in Temporal Workflow state (execution cursor, step outputs) versus Mem0 (long-term cross-run semantic memory) versus Backstage's database.
+- **Fluent API Type Inference:** How TypeScript generics flow across chained `.addStep()` and `.addChoice()` calls without collapsing into `any`.
+- **Auth & Tenant Context:** How Backstage user credentials (`BackstageCredentials`) are serialized, passed into Temporal, and injected into the tool layer safely.
+
+## How Passes Use `docs/adr/`
+
+1. **Check before proposing.** During `SUBSYSTEM` passes, search the **Registry** table below and [`docs/rfc/00-ADR-INDEX.md`](../adr/00-ADR-INDEX.md) before opening a new ADR on the same boundary (`BD-##`, `OWN-##`, `CF-##`).
+2. **Treat accepted ADRs as binding invariants.** When drafting `docs/requirements/01..07.md`, any requirement governed by an `Accepted` ADR must align with its constraints and cite `ADR-###` in its **Links** field.
+3. **Never mint `ADR-###` files in a `SUBSYSTEM` pass.** `ADR-###` files are created strictly during `ADR_BATCH` passes once an `RFC-###` reaches `Accepted` (or when a straightforward `BD-##` candidate is signed off directly).
+4. **Immutable once accepted.** Do not edit the decision of an `Accepted` ADR. If an architectural direction changes later, create a new `ADR-###` and update the older entry's status to `Superseded → ADR-###`.
+
+### ADR Lifecycle (`Status` field)
+
+| Status | Meaning |
+| :--- | :--- |
+| `Accepted` | Binding architectural decision; active across all subsystem specs |
+| `Superseded → ADR-###` | Replaced by a newer ADR; retained for historical context |
+| `Deprecated` | No longer applicable due to scope removal (`DF-##`) |
+
+## Entry Template
+
+Copy this block verbatim for each new decision. Keep fields in this order.
+
+```markdown
+### ADR-###: <Proposed Slug>
+
+- **Status:** Open
+- **Proposed Slug:** `<kebab-case-slug>` (use the `BD-##` suggested slug when one exists)
+- **Originating Subsystem:** <NN subsystem-name>
+- **Related Candidates:** <BD-##, CF-##, SD-##, or `None`>
+- **Context / Decision Needed:** <The architectural boundary, the constraint that forces a decision, and the precise question to answer.>
+- **Alternatives & Trade-offs:**
+  1. **<Option A>** — <Benefits>. <Costs/risks>.
+  2. **<Option B>** — <Benefits>. <Costs/risks>.
+  3. **<Option C, if any>** — <Benefits>. <Costs/risks>.
+- **Recommendation (Non-Binding):** <Preferred option and why, or `None — requires product-owner input`>
+- **Sources:** <`docs/discovery/<file>.md` — §Heading; one per line>
+- **Dependent REQ IDs:** <REQ-###, REQ-###, …>
+- **Additional Context:** <Dated notes appended by later passes, or `None`>
+```
+
+## Log
+
+| ADR ID | Slug | Owner | Status | Source RFC | Resolves (`BD`/`OWN`/`CF`/`SD`) | Impacted Subsystems |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| _None yet_ | — | — | — | — | — | — |
