@@ -6,13 +6,33 @@ The **Agentic Workflow Framework** provides a type-safe, developer-centric Domai
 
 Traditionally, developing complex agentic frameworks requires managing mathematical Directed Acyclic Graphs (DAGs), manual execution tracking, transient node crashes, and arbitrary event logs. This framework replaces that architectural noise with **Business-Logic Primitives**: an expressive, sequential pipeline built entirely on **Steps, Choices, Loops, and Multi-Agent Delegations**.
 
-![architecture](./fluent-graph-architecture.jpg)
+![architecture](./images/fluent-graph-architecture.jpg)
 
 ## 💡 Core Design Philosophy
 
-The framework bridges high-level generative AI orchestration with low-level enterprise infrastructure by enforcing four immutable pillars:
+The framework bridges high-level generative AI orchestration with low-level enterprise infrastructure by enforcing three immutable pillars:
 
-- xxxxxxxxxx // engine/fluent/agent/identity.tsimport { Constructor, BaseAgentBuilder } from '../base';​export function IdentityMixin<TBase extends Constructor<BaseAgentBuilder>>(Base: TBase) {  return class extends Base {    withName(name: string) {      this.config.name = name;      return this; // Essential for chaining    }​    withInstructions(instructions: string) {      this.config.instructions = instructions;      return this;    }  };}typescript
+```typescript
+// engine/fluent/agent/identity.ts
+import { Constructor, BaseAgentBuilder } from '../base';
+
+export function IdentityMixin<TBase extends Constructor<BaseAgentBuilder>>(
+  Base: TBase
+) {
+  return class extends Base {
+    withName(name: string) {
+      this.config.name = name;
+      return this; // Essential for chaining
+    }
+
+    withInstructions(instructions: string) {
+      this.config.instructions = instructions;
+      return this;
+    }
+  };
+}
+```
+
 - **Zero-Overhead End-to-End Type Safety:** By instantiating a workflow using standard **Zod schemas** (`stateSchema` and `inputSchema`), typing intelligence automatically propagates down the entire fluent chain. Every step, loop condition, parallel fan-out track, and routing choice implicitly recognizes the exact shape of your application's input and memory layout. The compiler will instantly flag typo mismatches (`{ scoree: baseScore }`) at design time, shielding developers from runtime failures.
 - **Platform-Enforced Safety Sandboxing:** Third-party developer plugins consume a curried `AgentContext` (`ctx`) that acts as an enterprise facade. Behind the scenes, the framework seamlessly intercepts operations to inject **Temporal durable execution limits**, **OpenTelemetry trace metrics tracking**, **Backstage RBAC compliance policies**, and **automated PII / PHI tokenization proxies** before prompts ever hit external LLMs.
 - **Compile-Time & Design-Time Topology Verification:** By declaring the pipeline explicitly upfront, the framework knows the structure of the agent before a single step executes. The system features a built-in **Topological Depth-First Search (DFS) validation pass** at boot time. If a developer accidentally points a routing choice to an undeclared step or creates an unhandled cyclic dead end, the engine throws a descriptive build failure in your development environment, accompanied by real-time IDE linting hints.
@@ -46,6 +66,60 @@ export interface WorkflowBuilder<TState, TInput, THelpers> {
   // Fluent methods   
 }
 ```
+
+## Authorization and Approval: Authoring Examples
+
+The following examples illustrate proposed APIs, not a finalized implementation. The workflow author can declare a permission check or approval gate; the platform and installation policy determine whether the action and reviewer are authorized.
+
+### Authorize a Step
+
+Use the fluent `.addStep()` options to require a permission before the step executes:
+
+```typescript
+workflow.addStep('update-catalog', updateCatalog, {
+  authorize: { permission: catalogUpdatePermission },
+  onUnauthorized: 'abort',
+});
+```
+
+`catalogUpdatePermission` and `updateCatalog` represent the workflow's permission descriptor and handler. The check does not replace authorization at the capability invocation boundary.
+
+### Require Human Approval
+
+Use `.requireApproval()` to pause the workflow for an authorized human decision:
+
+```typescript
+workflow.requireApproval('approve-change', {
+  prompt: 'Approve the proposed change?',
+  schema: approvalSchema,
+  onApprove: async () => {},
+});
+```
+
+`approvalSchema` defines the validated response fields. The approval gate is separate from permission to perform the later action; the runtime must check the applicable authorization before executing it.
+
+### Check a Resource Within a Step
+
+Use `ctx.permissions.authorize()` inside an activity-backed step when the resource is determined at runtime:
+
+```typescript
+import { NotAllowedError } from '@backstage/errors';
+
+workflow.addStep('check-catalog-access', async (state, ctx) => {
+  const decision = await ctx.permissions.authorize({
+    permission: catalogUpdatePermission,
+    resourceRef: state.entityRef,
+  });
+
+  if (decision.result === 'DENY') {
+    throw new NotAllowedError('Catalog update is not authorized');
+  }
+});
+```
+
+The context method is not itself a fluent builder method. Its live permission lookup belongs in an activity-backed step, not a deterministic choice or loop condition.
+
+**Authorization boundary:** Approval does not override a permission denial. The older `escalate-to-approval` examples below are proposals, not an approved bypass: any escalation and subsequent action must independently satisfy applicable authorization. Approval-policy authority and escalation semantics remain unresolved under [SD-13](../requirements/RELEASE-SCOPE.md).
 
 ### **`.addStep(name, handler, options?)`**
 
@@ -85,7 +159,7 @@ The optional third `options` argument allows you to declaratively inject infrast
 | `timeout` | `string` | Strict SLA constraint threshold (e.g., `'5-minutes'`, `'30-seconds'`). Triggers an SLA exception if breached. |
 | `retryPolicy` | `WorkflowResilienceConfig`  | Fine-grained, step-specific exponential backoff limits overriding global defaults. |
 | `authorize` | `object` | Explicit hook to bind native **Backstage RBAC permissions** to this specific operation frame. |
-| `onUnauthorized` | `'skip' | 'abort' | object` | Routing strategy if authorization fails. Can skip the step, abort execution, or escalate to an admin sign-off. |
+| `onUnauthorized` | `'skip' | 'abort' | object` | Proposed handling of a denial. Mutating steps must fail closed; approval must not override a denial. Escalation semantics remain unresolved under SD-13. |
 | `onRollback` | `function` | The **Saga Pattern** compensation logic. Runs in reverse order if a subsequent step encounters a fatal failure. |
 | `onMaxRetriesExceeded` | `function` | The operational escape hatch. Invoked if all automatic retries fail, allowing fallback state mapping or routing to an admin control desk. |
 
@@ -114,7 +188,7 @@ A basic task node reading data from an inferred input configuration and returnin
 
 ##### 2. Advanced Step (Permissions, Timeouts, and Rollback Compensations)
 
-A production-hardened node performing privileged modifications. It includes structural RBAC verification, explicit SLA timers, custom retries, and reverse rollback routines.
+A historical sketch of a node performing privileged modifications. Its escalation behavior is unresolved under SD-13 and must not be interpreted as approval overriding a permission denial.
 
 ```typescript
 import { secretDeployPermission } from '@backstage/plugin-permission-common';
@@ -144,7 +218,7 @@ import { secretDeployPermission } from '@backstage/plugin-permission-common';
       getAttributes: (ctx) => ({ clusterId: ctx.input.clusterId }),
     },
 
-    // 3. Mixed-permission adaptive escalation routing
+    // 3. Historical escalation sketch; approval is not an authorization grant
     onUnauthorized: {
       strategy: 'escalate-to-approval',
       assignedRole: 'role:default/platform-admins',
@@ -724,7 +798,7 @@ A straightforward operational step forcing a human operator to review a generate
 
 ##### 2. Advanced Adaptive Approval Escalation
 
-A workflow step that leverages the declarative step properties we built into the framework to dynamically elevate access to a specialized platform administration team if the initiator lacks explicit RBAC roles.
+A historical sketch of routing a denied step to an administrative review. The review does not itself grant the denied permission; escalation and any subsequent authorized action remain unresolved under SD-13.
 
 ```typescript
 import { catalogEntityModifyPermission } from '@backstage/plugin-permission-common';
@@ -734,8 +808,7 @@ import { catalogEntityModifyPermission } from '@backstage/plugin-permission-comm
 }, {
   authorize: { permission: catalogEntityModifyPermission },
 
-  // If a normal developer runs the tool, it dynamically shifts to a
-  // human-in-the-loop validation request
+  // Proposed review route after denial; it must not authorize the denied action
   onUnauthorized: {
     strategy: 'escalate-to-approval',
     assignedRole: 'role:default/platform-admins',
@@ -2139,7 +2212,7 @@ An enterprise agent workflow that pulls a large infrastructure list, runs an opt
 - **Shared Infrastructure Namespace Bounds:** The central cache bucket is shared globally by all backend modules running on the Backstage node cluster. To prevent hard-to-debug data corruption caused by naming collisions, **always prefix your keys with your plugin's definitive string namespace** (e.g., `ctx.cache.set('alert-tuner:my-unique-key', data)`).
 - **Volatile Storage Restrictions:** Never use `ctx.cache.set()` as a permanent storage replacement for business variables that downstream conditional routing choices (`.addChoice()`) rely on. If a cluster node runs low on memory, it will immediately evict keys to save space. Always commit critical lifecycle parameters directly back into your step's `return` statement delta mapping.
 
-## `ctx.cache.getSystemDependencies(systemId)`
+## `ctx.catalog.getSystemDependencies(systemRef)`
 
 The `ctx.catalog.getSystemDependencies()` method provides direct, type-safe access to the relationship graph of the **Backstage Software Catalog**. In an internal developer platform, an advanced agentic workflow cannot act blindly when executing mutations or patches. Before an agent applies an emergency patch or changes cluster routing configurations, it must map out the system's structural topology.
 
@@ -2499,15 +2572,15 @@ An enterprise agent workflow that notices an operational bottleneck and requests
 
 ## `ctx.permissions.authorize(options)`
 
-The `ctx.permissions.authorize()` method hooks directly into Backstage's native **`PermissionsService` Core Backend API**. While the top-level fluent step configuration (`.addStep(name, handler, { authorize })`) is excellent for blocking entire steps based on broad roles, `ctx.permissions.authorize()` gives developers **granular, runtime-driven authorization capabilities** inside their step logic. [[1](https://backstage.io/docs/backend-system/core-services/index/)]
+The `ctx.permissions.authorize()` method hooks directly into Backstage's native **`PermissionsService` Core Backend API**. While the top-level fluent step configuration (`.addStep(name, handler, { authorize })`) is excellent for blocking entire steps based on broad roles, `ctx.permissions.authorize()` gives developers **granular, runtime-driven authorization capabilities** inside their step logic.
 
 For autonomous agents evaluating dynamic multi-tenant software catalogs, compliance parameters can shift line by line. An agent might pull an array of components out of an internal query and need to evaluate whether the active `ctx.userRef` possesses the proper authorization profile to touch *Service A* versus *Service B*. This method queries the central policy decision engine natively, preventing security bypasses in complex workflows.
 
 #### 📋 Method Signature
 
 ```typescript
-// Invoked inside any step, choice, or loop block context window:
-const decision = await ctx.permissions.authorize(options: {
+// Invoked inside an activity-backed step:
+authorize(options: {
   permission: Permission; // Native Backstage Permission definition
   resourceRef?: string;    // Optional entity reference target string
 }): Promise<{ result: 'ALLOW' | 'DENY' }>;
@@ -2515,7 +2588,7 @@ const decision = await ctx.permissions.authorize(options: {
 
 #### ⚙️ Behavior & Distributed Runtime Safeguards
 
-- **Dynamic Decision Matrix Evaluation:** The method automatically packages the active user's session token along with your requested target permission definition and passes it to the central Backstage policy engine. The platform returns a definitive, structured authorization verdict (`ALLOW` or `DENY`).
+- **Dynamic Decision Matrix Evaluation:** The method submits the requested permission and resource with verified caller context to the Backstage permission framework. Raw session tokens do not enter Temporal history; the platform returns a structured authorization verdict (`ALLOW` or `DENY`).
 - **Temporal Replay Protection:** Because your steps execute inside an event-sourced **Temporal worker**, replaying historical event paths must remain completely deterministic. The framework wraps this authorization query inside an atomic side-effect boundary: when a step evaluates an in-flight permission during live execution, the resulting verdict is recorded in the Temporal event history envelope. During future code updates or infrastructure replays, the decision is replayed from history rather than hitting the permission evaluator service again.
 
 #### 💻 Code Examples
