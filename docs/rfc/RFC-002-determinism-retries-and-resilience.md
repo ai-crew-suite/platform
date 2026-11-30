@@ -5,7 +5,17 @@
 - **Originating Subsystem:** 07 Cross-Cutting (NFRs, Security, Observability & Testing). BD-01 lists 01 and BD-10 lists 03 as their expected first passes. This RFC uses the cross-cutting block because a single failure contract spans five subsystems, and splitting it would risk contradictory retry rules.
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 07 NFRs/Security/Observability. 05 (store persistence) and 06 (error surfacing) consume the contracts but don't define them.
 - **Related Candidates:** BD-01, BD-10, CF-03 (resolves). OWN-10 (defines only the retryability/disposition dimension; 07 keeps the `ErrorCode` names). Consumes CD-04, CD-05, CD-08, CD-14. Coordinates with BD-04 (worker topology) and BD-05 (identity and per-attempt authority). Feeds OWN-02 (budget ledger) through a settlement record but does not design the ledger. Constrains BD-07 (effect taxonomy) and BD-06 (run events) without deciding them.
-- **Related Capability Map IDs:** `3.1.PL-01`, `3.1.PL-02`, `3.1.PL-07` (`.configureResilience` only), `3.2.PL-01`, `3.2.PL-08`, `3.2.PL-09`, `3.2.PL-10`, `3.3.UR-02`, `3.4.PL-07`, `3.7.PL-15` (replay and fault-injection portions only)
+- **Related Capability Map IDs:**
+  - `3.1.PL-01` Core builder primitives
+  - `3.1.PL-02` Deterministic code nodes as first-class primitives
+  - `3.1.PL-07` Declarative guardrail configuration (`.configureResilience` only)` 
+  - `3.2.PL-01` Generic graph interpreter workflow with per-node Activity decomposition
+  - `3.2.PL-08` Replay-safe versioning (`patched` / `getVersion`) and state upcasting
+  - `3.2.PL-09` Error taxonomy split between retryable Activity failures and non-retryable tool errors (`AuthenticationRequiredError`, `context_length_exceeded`)
+  - `3.2.PL-10` Idempotency keys and saga compensation
+  - `3.3.UR-02` Hybrid cloud / local routing and local-node heartbeat failover (SD-10)
+  - `3.4.PL-07 `Write idempotency keys, with external-outcome reconciliation before retrying uncertain side effects (P4)
+  - `3.7.PL-15` Deterministic test fixtures, byte-identical replay, boundary fault-injection standard, secret-leak assertions in harnesses, and driver contract tests (replay and fault-injection portions only)
 - **Dependent REQ IDs:** `TBD`
 - **Target ADR(s):** `TBD`
 

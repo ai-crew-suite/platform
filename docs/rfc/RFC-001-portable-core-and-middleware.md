@@ -81,24 +81,7 @@ Discovery uses three properties interchangeably. This RFC keeps them separate:
 
 Zones are **contract zones**, not packages (CD-03). Zone membership is declared per source root in lint configuration, so CF-12 renames don't change the rules.
 
-```text
-Zone D  Composition roots     Backstage backend entrypoint · worker entrypoint · OTel SDK bootstrap
-   │ wires
-   ▼
-Zone C  Adapters              Backstage adapter (extension points, httpAuth, permissions)
-                              Temporal adapter (client, interpreter, activities, Temporal interceptors)
-                              Model adapter (AI SDK runtime, @ai-sdk/* providers, AI SDK telemetry settings)
-                              Store adapters (SQL, Redis, …)
-   │ implements ports / imports
-   ▼
-Zone B  Reasoning core        prompt assembly · context budgeting · loop detection ·
-                              tool-schema sanitizing · state reducers
-   │ imports
-   ▼
-Zone A  Portable contracts    Graph IR schema · fluent builder & authoring API · structural validator ·
-                              author-facing step context · extension contract · port interfaces
-                              (ModelExecutor, TokenCounter, CapabilityInvoker, store/sink ports) · error types
-```
+![image 1](/home/kevin/Repos/ai-crew-suite/platform/docs/rfc/images/RFC-001-portable-core-and-middleware-1.jpg)
 
 Dependencies point **downward only**. Zones A and B never import Zone C or D. Domain workflow definitions import only Zone A plus their own helpers.
 
@@ -114,7 +97,7 @@ Dependencies point **downward only**. Zones A and B never import Zone C or D. Do
 | Schema library (Zod, see Q2) | ✓ | ✓ | ✓ | ✓ |
 | Direct I/O globals (`fetch`, `fs`, `net`, `process.env`) | ✗ | ✗ | ✓ | ✓ |
 
-Notes on the table:
+**Notes on the table:**
 
 - **`@opentelemetry/api` is the port.** 07 §Zero-Framework lists "telemetry sinks" among injected interfaces. Reading that as a platform-defined telemetry sink interface would recreate the bespoke tracing hook that CD-09 forbids. The OTel API package is vendor-neutral and does nothing until a composition root installs an SDK, so it already fills the port role. This RFC proposes that **no platform tracing interface exists.** Audit (`AuditLogSink`), run events, and the FinOps ledger are separate business contracts, not telemetry sinks (§2.6).
 - **Zone B and the AI SDK.** Prompt assembly and model-facing logic exist to manipulate messages and tool calls. Type-only imports of the AI SDK's provider-neutral types avoid a parallel hierarchy (CD-06) without adding runtime or vendor coupling. Vendor provider packages and runtime model calls stay in the model adapter.
@@ -149,18 +132,22 @@ There are exactly **four** lanes. No other lane exists (CD-13). Behavior that fi
 Illustrative contract only. Names, generics, and exact signatures belong to the 01/02 requirements and the BD-03 prototype.
 
 ```typescript
-// Zone A — illustrative, not an existing API.
+// Zone A - illustrative, not an existing API.
 export interface WorkflowExtension<TState, TInput, THelpers> {
   readonly name: string;
   readonly version: string;
   readonly uiBadge?: string;
 
-  /** Compile time only. Pure and deterministic: the same definition yields the same IR. */
+  /**
+   * Compile time only. Pure and deterministic: the same definition yields the same IR. 
+   */
   readonly authoring?: {
     onStepAdded?(step: Readonly<StepDescriptor<TState>>): AuthoringDiagnostic[] | void;
   };
 
-  /** Runs inside the step Activity, once per attempt. Never runs in workflow replay code. */
+  /**
+   * Runs inside the step Activity, once per attempt. Never runs in workflow replay code. 
+   */
   readonly execution?: {
     wrapStep?(
       next: StepHandler<TState, TInput, THelpers>,
@@ -168,13 +155,18 @@ export interface WorkflowExtension<TState, TInput, THelpers> {
     ): StepHandler<TState, TInput, THelpers>;
   };
 
-  /** Author-emitted events only. The output is re-validated and redacted by platform egress. */
+  /**
+   * Author-emitted events only. The output is re-validated and redacted
+   * by platform egress.
+   */
   readonly events?: {
     transformEvent?(event: AuthorEvent): AuthorEvent | null;
   };
 }
 
-/** Portable attempt metadata, so extensions never import Temporal's Activity Info. */
+/**
+ * Portable attempt metadata, so extensions never import Temporal's Activity Info.
+ */
 export interface StepAttemptInfo {
   readonly attempt: number;            // 1-based
   readonly isFinalAttempt: boolean;    // derived from the compiled retry policy (BD-01)
@@ -182,7 +174,9 @@ export interface StepAttemptInfo {
   readonly runRef: string;             // opaque reference, not a credential
 }
 
-/** Recorded in the Graph IR. Contains no functions (CD-05). */
+/**
+ * Recorded in the Graph IR. Contains no functions (CD-05).
+ */
 export interface ExtensionManifestEntry {
   readonly name: string;
   readonly version: string;
@@ -251,7 +245,7 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
 
 ## 3. Alternatives Considered & Trade-offs
 
-### Decision A — Portable core boundary (BD-08)
+### Decision A - Portable core boundary (BD-08)
 
 #### Option A1: Tiered zones with type-only AI SDK in the reasoning core (Recommended)
 
@@ -285,7 +279,7 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
   - Dedicated workers can't load workflow packages without bundling Backstage (01 §Three-Tier).
   - Headless evals require booting infrastructure.
 
-### Decision B — Extension and middleware model (BD-11, CF-04)
+### Decision B - Extension and middleware model (BD-11, CF-04)
 
 #### Option B1: One `.extend()` entry point with categorized hooks, plus separate platform, infrastructure, and observability lanes (Recommended)
 
@@ -328,7 +322,7 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
   - Fragments cross-process correlation.
   - Listed only so the rejection is recorded.
 
-### Decision C — Langfuse integration path (dependency for SD-12; does not decide launch role)
+### Decision C - Langfuse integration path (dependency for SD-12; does not decide launch role)
 
 #### Option C1: OTel Collector / OTLP exporter configuration only (Recommended if SD-12 ≠ Deferred)
 
@@ -394,18 +388,18 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
 
 ## 5. Open Questions & Resolution Checklist
 
-- [ ] **Q1 — AI SDK in Zone B:** Type-only imports from `ai` / `@ai-sdk/provider` (proposed), selected pure runtime helpers too, or none?
-- [ ] **Q2 — Schema dependency in Zone A:** Is Zod the sanctioned schema library for public contracts? How do its major versions affect SD-19 stability? Is a schema-agnostic interface (for example, Standard Schema) worth the indirection?
-- [ ] **Q3 — `@opentelemetry/api` in Zone A:** Confirm that the vendor-neutral OTel API package is allowed in the portable zone and is treated as the telemetry port (proposed yes). Confirm that 07's "telemetry sinks" is reinterpreted accordingly.
-- [ ] **Q4 — Authoring hook power:** May authoring hooks add sidecar steps or alter topology, or only validate and annotate? Topology changes complicate BD-03 type inference and inspector rendering.
-- [ ] **Q5 — Event hook reach:** Which event classes are author-transformable, and may they be suppressed? Must be coordinated with BD-06's event taxonomy.
-- [ ] **Q6 — Failure translation:** May execution middleware convert a failure into a success (for example, cache fallback), or change retryability? If yes, under what audit and taxonomy rules (BD-01, OWN-10)?
-- [ ] **Q7 — Remove `.addInterceptor()`:** Approve B1 (single `.extend()`) over B2 (two narrowed APIs).
-- [ ] **Q8 — Deployment-wide author extensions:** Is "apply extension X to all workflows" needed at launch? If so, how is it reconciled with CD-13? Proposed: not at launch.
-- [ ] **Q9 — Langfuse path:** PO decides SD-12 (Required / Optional / Deferred). If not Deferred, run a spike validating C1 (OTLP) before considering C2. Prompt management and evals stay out of this RFC.
-- [ ] **Q10 — Revision identity:** Do extension manifest entries (name + version) participate in workflow definition revision identity and the CD-15 upgrade evidence?
-- [ ] **Q11 — Lint tooling and strictness:** Choose tooling. Confirm that Zone A forbids even type-only imports of all forbidden frameworks (proposed yes).
-- [ ] **Q12 — Clock and randomness in Zone A:** Do authoring-time utilities need injected clock and ID ports, or is ambient use acceptable at compile time when it's never part of the IR?
+- [ ] **Q1 - AI SDK in Zone B:** Type-only imports from `ai` / `@ai-sdk/provider` (proposed), selected pure runtime helpers too, or none?
+- [ ] **Q2 - Schema dependency in Zone A:** Is Zod the sanctioned schema library for public contracts? How do its major versions affect SD-19 stability? Is a schema-agnostic interface (for example, Standard Schema) worth the indirection?
+- [ ] **Q3 - `@opentelemetry/api` in Zone A:** Confirm that the vendor-neutral OTel API package is allowed in the portable zone and is treated as the telemetry port (proposed yes). Confirm that 07's "telemetry sinks" is reinterpreted accordingly.
+- [ ] **Q4 - Authoring hook power:** May authoring hooks add sidecar steps or alter topology, or only validate and annotate? Topology changes complicate BD-03 type inference and inspector rendering.
+- [ ] **Q5 - Event hook reach:** Which event classes are author-transformable, and may they be suppressed? Must be coordinated with BD-06's event taxonomy.
+- [ ] **Q6 - Failure translation:** May execution middleware convert a failure into a success (for example, cache fallback), or change retryability? If yes, under what audit and taxonomy rules (BD-01, OWN-10)?
+- [ ] **Q7 - Remove `.addInterceptor()`:** Approve B1 (single `.extend()`) over B2 (two narrowed APIs).
+- [ ] **Q8 - Deployment-wide author extensions:** Is "apply extension X to all workflows" needed at launch? If so, how is it reconciled with CD-13? Proposed: not at launch.
+- [ ] **Q9 - Langfuse path:** PO decides SD-12 (Required / Optional / Deferred). If not Deferred, run a spike validating C1 (OTLP) before considering C2. Prompt management and evals stay out of this RFC.
+- [ ] **Q10 - Revision identity:** Do extension manifest entries (name + version) participate in workflow definition revision identity and the CD-15 upgrade evidence?
+- [ ] **Q11 - Lint tooling and strictness:** Choose tooling. Confirm that Zone A forbids even type-only imports of all forbidden frameworks (proposed yes).
+- [ ] **Q12 - Clock and randomness in Zone A:** Do authoring-time utilities need injected clock and ID ports, or is ambient use acceptable at compile time when it's never part of the IR?
 
 ## 6. Subsystem Responsibility & Target REQ Mapping
 
@@ -423,10 +417,10 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 
 | ID | This RFC | Relies on |
 | :-- | :-- | :-- |
-| `3.1.UR-06` | **Owns** the middleware-vs-tracing resolution | — |
-| `3.3.UR-07` | **Owns** the portable-core boundary | — |
-| `3.7.PL-17` | **Owns** the lint-gate rules for zones | Retention purge and the driver network rule are owned elsewhere |
+| `3.1.UR-06` | **Owns** the middleware-vs-tracing resolution | - |
+| `3.3.UR-07` | **Owns** the portable-core boundary | - |
 | `3.6.PL-12` | **Constrains**: ports are Zone A, extension points are Zone C | Store semantics from BD-02 / OWN-05 |
+| `3.7.PL-17` | **Owns** the lint-gate rules for zones | Retention purge and the driver network rule are owned elsewhere |
 | `3.7.UR-02` | **Constrains**: any Langfuse integration is OTel-only and outside the core | Launch role from SD-12 |
 
 **Contracts consumed, not defined:**
@@ -445,54 +439,10 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 
 ## 7. Sources
 
-- `docs/discovery/01-workflow-authoring-sdk.md` — §Three-Tier Monorepo Package Split for Worker Portability; §`.extend(extensionPlugin)` — Composition-Based Middleware & Lifecycle Extensions; §`.addInterceptor(interceptor)` — Global Cross-Cutting Step & Stream Hooks
-- `docs/discovery/02-durable-execution-engine.md` — §Decoupled Worker Interceptors: Context Propagation, Logging & OpenTelemetry; §Temporal Retry & Determinism Guardrails for `.extend()` Middleware; §Activity-Scoped Execution of `.addInterceptor()` Lifecycle Hooks; §Blueprint Split Across Control Plane & Temporal Workers
-- `docs/discovery/03-agent-reasoning-runtime.md` — §Framework-Agnostic Reasoning Core (`@internal/agent-core` Ports & Adapters)
-- `docs/discovery/06-backstage-control-plane.md` — §No Custom APM/Tracing Extension Points; §`runtimeStoreExtensionPoint` & Per-Contract Registration Guards; §Middleware Extension Badges in the Backstage Run Inspector; §Outbound SSE Event Shaping & Mandatory Platform Interceptors
-- `docs/discovery/07-nfrs-security-observability.md` — §OpenTelemetry Standardization & Ban on Custom Tracing Hooks; §Unified Observability: OpenTelemetry + Langfuse Bridge & Pre-Ingestion Redaction; §LLM Observability & Flight Recorder Architecture; §Self-Hosted Langfuse Trace Anatomy & Deployment Topology; §Cross-Service Trace Continuity & Secret-Free Header Propagation; §Automatic OpenTelemetry Child Spans for `ctx.helpers.*`; §Zero-Framework Core Package Boundary & Architecture Lint Gates
-- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-03, CD-04, CD-05, CD-06, CD-08, CD-09, CD-13, CD-14); `3.1.UR-06`; `3.3.UR-07`; `3.6.PL-12`; `3.6.PL-16`; `3.7.PL-17`; `3.7.UR-02`; §5 SD-12, SD-19; §6 CF-04, CF-12; §7 BD-08, BD-11
+- `docs/discovery/01-workflow-authoring-sdk.md` - §Three-Tier Monorepo Package Split for Worker Portability; §`.extend(extensionPlugin)` - Composition-Based Middleware & Lifecycle Extensions; §`.addInterceptor(interceptor)` - Global Cross-Cutting Step & Stream Hooks
+- `docs/discovery/02-durable-execution-engine.md` - §Decoupled Worker Interceptors: Context Propagation, Logging & OpenTelemetry; §Temporal Retry & Determinism Guardrails for `.extend()` Middleware; §Activity-Scoped Execution of `.addInterceptor()` Lifecycle Hooks; §Blueprint Split Across Control Plane & Temporal Workers
+- `docs/discovery/03-agent-reasoning-runtime.md` - §Framework-Agnostic Reasoning Core (`@internal/agent-core` Ports & Adapters)
+- `docs/discovery/06-backstage-control-plane.md` - §No Custom APM/Tracing Extension Points; §`runtimeStoreExtensionPoint` & Per-Contract Registration Guards; §Middleware Extension Badges in the Backstage Run Inspector; §Outbound SSE Event Shaping & Mandatory Platform Interceptors
+- `docs/discovery/07-nfrs-security-observability.md` - §OpenTelemetry Standardization & Ban on Custom Tracing Hooks; §Unified Observability: OpenTelemetry + Langfuse Bridge & Pre-Ingestion Redaction; §LLM Observability & Flight Recorder Architecture; §Self-Hosted Langfuse Trace Anatomy & Deployment Topology; §Cross-Service Trace Continuity & Secret-Free Header Propagation; §Automatic OpenTelemetry Child Spans for `ctx.helpers.*`; §Zero-Framework Core Package Boundary & Architecture Lint Gates
+- `docs/requirements/RELEASE-SCOPE.md` - §2 (CD-03, CD-04, CD-05, CD-06, CD-08, CD-09, CD-13, CD-14); `3.1.UR-06`; `3.3.UR-07`; `3.6.PL-12`; `3.6.PL-16`; `3.7.PL-17`; `3.7.UR-02`; §5 SD-12, SD-19; §6 CF-04, CF-12; §7 BD-08, BD-11
 
-## Chat Notes
-
-I've drafted **RFC-001: Portable Core Boundary and Controlled Middleware Model** as `Draft`. Nothing in it is treated as approved.
-
-- **RFC:** `RFC-001-portable-core-and-middleware.md`
-- **Registry:** added the entry to `00-RFC-INDEX.md`. The registry and ADR log were empty, so there was no overlap. I used `RFC-001` from the cross-cutting block because the decision spans subsystems 01, 02, 03, 06 and 07.
-- **Links:** `RELEASE-SCOPE.md` now links the RFC from 3.1.UR-06, 3.3.UR-07, 3.6.PL-12, 3.7.PL-17, 3.7.UR-02, and the CF-04, BD-08 and BD-11 rows. I left the SD-12 and CF-12 rows alone.
-
-RELEASE-SCOPE.md and PLANNING.md already had uncommitted changes before I started, and `docs/incoming/INTERMEDIATE_REPRESENTATION.md` is untracked. My only edits to RELEASE-SCOPE are the 8 link additions; I didn't touch those other changes.
-
-**What the RFC proposes**
-
-- **Portable core (BD-08):**
-  - Code is split into four dependency zones: portable contracts, reasoning core, adapters, and composition roots (the process entry points). These are contract zones, not packages, so renaming packages (CF-12) won't change the rules.
-  - The reasoning core may use AI SDK types but not call the AI SDK at runtime. This avoids building a second message model, which CD-06 rules out.
-  - Stored and public data formats are owned by the platform, not taken from AI SDK types.
-  - The vendor-neutral OpenTelemetry API counts as the telemetry interface. This settles a conflict: discovery note 07 asks for injected "telemetry sinks", which would amount to the custom tracing hook CD-09 bans.
-- **Middleware (BD-11, CF-04):** There are four fixed ways to add behaviour:
-  1. Workflow authors use one entry point, `.extend()`, with separate hooks for build time, step execution and outgoing events. `.addInterceptor()` would be dropped.
-  2. Mandatory platform checks (authorization, budget, audit, redaction) always run outermost, and authors can't register or skip them.
-  3. Temporal and Backstage interceptors stay internal to the platform.
-  4. Tracing goes only through OpenTelemetry. Telemetry failures never change a run's outcome.
-- **Langfuse:** It would ship separately and never be a dependency of the core. If SD-12 includes it, traces reach it through OpenTelemetry export configuration (preferred) or an optional add-on that plugs into OpenTelemetry. The RFC doesn't decide whether Langfuse is in the launch.
-
-**Alternatives and trade-offs**
-
-| Decision      | Recommended                                            | Alternatives and main drawback                               |
-| ------------- | ------------------------------------------------------ | ------------------------------------------------------------ |
-| Core boundary | Four zones, AI SDK types allowed in the reasoning core | Ban the AI SDK everywhere (we'd rebuild its message model); convention only (boundaries erode) |
-| Middleware    | One `.extend()` with separate hook types               | Keep both APIs with narrower roles (two registration paths); keep both as discovered (conflicts with CD-09); custom tracing hook (banned by CD-09) |
-| Langfuse path | OpenTelemetry export configuration only                | Optional add-on (more to maintain); calling the Langfuse SDK directly (violates CD-09) |
-
-**Open questions (Q1–Q12 in the RFC).** Several need your sign-off:
-
-- Q1: whether the reasoning core may use only AI SDK types, or also some pure runtime helpers.
-- Q4: whether build-time hooks may add steps.
-- Q5: which events author hooks may transform; this needs agreement with the stream-protocol decision (BD-06).
-- Q6: whether execution middleware may turn a failure into a success.
-- Q7: approving the removal of `.addInterceptor()`.
-- Q8: whether operators can apply an extension to every workflow at launch (proposed: no).
-- Q9: the SD-12 decision itself, plus a test of Langfuse's OpenTelemetry ingestion before relying on it.
-- Q10: whether extension versions count toward a workflow's version identity.
-
-**Dependent requirements:** all REQ IDs are `TBD`. They're grouped by owner: 01 (`.extend()` contract and extension list in the Graph IR), 02 (where hooks run and attempt info), 03 (reasoning-core rules), 06 (extension points and the final event check), and 07 (lint gates and OpenTelemetry setup). The RFC relies on other decisions and doesn't redefine them: BD-01, BD-04, BD-05, BD-06, BD-09, OWN-02, OWN-05, OWN-10, SD-18 and SD-19.
