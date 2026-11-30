@@ -95,4 +95,7 @@ Copy this structure when creating a new file in `docs/rfc/`.
 
 | RFC ID | Slug | Owner | Status | Resolves (`BD`/`OWN`/`CF`/`SD`) | Target ADR |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| _None yet_ | — | — | — | — | — |
+| [RFC-001](./RFC-001-portable-core-and-middleware.md) | `portable-core-and-middleware` | 07 Cross-Cutting | Draft | BD-08, BD-11, CF-04 (consumes SD-12; excludes CF-12) | TBD |
+| [RFC-002](./RFC-002-determinism-retries-and-resilience.md) | `determinism-retries-and-resilience` | 07 Cross-Cutting | Draft | BD-01, BD-10, CF-03; OWN-10 (retryability dimension only). Coordinates BD-04, BD-05; feeds OWN-02 | TBD |
+| [RFC-200](./RFC-200-control-plane-worker-topology.md) | `control-plane-worker-topology` | 02 Durable Execution Engine | Draft | BD-04; CF-01 (architectural reconciliation; launch choice stays with SD-02). Options for SD-02; answers RFC-002 Q15. Coordinates BD-02, BD-05, BD-06 | TBD |
+| [RFC-201](./RFC-201-identity-and-tenant-context.md) | `identity-and-tenant-context` | 02 Durable Execution Engine | Draft | BD-05; OWN-12 (proposed owner split); CF-05 (architectural reconciliation; storage approval stays with SD-08). Options for SD-08; consumes SD-01. Fills RFC-200 `RunEnvelope` identity slot and answers RFC-200 Q13. Excludes SD-13 policy authority | TBD |
