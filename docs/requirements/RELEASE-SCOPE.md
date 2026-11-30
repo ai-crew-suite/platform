@@ -7797,14 +7797,28 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > - **Run inspector:** Shows the run's status, step history, errors, approvals, and relevant results.
 > - **DAG visualizer:** Shows the workflow as a graph of steps and their dependencies, with execution progress where available. DAG means "directed acyclic graph."
 >
+> We will probably base our design on React Flow (38k GitHub stars): a customizable React component for building node-based editors and interactive diagrams. [Puck](https://puckeditor.com/docs/editor/overview) (14k GitHub stars) is an alternative.
+>
+> There is an agentic workflow builder product built on React Flow called Workflow Builder. When you use Workflow Builder, React Flow still handles the canvas - nodes, edges, drag-to-connect, pan and zoom. Workflow Builder adds the production workflow editor layer on top: obstacle-avoiding edge routing, ELK auto-layout, schema-driven node configuration, design system, performance optimization at scale, and execution visualization.
+>
+> It identifies the following shortcomings it adds on top of React Flow:
+>
+> - **Obstacle-avoiding edge routing:** React Flow uses bezier curves by default. In dense graphs, edges cross through nodes and overlap each other. Implementing collision-free routing (libavoid-style) from scratch is a multi-week investment in computational geometry.
+> - **Auto-layout:** When a user imports a workflow, the canvas doesn't organize itself. ELK and Dagre integrations exist, but the React Flow Developer Survey found nearly 50% of teams had to implement custom auto-layout - most described it as more work than expected.
+> - **Schema-driven node configuration:** Each node type needs a configuration panel - a React component with form fields, validation rules, conditional logic, and styling.Production workflows need nodes with conditional fields, nested options, dynamic dropdowns populated from your API, file pickers, code editors, and validation logic. Schema-driven configuration panels – the kind that let you define a node's properties in JSON and get a fully functional form – require significant upfront investment to build well and to maintain as your node types evolve. With 15 node types, this becomes a significant ongoing maintenance burden as schemas evolve. 
+> - **Design system integration:** React Flow's visual defaults - node appearance, edge style, handles, selection state - are a starting point, not a finished product. Matching the editor to your product's visual language requires styling every component to align with your brand.
+> - **Performance at scale:** React Flow's maintainers have been candid: the library is not designed for very large-scale graphs. If your product serves enterprise customers with complex workflows, you'll spend meaningful time on virtualization, memoization, and render optimization.
+> - **Execution state visualization:** Displaying per-node execution state - running, succeeded, failed, skipped - directly on the canvas requires a purpose-built visualization layer: state management, overlay rendering, and edge state propagation.
+> - Validation and error states:  A workflow editor without structural validation will let users build broken workflows: disconnected nodes, missing required edges, orphaned branches, condition nodes with no false path. Adding canvas-level validation – visual error states on node cards, cross-node dependency checking, publish gates that block malformed workflows – is a distinct engineering track that compounds across every new node type you add.
+>
 > "Core" indicates a basic version is proposed for launch; which advanced visualizations and widgets ship remains open under SD-16. See [visualizer scope](docs/requirements/RELEASE-SCOPE.md#L1155).
 
-- **3.6.PL-06 Schedule management UI/API bound to approved definitions, with run history, overlap and catch-up policy, skipped/recovered occurrences, and per-tenant schedule quotas (P11, P17).**
+- **3.6.PL-06 Schedule management UI / API bound to approved definitions, with run history, overlap and catch-up policy, skipped / recovered occurrences, and per-tenant schedule quotas (P11, P17).**
 
 > This lets authorized users create and manage recurring workflow schedules through the UI or API, while Temporal executes them.
 >
 > - **Approved definitions:** A schedule runs an authorized workflow revision.
-> - **Overlap policy:** Decide what happens if the previous run is still active-such as skip or queue the next occurrence.
+> - **Overlap policy:** Decide what happens if the previous run is still active - such as skip or queue the next occurrence.
 > - **Catch-up policy:** Decide how far back to recover missed occurrences after an outage.
 > - **History and quotas:** Show completed, skipped, and recovered occurrences, and limit how many schedules a tenant can create.
 >
@@ -7820,26 +7834,58 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 - **3.6.PL-08 "Manage My Memory" UI / API (if SD-03 is Launch).**
 
-> If long-term memory ships, this gives users a Backstage settings page and API to view, add, correct, or delete their own memories.
+> This gives users a Backstage settings page and API to view, add, correct, or delete their own memories.
 >
 > For example, a user could inspect a saved preference and remove it if it's wrong. Deletion status should show whether backend erasure is complete or still pending.
 >
-> This is conditional on SD-03: it's not a commitment to ship Mem0 memory at launch. See [Manage My Memory](docs/discovery/06-backstage-control-plane.md#L596).
+> **For a Backstage plugin using Mem0 and Temporal, I would use Mem0's own OpenMemory UI as your primary design reference, paired with Temporal workflows for tracking asynchronous deletion states.** While Mem0’s core open-source library is headless, several open-source projects implement user-facing memory management interfaces that you can inspect for UI patterns, data models, and lifecycle handling.
+>
+> **Open-source references to inspect or fork**
+>
+> - **OpenMemory (by Mem0).** Mem0’s open-source local MCP server includes a built-in [OpenMemory dashboard](https://mem0.ai/blog/introducing-openmemory-mcp) specifically designed for inspecting, adding, browsing, and deleting Mem0 records. Because it sits directly on top of Mem0's schema (`id`, `memory`, `metadata`, `categories`, and history logs), its React UI components and API routes map cleanly to a Backstage `UserSettings` tab.
+>
+> - **LibreChat.** [LibreChat's User Memory feature](https://www.librechat.ai/docs/features/memory) provides a mature reference for end-user memory UX in a multi-user React/TypeScript app. Key patterns worth adopting include:
+>
+>   - **Structured key-value vs. freeform views:** Displaying categorized memories (e.g., `user_preferences`, `learned_facts`) rather than raw vector dumps.
+>   - **Per-user opt-out and character limits:** Allowing users to pause memory injection globally or per session, and enforcing payload size caps (`charLimit` / `tokenLimit`) when users manually add or edit entries.
+>
+>   
+>
+> - **Open WebUI.** [Open WebUI's memory management settings](https://docs.openwebui.com/features/chat-conversations/memory/) offer a clean CRUD modal pattern (`Settings → Personalization → Memory → Manage`) where users can manually add, edit, or purge snippets. It is a good reference for lightweight inline editing UX, though its backend couples directly to its own SQL/vector tables rather than Mem0.
+>
+> Handling asynchronous deletion status with Mem0 & Temporal
+>
+> Because none of the UIs above track multi-stage backend erasure status out of the box, your Temporal + Mem0 stack gives you a clean way to implement the `pending` vs. `complete` requirement:
+>
+> | Layer                         | Implementation Pattern                                       | Why it matters for Mem0                                      |
+> | ----------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+> | **Mem0 API / OSS Behavior**   | In Mem0 Platform, `DELETE /v1/memories/` queues background erasure and returns an `event_id`. In Mem0 OSS (`mem0ai`), `deleteAll` deletes synchronously in batches—and historically had a pagination cap (e.g., deleting only the first 100 items per call in older builds). | You cannot assume a single `delete()` call has purged every vector store, graph edge, and history record immediately. |
+> | **Temporal Erasure Workflow** | Trigger a `deleteUserMemoryWorkflow` when a user requests deletion. Immediately mark the record as `PENDING_DELETION` in your Backstage plugin's local Postgres/SQLite index so the UI filters it out of active prompt context right away. | Prevents stale memories from leaking into new Vercel AI SDK runs while vector/graph cleanup is still in flight. |
+> | **Verification Activity**     | Have a Temporal activity execute the Mem0 deletion (paginating `get_all` + `delete` if running bulk erasure on OSS) and run a verification `get` / `search` check before transitioning the UI status badge from **Pending** to **Complete**. | Gives users and compliance auditors verifiable proof that backend erasure succeeded, with automatic Temporal retries on transient vector DB failures. |
+>
+> See [Manage My Memory](docs/discovery/06-backstage-control-plane.md#L596).
 
-- **3.6.PL-09 Operator fleet health, background-jobs dashboard, admin kill switch, and break-glass endpoints.**
+- **3.6.PL-09.1 Operator fleet health and background-jobs dashboard**
 
 > These are controls for people operating the platform:
 >
 > - **Fleet health:** Show worker availability, queue backlogs, and stalled runs.
 > - **Background jobs dashboard:** Show scheduled-job status, failures, and history.
+> 
+> Emergency actions still require strong authorization and auditing. See [fleet health](docs/discovery/06-backstage-control-plane.md#L247).
+
+- **3.6.PL-09.2 Admin kill switch and break-glass endpoints**
+
+> These are controls for people operating the platform:
+>
 > - **Admin kill switch:** Disable a problematic capability or put the platform into a safer mode.
 > - **Break glass:** Provide a separately protected emergency control path if normal agent operations are compromised or unavailable.
 >
-> Emergency actions still require strong authorization and auditing. See [fleet health](docs/discovery/06-backstage-control-plane.md#L247) and [break-glass controls](docs/discovery/06-backstage-control-plane.md#L499).
+> Emergency actions still require strong authorization and auditing. See [break-glass controls](docs/discovery/06-backstage-control-plane.md#L499).
 
 - **3.6.PL-10 Usage / cost read API.**
 
-> A read-only API for querying recorded model usage and estimated cost-for example, tokens and spend by workflow, model, team, or time period.
+> A read-only API for querying recorded model usage and estimated cost - for example, tokens and spend by workflow, model, team, or time period.
 >
 > It lets dashboards report usage without scraping raw logs. Results must respect the caller's permissions, and missing usage should remain unknown, not zero. See the [usage read API proposal](docs/discovery/06-backstage-control-plane.md#L5).
 
@@ -7868,7 +7914,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 - **3.6.PL-14 Frontend `ErrorApi` discipline.**
 
-> Backstage's `ErrorApi` can show global error notifications. "Discipline" means using it for errors that warrant the user's attention-not as a general logging channel.
+> Backstage's `ErrorApi` can show global error notifications. "Discipline" means using it for errors that warrant the user's attention - not as a general logging channel.
 >
 > For example, a brief stream disconnect should show a local "reconnecting" status in the run UI, rather than repeatedly triggering global error banners. See [frontend error handling](docs/discovery/06-backstage-control-plane.md#L85).
 
@@ -7878,11 +7924,35 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > For example, a malicious response could embed an image URL containing sensitive text. If the browser automatically loads that image, it sends the URL to the remote server. The proposal blocks external image embeds and applies browser content-security restrictions.
 >
+> The [`discovery proposal`](docs/discovery/06-backstage-control-plane.md#L326) calls for an allowlist of approved domains for automatically linked URLs, such as a company GitHub instance. It also proposes warnings for unverified external links.
+>
+> However, it does **not** specify:
+>
+> - How administrators configure the allowlist, or whether it can restrict links to a particular repository rather than an entire domain.
+> - Whether unapproved links are blocked or clickable with a warning.
+> - How the policy applies to explicit Markdown links versus automatically detected URLs.
+>
+> Separately, external **images** are proposed to be blocked—even from an approved link domain. The [`runtime notes`](docs/discovery/03-agent-reasoning-runtime.md#L173) also propose stripping non-allowlisted URLs before storage or streaming, which needs reconciliation with the UI warning proposal.
+>
+> I’d recommend defining administrator-configurable link rules, including optional repository paths, separately from image-loading policy. The current capability-map entry doesn’t capture those details.
+>
 > See [Markdown hardening](docs/discovery/06-backstage-control-plane.md#L326).
 
 - **3.6.PL-16 Trace deep-links.**
 
 > A trace deep-link takes an operator directly from a workflow run to its detailed trace in an observability tool, where they can inspect timings and model or tool calls.
+>
+> The notes propose using **OpenTelemetry** to emit spans, then viewing them in an external observability tool—not building a full trace viewer into the platform. Examples include Grafana with Tempo, Jaeger, Datadog, and Honeycomb. See the [`tracing proposal`](docs/discovery/07-nfrs-security-observability.md#L1006).
+>
+> The intended distinction is:
+>
+> - **Fleet-health dashboard:** Our Backstage UI shows aggregate worker health, queue backlogs, stalled runs, and background jobs.
+> - **Run inspector:** Our Backstage UI shows a particular run’s steps and status.
+> - **Trace deep-link:** From that run, open the detailed span waterfall in an observability tool.
+>
+> **Langfuse** is specifically proposed for AI-oriented tracing, but `SD-12` leaves its role unresolved: required, optional, or deferred. No particular trace backend is firmly selected.
+>
+> One detail needs correction during requirements work: an older [`deep-link note`](docs/discovery/06-backstage-control-plane.md#L638) assumes the Temporal workflow ID is directly usable as a Langfuse trace ID. That mapping needs verification rather than being assumed.
 >
 > Access to the trace must still be authorized. The specific tracing destination isn't settled: SD-12 leaves Langfuse's launch role open. See [trace links](docs/discovery/06-backstage-control-plane.md#L638).
 
@@ -7896,7 +7966,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 - **3.6.PL-18 Webhook / event trigger ingress with provenance gatekeeping.**
 
-> This lets external events-such as a CI failure or repository update-trigger an approved workflow.
+> This lets external events - such as a CI failure or repository update - trigger an approved workflow.
 >
 > Provenance gatekeeping checks where the event came from: verify its signature, identify the source or actor, and apply the relevant permissions before starting work. Duplicate deliveries should not start duplicate runs, and an untrusted event must not automatically gain write authority.
 >
@@ -7906,7 +7976,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 > These APIs let users find an earlier task session, inspect its history, reopen it, and start a follow-up run with relevant context.
 >
-> Every action checks the user's current permissions-even when moving between surfaces. Being allowed to view a session yesterday, or read it today, doesn't automatically authorize starting work or approving changes.
+> Every action checks the user's current permissions - even when moving between surfaces. Being allowed to view a session yesterday, or read it today, doesn't automatically authorize starting work or approving changes.
 >
 > See [session APIs and reauthorization](docs/discovery/06-backstage-control-plane.md#L199).
 
@@ -7926,11 +7996,141 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > The notes propose several formats: AgentEvent v2, the AI SDK UI Message Stream, and `AgentStreamPart`. BD-06 must decide which format is canonical, how events are stored and sequenced for reconnection, and how they map to the frontend. These formats could potentially coexist through adapters; that relationship isn't settled.
 >
+> I recommend **one platform-owned run event contract**, inspired by `AgentStreamPart`, delivered over SSE. Use the AI SDK’s UI Message Stream **as an adapter if we choose `useChat` for a chat surface**, rather than making it the authority for the whole workflow.
+>
+> That gives us workflow-specific events without giving up AI SDK frontend conveniences. It is a recommendation for **BD-06**, not a decision already made.
+>
+> **First, separate three choices**
+>
+> These are related, but they are not the same decision:
+>
+> 1. **Event meaning:** What happened—`step_started`, `approval_requested`, `text_delta`, etc.
+> 2. **Wire format:** How those events are encoded for a client over SSE.
+> 3. **Replay storage:** What we retain, for how long, and how a reconnecting client catches up.
+>
+> Choosing the AI SDK format does not automatically give us durable storage or correct reconnection. Likewise, choosing a platform event schema does not prevent us from adapting it to AI SDK UI messages.
+>
+> **The three proposals**
+>
+> **1. `AgentEvent` v2**
+>
+> An earlier platform proposal defines workflow-oriented events such as `step`, `token`, `tool_call`, `usage`, `approval_request`, `done`, and `error`. See the [`proposed union`](docs/incoming/_CORE_REFACTOR_PLUGIN_BACKEND_NODE.md#L132).
+>
+> **Pros**
+>
+> - Starts with workflow and tool events, not just chat messages.
+> - Relatively compact and straightforward for non-React clients.
+> - Already includes useful concepts such as node attribution and structured errors.
+>
+> **Cons**
+>
+> - The proposed union is incomplete for our current scope: clarification, child runs, retries, artifacts, and richer approval lifecycles need more detail.
+> - Its example has inconsistent sequencing and attribution across event types.
+> - It comes from older architecture notes; adopting the name does **not** require preserving the old implementation or LangGraph compatibility.
+> - We would build and maintain the frontend reducer and rendering integration ourselves.
+>
+> **Assessment:** Useful prior art, but I would not adopt the old union unchanged.
+>
+> **2. AI SDK UI Message Stream**
+>
+> The [AI SDK protocol](https://ai-sdk.dev/docs/ai-sdk-ui/stream-protocol) defines SSE parts for message and text lifecycle, tool calls, approvals, errors, sources, files, and custom `data-*` parts. `useChat` can consume these parts; our UI still has to render the appropriate components.
+>
+> **Pros**
+>
+> - Strong fit for a conversational UI using `@ai-sdk/react`.
+> - Existing conventions for incremental text and tool-call states.
+> - Custom data parts can carry platform-specific information such as a Catalog card or approval reference.
+> - Avoids reinventing some chat-message state handling.
+>
+> **Cons**
+>
+> - The protocol is primarily organized around **messages and model steps**, whereas our platform also has workflow nodes, child workflows, long pauses, retries, schedules, and business outcomes.
+> - Platform-specific events still need custom schemas and UI components.
+> - Our public event contract would be more closely coupled to AI SDK protocol and version changes.
+> - The SDK’s [resume documentation](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-resume-streams) still requires application-managed persistence and reconnection endpoints. Its documented default is a **full response replay**, not automatically our proposed `Last-Event-ID` run-event protocol.
+> - An SDK message `finish` is not necessarily a Temporal workflow’s completion.
+>
+> **Assessment:** Excellent candidate for a **chat presentation protocol**. Less natural as the sole canonical representation of a multi-step workflow run.
+>
+> **3. `AgentStreamPart`**
+>
+> The [`discovery proposal`](docs/discovery/06-backstage-control-plane.md#L1089) describes a platform-owned typed union for Markdown, progress, tool cards, approvals, clarifications, citations, and final outcomes.
+>
+> **Pros**
+>
+> - Directly expresses the rich Backstage workflow experience we want.
+> - Can represent run, node, attempt, child-run, approval, and artifact identifiers explicitly.
+> - Can be versioned independently of the AI SDK.
+> - Works for the DAG inspector and other clients, not only chat.
+>
+> **Cons**
+>
+> - We own the schema, compatibility rules, frontend handling, and documentation.
+> - A union designed around specific UI cards can become overly tied to one frontend.
+> - Mapping model streaming into this contract takes work, especially for retries and partially streamed tool arguments.
+>
+> **Assessment:** Best starting point **if we make it a general run-event contract**, rather than a collection of Backstage-specific React components.
+>
+> **Recommended arrangement**
+>
+> ```text
+> Temporal workflows + Activities
+>         |
+>         v
+> Platform run events
+>         |
+>         +--> retained events / authorized run snapshot
+>         |
+>         +--> SSE --> Backstage run inspector
+>         |
+>         +--> optional adapter --> AI SDK UI Message Stream --> chat UI
+> ```
+>
+> For example, the platform event might mean:
+>
+> ```typescript
+> {
+>   "type": "approval.requested",
+>   "runId": "run-123",
+>   "approvalId": "approval-456",
+>   "nodeId": "deploy",
+>   "sequence": 42
+> }
+> ```
+>
+> The Backstage inspector can render its approval card directly. If a chat surface uses `useChat`, an adapter can translate it to an appropriate SDK part—possibly a custom data part for a general workflow approval.
+>
+> **Important:** The event tells the UI that an approval exists. It does not authorize or resolve the approval. The existing authenticated approval endpoint and Temporal workflow remain responsible for that.
+>
+> This does **not** require two independent event stores. Keep one canonical event sequence; introduce an adapter only where a client actually needs it.
+>
+> **What BD-06 still has to specify**
+>
+> The format choice alone won’t resolve the hard parts:
+>
+> 1. **Replay and retention.** Which events and text deltas are retained, for how long, and what happens after the cursor expires? The earlier [`hybrid streaming discussion`](docs/requirements/RELEASE-SCOPE.md#L305) is a reasonable starting point, not a finalized storage decision.
+> 2. **Snapshot-to-live handoff.** A reconnecting client needs an authorized snapshot and a cursor with a defined relationship to it, followed by replay and live updates without silently missing events. A snapshot from one store and events from another don’t automatically form a consistent boundary.
+> 3. **Retries and partial output.** Identify the node and attempt producing each delta. A failed attempt’s text must not be presented as the successful attempt’s final result.
+> 4. **Concurrent work.** Define ordering and stable identities for parallel nodes, child runs, and multiple viewers. Clients must tolerate duplicate delivery; “exactly once” should not be assumed.
+> 5. **Authorization and redaction.** Check access to the run and its underlying resources, including reconnects. Decide how permission changes affect an active stream and what a filtered event means for cursor handling.
+> 6. **Persistence versus authority.** Temporal remains authoritative for workflow progression. A replay stream is a delivery/read mechanism—not a replacement for Temporal state or the audit log. A persisted event stream also cannot guarantee recovery of model tokens that were never successfully recorded before a worker failure.
+> 7. **Adapter semantics.** One platform event may produce several SDK parts. If an SDK adapter supports cursor-based partial replay, it must define how those parts are identified and resumed; merely putting both formats over SSE is insufficient.
+>
+> **Bottom line**
+>
+> | Approach | Best at | Main drawback |
+> | --- | --- | --- |
+> | `AgentEvent` v2 | Simple workflow events | Old proposal needs substantial revision |
+> | AI SDK UI Message Stream | Chat UI integration | Message-centric; replay and workflow semantics remain ours to solve |
+> | Platform-owned run events, optionally adapted to AI SDK | Whole-platform workflow and client needs | We maintain the contract and adapter |
+>
+> I’d choose the **third approach**, while borrowing useful event ideas from `AgentEvent` and using the SDK protocol where it genuinely simplifies the chat UI.
+>
 > See CF-08.
 
 - **3.6.UR-02 Non-Backstage channels (Slack, CLI, CI webhook clients, email) (SD-04).**
 
-> This asks whether users and external clients can interact with workflows outside the Backstage UI at launch-for example, through Slack, a CLI, CI clients, or email.
+> This asks whether users and external clients can interact with workflows outside the Backstage UI at launch- f or example, through Slack, a CLI, CI clients, or email.
 >
 > Each channel needs appropriate identity, authorization, and session handling; support for one doesn't imply all the others. SD-04 is unresolved and blocks the subsystem 06 requirements pass. See SD-04.
 
@@ -7958,17 +8158,17 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > - **Staged rollouts:** Release a tested agent revision to a small group first, monitor results, and roll back to a known-good revision if needed.
 > - **Operator feedback API:** Let users or operators record feedback tied to a specific run and agent revision.
 >
-> Unresolved: SD-21 covers rollout and rollback governance, but its decision text doesn't explicitly mention the feedback API. That part of the bullet needs scope clarification. See [the proposal](docs/discovery/06-backstage-control-plane.md#L230).
+> **Unresolved:** SD-21 covers rollout and rollback governance, but its decision text doesn't explicitly mention the feedback API. That part of the bullet needs scope clarification. See [the proposal](docs/discovery/06-backstage-control-plane.md#L230).
 
 - **3.6.UR-06 Mention autocomplete, follow-up chips, context collector (SD-22).**
 
 > These are three optional UI conveniences:
 >
-> - **Mention autocomplete:** Suggest accessible services or docs as the user types @ or #.
+> - **Mention autocomplete:** Suggest accessible services or docs as the user types `@` or `#`.
 > - **Follow-up chips:** Offer clickable suggestions for a next question or action.
 > - **Context collector:** Attach relevant UI context-such as the current service page-to a request, without sending credentials.
 >
-> SD-22 leaves their launch scope open. Server-side authorization still applies; a suggestion or UI context doesn't grant permission. See [mention and follow-up UI](docs/discovery/06-backstage-control-plane.md#L1116) and [context collection](docs/discovery/06-backstage-control-plane.md#L589).
+> **SD-22** leaves their launch scope open. Server-side authorization still applies; a suggestion or UI context doesn't grant permission. See [mention and follow-up UI](docs/discovery/06-backstage-control-plane.md#L1116) and [context collection](docs/discovery/06-backstage-control-plane.md#L589).
 
 - **3.6.UR-07 Pluggable model provider registry and per-tenant routing (SD-01).**
 
@@ -8089,6 +8289,8 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 > This proposes supplying application credentials through deployment infrastructure, rather than embedding a particular secret-manager SDK in core platform code. For example, Kubernetes could inject a configured secret into the runtime environment.
 >
+> We have notes in an above section about making use of Backstage's experimental Connections feature for this.
+>
 > It does not mean credentials belong in workflow history or logs. It also doesn't settle how the Token Broker stores user refresh tokens-that remains open under CF-05 / SD-08. See the [credentials proposal](docs/discovery/07-nfrs-security-observability.md#L255).
 
 - **3.7.PL-13 Field-level checkpoint encryption.**
@@ -8133,14 +8335,14 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 > This combines two safeguards:
 >
-> - **Retention purge:** Give stored run data-such as checkpoints, events, and temporary artifacts-explicit retention periods and automatically delete expired data. Retention rules must account for separate audit requirements and any legal holds.
+> - **Retention purge:** Give stored run data - such as checkpoints, events, and temporary artifacts - explicit retention periods and automatically delete expired data. Retention rules must account for separate audit requirements and any legal holds.
 > - **Architecture lint gates:** Fail CI when core packages import forbidden infrastructure dependencies, or ordinary REST drivers bypass the central network connector. Controlled native adapters remain a separate escape hatch.
 >
 > The exact core-package boundary is still unresolved under BD-08. See [retention](docs/discovery/07-nfrs-security-observability.md#L175) and [core boundary](docs/discovery/07-nfrs-security-observability.md#L1181).
 
 **Unresolved**
 
-- **3.7.UR-01 Compliance regimes claimed at launch (SOC-2 / HIPAA / FINRA), WORM archival, DSSE attestation, PITR/DR drills, cryptographic per-tenant isolation (SD-14).**
+- **3.7.UR-01 Compliance regimes claimed at launch (SOC-2 / HIPAA / FINRA), WORM archival, DSSE attestation, PITR / DR drills, cryptographic per-tenant isolation (SD-14).**
 
 > SD-14 asks which compliance commitments and supporting controls must be ready at launch, rather than merely designed for later:
 >
@@ -8163,7 +8365,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > SD-20 asks whether launch includes more than the proposed offline CI evaluations:
 >
 > - **Online production evals:** Sample real runs and score them asynchronously for issues such as task completion or unsupported answers.
-> - **Developer-trust KPIs:** Track signals such as approval/rejection rates, feedback, and whether agent-created PRs are merged.
+> - **Developer-trust KPIs:** Track signals such as approval / rejection rates, feedback, and whether agent-created PRs are merged.
 >
 > These signals can reveal problems that test fixtures miss, but require decisions about privacy, sampling, review, and how metrics are interpreted. A rejection or unmerged PR alone does not prove poor quality.
 >
@@ -8206,27 +8408,19 @@ Only items recorded here may carry `Scope: Deferred`. Each still constrains arch
 
 Requirements that depend on these decisions are marked `Scope: Undecided` and link the `SD-##`. Items marked **Blocking** must be decided before the named SUBSYSTEM pass can draft stable requirements.
 
-- **`SD-01`, tenancy:** what is a "tenant" in a Backstage install? Every subsystem assumes a tenantId, so this affects all passes.
-- **`SD-06`, goal-reconciliation mode:** does the opt-in reconciliation controller ship at launch, and if so, what is the first slice? This blocks passes 01 and 02. The general P3–P17 capabilities are scoped separately (§5.1).
-- **`SD-02`, worker topology:** dedicated workers only, or embedded mode too (and if so, only for local dev)? This blocks pass 02.
-- **`SD-03`, long-term memory:** does Mem0 ship at launch? This blocks pass 05.
-- **`SD-14`, compliance:** which regimes (SOC-2, HIPAA, FINRA) are launch claims rather than designed-for? This blocks pass 07.
-- **`SD-08`, `SD-11`, `SD-13`:** Token Broker day-one providers and refresh-token storage, the sandbox tier, and who owns approval policy. These block pass 04.
-- **`SD-07`, launch integrations and agents:** not needed for the contract passes, but needed before release readiness.
-
 | ID | Decision | Affects | Blocking? |
 | :-- | :-- | :-- | :-- |
-| SD-01 | **Tenancy model.** What a "tenant" is in a Backstage installation: single organization with logical tenant IDs, multiple organizations per installation, or SaaS-hosted. Discovery assumes `tenantId` everywhere (RLS, per-tenant encryption domains, per-tenant routing, tenant admission quotas). | All | **Blocking** (all passes) |
-| SD-02 | **Worker topology at launch.** Dedicated worker pool only, or embedded mode supported (and if so, for development only or also for low-volume production). See CF-01. | 02, 06, 07 | **Blocking** (02) |
+| SD-01 | **Tenancy model.** What a "tenant" is in a Backstage installation: single organization with logical tenant IDs, multiple organizations per installation, or SaaS-hosted.   Every subsystem assumes a tenantId, so this affects all passes (RLS, per-tenant encryption domains, per-tenant routing, tenant admission quotas). | All | **Blocking** (all passes) |
+| SD-02 | **Worker topology at launch.** Dedicated Temporal worker pool only, or embedded Temporal mode supported and if so, for development only or also for low-volume production. An **embedded mode for Temporal** means bundling a lightweight, single-process Temporal server (backed by SQLite) directly alongside or inside the Backstage runtime instead of deploying external Temporal clusters and databases. See **CF-01**. | 02, 06, 07 | **Blocking** (02) |
 | SD-03 | **Long-term memory (Mem0) at launch.** Ship governed cross-run memory, or launch with session memory plus stateless RAG only. | 05, 03, 06, 07 | **Blocking** (05) |
 | SD-04 | **Interaction channels at launch.** Backstage UI only, or also Slack, CLI, CI webhook clients, and email. | 06, 07, 04 | Blocking (06) |
 | SD-05 | **Voice** (STT ingress, barge-in, voice output mode). | 02, 03, 06, 07 | No (likely isolated) |
 | SD-06 | **Goal-reconciliation mode.** Whether launch includes the opt-in, predicate-driven reconciliation controller (approved goal contract, independent predicate verification, bounded outer repair loop, honest stop reasons, publication separate from verification), and if so, its first slice and scale gate. Scope is limited to the reconciliation-specific items in §5.1; the general P3–P17 capabilities from the same gap analysis are scoped by their subsystems and other `SD-xx` entries. | 01, 02, 03, 04, 06, 07 | **Blocking** (01, 02) |
-| SD-07 | **Launch integrations and test fixtures.** Which of the default-driver candidates and base intents in 04 §Default Driver Candidates & Base Intent Catalog ship, and what minimal non-production test-agent or workflow fixtures are needed to validate the Platform. Production Crew Suite agents belong to a separate project and are out of scope. Candidate defaults alone do not set launch scope. | 04, 06, release readiness | **Blocking** for release readiness; non-blocking for contract passes |
+| SD-07 | **Launch integrations and test fixtures.** Which of the default driver candidates and base intents in 04 §Default Driver Candidates & Base Intent Catalog ship, and what minimal non-production test-agent or workflow fixtures are needed to validate the Platform. Production Crew Suite agents belong to a separate project and are out of scope. Candidate defaults alone do not set launch scope. | 04, 06, release readiness | **Blocking** for release readiness; non-blocking for contract passes |
 | SD-08 | **Token Broker day-one scope.** Providers that need `user` standing, and approval of KMS-encrypted server-side refresh-token storage. | 04, 07 | Blocking (04) |
 | SD-09 | **MCP at launch.** Consuming external MCP servers, and authoring custom write-capability MCP servers. | 04, 07 | No |
 | SD-10 | **Local and browser execution.** Browser automation capabilities, local companion / workstation capabilities, hybrid cloud/local task queues, and `local-private` model tier. | 02, 03, 04, 07 | No |
-| SD-11 | **Sandbox tier at launch.** Ephemeral container/microVM sandbox for untrusted execution; whether third-party drivers are ever supported (triggers the WASM tier). | 02, 04, 07 | Blocking (04) |
+| SD-11 | **Sandbox tier at launch.** Ephemeral container / microVM sandbox for untrusted execution; whether third-party drivers are ever supported (triggers the WASM tier). | 02, 04, 07 | Blocking (04) |
 | SD-12 | **Langfuse.** Required launch dependency, optional OTel exporter target, or deferred. | 03, 07 | No |
 | SD-13 | **Approval-policy authority.** Backstage Permission Policy, `AgentDefinition` manifests, or an external engine (OPA / Cedar / OpenFGA). See CF-13. | 04, 06, 07 | Blocking (04) |
 | SD-14 | **Compliance posture at launch.** Which regimes (SOC-2, HIPAA, FINRA) are launch claims vs. designed-for. Also the scope of `regulated` data class, WORM archival, DSSE attestation, PITR/DR drills, and BYOK. | 05, 07, 04 | Blocking (07) |
@@ -8234,7 +8428,7 @@ Requirements that depend on these decisions are marked `Scope: Undecided` and li
 | SD-16 | **Visualizer depth.** Which run-inspector and DAG widgets ship (06 §Dynamic Branch Highlighting through §Emergency Triage Alert Banner). | 06 | No |
 | SD-17 | **Advanced memory.** Organizational knowledge promotion, self-healing memory, consolidation workflows, AST / code-graph indexing, learned user defaults. | 05, 02 | No (if SD-03 is resolved) |
 | SD-18 | **Skills supply chain.** GitOps skill bundles, agent-authored skill PRs, third-party capability-pack distribution, tool-poisoning CI audit. | 01, 04, 07 | No |
-| SD-19 | **Public stable surface.** Which SDK/IR/API surfaces are semver-stable at first release, and the upgrade-evidence bar (CD-15). | 01, 02, 06 | Blocking for release readiness |
+| SD-19 | **Public stable surface.** Which SDK / IR (workflow intermediate representation) / API surfaces are semver-stable at first release, and the upgrade-evidence bar (CD-15). | 01, 02, 06 | Blocking for release readiness |
 | SD-20 | **Evaluations.** Offline CI evals only, or also online production evals, continuous eval loop, and trust KPIs. | 03, 07 | No |
 | SD-21 | **Release and rollout governance.** Staged agent rollouts and rollback, the four-stage model migration protocol, consecutive-failure auto-rollback. | 02, 06, 07 | No |
 | SD-22 | **UX accelerators.** Speculative follow-ups, mention autocomplete, context collector, `/troubleshoot` meta-agent, intent routing, virtual tool clustering, alert aggregation / quiet hours. | 03, 04, 06 | No |
@@ -8321,7 +8515,7 @@ Each conflict must be resolved by a `RFC-###` / `ADR-###` (architectural) or an 
 | CF-13 | **Policy engine** | Backstage `PermissionsService` only (06, 07 §Anti-IDOR) | External OPA / Cedar / OpenFGA: 04 §Hybrid Auth Matrix; 07 §Shift-Left Policy-as-Code; 06 §Dynamic Enterprise Policy | SD-13 |
 | CF-14 | **Clarification primitive naming** | `ask_clarification`: 02 §Zero-Compute Clarification Suspension; 03 §Ambiguity Containment | `ask_questions`: 02 §Mid-Turn Interactive Clarification Pause; 03 §Structured Clarification Tool | 03 SUBSYSTEM pass (treat as duplicate; choose one contract) |
 
-Resolved during kickoff (not a conflict): Backstage `coreServices.scheduler` handles internal housekeeping, and Temporal Schedules handle user/workflow runs (06 §Schedule Management & Static Control-Plane Housekeeping Split is consistent with 02 §Single-Scheduler Discipline).
+Resolved during kickoff (not a conflict): Backstage `coreServices.scheduler` handles internal housekeeping, and Temporal Schedules handle user / workflow runs (06 §Schedule Management & Static Control-Plane Housekeeping Split is consistent with 02 §Single-Scheduler Discipline).
 
 ## 7. Architectural Boundary Decisions (ADR Candidates, `BD-xx`)
 

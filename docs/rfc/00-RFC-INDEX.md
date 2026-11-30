@@ -6,7 +6,8 @@ This directory (`docs/rfc/`) holds deep-dive **Request for Comments (`RFC-###-<s
 
 ## How Subsystem Passes Use `docs/rfc/`
 
-1. **Check first.** Search `docs/adr/ADR-*.md`, [00-PROPOSED-ADRS.md](../adr/00-PROPOSED-ADRS.md), and the **Registry** table below before creating a new RFC.
+1. **Check first.** Search `docs/adr/ADR-*.md`, the **Registry** table below, and [00-ADR-INDEX.md](../adr/00-ADR-INDEX.md) before creating a new RFC.
+2. **Confirm it belongs here.** Use an RFC for a material architectural boundary, cross-subsystem contract, or technical trade-off. Product scope calls belong in `SD-##`; simple, low-risk local choices can be resolved during the relevant SUBSYSTEM pass.
 3. **Allocate from your subsystem block.** Claim the next free `RFC-###` ID from the block table below and register it in the **Registry** table in the same pass.
 4. **Link back.** Reference `RFC-###` in affected `REQ-###` **Links** fields (marking them `Scope: Undecided` while `Draft` or `In-Review`) and in [RELEASE-SCOPE.md](../requirements/RELEASE-SCOPE.md).
 5. **Never** assign `ADR-###` numbers inside an RFC; `ADR-###` files are minted strictly during `ADR_BATCH` passes once an RFC reaches `Accepted`.

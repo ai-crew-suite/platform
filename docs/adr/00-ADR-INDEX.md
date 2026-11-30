@@ -24,7 +24,7 @@ An `ADR-###` captures the final architectural choice, rationale, rejected altern
 
 ## How Passes Use `docs/adr/`
 
-1. **Check before proposing.** During `SUBSYSTEM` passes, search the **Registry** table below and [`docs/rfc/00-ADR-INDEX.md`](../adr/00-ADR-INDEX.md) before opening a new ADR on the same boundary (`BD-##`, `OWN-##`, `CF-##`).
+1. **Check before proposing.** During `SUBSYSTEM` passes, search the **Registry** table below and [`docs/rfc/00-RFC-INDEX.md`](../rfc/00-RFC-INDEX.md) before opening an RFC on the same boundary (`BD-##`, `OWN-##`, `CF-##`).
 2. **Treat accepted ADRs as binding invariants.** When drafting `docs/requirements/01..07.md`, any requirement governed by an `Accepted` ADR must align with its constraints and cite `ADR-###` in its **Links** field.
 3. **Never mint `ADR-###` files in a `SUBSYSTEM` pass.** `ADR-###` files are created strictly during `ADR_BATCH` passes once an `RFC-###` reaches `Accepted` (or when a straightforward `BD-##` candidate is signed off directly).
 4. **Immutable once accepted.** Do not edit the decision of an `Accepted` ADR. If an architectural direction changes later, create a new `ADR-###` and update the older entry's status to `Superseded → ADR-###`.
@@ -39,24 +39,40 @@ An `ADR-###` captures the final architectural choice, rationale, rejected altern
 
 ## Entry Template
 
-Copy this block verbatim for each new decision. Keep fields in this order.
+Copy this structure for each accepted decision. Keep fields in this order.
 
 ```markdown
-### ADR-###: <Proposed Slug>
+# ADR-###: <Decision title>
 
-- **Status:** Open
-- **Proposed Slug:** `<kebab-case-slug>` (use the `BD-##` suggested slug when one exists)
+- **Status:** Accepted
+- **Date:** <YYYY-MM-DD>
 - **Originating Subsystem:** <NN subsystem-name>
-- **Related Candidates:** <BD-##, CF-##, SD-##, or `None`>
-- **Context / Decision Needed:** <The architectural boundary, the constraint that forces a decision, and the precise question to answer.>
-- **Alternatives & Trade-offs:**
-  1. **<Option A>** — <Benefits>. <Costs/risks>.
-  2. **<Option B>** — <Benefits>. <Costs/risks>.
-  3. **<Option C, if any>** — <Benefits>. <Costs/risks>.
-- **Recommendation (Non-Binding):** <Preferred option and why, or `None — requires product-owner input`>
-- **Sources:** <`docs/discovery/<file>.md` — §Heading; one per line>
-- **Dependent REQ IDs:** <REQ-###, REQ-###, …>
-- **Additional Context:** <Dated notes appended by later passes, or `None`>
+- **Impacted Subsystems:** <NN subsystem-name, NN subsystem-name, or `None`>
+- **Source RFCs:** <RFC-###, RFC-###, or `None (direct decision)`>
+- **Related Candidates:** <BD-##, OWN-##, CF-##, SD-##, or `None`>
+- **Dependent REQ IDs:** <REQ-###, REQ-###, or `None yet`>
+- **Supersedes:** <ADR-### or `None`>
+
+## Context
+
+<The architectural boundary, constraints, and why a decision was needed.>
+
+## Decision
+
+<The chosen approach, stated clearly enough to govern dependent requirements.>
+
+## Alternatives Considered
+
+1. **<Option A>** — <Benefits and costs/risks; why it was not selected.>
+2. **<Option B>** — <Benefits and costs/risks; why it was not selected.>
+
+## Consequences
+
+<System-wide consequences, constraints, and follow-up requirements.>
+
+## Sources
+
+- `docs/discovery/<file>.md` — §<Heading>
 ```
 
 ## Log

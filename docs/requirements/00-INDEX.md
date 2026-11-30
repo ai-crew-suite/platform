@@ -87,13 +87,13 @@ Copy this block verbatim for every requirement. Keep fields in this order. Use `
 
 **Authoring rules:**
 
-Authoring rules:
-
 1. **One `shall` per requirement.** Split compound behaviors. "And" in a statement is a smell.
 2. **Testable.** Each statement must be verifiable by the stated Method. Avoid "robust", "secure", "fast", "appropriate".
-3. **No invented numbers.** Do not invent latency, capacity, retention, or budget thresholds. Write `[TBD: threshold]` in the Statement and explain in Notes. Thresholds quoted verbatim in discovery (e.g., `]` (e.g., `[CONTRACT-STUB: 04 tool-and-capability-registry]`). The owning pass must resolve or reject every stub that targets it.
+3. **No invented numbers.** Do not invent latency, capacity, retention, or budget thresholds. Write `[TBD: threshold]` in the Statement and explain it in Notes. Use a numeric threshold only when it is explicitly supported by an authoritative source, and cite that source.
+4. **Contract stubs.** When a requirement depends on a contract owned by another subsystem that is not yet specified, name the expected interface or guarantee and tag it `[CONTRACT-STUB: <target-subsystem>]`. The owning pass must resolve or reject every stub that targets it.
+5. **Capability context.** Preserve the plain-English capability explanation from `RELEASE-SCOPE.md` once as the introductory text under the relevant `## 2. Requirements` subsection. Do not copy the same explanation into every resulting requirement; use its capability-map ID in each relevant requirement's **Links** field and keep **Notes** focused on requirement-specific context.
 6. **Failure behavior.** Include Failure Behavior whenever it changes the contract (fail-closed authorization, non-retryable errors, replay divergence, suspension instead of failure).
-7. **V1 lessons & user-facing context.** Cite V1 / prototype failure modes in Notes as motivation (never as a compatibility requirement), and preserve plain-English capability explanations from `RELEASE-SCOPE.md` in Notes to seed downstream user documentation.
+7. **V1 lessons.** Cite V1 / prototype failure modes in Notes as motivation, never as a compatibility requirement.
 8. **No packages.** Name contracts (`CapabilityGateway`, `CheckpointStore`, Graph IR) rather than packages or source paths.
 
 ## 4. Document Skeleton for Subsystem Files
