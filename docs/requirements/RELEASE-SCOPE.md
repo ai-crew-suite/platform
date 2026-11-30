@@ -2,39 +2,13 @@
 
 **Status:** Draft (KICKOFF pass, 2026-11-19). Nothing in this document is approved until the product owner signs off on the relevant item.
 
-This document records what the first public release of AI Crew Suite must deliver, what is explicitly deferred, and what is still undecided. It does **not** define build order; internal implementation layers exist for sequencing and validation, and a feature implemented in a late layer is still a launch requirement.
+## 1. Overview
+
+This document records what the first public release of AI Crew Suite must deliver, what is explicitly deferred, and what is still undecided.
 
 See [00-INDEX.md](./00-INDEX.md) for scope labels, the requirement template, and ID blocks.
 
 Citation shorthand: `01 §Heading` means `docs/discovery/01-workflow-authoring-sdk.md`, section `### Heading` (likewise `02`-`07`).
-
----
-
-## 1. Review Coverage of This Kickoff Pass
-
-**Reviewed:**
-
-- All seven `docs/discovery/` files at the `#`/`##`/`###` heading level: 841 `###` sections in total (01: 74, 02: 155, 03: 111, 04: 133, 05: 70, 06: 138, 07: 160).
-- About 35 sections read in full or in part. They were chosen because their headings suggested scope, ownership, or conflicts. They include: 01 §Three-Tier Monorepo Package Split, §Fluent `WorkflowBuilder` DSL, §Goal Reconciliation Contracts, §Opt-In Goal Reconciliation Mode, §Runtime-Validated Goal Contract (P0), §Stale `ONBOARDING.md` API Reconciliation, §`.addInterceptor()` (opening lines); 02 §Checkpoint & State-Patch Secret Rejection Guard, §Authoritative Workflow State vs. Conversation History, §Temporal Execution Authority (P3), §Single-Scheduler Discipline (P6), §Temporal Bridge Architecture, §Standalone Temporal Worker Microservice, §Pull-Based Worker Polling, §Temporal Worker Deployment Topologies, §Two-Tier Mutations & Reversible Saga Checkpoints; 03 §Model-Agnostic Failover Router (opening), §Single-Runtime Standardization, §Reversible PII / PHI Tokenization Proxy; 04 §Open Architectural Decisions to Resolve Before Build, §Recommended Tool Architecture, §`CredentialStore` Interface (opening), §Four-Tier Progressive Autonomy (opening), §Distributed Capability Circuit Breakers, §Three-Tier Capability Side-Effect Risk Classification (opening); 05 §Short-Term Checkpoint Store Schema, §Decoupled Runtime Persistence Contracts, §Vector Store Connection Sharing, §Database-Agnostic RAG Abstraction Layer, §Converged Storage Substrate, §Architectural Boundary: Stateless RAG vs. Governed Stateful Memory, §Mem0 Integration Architecture (opening), §Mem0 API Modes, Shared Contract & Platform-Only Capabilities, §Backstage CacheService Backing Store, §Persistence Split; 06 §Capability Category Extensibility, §SSE Asynchronous Error Propagation, §No Custom APM/Tracing Extension Points, §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture, §Lightweight Backstage `@temporalio/client` Gateway, §Control-Plane Isolation & Worker Mode Configuration, §Frontend/Backend AI SDK Package Split, §Schedule Management & Static Control-Plane Housekeeping Split, §Reference Monorepo Package & Dual-Runtime Topology, §Three-Tier Global System Architecture, §Headless Control-Plane vs. Worker Pod Separation, §Transport-Agnostic Client / Agent Host Architecture, §Typed Discriminated-Union SSE Protocol (opening), §Thin Host Adapter Layer; 07 §Lightweight Local Cooldowns, §OpenTelemetry Standardization & Ban on Custom Tracing Hooks, §Irreversible Egress Redaction, §Environment-Driven Credentials Policy, §Pending Compliance Sign-Offs, §Tamper-Evident Audit Records, §Unified Observability (opening).
-- `docs/PLANNING.md` (process guidance and proposed layout).
-- The `docs/incoming/` file listing, together with a count of the `<!-- Source: incoming/... -->` citations in discovery. No file contents in `docs/incoming/` were read during the original kickoff pass.
-
-**Not reviewed during the original kickoff pass:**
-
-- Body text of the other ~800 discovery sections and all `####` subsections. Classifications below for those sections come from headings alone and are **provisional**. SUBSYSTEM passes must confirm them.
-- Every file in `docs/incoming/`, including the `_`-prefixed notes.
-- Existing source code in `plugins/` and `packages/`.
-
-**Source-coverage gaps found:**
-
-- `TOOLS_DEFAULT_DRIVERS.md` is now represented in 04 §Default Driver Candidates & Base Intent Catalog. It supplies default integration candidates and a Conduit-derived method/slot catalog, but does not establish which providers ship at launch. Its `finops` and `scorecards` semantics are project-specific proposals because Conduit has no corresponding categories.
-- **Addressed since kickoff:** `CAPABILITIES_EXTENSION_POINTS.md` has been reviewed, and its relevant inference and storage-boundary findings are incorporated in discovery 03 and 05. `FLUENT_GRAPH_BUILDER_ROUGH.md` informed `FLUENT_GRAPH_BUILDER.md`, so it is not an independent coverage gap.
-- **Addressed since kickoff:** `AGENT_RECONCILIATION_CONTROLLER_KAZI.md` and `PLATFORM_MISSING_FEATURES.md` have been reviewed. §5.1 separates the reconciliation-specific work decided by SD-06 from the general P3–P17 capabilities and maps each to its scope.
-- The `INTEGRATIONS_*_ENGINE_ROADMAP_IMPLEMENTATION.md` files are outside this review's scope.
-- `CREW_AGENT_LIST_WITH_SHORT_DESCRIPTION.md` is outside the Platform scope; it describes production agents for a separate project. The Platform may need non-production test-agent or workflow fixtures, but those are not production deliverables.
-- **Still unresolved:** the default-driver candidates do not establish which providers are launch commitments. See SD-07.
-
----
 
 ## 2. Confirmed Direction (`CD-xx`)
 
@@ -47,7 +21,7 @@ Each item below comes either from the kickoff Project Direction or from a constr
 | CD-03 | Plugin and package layout is provisional. Requirements specify contracts and ownership, not packages. | Kickoff Project Direction; 06 §Reference Monorepo Package & Dual-Runtime Topology (self-declared non-normative) |
 | CD-04 | Temporal is the durable execution engine. Workflow code is deterministic orchestration, and all non-deterministic I/O (LLM, tools, memory, DB, network) runs in Activities. | 02 §Standalone Temporal Worker Microservice & Determinism Boundary; 02 §Temporal Bridge Architecture; 01 §Stale `ONBOARDING.md` API Reconciliation (preserved invariants) |
 | CD-05 | Workflows are authored with a typed fluent builder that compiles to a portable, serializable Graph IR, which a generic interpreter workflow executes. | 01 §Fluent `WorkflowBuilder` DSL; 02 §Single Generic Workflow Interpreter; 02 §Temporal Bridge: Mapping Compiled Graph IR |
-| CD-06 | The Vercel AI SDK (`ai` + `@ai-sdk/*`) is the only runtime for platform-owned agent reasoning and user-facing model/message execution; there is no parallel `pi-ai` or second platform agent model/message hierarchy. This does not prohibit Mem0's internal model operations: OSS may use its configured LLM/embedder drivers, while the managed Platform API runs its own provider stack. These operations remain within Mem0's memory pipeline and are not a second platform agent runtime. | 03 §Single-Runtime Standardization; 05 §Mem0 Integration Architecture; 05 §Model Tier Separation: Reasoning LLM vs. Mem0 Extraction LLM |
+| CD-06 | The Vercel AI SDK (`ai` + `@ai-sdk/*`) is the only runtime for platform-owned agent reasoning and user-facing model/message execution; there is no parallel `pi-ai` or second platform agent model / message hierarchy. This does not prohibit Mem0's internal model operations: OSS may use its configured LLM / embedder drivers, while the managed Platform API runs its own provider stack. These operations remain within Mem0's memory pipeline and are not a second platform agent runtime. | 03 §Single-Runtime Standardization; 05 §Mem0 Integration Architecture; 05 §Model Tier Separation: Reasoning LLM vs. Mem0 Extraction LLM |
 | CD-07 | The control plane is the Backstage New Backend System, with mandatory `httpAuth` identity resolution, `PermissionsService` authorization, no anonymous fallback, and fail-closed denials. | 06 §Mandatory `httpAuth` Identity Resolution; 06 §Modern Backstage `PermissionsService` DI; 01 §Stale `ONBOARDING.md` (ban on `onUnauthorized: 'skip'`) |
 | CD-08 | No raw secrets or live credentials in workflow state, Temporal history, checkpoints, or telemetry. Only opaque references cross the boundary. | 02 §Zero Token Persistence in History (P14); 01 §Stale `ONBOARDING.md`; 02 §Checkpoint & State-Patch Secret Rejection Guard |
 | CD-09 | Tracing uses the standard OpenTelemetry SDK with W3C propagation. Core packages define no bespoke tracing or APM extension points. | 06 §No Custom APM/Tracing Extension Points; 07 §OpenTelemetry Standardization |
@@ -68,48 +42,6 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > The Workflow Authoring & Graph Definition SDK is the developer-facing toolkit for defining what an agent workflow should do. Authors use a typed TypeScript builder to describe inputs and state, steps, branches, loops, agent reasoning, and required capabilities. It encourages workflows to combine predictable code with bounded AI reasoning rather than relying on one unrestricted prompt.
 >
 > The SDK validates the definition and compiles it into a portable, serializable Graph Intermediate Representation: a structured blueprint of the workflow. It defines the workflow but does not execute it; the durable execution engine interprets the blueprint and coordinates runtime work. The authoring contracts are intended to remain independent of Temporal, Backstage, and the AI SDK. 
-
-**Intermediate Representation**
-
-> The discovery notes describe the IR as JSON-serializable, so it can be represented as JSON-like data and stored or passed between components ([workflow SDK design](docs/discovery/01-workflow-authoring-sdk.md#L1144)). It is **not executable code by itself**. A generic interpreter traverses the graph and dispatches the work. The actual TypeScript handler functions live in a runtime registry; they aren’t serialized into the IR. The engine notes describe that split, including running step handlers as Temporal Activities ([execution engine design](docs/discovery/02-durable-execution-engine.md#L708)).
->
-> `.compile()` produces a serializable blueprint, but it does not turn arbitrary TypeScript functions into serializable code. The design notes actually describe `.compile()` as producing two things:
->
-> ```bash
-> serializable Graph IR + in-memory registry of handler functions
-> ```
->
->
-> The IR describes the graph; the registry holds the actual TypeScript callbacks. The worker must have the matching plugin / workflow code available so it can resolve those handlers. The notes propose that the Backstage module and standalone Temporal worker import the same workflow library (compiled blueprint and registry, shared workflow libraries). Temporal then interprets the graph and dispatches step handlers as `Activities` (Temporal bridge).
->
-> So authors can write code in their workflow package, but the code itself isn’t sent inside the IR. For a code node to run, its implementation must be deployed and registered in the worker. Side-effecting work belongs in Activities; replayed workflow logic must remain deterministic. If we wanted to accept arbitrary code submitted at runtime, that would require a separate mechanism, such as a constrained DSL or a separately designed sandbox—it isn’t provided by serializing the IR.
->
-> “Portable IR” means a portable workflow description, not a self-contained executable. The design should make clear how the worker resolves each IR node to the correct version-matched handler code.
->
-> **The IR would include each step’s serializable configuration**, such as its node ID, type, routing, options, and any static parameters. At runtime, the interpreter combines that with the run’s input and current state when invoking the step. The exact IR schema and parameter conventions are still design details, but the notes distinguish the serialized blueprint from the in-memory handler registry ([workflow blueprint](docs/discovery/01-workflow-authoring-sdk.md#L1149)).
->
-> For example, conceptually:
->
-> ```typescript
-> {
->   "id": "summarize",
->   "type": "step",
->   "handlerId": "summarizeRepository",
->   "config": { "modelRef": "reasoning", "maxTokens": 1200 },
->   "next": "review"
-> }
-> ```
->
-> The handler function for `summarizeRepository` is **not** in that JSON. It’s executable code that must already be available to the worker.
->
-> So the two approaches differ mainly in **where the workflow structure lives and how it’s dispatched**:
->
-> 1. **Workflow-specific code:** The worker has the workflow’s code as part of its deployment and executes it. The code defines both the flow and its handlers; it isn’t normally sent as a file for each run.
-> 2. **Generic interpreter + IR:** The worker deployment has a generic interpreter and registered handlers. The run supplies or resolves a serialized graph, and the interpreter follows its topology and calls the matching handlers with that node’s config, input, and state. The notes describe resolving and pinning the blueprint when execution starts ([Temporal bridge](docs/discovery/02-durable-execution-engine.md#L722)).
->
-> Your Backstage-memory-space intuition is relevant to **how the worker finds the handlers**, but it’s not the fundamental distinction. An embedded Temporal worker can access a registry in the same process. A separate worker process cannot access Backstage’s in-memory objects; it must load the workflow package and register the same handlers itself. The docs propose shared workflow libraries for both deployments ([worker deployment design](docs/discovery/02-durable-execution-engine.md#L746)).
->
-> In either deployment, live functions and closures don’t cross the Temporal boundary as JSON. The IR carries **data and references**; the worker deployment supplies **code**. Parameters that are data belong in the IR (or run input/state); secrets and live clients do not—they must be resolved at runtime.
 
 **Prompt Text in Workflows**
 
@@ -232,8 +164,8 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 **Proposed Launch**
 
-- **3.1.PL-01 Core builder primitives: `.addStep`, `.addChoice`, `.repeatUntil` (explicit exit predicates), `.addParallelForEach`, `.requireApproval`, `.waitForSignal`, `.checkpoint`, `.setTerminalOutcome`, `.compile` with static Depth-First Search topology validation.**
-- **3.1.PL-02 Deterministic code nodes as first-class primitives.**
+- **3.1.PL-01 Core builder primitives: `.addStep`, `.addChoice`, `.repeatUntil` (explicit exit predicates), `.addParallelForEach`, `.requireApproval`, `.waitForSignal`, `.checkpoint`, `.setTerminalOutcome`, `.compile` with static Depth-First Search topology validation.** Router and predicate placement: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md). `.compile` output split (manifest vs. handlers): see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
+- **3.1.PL-02 Deterministic code nodes as first-class primitives.** Execution placement: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 > A workflow might have some steps that need judgment and others that follow simple rules. A deterministic code node is a named step for those simple rules - like filtering a list, parsing a date, or choosing a path based on a condition - so the same inputs always produce the same result. Making these steps first-class means the workflow builder can show and connect them directly, instead of asking an AI to do predictable work. Network calls, database access, and model requests still happen in separate activity steps; the code node can then use their results reliably.
 
@@ -260,11 +192,11 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > The notes require that coverage but don’t specify the canonicalization rules or hash algorithm (for example, SHA-256), so those remain design choices ([revision requirement](docs/discovery/01-workflow-authoring-sdk.md#L76)).
 
-- **3.1.PL-06 `AgentDefinition` provider restrictions, logical `modelRef` / tier slots, data-sensitivity routing.**
+- **3.1.PL-06 `AgentDefinition` provider restrictions, logical `modelRef` / tier slots, data-sensitivity routing.** Tenant context for routing: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > The agent's definition is like a job card: it says which tools or service providers the agent is allowed to use, what kind of model it needs (for example, a fast one or a more capable one), and how sensitive its data is. The platform then picks an actual configured provider and model that fits those rules. That way, the agent doesn't hard-code a vendor, and sensitive information can be kept away from models that aren't approved for it.
 
-- **3.1.PL-07 Declarative guardrail configuration (`.configureFinOps`, `.configureThrottling`, `.configureResilience`, `.configureStorage`, `.configureCompliance`).**
+- **3.1.PL-07 Declarative guardrail configuration (`.configureFinOps`, `.configureThrottling`, `.configureResilience`, `.configureStorage`, `.configureCompliance`).** `.configureResilience` semantics: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 - **3.1.PL-08 Declarative schedules and triggers.**
 
 > A workflow can start either at a chosen time or when something happens. A declarative schedule says when to run it - for example, every night at 2 a.m. An event trigger says what event should start it - for example, a deployment notification. The workflow author describes these in the workflow definition; the platform handles scheduling or listening for events and starts the run.
@@ -1334,7 +1266,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > **Recommendation:** document these three extension paths first. Introduce a narrowly defined context-service registration mechanism only if we identify a concrete requirement they cannot satisfy—particularly one requiring lifecycle-managed runtime dependencies. Any such mechanism would need explicit worker registration, typing, authority, and lifecycle rules; arbitrary context injection would undo the boundaries we are trying to clarify.
 
-- **3.1.UR-06 `.addInterceptor` / `.extend` vs. the tracing-hook ban (CF-04).**
+- **3.1.UR-06 `.addInterceptor` / `.extend` vs. the tracing-hook ban (CF-04).** See [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
 
 > **The rationale makes sense, but “tracing-hook ban” is an overly broad shorthand.** The useful rule is: **don’t invent a second observability integration API when OpenTelemetry already provides one.** It should not mean “ban lifecycle middleware” or “ban custom instrumentation.”
 >
@@ -1481,7 +1413,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 **Proposed Launch**
 
-- **3.2.PL-01 Generic graph interpreter workflow with per-node Activity decomposition.**
+- **3.2.PL-01 Generic graph interpreter workflow with per-node Activity decomposition.** Determinism boundary: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md). Worker placement and version routing: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
 > A workflow is a flowchart written once and saved as data. A generic graph interpreter is a reusable Temporal workflow that reads that flowchart and decides which node runs next, instead of requiring a custom Temporal workflow function for every agent or process.
 >
@@ -1719,7 +1651,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > See the [history-size triggers](docs/discovery/02-durable-execution-engine.md#L886), [`Loop-specific rollover`](docs/discovery/02-durable-execution-engine.md#L810), and [`proposed turn-count trigger`](docs/discovery/02-durable-execution-engine.md#L365).
 
-- **3.2.PL-08 Replay-safe versioning (`patched` / `getVersion`) and state upcasting.**
+- **3.2.PL-08 Replay-safe versioning (`patched` / `getVersion`) and state upcasting.** Version-marker and upcaster placement: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 > A running Temporal workflow may stay open for days, while the platform's code changes. If a new worker replays the workflow's old event history using changed workflow logic, it could make different decisions than the original run - which Temporal treats as a nondeterminism error.
 >
@@ -1729,7 +1661,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > In short: version markers keep the workflow's behavior compatible with its history; upcasting updates the workflow's saved data. See the [versioning and state upgrade design](docs/discovery/02-durable-execution-engine.md#L894).
 
-- **3.2.PL-09 Error taxonomy split between retryable Activity failures and non-retryable tool errors (`AuthenticationRequiredError`, `context_length_exceeded`).**
+- **3.2.PL-09 Error taxonomy split between retryable Activity failures and non-retryable tool errors (`AuthenticationRequiredError`, `context_length_exceeded`).** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 > When a workflow step is sent to a worker and the worker hits a temporary problem - for example the service is briefly unavailable or rate-limited - it may retry the Activity after waiting. But retrying won't help for a problem that needs a change, such as missing permission or invalid input, so the step should stop retrying and return a clear error for the workflow to handle.
 >
@@ -1737,7 +1669,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > So the goal is to classify failures by what might fix them: wait and retry, ask for new authorization or input, compact and retry, or stop and report. The [Activity retry rules](docs/discovery/02-durable-execution-engine.md#L244), [reauthentication flow](docs/discovery/02-durable-execution-engine.md#L383), and [oversized-prompt handling](docs/discovery/02-durable-execution-engine.md#L1180) describe these cases.
 
-- **3.2.PL-10 Idempotency keys and saga compensation.**
+- **3.2.PL-10 Idempotency keys and saga compensation.** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 > An idempotency key is a label attached to a write request so the receiving service can recognize retries as the same intended action. If the worker sends "create this pull request" and then crashes before recording the response, it can retry with the same key; the provider can return the existing result instead of creating a duplicate.
 >
@@ -1759,7 +1691,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > This applies to the run and event projections, not necessarily every SQL record in the system. See [the execution-authority rule](docs/discovery/02-durable-execution-engine.md#L116).
 
-- **3.2.PL-13 Worker graceful shutdown and abandoned-run recovery.**
+- **3.2.PL-13 Worker graceful shutdown and abandoned-run recovery.** Drain and version retirement by topology: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
 > Graceful shutdown is what happens when a worker is being taken down for an upgrade or maintenance: it stops accepting new work, gets a bounded window to finish or checkpoint its current Activities, flushes pending telemetry, and then exits. That avoids abruptly interrupting every task when a worker is removed.
 >
@@ -1784,7 +1716,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > The goal is to correlate those operations in a trace, rather than see disconnected pieces. The [`discovery proposal`](docs/discovery/02-durable-execution-engine.md#L1158) specifically describes the Backstage → workflow → activity path. The proposal uses standard OpenTelemetry and W3C trace context—not a custom tracing framework. See the [`Temporal propagation design`](docs/discovery/02-durable-execution-engine.md#L1158).
 
-- **3.2.PL-16 Tenant admission quotas and per-task-queue capacity limits (P6, P16).**
+- **3.2.PL-16 Tenant admission quotas and per-task-queue capacity limits (P6, P16).** Task-queue taxonomy and capacity placement: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
 > **Tenant admission quotas** limit how much work one tenant can start or run concurrently, preventing one tenant from monopolizing shared resources.
 >
@@ -1792,7 +1724,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > Together, they provide fairness **between tenants** and protect capacity **across types of work**. The tenancy model and actual limits remain decisions to make. See `P6` and `P16`.
 
-- **3.2.PL-17 Durable `reauth_required` pause that resumes only after verified re-consent, with no fallback to broader credentials (P14).**
+- **3.2.PL-17 Durable `reauth_required` pause that resumes only after verified re-consent, with no fallback to broader credentials (P14).** Access-loss classification and verified resume: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > If a user’s delegated access expires or is revoked during a long-running workflow, the run **pauses durably** rather than failing or continuing with elevated access. After the user reconnects, the platform verifies the account and checks authorization again before resuming.
 >
@@ -1817,7 +1749,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 **Unresolved**
 
-- **3.2.UR-01 Worker topology (CF-01 / SD-02). Checkpoint authority vs. `CheckpointStore` (CF-11 / BD-02).**
+- **3.2.UR-01 Worker topology (CF-01 / SD-02). Checkpoint authority vs. `CheckpointStore` (CF-11 / BD-02).** Worker topology: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
 > This line contains two separate architecture decisions:
 >
@@ -3396,7 +3328,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > **What's unresolved:** Which approach is permitted, and where redaction applies across model calls, tool output, UI streams, telemetry, and storage. The reversible proposal uses an in-memory, per-Activity mapping, not necessarily a persistent vault; the opposing proposal also bans substitution tables, so the conflict remains. See CF-02.
 
-- **3.3.UR-02 Distributed vs. local breakers (CF-03).**
+- **3.3.UR-02 Distributed vs. local breakers (CF-03).** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 > A circuit breaker temporarily stops calls to a failing provider instead of repeatedly sending requests that are likely to fail.
 >
@@ -3651,7 +3583,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > **Unresolved:** Whether this UX accelerator ships at launch. Routing must not bypass authorization or approval. See [intent routing](docs/discovery/03-agent-reasoning-runtime.md#L748).
 
-- **3.3.UR-07 Framework-agnostic core ports-and-adapters boundary (BD-08).**
+- **3.3.UR-07 Framework-agnostic core ports-and-adapters boundary (BD-08).** See [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
 
 > This asks where to draw the line between platform logic and infrastructure.
 >
@@ -4060,7 +3992,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > See the [catalog design](docs/discovery/04-tool-and-capability-registry.md#L637).
 
-- **3.4.PL-02 `CapabilityGateway` as the uniform dispatch point (`ctx.tools.invoke`) with allow-lists, tenant / RBAC enforcement, rate-limit normalization, output projection and redaction, and `ArtifactSink` offload.**
+- **3.4.PL-02 `CapabilityGateway` as the uniform dispatch point (`ctx.tools.invoke`) with allow-lists, tenant / RBAC enforcement, rate-limit normalization, output projection and redaction, and `ArtifactSink` offload.** Tenant and run-binding checks before credential use: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > `CapabilityGateway` is the common checkpoint for executing tools. A workflow calls `ctx.tools.invoke(...)` rather than calling a provider directly.
 >
@@ -4530,7 +4462,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > The "two phases" are stage and commit; compensation is an optional recovery action. It's not a database transaction: undo may be impossible or fail, and the outcome must be reported honestly. See the [capability contract](docs/discovery/04-tool-and-capability-registry.md#L1271).
 
-- **3.4.PL-07 Write idempotency keys, with external-outcome reconciliation before retrying uncertain side effects (P4).**
+- **3.4.PL-07 Write idempotency keys, with external-outcome reconciliation before retrying uncertain side effects (P4).** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 > This is the tool-side counterpart of the earlier idempotency discussion.
 >
@@ -4542,7 +4474,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > Not every provider supports idempotency keys or reliable lookup, so a key alone cannot guarantee duplicates are impossible. See [recovery-safe writes](docs/discovery/04-tool-and-capability-registry.md#L108).
 
-- **3.4.PL-08 Token Broker (OBO, standing modes, no privilege-escalation fallback, post-pause re-minting, account-pinned reconnection).**
+- **3.4.PL-08 Token Broker (OBO, standing modes, no privilege-escalation fallback, post-pause re-minting, account-pinned reconnection).** Broker contract and custody options: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > The Token Broker supplies the right short-lived credentials when a capability needs to call an external service.
 >
@@ -4897,7 +4829,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > If we want a provider-neutral interface for **change records, calendars, and conflict checks**, I’d consider a distinct **`change-management`** category rather than stretching **`approval`** or **`ticketing`**. That would be a **proposal**, not an existing category or a commitment to implement every provider.
 
-- **3.4.UR-03 Token Broker day-one providers and refresh-token storage (SD-08, CF-05).**
+- **3.4.UR-03 Token Broker day-one providers and refresh-token storage (SD-08, CF-05).** Custody options and CF-05 reconciliation: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > This leaves two launch decisions open:
 >
@@ -6951,7 +6883,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > This overlaps with the earlier **`#`** / **`@`** mention-expansion proposal, which is unresolved under **SD-22**. Automatic hydration from the current Backstage page may be scoped separately, but the document should clarify that distinction. See [pre-loop hydration](docs/discovery/05-context-memory-and-rag.md#L806).
 
-- **3.5.PL-07 Tenant / principal-scoped memory with poisoning write-gates.**
+- **3.5.PL-07 Tenant / principal-scoped memory with poisoning write-gates.** Source of tenant/principal scope keys: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > This protects who can access a memory and what can become a memory:
 >
@@ -7694,7 +7626,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 **Proposed Launch**
 
-- **3.6.PL-01 Launch Run lifecycle APIs: start, cancel / stop, steer, signal, resume, rollback step.**
+- **3.6.PL-01 Launch Run lifecycle APIs: start, cancel / stop, steer, signal, resume, rollback step.** Control-plane dispatch boundary: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
 > These are the controls clients use to manage a workflow run:
 >
@@ -7824,7 +7756,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > For example, a daily health check might skip today's occurrence if yesterday's run is still active. See [schedule management](docs/discovery/06-backstage-control-plane.md#L220) and [schedule policies](docs/discovery/06-backstage-control-plane.md#L252).
 
-- **3.6.PL-07 Capability preflight and connection-settings (OAuth consent / callback) UI with CSRF binding.**
+- **3.6.PL-07 Capability preflight and connection-settings (OAuth consent / callback) UI with CSRF binding.** Callback binding and consent hand-off to the broker: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > This is the UI for checking whether a workflow has the integrations it needs and connecting an account when it doesn't.
 >
@@ -7865,7 +7797,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > See [Manage My Memory](docs/discovery/06-backstage-control-plane.md#L596).
 
-- **3.6.PL-09.1 Operator fleet health and background-jobs dashboard**
+- **3.6.PL-09.1 Operator fleet health and background-jobs dashboard.** Fleet-health data sources: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
 > These are controls for people operating the platform:
 >
@@ -7895,7 +7827,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > The schema makes settings discoverable and validates their shape; invalid critical configuration should fail at startup rather than causing a surprise during a run. Overrides must not weaken mandatory security rules. See [configuration validation](docs/discovery/06-backstage-control-plane.md#L137).
 
-- **3.6.PL-12 `AuditLogSink` and `runtimeStoreExtensionPoint` extension points.**
+- **3.6.PL-12 `AuditLogSink` and `runtimeStoreExtensionPoint` extension points.** Port placement: see [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
 
 > These are Backstage extension points for registering storage implementations:
 >
@@ -7980,7 +7912,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > See [session APIs and reauthorization](docs/discovery/06-backstage-control-plane.md#L199).
 
-- **3.6.PL-20 Mid-run re-consent flow for runs paused in `reauth_required` (P14).**
+- **3.6.PL-20 Mid-run re-consent flow for runs paused in `reauth_required` (P14).** Re-consent verification semantics: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > If a user's connected account loses authorization during a run, the workflow pauses instead of switching to broader credentials.
 >
@@ -8170,7 +8102,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > **SD-22** leaves their launch scope open. Server-side authorization still applies; a suggestion or UI context doesn't grant permission. See [mention and follow-up UI](docs/discovery/06-backstage-control-plane.md#L1116) and [context collection](docs/discovery/06-backstage-control-plane.md#L589).
 
-- **3.6.UR-07 Pluggable model provider registry and per-tenant routing (SD-01).**
+- **3.6.UR-07 Pluggable model provider registry and per-tenant routing (SD-01).** Tenant reference and resolution: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > This proposes allowing model providers and endpoints to be registered through extensions, with routing configured for each tenant. For example, one tenant could use an approved regional endpoint while another uses a private model endpoint.
 >
@@ -8238,7 +8170,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > See the [audit standard](docs/discovery/07-nfrs-security-observability.md#L180).
 
-- **3.7.PL-06 Anti-IDOR resource-scoped access.**
+- **3.7.PL-06 Anti-IDOR resource-scoped access.** Tenant-first resource check (identity half): see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > IDOR is a security flaw where knowing or guessing an ID gives someone access to another person's resource.
 >
@@ -8274,7 +8206,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > The projection is a read model; it doesn't replace Temporal as the execution authority. See [projection-to-telemetry correlation](docs/discovery/07-nfrs-security-observability.md#L204).
 
-- **3.7.PL-11 Worker-fleet and task-queue health metrics and alerts (P16).**
+- **3.7.PL-11 Worker-fleet and task-queue health metrics and alerts (P16).** Topology dimensions: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
 > These metrics help operators tell whether workers can keep up and whether runs are stuck. Examples include:
 >
@@ -8285,7 +8217,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > Alerts notify operators when intervention may be needed. See [worker-fleet telemetry](docs/discovery/07-nfrs-security-observability.md#L245).
 
-- **3.7.PL-12 Environment-driven credentials.**
+- **3.7.PL-12 Environment-driven credentials.** CF-05 reconciliation proposal: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 > This proposes supplying application credentials through deployment infrastructure, rather than embedding a particular secret-manager SDK in core platform code. For example, Kubernetes could inject a configured secret into the runtime environment.
 >
@@ -8309,7 +8241,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > See [worker perimeter isolation](docs/discovery/07-nfrs-security-observability.md#L275).
 
-- **3.7.PL-15 Deterministic test fixtures, byte-identical replay, boundary fault-injection standard, secret-leak assertions in harnesses, and driver contract tests.**
+- **3.7.PL-15 Deterministic test fixtures, byte-identical replay, boundary fault-injection standard, secret-leak assertions in harnesses, and driver contract tests.** Replay and retry fault-injection checks: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 > This proposes a baseline for automated reliability and security testing:
 >
@@ -8331,7 +8263,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > Online production evaluation remains unresolved under SD-20. See [evaluation proposal](docs/discovery/07-nfrs-security-observability.md#L84).
 
-- **3.7.PL-17 Data-retention purge standard. Architecture lint gates (core package boundary, driver network imports).**
+- **3.7.PL-17 Data-retention purge standard. Architecture lint gates (core package boundary, driver network imports).** Core-boundary lint gates: see [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
 
 > This combines two safeguards:
 >
@@ -8354,7 +8286,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 >
 > The decision also covers regulated-data scope and customer-managed keys (BYOK). It blocks the cross-cutting requirements pass; the general audit and security baseline remains proposed for launch. See SD-14.
 
-- **3.7.UR-02 Langfuse as a launch dependency (SD-12).**
+- **3.7.UR-02 Langfuse as a launch dependency (SD-12).** Integration path (not launch role): see [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
 
 > SD-12 asks whether Langfuse is required at launch, offered as an optional telemetry destination, or deferred. It could provide agent trace visualization, evaluation, and prompt-management features, but requiring it adds deployment and operational dependencies.
 >
@@ -8410,14 +8342,14 @@ Requirements that depend on these decisions are marked `Scope: Undecided` and li
 
 | ID | Decision | Affects | Blocking? |
 | :-- | :-- | :-- | :-- |
-| SD-01 | **Tenancy model.** What a "tenant" is in a Backstage installation: single organization with logical tenant IDs, multiple organizations per installation, or SaaS-hosted.   Every subsystem assumes a tenantId, so this affects all passes (RLS, per-tenant encryption domains, per-tenant routing, tenant admission quotas). | All | **Blocking** (all passes) |
-| SD-02 | **Worker topology at launch.** Dedicated Temporal worker pool only, or embedded Temporal mode supported and if so, for development only or also for low-volume production. An **embedded mode for Temporal** means bundling a lightweight, single-process Temporal server (backed by SQLite) directly alongside or inside the Backstage runtime instead of deploying external Temporal clusters and databases. See **CF-01**. | 02, 06, 07 | **Blocking** (02) |
+| SD-01 | **Tenancy model.** What a "tenant" is in a Backstage installation: single organization with logical tenant IDs, multiple organizations per installation, or SaaS-hosted.   Every subsystem assumes a tenantId, so this affects all passes (RLS, per-tenant encryption domains, per-tenant routing, tenant admission quotas). How each option plugs into the identity contract: [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). | All | **Blocking** (all passes) |
+| SD-02 | **Worker topology at launch.** Dedicated Temporal worker pool only, or embedded Temporal mode supported and if so, for development only or also for low-volume production. An **embedded mode for Temporal** means bundling a lightweight, single-process Temporal server (backed by SQLite) directly alongside or inside the Backstage runtime instead of deploying external Temporal clusters and databases. See **CF-01**. Architecture options: [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md). | 02, 06, 07 | **Blocking** (02) |
 | SD-03 | **Long-term memory (Mem0) at launch.** Ship governed cross-run memory, or launch with session memory plus stateless RAG only. | 05, 03, 06, 07 | **Blocking** (05) |
 | SD-04 | **Interaction channels at launch.** Backstage UI only, or also Slack, CLI, CI webhook clients, and email. | 06, 07, 04 | Blocking (06) |
 | SD-05 | **Voice** (STT ingress, barge-in, voice output mode). | 02, 03, 06, 07 | No (likely isolated) |
 | SD-06 | **Goal-reconciliation mode.** Whether launch includes the opt-in, predicate-driven reconciliation controller (approved goal contract, independent predicate verification, bounded outer repair loop, honest stop reasons, publication separate from verification), and if so, its first slice and scale gate. Scope is limited to the reconciliation-specific items in §5.1; the general P3–P17 capabilities from the same gap analysis are scoped by their subsystems and other `SD-xx` entries. | 01, 02, 03, 04, 06, 07 | **Blocking** (01, 02) |
 | SD-07 | **Launch integrations and test fixtures.** Which of the default driver candidates and base intents in 04 §Default Driver Candidates & Base Intent Catalog ship, and what minimal non-production test-agent or workflow fixtures are needed to validate the Platform. Production Crew Suite agents belong to a separate project and are out of scope. Candidate defaults alone do not set launch scope. | 04, 06, release readiness | **Blocking** for release readiness; non-blocking for contract passes |
-| SD-08 | **Token Broker day-one scope.** Providers that need `user` standing, and approval of KMS-encrypted server-side refresh-token storage. | 04, 07 | Blocking (04) |
+| SD-08 | **Token Broker day-one scope.** Providers that need `user` standing, and approval of KMS-encrypted server-side refresh-token storage. Custody options: [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). | 04, 07 | Blocking (04) |
 | SD-09 | **MCP at launch.** Consuming external MCP servers, and authoring custom write-capability MCP servers. | 04, 07 | No |
 | SD-10 | **Local and browser execution.** Browser automation capabilities, local companion / workstation capabilities, hybrid cloud/local task queues, and `local-private` model tier. | 02, 03, 04, 07 | No |
 | SD-11 | **Sandbox tier at launch.** Ephemeral container / microVM sandbox for untrusted execution; whether third-party drivers are ever supported (triggers the WASM tier). | 02, 04, 07 | Blocking (04) |
@@ -8482,7 +8414,7 @@ If SD-06 is still undecided during passes 01 and 02, those passes must not precl
 | P11 | User-managed schedules bound to approved definitions, with run history and per-tenant quotas. | Proposed Launch: 01, 06 (OWN-11). |
 | P12 | Immutable revision identity; offline regression replay; online evals; staged rollout and rollback. | Proposed Launch: 01, 07. Unresolved: SD-20, SD-21. |
 | P13 | Durable waits for external operations with callbacks, bounded polling, and final status verification. | Proposed Launch: 02 (see also 04 §Async External Operation Handles & Status Verification Contract (P13); 06 §Authenticated Provider Callback Ingress for Async Operations (P13)). |
-| P14 | Just-in-time credential resolution; a `reauth_required` pause with verified resume; no fallback to broader credentials; separate audit facts for actor, credential standing, and approval. | Proposed Launch: 02, 04, 06 (CD-08; BD-05). Token Broker providers: SD-08. |
+| P14 | Just-in-time credential resolution; a `reauth_required` pause with verified resume; no fallback to broader credentials; separate audit facts for actor, credential standing, and approval. | Proposed Launch: 02, 04, 06 (CD-08; BD-05; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md)). Token Broker providers: SD-08. |
 | P15 | Versioned session compaction checkpoints, separate from Mem0 and `continueAsNew`. | Proposed Launch: 03, 05. |
 | P16 | Worker drain and rollout, queue capacity limits, fleet-health visibility, and abandoned-run recovery. | Proposed Launch: 02, 06, 07. Worker topology: SD-02. |
 | P17 | Explicit overlap, timezone and jitter, bounded catch-up, and pause-on-failure policies, with skipped and recovered occurrences in history. | Proposed Launch: 01, 02, 06. |
@@ -8500,11 +8432,11 @@ Each conflict must be resolved by a `RFC-###` / `ADR-###` (architectural) or an 
 
 | ID | Conflict | Side A | Side B | Resolution path |
 | :-- | :-- | :-- | :-- | :-- |
-| CF-01 | **Worker placement** | Embedded worker inside the Backstage backend is supported (dev / low volume): 02 §Temporal Worker Deployment Topologies; 06 §Control-Plane Isolation & Worker Mode Configuration; 01 §Three-Tier Monorepo Package Split | Worker is "never embedded" in the Backstage process: 02 §Standalone Temporal Worker Microservice; 06 §Headless Control-Plane vs. Worker Pod Separation | SD-02 → BD-04 |
+| CF-01 | **Worker placement** | Embedded worker inside the Backstage backend is supported (dev / low volume): 02 §Temporal Worker Deployment Topologies; 06 §Control-Plane Isolation & Worker Mode Configuration; 01 §Three-Tier Monorepo Package Split | Worker is "never embedded" in the Backstage process: 02 §Standalone Temporal Worker Microservice; 06 §Headless Control-Plane vs. Worker Pod Separation | SD-02 → BD-04; [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) |
 | CF-02 | **PII/PHI redaction reversibility** | Reversible session-scoped tokenization proxy in `ModelExecutor`: 03 §Reversible PII / PHI Tokenization Proxy | Explicit ban on reversible vaults: 07 §Irreversible Egress Redaction & Ban on Re-Identification Vaults | BD-09 |
-| CF-03 | **Circuit breakers** | Distributed three-state breakers in Redis/PostgreSQL: 04 §Distributed Capability Circuit Breakers; 03 §Model-Agnostic Failover Router, Redis Circuit Breakers; 01 §`.configureResilience`; 02 §Temporal `RetryPolicy` Compilation & Fast-Fail Circuit Breaking | Ban on distributed breakers in favor of local cooldowns: 07 §Lightweight Local Cooldowns; 03 §Local Per-Model Cooldowns; 04 §Local Failure-Count Cooldowns | BD-10 |
-| CF-04 | **Lifecycle hooks vs. tracing-hook ban** | `.addInterceptor()` / `.extend()` lifecycle middleware (01); Langfuse bridge (07 §Unified Observability; §Self-Hosted Langfuse Trace Anatomy) | No custom tracing/APM hooks: 06 §No Custom APM/Tracing Extension Points; 07 §OpenTelemetry Standardization | Likely reconcilable (business middleware ≠ tracing hooks; Langfuse via OTel exporter) → BD-11 + SD-12 |
-| CF-05 | **Secret storage** | No vendor KMS SDKs in core; environment-injected secrets: 07 §Environment-Driven Credentials Policy | KMS envelope-encrypted `CredentialStore` for OAuth tokens: 04 §`CredentialStore` Interface; 04 §Open Architectural Decisions #1 | Reconcilable via a pluggable KMS port → SD-08 + BD-05 |
+| CF-03 | **Circuit breakers** | Distributed three-state breakers in Redis/PostgreSQL: 04 §Distributed Capability Circuit Breakers; 03 §Model-Agnostic Failover Router, Redis Circuit Breakers; 01 §`.configureResilience`; 02 §Temporal `RetryPolicy` Compilation & Fast-Fail Circuit Breaking | Ban on distributed breakers in favor of local cooldowns: 07 §Lightweight Local Cooldowns; 03 §Local Per-Model Cooldowns; 04 §Local Failure-Count Cooldowns | BD-10; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
+| CF-04 | **Lifecycle hooks vs. tracing-hook ban** | `.addInterceptor()` / `.extend()` lifecycle middleware (01); Langfuse bridge (07 §Unified Observability; §Self-Hosted Langfuse Trace Anatomy) | No custom tracing/APM hooks: 06 §No Custom APM/Tracing Extension Points; 07 §OpenTelemetry Standardization | Likely reconcilable (business middleware ≠ tracing hooks; Langfuse via OTel exporter) → BD-11 + SD-12; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
+| CF-05 | **Secret storage** | No vendor KMS SDKs in core; environment-injected secrets: 07 §Environment-Driven Credentials Policy | KMS envelope-encrypted `CredentialStore` for OAuth tokens: 04 §`CredentialStore` Interface; 04 §Open Architectural Decisions #1 | Reconcilable via a pluggable KMS port → SD-08 + BD-05; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
 | CF-06 | **Vector backend** | Qdrant as primary production backend via `@vectorstores/*`: 05 §Database-Agnostic RAG Abstraction Layer (source file missing) | Converged PostgreSQL + `pgvector` substrate: 05 §Converged Storage Substrate; 05 §Mem0 Integration Architecture | SD-03 → BD-02 |
 | CF-07 | **Memory taxonomy** | Three-tier hierarchy: 05 §Three-Tier Memory Hierarchy; 05 §Three-Tier Scoped Memory Hierarchy | Five-type / five-tier architecture: 05 §Five-Type Memory Architecture; 05 §Mem0 Integration Architecture | 05 SUBSYSTEM pass (scope axis vs. type axis may be orthogonal) |
 | CF-08 | **Run stream wire protocol** | `AgentEvent` v2 frames: 06 §SSE Asynchronous Error Propagation; 03 §Node-Level Token Usage | AI SDK UI Message Stream Protocol over Redis Streams: 06 §Frontend/Backend AI SDK Package Split. Zod `AgentStreamPart` union: 06 §Typed Discriminated-Union SSE Protocol; 03 §Mapping AI SDK 7 Stream Events | BD-06 |
@@ -8523,17 +8455,17 @@ These boundaries change subsystem contracts. The **first** SUBSYSTEM pass that d
 
 | ID | Boundary | Suggested Slug | Expected First Pass | Blocks Drafting Of | Related |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| BD-01 | **Determinism boundary and retry semantics.** What runs in workflow code vs. Activities, and how Activity retries, idempotency keys, and tool-level `isError` results interact. Replay-safe does not mean exactly-once external writes. | `determinism-boundary` | 01 | 01, 02, 03, 04 | CD-04 |
+| BD-01 | **Determinism boundary and retry semantics.** What runs in workflow code vs. Activities, and how Activity retries, idempotency keys, and tool-level `isError` results interact. Replay-safe does not mean exactly-once external writes. | `determinism-boundary` | 01 | 01, 02, 03, 04 | CD-04; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
 | BD-02 | **State and memory lifecycle.** Execution authority (Temporal) vs. product records and projections (PostgreSQL) vs. `CheckpointStore` / `SessionStore` (which can drive resume?) vs. long-term memory (Mem0) vs. ephemeral cache (Redis). Includes vector backend placement. | `state-and-memory-lifecycle` | 02 | 02, 05, 06 | CF-06, CF-11, SD-03 |
 | BD-03 | **Fluent API type inference.** What `.addStep()` carries forward, and what `.addChoice()` / `.addParallelForEach()` guarantee at branch joins. Proved with compile-pass and compile-fail examples. | `fluent-api-type-inference` | 01 | 01 | - |
-| BD-04 | **Control-plane / worker deployment boundary.** Embedded vs. dedicated workers, and the `graphIR` vs. `handlers` split across processes. | `control-plane-worker-topology` | 02 | 02, 06 | CF-01, SD-02 |
-| BD-05 | **Identity and tenant context across Temporal.** Which principal and tenant identifiers may enter workflow args and history, how the tool boundary gets fresh, narrowly scoped authority (Token Broker / OBO), and behavior on mid-run revocation. No live Backstage credentials in history. | `identity-and-tenant-context` | 02 | 02, 04, 06, 07 | SD-01, SD-08, CF-05 |
+| BD-04 | **Control-plane / worker deployment boundary.** Embedded vs. dedicated workers, and the `graphIR` vs. `handlers` split across processes. | `control-plane-worker-topology` | 02 | 02, 06 | CF-01, SD-02; [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) |
+| BD-05 | **Identity and tenant context across Temporal.** Which principal and tenant identifiers may enter workflow args and history, how the tool boundary gets fresh, narrowly scoped authority (Token Broker / OBO), and behavior on mid-run revocation. No live Backstage credentials in history. | `identity-and-tenant-context` | 02 | 02, 04, 06, 07 | SD-01, SD-08, CF-05; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
 | BD-06 | **Run event / stream protocol.** Canonical event schema, sequence cursors, persistence for replay-to-live, and the mapping to the frontend rendering protocol. | `run-event-stream-protocol` | 03 | 03, 06 | CF-08 |
 | BD-07 | **Capability side-effect and autonomy taxonomy.** One classification that drives approval, checkpointing, batching, and hypothesis-branch restrictions. | `capability-effect-taxonomy` | 04 | 02, 03, 04 | CF-09 |
-| BD-08 | **Framework-agnostic core boundary.** Which contracts must be free of Backstage, Temporal, and AI SDK imports (authoring SDK, reasoning core), enforced by architecture lint. | `framework-agnostic-core` | 01 | 01, 03, 06 | CF-12; 07 §Zero-Framework Core Package Boundary |
+| BD-08 | **Framework-agnostic core boundary.** Which contracts must be free of Backstage, Temporal, and AI SDK imports (authoring SDK, reasoning core), enforced by architecture lint. | `framework-agnostic-core` | 01 | 01, 03, 06 | CF-12; 07 §Zero-Framework Core Package Boundary; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
 | BD-09 | **Egress redaction model.** Reversible vs. irreversible, and its placement across `ModelExecutor`, `CapabilityGateway` output, SSE egress, telemetry, and persistence. | `egress-redaction-model` | 03 | 03, 04, 06 | CF-02 |
-| BD-10 | **Resilience model.** Local cooldowns vs. distributed breakers vs. Temporal retry policy, for model calls and capabilities. | `resilience-and-backpressure` | 03 | 03, 04 | CF-03 |
-| BD-11 | **Extension and middleware model.** Builder `.extend()` / `.addInterceptor()`, Temporal interceptors, mandatory platform interceptors, and the no-custom-tracing rule. | `workflow-middleware-model` | 01 | 01, 02, 06 | CF-04 |
+| BD-10 | **Resilience model.** Local cooldowns vs. distributed breakers vs. Temporal retry policy, for model calls and capabilities. | `resilience-and-backpressure` | 03 | 03, 04 | CF-03; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
+| BD-11 | **Extension and middleware model.** Builder `.extend()` / `.addInterceptor()`, Temporal interceptors, mandatory platform interceptors, and the no-custom-tracing rule. | `workflow-middleware-model` | 01 | 01, 02, 06 | CF-04; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
 
 ---
 
@@ -8552,9 +8484,9 @@ The SUBSYSTEM pass named under **Proposed Owner** holds the canonical requiremen
 | OWN-07 | `AgentContext` (`ctx.*`) primitives | 01 (API), 02 (execution semantics per primitive), 04 (§Reconciling `AgentContext` Primitives into Governed Capabilities) | 01: author-facing surface. 04: execution via `CapabilityGateway`. | Decide whether `ctx.catalog`, `ctx.search`, `ctx.urlReader`, etc. are capabilities. |
 | OWN-08 | Skills (bundles, disclosure, `load_skill`, hydration, supply chain) | 01, 03, 04, 05, 07 | 04: skill as a governed capability artifact. 03: disclosure in the prompt. 07: supply-chain gates. | SD-18 |
 | OWN-09 | Evaluations | 03, 07 | 07 | Test and eval standards are cross-cutting. |
-| OWN-10 | Error taxonomy (`ErrorCode`, quota vs. throttling) | 02, 03, 06, 07 | 07: taxonomy. Others: mapping. | - |
+| OWN-10 | Error taxonomy (`ErrorCode`, quota vs. throttling) | 02, 03, 06, 07 | 07: taxonomy. Others: mapping. | Retryability/disposition dimension: [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
 | OWN-11 | Schedules | 01 (declaration), 02 (Temporal Schedules semantics), 06 (UI/API), 07 (anti-proliferation governance) | 02 | - |
-| OWN-12 | Tenant / principal propagation | 02, 04, 06, 07 | 07: guarantee. 06: ingress resolution. 02: propagation. 04: enforcement. | BD-05, SD-01 |
+| OWN-12 | Tenant / principal propagation | 02, 04, 06, 07 | 07: guarantee. 06: ingress resolution. 02: propagation. 04: enforcement. | BD-05, SD-01; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
 
 ## 9. Release Readiness (Draft Criteria)
 
