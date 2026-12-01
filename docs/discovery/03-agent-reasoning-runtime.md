@@ -2,6 +2,8 @@
 
 This staging file collects all raw research and design notes related to single-node LLM execution, Vercel AI SDK integration, prompt assembly, structured output generation, token streaming, multi-turn tool-calling loops, and runtime guardrails. All notes captured here govern the isolated, non-deterministic inference boundary executed inside durable workflow activities.
 
+> **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) derived from verified server-side identity. Model/provider routing and memory retrieval consume this bound execution context, never raw client or model-supplied tenancy. Multi-organization SaaS and mutually untrusted organizations with separate IdPs are out of scope.
+
 ### Node-Level Token Usage Emission & Run Budget Enforcement
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 

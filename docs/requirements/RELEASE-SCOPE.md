@@ -374,6 +374,8 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 - **3.6.PL-20 Mid-run re-consent flow for runs paused in `reauth_required` (P14).** Re-consent verification semantics: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
+- **3.6.UR-07 Pluggable model provider registry and administrative-boundary routing overrides.** Tenancy is resolved by [ADR-001](../adr/ADR-001-single-organization-tenancy.md); tenant reference and server-side resolution follow [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). The `3.6.UR-07` ID is retained for traceability although SD-01 no longer blocks this capability.
+
 **Unresolved**
 
 - **3.6.UR-01 Stream wire protocol (CF-08 / BD-06).**
@@ -387,8 +389,6 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 - **3.6.UR-05 Staged agent release rollouts and operator feedback API (SD-21).**
 
 - **3.6.UR-06 Mention autocomplete, follow-up chips, context collector (SD-22).**
-
-- **3.6.UR-07 Pluggable model provider registry and per-tenant routing (SD-01).** Tenant reference and resolution: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 - **3.6.UR-08 Goal review and approval UI, and the reconciliation iteration timeline (SD-06; see §5.1).**
 
@@ -460,13 +460,23 @@ Only items recorded here may carry `Scope: Deferred`. Each still constrains arch
 | DF-03 | *(Proposed, pending SD-11)* WASM `prepare`/`fill` sandbox tier for untrusted third-party drivers | 04 §Open Architectural Decisions #5 | Driver contract must not preclude a later sandboxed tier. |
 | DF-04 | Mem0 Platform-only capabilities beyond the shared memory operations (for example Graph Memory, Dream, Memory Decay, Temporal Reasoning, and product-specific dashboard or event surfaces) | 05 §Mem0 API Modes, Shared Contract & Platform-Only Capabilities | Optional extensions; the managed Platform API and self-hosted OSS API are both supported modes under CD-11. |
 
-## 5. Unresolved Scope Decisions (`SD-xx`)
+## 5. Scope Decisions (`SD-xx`)
 
-Requirements that depend on these decisions are marked `Scope: Undecided` and link the `SD-##`. Items marked **Blocking** must be decided before the named SUBSYSTEM pass can draft stable requirements.
+Requirements that depend on open decisions are marked `Scope: Undecided` and link the `SD-##`. Items marked **Blocking** must be decided before the named SUBSYSTEM pass can draft stable requirements. Resolved decisions remain recorded here with their governing ADR.
+
+### Resolved — SD-01: Tenancy Model
+
+- **Status:** **Resolved → [ADR-001](../adr/ADR-001-single-organization-tenancy.md)** (2026-11-30). The all-subsystem blocker is closed.
+- **Decision:** A single Backstage installation represents a **single organization by default**. `tenantId` remains a **non-empty, opaque, required string** representing an administrative isolation boundary within that deployment. Standard installations use `"default"`; enterprise configurations may map it to a business unit, subsidiary, or regulated-domain namespace.
+- **Identity contract:** [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) resolves `tenantId` strictly server-side through the Backstage backend auth/context resolver, using verified user entity claims, group membership, or Catalog namespace mapping. Raw client headers never establish tenancy.
+- **Subsystem guarantees:** PostgreSQL/Mem0 queries, state, and vector namespaces enforce `tenantId` through RLS or composite partition keys. Token Broker KMS contexts, DEKs, and OAuth/PAT connection IDs are scoped to `(tenantId, principalId)`. Temporal propagates `tenantId` as an indexed search attribute and derived context header for admission quotas, rate limiting, and provider/driver routing overrides.
+- **Rejected alternatives:** Multiple organizations per installation are rejected because core Backstage plugins lack cross-organization isolation and separate-IdP webhook/token demultiplexing is brittle. SaaS-hosted multi-tenancy is rejected because onboarding, billing, and multi-tenant control planes would create a standalone SaaS product and add heavy first-release risk.
+- **Explicit non-goal:** Multi-organization SaaS hosting and multiple mutually untrusted organizations with separate IdPs inside one Backstage instance are out of scope.
+
+### Unresolved Scope Decisions
 
 | ID | Decision | Affects | Blocking? |
 | :-- | :-- | :-- | :-- |
-| SD-01 | **Tenancy model.** What a "tenant" is in a Backstage installation: single organization with logical tenant IDs, multiple organizations per installation, or SaaS-hosted.   Every subsystem assumes a tenantId, so this affects all passes (RLS, per-tenant encryption domains, per-tenant routing, tenant admission quotas). How each option plugs into the identity contract: [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). | All | **Blocking** (all passes) |
 | SD-02 | **Worker topology at launch.** Dedicated Temporal worker pool only, or embedded Temporal mode supported and if so, for development only or also for low-volume production. An **embedded mode for Temporal** means bundling a lightweight, single-process Temporal server (backed by SQLite) directly alongside or inside the Backstage runtime instead of deploying external Temporal clusters and databases. See **CF-01**. Architecture options: [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md). | 02, 06, 07 | **Blocking** (02) |
 | SD-03 | **Long-term memory (Mem0) at launch.** Ship governed cross-run memory, or launch with session memory plus stateless RAG only. | 05, 03, 06, 07 | **Blocking** (05) |
 | SD-04 | **Interaction channels at launch.** Backstage UI only, or also Slack, CLI, CI webhook clients, and email. | 06, 07, 04 | Blocking (06) |
@@ -583,7 +593,7 @@ These boundaries change subsystem contracts. The **first** SUBSYSTEM pass that d
 | BD-02 | **State and memory lifecycle.** Execution authority (Temporal) vs. product records and projections (PostgreSQL) vs. `CheckpointStore` / `SessionStore` (which can drive resume?) vs. long-term memory (Mem0) vs. ephemeral cache (Redis). Includes vector backend placement. | `state-and-memory-lifecycle` | 02 | 02, 05, 06 | CF-06, CF-11, SD-03 |
 | BD-03 | **Fluent API type inference.** What `.addStep()` carries forward, and what `.addChoice()` / `.addParallelForEach()` guarantee at branch joins. Proved with compile-pass and compile-fail examples. | `fluent-api-type-inference` | 01 | 01 | - |
 | BD-04 | **Control-plane / worker deployment boundary.** Embedded vs. dedicated workers, and the `graphIR` vs. `handlers` split across processes. | `control-plane-worker-topology` | 02 | 02, 06 | CF-01, SD-02; [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) |
-| BD-05 | **Identity and tenant context across Temporal.** Which principal and tenant identifiers may enter workflow args and history, how the tool boundary gets fresh, narrowly scoped authority (Token Broker / OBO), and behavior on mid-run revocation. No live Backstage credentials in history. | `identity-and-tenant-context` | 02 | 02, 04, 06, 07 | SD-01, SD-08, CF-05; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
+| BD-05 | **Identity and tenant context across Temporal.** Which principal and tenant identifiers may enter workflow args and history, how the tool boundary gets fresh, narrowly scoped authority (Token Broker / OBO), and behavior on mid-run revocation. No live Backstage credentials in history. | `identity-and-tenant-context` | 02 | 02, 04, 06, 07 | SD-08, CF-05; [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (resolved tenancy); [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
 | BD-06 | **Run event / stream protocol.** Canonical event schema, sequence cursors, persistence for replay-to-live, and the mapping to the frontend rendering protocol. | `run-event-stream-protocol` | 03 | 03, 06 | CF-08 |
 | BD-07 | **Capability side-effect and autonomy taxonomy.** One classification that drives approval, checkpointing, batching, and hypothesis-branch restrictions. | `capability-effect-taxonomy` | 04 | 02, 03, 04 | CF-09 |
 | BD-08 | **Framework-agnostic core boundary.** Which contracts must be free of Backstage, Temporal, and AI SDK imports (authoring SDK, reasoning core), enforced by architecture lint. | `framework-agnostic-core` | 01 | 01, 03, 06 | CF-12; 07 §Zero-Framework Core Package Boundary; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
@@ -610,7 +620,7 @@ The SUBSYSTEM pass named under **Proposed Owner** holds the canonical requiremen
 | OWN-09 | Evaluations | 03, 07 | 07 | Test and eval standards are cross-cutting. |
 | OWN-10 | Error taxonomy (`ErrorCode`, quota vs. throttling) | 02, 03, 06, 07 | 07: taxonomy. Others: mapping. | Retryability/disposition dimension: [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
 | OWN-11 | Schedules | 01 (declaration), 02 (Temporal Schedules semantics), 06 (UI/API), 07 (anti-proliferation governance) | 02 | - |
-| OWN-12 | Tenant / principal propagation | 02, 04, 06, 07 | 07: guarantee. 06: ingress resolution. 02: propagation. 04: enforcement. | BD-05, SD-01; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
+| OWN-12 | Tenant / principal propagation | 02, 04, 06, 07 | 07: guarantee. 06: ingress resolution. 02: propagation. 04: enforcement. | BD-05; [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (resolved tenancy); [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
 
 ## 9. Release Readiness (Draft Criteria)
 
@@ -627,7 +637,7 @@ The first public release is ready when all of the following hold. Final evidence
 
 | Order | Pass | Why this position | Prerequisites |
 | :-- | :-- | :-- | :-- |
-| 1 | **01 Workflow Authoring SDK** (pilot) | Defines the Graph IR and authoring contracts that every other subsystem consumes. It is the smallest file (74 sections), so it is a good test of the template. Raises BD-01, BD-03, BD-08, BD-11. | SD-01, SD-06 answered (or explicitly left `Undecided`) |
+| 1 | **01 Workflow Authoring SDK** (pilot) | Defines the Graph IR and authoring contracts that every other subsystem consumes. It is the smallest file (74 sections), so it is a good test of the template. Raises BD-01, BD-03, BD-08, BD-11. | SD-01 resolved by [ADR-001](../adr/ADR-001-single-organization-tenancy.md); SD-06 answered (or explicitly left `Undecided`) |
 | 2 | **02 Durable Execution Engine** | Consumes the IR. Settles the determinism, state authority, worker topology, and identity-across-Temporal boundaries before any runtime subsystem builds on them. Raises BD-02, BD-04, BD-05. | 01 drafted; SD-02 answered |
 | 3 | **07 Cross-Cutting** | Establishes canonical platform-wide guarantees (errors, audit, redaction policy, identity, secrets, telemetry, budgets, test standards) so later passes link rather than duplicate. 01 and 02 will have raised cross-cutting stubs by then for this pass to absorb. | SD-14 answered |
 | 4 | **04 Tool & Capability Registry** | Defines `CapabilityGateway`, the effect taxonomy, and the Token Broker. 03 and 05 depend on these. Raises BD-07. | SD-08, SD-11, SD-13 answered |
