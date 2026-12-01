@@ -2,6 +2,8 @@
 
 This staging file collects all raw research and design notes related to system-wide non-functional requirements, including secrets management, payload encryption, Langfuse and OpenTelemetry observability, caching and resilience, offline agent evaluation suites, testing harnesses, and enterprise coding standards. All notes captured here define horizontal quality gates and operational rules enforced across subsystems 01 through 06.
 
+> **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Storage/vector isolation uses RLS or composite partition keys; Token Broker key and connection scopes use `(tenantId, principalId)`; Temporal carries the boundary for quotas, rate limits, and routing. “Multi-tenant” below does not imply multi-organization SaaS or mutually untrusted organizations with separate IdPs.
+
 ### Structured Token Usage & Cost Observability
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 

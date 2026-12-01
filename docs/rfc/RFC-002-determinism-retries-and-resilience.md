@@ -4,7 +4,7 @@
 - **RFC ID:** `RFC-002`
 - **Originating Subsystem:** 07 Cross-Cutting (NFRs, Security, Observability & Testing). BD-01 lists 01 and BD-10 lists 03 as their expected first passes. This RFC uses the cross-cutting block because a single failure contract spans five subsystems, and splitting it would risk contradictory retry rules.
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 07 NFRs/Security/Observability. 05 (store persistence) and 06 (error surfacing) consume the contracts but don't define them.
-- **Related Candidates:** BD-01, BD-10, CF-03 (resolves). OWN-10 (defines only the retryability/disposition dimension; 07 keeps the `ErrorCode` names). Consumes CD-04, CD-05, CD-08, CD-14. Coordinates with BD-04 (worker topology) and BD-05 (identity and per-attempt authority). Feeds OWN-02 (budget ledger) through a settlement record but does not design the ledger. Constrains BD-07 (effect taxonomy) and BD-06 (run events) without deciding them.
+- **Related Candidates:** BD-01, BD-10, CF-03 (resolves). OWN-10 (defines only the retryability/disposition dimension; 07 keeps the `ErrorCode` names). Consumes CD-04, CD-05, CD-08, CD-14 and ADR-001 (required tenant scoping). Coordinates with BD-04 (worker topology) and BD-05 (identity and per-attempt authority). Feeds OWN-02 (budget ledger) through a settlement record but does not design the ledger. Constrains BD-07 (effect taxonomy) and BD-06 (run events) without deciding them.
 - **Related Capability Map IDs:**
   - `3.1.PL-01` Core builder primitives
   - `3.1.PL-02` Deterministic code nodes as first-class primitives
@@ -589,7 +589,7 @@ Time-skipping test environments (02 §Virtual Time Advancement) cover backoff, c
   - Ledger results are compact and redacted, or claim-checked to `ArtifactSink`.
   - `safeMessage` and the Temporal `FailureConverter` scrub upstream text and stack traces.
 - **Compliance and ZDR:** Failover candidates are pre-filtered by data class and tenant policy. Exhausting compliant candidates never falls back to a non-compliant model.
-- **Tenancy:** Ledger entries are tenant-scoped. Dependency cooldowns are not, because provider outages are global. Tenant-specific throttling is a classification, not a cooldown. SD-01 may require revisiting the keying if tenants bring their own provider credentials.
+- **Tenancy:** Ledger entries are tenant-scoped. Dependency cooldowns are not, because provider outages are global. Tenant-specific throttling is a classification, not a cooldown. Under [ADR-001](../adr/ADR-001-single-organization-tenancy.md), tenant-scoped keys and policy use the verified administrative boundary even when its value is `"default"`; tenant-supplied provider credentials remain scoped to `(tenantId, principalId)` and do not imply multi-organization hosting.
 - **Budgets (OWN-02):** Every billed attempt settles exactly once. `unknown` usage is never `0`. Uncertain write outcomes leave related reservations pending until reconciled. The policy belongs to OWN-02.
 - **Latency and history size:**
   - Activity-hosted routers and predicates add round-trips. Local Activities mitigate this (Q1).
@@ -659,7 +659,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - BD-09: redaction of `safeMessage` and ledger results
 - OWN-02: usage shape, reservation, and enforcement (consumes `AttemptSettlement`)
 - OWN-10: `ErrorCode` names and transport mapping
-- SD-01: tenancy model (affects cooldown keying if tenants bring their own provider credentials)
+- ADR-001: single-organization tenancy, required administrative-boundary keys, and `(tenantId, principalId)` credential scoping
 
 ## 7. Sources
 

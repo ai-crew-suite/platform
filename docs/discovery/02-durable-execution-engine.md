@@ -2,6 +2,8 @@
 
 This staging file collects all raw research and design notes related to workflow lifecycle execution, deterministic graph traversal, Temporal worker and bridge mechanics, payload codecs and state serialization, retries, timers, reconciliation controllers, and human-in-the-loop signals. All notes captured here govern how the platform reliably steps through a compiled Graph IR across process restarts and long-running pauses.
 
+> **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Temporal workflows propagate it as an indexed search attribute and derived context header for admission quotas, rate limiting, and provider/driver routing. “Multi-tenant” below means these administrative boundaries, not multi-organization SaaS or mutually untrusted organizations with separate IdPs.
+
 ### Checkpoint & State-Patch Secret Rejection Guard
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
 

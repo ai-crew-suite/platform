@@ -79,4 +79,4 @@ Copy this structure for each accepted decision. Keep fields in this order.
 
 | ADR ID | Slug | Owner | Status | Source RFC | Resolves (`BD`/`OWN`/`CF`/`SD`) | Impacted Subsystems |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| _None yet_ | — | — | — | — | — | — |
+| [ADR-001](./ADR-001-single-organization-tenancy.md) | `single-organization-tenancy` | 02 Durable Execution Engine | Accepted | RFC-201 (tenancy dimension only) | SD-01 | 01, 02, 03, 04, 05, 06, 07 |

@@ -2,6 +2,8 @@
 
 This staging file collects all raw research and design notes related to the developer-facing fluent API (`FluentGraphBuilder`), type-safe TypeScript generic flow, node and edge definitions, Zod input/output schemas, and static graph validation. All notes captured here govern how developers author workflows and compile them into a portable Intermediate Representation (IR) with zero runtime dependencies on Temporal, Vercel AI SDK, or Backstage.
 
+> **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`). Authoring and execution contexts receive it from the server-verified RFC-201 identity contract, never raw client input. Provider/driver routing overrides use that boundary; multi-organization SaaS and mutually untrusted organizations with separate IdPs are out of scope.
+
 ### Agent-Level Provider Restriction Policy (`AgentDefinition`)
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Section 6) -->
 

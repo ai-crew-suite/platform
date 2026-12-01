@@ -2,6 +2,8 @@
 
 This staging file collects all raw research and design notes related to the Backstage backend plugin lifecycle, plugin extension points, identity resolution (`BackstageCredentials`), RBAC policy evaluation via the Backstage Permission Framework, and REST/SSE APIs exposed to frontend clients. All notes captured here govern how the core platform integrates into Spotify Backstage as a native, multi-tenant service.
 
+> **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01 and narrows “multi-tenant” in this note to administrative boundaries within one organization's installation. `tenantId` is a required, non-empty opaque string (normally `"default"`), resolved strictly server-side by the Backstage auth/context resolver from verified user entity claims, group membership, or Catalog namespace mapping—never raw client headers. Business-unit, subsidiary, and regulated-domain mappings are allowed; multi-organization SaaS and mutually untrusted organizations with separate IdPs are out of scope.
+
 ### Observability Plugin Surface & Usage Read API
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 

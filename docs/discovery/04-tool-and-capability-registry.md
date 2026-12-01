@@ -2,6 +2,8 @@
 
 This staging file collects all raw research and design notes related to the unified tool interface, tool discovery and categorization, Model Context Protocol (MCP) server adapters, native Backstage capability wrappers, per-tool permission metadata, and downstream credential exchange via the token broker. All notes captured here govern how external actions are registered, authorized, and safely invoked by agents.
 
+> **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Token Broker KMS contexts, DEKs, and OAuth/PAT connection IDs are scoped to `(tenantId, principalId)`, and driver routing uses the verified boundary. “Multi-tenant” below does not imply multi-organization SaaS or mutually untrusted organizations with separate IdPs.
+
 ### Provider-Independent Tool IDs & Effect Classification
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Section 4) -->
 

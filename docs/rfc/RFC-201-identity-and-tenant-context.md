@@ -4,10 +4,10 @@
 - **RFC ID:** `RFC-201`
 - **Originating Subsystem:** 02 Durable Execution Engine (BD-05 lists 02 as its expected first pass)
 - **Impacted Subsystems:** 02 Durable Execution Engine, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 01 (data-sensitivity routing inputs) and 03 (per-tenant model routing inputs) consume the tenant reference but don't define it.
-- **Related Candidates:** BD-05 (resolves). OWN-12 (proposes the owner split). CF-05 (proposes the architectural reconciliation; approval of refresh-token storage stays with SD-08). SD-08 (provides custody options and a recommendation for the PO; doesn't decide it). SD-01 (consumed: this RFC defines how each tenancy option plugs in, but doesn't choose one). Fills the `RunEnvelope` identity slot and answers Q13 of RFC-200. Supplies the re-consent vs. revocation inputs that RFC-002 classifies. Consumes CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14. Coordinates with BD-02 (authoritative run record), BD-06 (stream authorization), BD-07 / SD-13 (policy and approval authority — **not decided here**), BD-09 (redaction), OWN-05 (audit schema), OWN-06 (child-run narrowing), SD-04 (channels), SD-09 (MCP), SD-10 (local execution), SD-14 (compliance posture, BYOK).
+- **Related Candidates:** BD-05 (resolves). OWN-12 (proposes the owner split). CF-05 (proposes the architectural reconciliation; approval of refresh-token storage stays with SD-08). SD-08 (provides custody options and a recommendation for the PO; doesn't decide it). SD-01 (resolved by ADR-001; this RFC implements its tenancy contract rather than comparing tenancy models). Fills the `RunEnvelope` identity slot and answers Q13 of RFC-200. Supplies the re-consent vs. revocation inputs that RFC-002 classifies. Consumes CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14. Coordinates with BD-02 (authoritative run record), BD-06 (stream authorization), BD-07 / SD-13 (policy and approval authority — **not decided here**), BD-09 (redaction), OWN-05 (audit schema), OWN-06 (child-run narrowing), SD-04 (channels), SD-09 (MCP), SD-10 (local execution), SD-14 (compliance posture, BYOK).
 - **Related Capability Map IDs:** `3.1.PL-06` (tenant context only), `3.2.PL-17`, `3.4.PL-02` (tenant and run-binding checks only), `3.4.PL-08`, `3.4.UR-03` (options only), `3.5.PL-07` (scope keys only), `3.6.PL-07`, `3.6.PL-20`, `3.6.UR-07` (tenant reference only), `3.7.PL-06`, `3.7.PL-12`
 - **Dependent REQ IDs:** `TBD`
-- **Target ADR(s):** `TBD`
+- **Target ADR(s):** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (tenancy only); `TBD` for the remaining identity and credential-delegation decisions
 
 ## 1. Problem Statement & Constraints
 
@@ -39,7 +39,7 @@ RFC-200 reserves a `RunEnvelope` slot for identity and an internal worker → co
 | I10 | **Schedule authority.** Scheduled runs use "an explicit, verified Service Principal" vs. "run under a verified `UserRef` or Service Principal" with the creator attributed. Attribution and authority are conflated. | 02 §Non-Nullable Principal Propagation; 06 §Mandatory `httpAuth` Identity Resolution vs. 07 §Autonomous Schedule Governance (P11); 07 §Principal Attribution for Scheduled Agent Runs |
 | I11 | **Backstage tokens from out-of-process workers.** `ctx.auth.getPluginRequestToken()` is served by the Token Broker, an internal minting endpoint, or workload OIDC. An internal permission bridge accepts "Token Broker service tokens" and evaluates permissions "on behalf of" the run's actor. It isn't established that Backstage supports evaluating a user's permissions without that user's credentials. | 02 §Out-of-Process Worker Reconciliation for `ctx.auth.getPluginRequestToken()`; 06 §Internal Backstage Policy Evaluation Bridge; 06 §Ingress Principal Extraction |
 | I12 | **Key-version binding.** The credential record binds `kmsKeyVersion` into AEAD associated data while also promising re-wrapping without re-authentication. Re-wrapping changes the key version, which would invalidate the binding. | 04 §`CredentialStore` Interface (item 2); RELEASE-SCOPE `3.4.UR-03` analysis |
-| I13 | **Tenant is undefined.** Backstage has no native tenant concept. Every proposal carries `tenantId` without saying where it comes from (SD-01). | RELEASE-SCOPE §5 SD-01; 04 §Strict Logical Tenant Boundary Enforcement; 07 §Regulatory Data Governance, Cryptographic Tenant Isolation |
+| I13 | **Tenant was undefined (resolved).** Backstage has no native tenant concept, and the original proposals carried `tenantId` without defining it. ADR-001 now fixes the single-organization administrative-boundary model and this RFC's resolver obligations. | RELEASE-SCOPE §5 SD-01; ADR-001; 04 §Strict Logical Tenant Boundary Enforcement; 07 §Regulatory Data Governance, Cryptographic Tenant Isolation |
 
 ### 1.3 Non-negotiable invariants (inputs, not decided here)
 
@@ -51,6 +51,7 @@ RFC-200 reserves a `RunEnvelope` slot for identity and an internal worker → co
 | CD-09 | Standard OpenTelemetry; no bespoke tracing hooks. |
 | CD-12 | Provider IDs are open strings; core never switches on provider identity. Provider-specific auth lives in adapters. |
 | CD-13 / CD-14 | Fixed extension points; invalid configuration or registration fails boot. |
+| ADR-001 | One installation represents one organization by default. `TenantRef` is a required, non-empty opaque administrative boundary resolved server-side; multi-organization SaaS is out of scope. |
 | P14 (§5 table) | Just-in-time credential resolution, a `reauth_required` pause with verified resume, **no fallback to broader credentials**, and separate audit facts for actor, credential standing, and approval. |
 | RFC-001 (Draft) | Identity-reference propagation is a Lane 3 infrastructure interceptor from a closed platform list. Lane 1 (author middleware) can't obtain credentials. |
 | RFC-002 (Draft) | Each attempt re-mints credentials and re-checks standing and RBAC; a retry never reuses a token. Principal-specific auth failures are `suspend` or `terminal`, never failover or cooldown. |
@@ -62,7 +63,7 @@ RFC-001, RFC-002 and RFC-200 are still `Draft`. If their contracts change, §2.5
 
 | In scope (this RFC defines) | Out of scope (owner) |
 | :-- | :-- |
-| Identity vocabulary: tenant reference, principal, initiator, attributed actor, standing, connection | What a tenant **is** (SD-01) |
+| Identity vocabulary: tenant reference, principal, initiator, attributed actor, standing, connection | Canonical tenancy model and administrative-boundary meaning (ADR-001, resolved SD-01) |
 | Which identity fields may cross Temporal, in which carrier, and how workers verify them | Run-state enum and the authoritative run record's storage (BD-02) |
 | Ingress resolution and admission-time identity binding | Which permissions exist and who authors approval policy (SD-13, governance RFC / BD-07) |
 | Token Broker port, standing modes, anti-substitution, custody modes, account pinning | Day-one providers and approval of refresh-token custody (SD-08) |
@@ -75,13 +76,13 @@ RFC-001, RFC-002 and RFC-200 are still `Draft`. If their contracts change, §2.5
 
 ## 2. Proposed Architecture & Shared Contracts
 
-Everything in this section is a proposal. Recommendations are marked; nothing here is approved.
+Everything in this section is a proposal except the accepted tenancy invariants imported from ADR-001. Recommendations are marked; the remaining identity and credential-delegation contracts are not approved.
 
 ### 2.1 Vocabulary
 
 | Term | Meaning | Example |
 | :-- | :-- | :-- |
-| **Tenant reference** (`TenantRef`) | Opaque, non-secret identifier of the isolation boundary a run belongs to. Shape depends on SD-01. | `tnt_7f3a…` |
+| **Tenant reference** (`TenantRef`) | Required, non-empty, opaque identifier of the administrative isolation boundary a run belongs to within one organization's installation (ADR-001). | `default` |
 | **Principal** | A verified identity the platform recognizes: a Backstage **user** entity, or a registered, tenant-scoped **service principal**. | `user:default/alice`; `service:catalog-hygiene` |
 | **Initiator** | The principal that caused the run. Immutable for the run's lifetime. Used for attribution and as the default authority. | Alice clicking "Run" |
 | **Attributed actor** | A human recorded alongside a service principal when the service acts for them (`service+actor`). Attribution, not authority. | Schedule owner |
@@ -95,19 +96,13 @@ Three distinctions run through the rest of this RFC:
 - **Reference vs. proof.** A reference in history or a header says which run, principal, or connection is meant. It never proves the caller may use it (§2.5).
 - **Connection vs. credential.** Workflows bind to stable connections. They never hold or re-mint credential handles (resolves I3).
 
-### 2.2 Tenant reference and SD-01
+### 2.2 Tenant reference and ADR-001
 
-The control plane resolves `TenantRef` at ingress through a `TenantResolver` port, from verified Backstage credentials only. Caller-supplied tenant or user IDs in bodies, headers, or query strings are ignored for authority (`ANALYSIS_ANYTHING_LLM.md` §5 and §9 make the same point). Resolution failure is a denial, not a default.
+[ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01: a single Backstage installation represents a single organization by default. `tenantId` / `TenantRef` is nevertheless mandatory and is a non-empty, opaque string identifying an administrative isolation boundary within that deployment. Standard installations resolve it to `"default"`; enterprise configurations may map it to a business unit, subsidiary, or regulated-domain namespace. Multi-organization SaaS and multiple mutually untrusted organizations with separate IdPs are explicitly out of scope.
 
-The contract is the same under every SD-01 option. Only the resolver and the strength of isolation change:
+The control plane resolves `TenantRef` at ingress through a `TenantResolver` port, using only verified Backstage identity/context: verified user entity claims, group membership, or Catalog namespace mapping. Caller-supplied tenant or user IDs in bodies, raw headers, or query strings are ignored for authority (`ANALYSIS_ANYTHING_LLM.md` §5 and §9 make the same point). The `"default"` boundary comes from trusted server configuration, not from a missing or forged client value. Resolution failure or an empty result is a denial, not a default.
 
-| SD-01 option | Resolver | Consequences for this RFC |
-| :-- | :-- | :-- |
-| Single organization per installation | Constant from configuration | `TenantRef` is still mandatory everywhere (recommended), so a later move to multiple tenants doesn't change persisted envelopes or store keys. |
-| Multiple organizations per installation | From the verified user entity (for example a Catalog relation or annotation) or an operator mapping; never from the request | Cross-tenant checks in the gateway and broker become security-critical. Per-tenant key domains (§2.9) and per-tenant worker pools (RFC-200) become candidates. |
-| SaaS-hosted | Per installation, plus whatever mapping the hosting model needs | Infrastructure isolation (namespaces, databases, KMS keys) may be required in addition to logical checks; out of scope until SD-01 says so. |
-
-**Recommendation for the PO's information (not a choice of SD-01):** whichever option ships, keep `TenantRef` mandatory on every run, connection, store key, cache key, and audit record.
+The same resolved value keys every run, connection, store, cache, and audit record. PostgreSQL/Mem0 access enforces it through RLS or composite partition keys; Token Broker encryption and connection scopes use `(tenantId, principalId)`; Temporal carries it as an indexed search attribute and derived context header for quotas, rate limiting, and provider/driver routing. These carriers propagate claims and references only—the authoritative run-record binding in §2.5 remains the proof.
 
 ### 2.3 What may cross Temporal
 
@@ -222,7 +217,7 @@ Rules:
 - **Standing is chosen per call by declaration and policy, never by failure.** If `user` standing fails for any reason, the result is an access-loss outcome (§2.10). It never becomes `service` (P14; 04 §Just-In-Time Credential Resolution; 04 §Token Broker Delegation Precedence).
 - **The capability declares; policy narrows.** A descriptor's `standing` lists what it supports; policy decides what this caller may use. The effective set can only shrink (governance RFC).
 - **Standing is part of cache identity.** Capability response caches key on tenant, principal or service scope, and connection (04 §Recommended Tool Architecture, two-tier caching; 04 §Capability Response Caching via Backstage `CacheService`).
-- **Platform model credentials are not standing.** Model provider keys are deployment credentials selected by credential profile (RFC-002 §2.8). Tenant-supplied provider keys (`3.6.UR-07`) would be runtime-managed secrets under §2.9 with service standing; whether that ships depends on SD-01 (Q15).
+- **Platform model credentials are not standing.** Model provider keys are deployment credentials selected by credential profile (RFC-002 §2.8). Tenant-supplied provider keys (`3.6.UR-07`) would be runtime-managed secrets under §2.9 with service standing, scoped to the ADR-001 administrative boundary and principal. Q15 covers the remaining registry-design choices, not the tenancy model.
 
 ### 2.8 Custody modes (input to SD-08)
 
@@ -268,7 +263,7 @@ CF-05 compresses three different seams. This RFC keeps them separate:
 
 **Associated data (resolves I12).** Bind `(TenantRef, connectionId, principal, providerInstanceId, purpose, generation)` into the payload's AEAD associated data. Do **not** bind the KEK version there. Re-wrapping replaces only the wrapped DEK; the DEK and therefore the payload ciphertext stay valid. The key provider binds its own KEK identifier into the wrapped-key envelope.
 
-**Per-tenant key domains.** `KeyContext` always carries `TenantRef`. Adapters may map it to a per-tenant key (BYOK, if SD-14 includes it) or derive per-tenant keys from a shared root. Whether per-tenant keys are mandatory depends on SD-01 and SD-14 (Q13). Encryption complements, never replaces, query-level tenant predicates (07 §Regulatory Data Governance, Cryptographic Tenant Isolation).
+**Per-tenant key domains.** `KeyContext` always carries `TenantRef`, and KMS encryption contexts, DEKs, and OAuth/PAT connection IDs are scoped to `(tenantId, principalId)` as required by ADR-001. Adapters may map the boundary to a per-tenant key (BYOK, if SD-14 includes it) or derive per-tenant keys from a shared root. Whether distinct physical per-tenant keys are mandatory depends only on SD-14 (Q13), not on the resolved tenancy model. Encryption complements, never replaces, query-level tenant predicates (07 §Regulatory Data Governance, Cryptographic Tenant Isolation).
 
 **Consent and persistence ownership (resolves I5).** The control plane (06) owns the consent UI, the authorize and callback routes, and callback binding (§2.10). At callback it hands the authorization code and PKCE verifier to the broker over the internal API and never persists or decrypts credentials itself. The broker exchanges the code, pins the account, and stores the result. "Encrypted grant persistence" moves from 06 to 04.
 
@@ -326,7 +321,7 @@ Two internal paths need authentication: worker → control-plane internal API, a
 3. **Scope by pool.** Where RFC-200 pools are separated, only the capability-execution pool's identity may call the broker; reasoning pools can't.
 4. **Audit.** Every internal call records workload identity, `runId`, tenant, principal, and decision.
 
-Residual risk, stated plainly: a compromised capability worker can act for any **active** run's connections in the tenants it serves. Pool separation, per-tenant pools (if SD-01 requires), short attempt lifetimes, and Decision B's isolation tiers reduce this; per-attempt attestation tokens minted by the same worker wouldn't (Q11).
+Residual risk, stated plainly: a compromised capability worker can act for any **active** run's connections in the administrative boundaries it serves. Pool separation, optional per-boundary pools chosen as deployment hardening under ADR-001, short attempt lifetimes, and Decision B's isolation tiers reduce this; per-attempt attestation tokens minted by the same worker wouldn't (Q11). Separate worker pools are not a claim of multi-organization isolation.
 
 **Backstage plugin calls from workers (resolves I11 as an open item).** `AuthService.getPluginRequestToken({ onBehalfOf })` needs the user's credentials, which an out-of-process worker doesn't have and must not store. Proposed launch approach, pending a spike (Q10):
 
@@ -349,7 +344,7 @@ For every request that names a `runId`, `checkpointId`, `artifactRef`, `evidence
 These shapes show the boundary. Names and packaging are provisional (CD-03).
 
 ```typescript
-/** Opaque, non-secret. Shape depends on SD-01. Never taken from caller input. */
+/** Required, non-empty, opaque administrative boundary under ADR-001. Never taken from caller input. */
 export type TenantRef = string & { readonly __brand: 'TenantRef' };
 
 export type PrincipalRef =
@@ -640,7 +635,7 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 
 ## 5. Open Questions & Resolution Checklist
 
-- [ ] **Q1 — SD-01 (PO, blocking):** Which tenancy model ships? Confirm that `TenantRef` stays mandatory on every run, connection, store key, cache key, and audit record even if the answer is a single organization.
+- [x] **Q1 — SD-01 (PO, resolved 2026-11-30):** ADR-001 selects a single organization per Backstage installation by default, with a required opaque `TenantRef` representing an administrative boundary and defaulting to `"default"`. Multi-organization SaaS is out of scope.
 - [ ] **Q2 — SD-08 providers (PO, blocking for 04):** Which provider instances need `user` standing at launch?
 - [ ] **Q3 — SD-08 custody (PO + security):** Approve C1 (M2 + M3 default; M1 where available; M4 opt-in only), or choose C2 / C3? If M4 is allowed, confirm B2 isolation is a precondition.
 - [ ] **Q4 — Spike:** On our Backstage version, run one GitHub user-credential flow: connect, pause past access-token expiry, resume with the browser closed. Record what Backstage supplies and whether an enterprise broker fills the gap.
@@ -652,7 +647,7 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 - [ ] **Q10 — Spike: Backstage calls from workers.** Is there a supported way for the control plane to evaluate a named user's permissions, or make user-filtered internal plugin calls, without that user's credentials? If not, which internal reads run with service standing, and how is that disclosed?
 - [ ] **Q11 — Attestation tokens:** Is a per-attempt attestation from a party other than the worker (for example Temporal Activity task tokens) worth adding for B2/B3, or is run-record binding sufficient?
 - [ ] **Q12 — Indexed identity (SD-14):** May entity refs appear in search attributes and memo, or only `TenantRef` and `runId`?
-- [ ] **Q13 — Per-tenant key domains (SD-01 / SD-14):** Are per-tenant keys mandatory, optional (BYOK), or unnecessary for launch?
+- [ ] **Q13 — Physical per-tenant keys (SD-14):** Are distinct physical per-tenant KMS keys mandatory, optional (BYOK), or unnecessary for launch? ADR-001 already requires tenant-scoped encryption contexts, DEKs, and `(tenantId, principalId)` connection IDs regardless of this answer.
 - [ ] **Q14 — Standing/RBAC freshness:** Maximum age of a cached standing or permission decision used by an attempt `[TBD: threshold]`.
 - [ ] **Q15 — Tenant-supplied model credentials (`3.6.UR-07`):** If per-tenant routing ships, are tenant-supplied provider keys in scope, stored under §2.9 with service standing?
 - [ ] **Q16 — Re-approval after re-consent (governance / SD-13):** Does an approval granted before an `AWAITING_REAUTH` pause still apply after resume? This RFC requires only that the question is answered by governance, not by identity.
@@ -684,7 +679,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 | `3.5.PL-07` | **Constrains**: memory scope keys come from verified identity | Poisoning write-gates and memory lifecycle (BD-02 / state RFC); SD-03 |
 | `3.6.PL-07` | **Owns** callback binding and the consent → broker hand-off contract | Preflight states and UI (06); providers (SD-08) |
 | `3.6.PL-20` | **Owns** re-consent verification semantics | UI and notification surfaces (06) |
-| `3.6.UR-07` | **Constrains**: per-tenant routing keys on `TenantRef` | Tenancy (SD-01); registry design (06); Q15 |
+| `3.6.UR-07` | **Constrains**: administrative-boundary routing keys on `TenantRef` | Tenancy (ADR-001); registry design (06); Q15 |
 | `3.7.PL-06` | **Owns** the identity half: tenant-first check against the authoritative record | Permission rules (06, SD-13); stream framing (BD-06) |
 | `3.7.PL-12` | **Owns** the CF-05 reconciliation proposal | 07 sign-off (Q6); payload encryption (`3.7.PL-13`) |
 
@@ -699,7 +694,8 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - BD-09: credential detectors and redaction
 - OWN-05: audit record schema
 - OWN-06: child-run capability narrowing
-- SD-01, SD-03, SD-04, SD-08, SD-09, SD-10, SD-14: scope inputs named above
+- ADR-001: resolved SD-01 tenancy model and mandatory administrative-boundary isolation
+- SD-03, SD-04, SD-08, SD-09, SD-10, SD-14: scope inputs named above
 
 ## 7. Sources
 
@@ -709,7 +705,8 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - `docs/discovery/06-backstage-control-plane.md` — §Mandatory `httpAuth` Identity Resolution & Zero Anonymous Fallbacks; §Modern Backstage `PermissionsService` DI & Decision Parsing; §SSE Stream Authorization & Anti-IDOR Control (`streamRunEvents`); §Authenticated Provider Callback Ingress for Async Operations (P13); §Mid-Run User Reauthorization Flow & Distinct Audit Facts (P14); §Backstage `rootConfig` Secret Resolution & Router Factory DI Wiring; §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture; §Backstage Frontend Capability Preflight Endpoint; §OAuth Callback Binding & CSRF / Substitution Protection; §Two-Sided Backstage RBAC, Capability Report API & Token Broker Endpoints; §Backstage RBAC Permissions, OBO Identity Extraction & HITL Approval Surfaces; §Token Broker OAuth / GitHub App Consent & Callback Endpoints; §Connection Settings UI, OAuth Callback Binding & Recovery State Machine; §Backstage Auth Provider Delegation for Downstream Capabilities; §Backstage Extension Point Packaging (`-node` + `createBackendModule`) & Hardened `/execute` Flow; §Internal Backstage Policy Evaluation Bridge for Remote Workers; §Ingress Principal Extraction & Internal Identity Resolution Endpoint; §Pluggable Model Provider Registry & Per-Tenant Routing Configuration (tenant reference only)
 - `docs/discovery/07-nfrs-security-observability.md` — §Anti-IDOR Resource-Scoped Access Control Standard; §Immutable Append-Only Audit Logging Standard (`AuditLogSink`); §Child-Run Zero-Trust Authorization & Provenance Audit (P10); §Autonomous Schedule Governance & Anti-Proliferation Guardrails (P11); §Environment-Driven Credentials Policy & Pluggable Envelope Encryption; §Pending Compliance Sign-Offs (Token Vault, Approval Policy & Regulated Cache); §Regulatory Data Governance, Cryptographic Tenant Isolation & Erasure Auditing; §Credential IAM Boundaries, Key Compromise Runbook & Secret-Leakage Tests; §Token Broker Concurrency & Rotation-Crash Test Suite; §Secret-Free Credential Usage Audit Events (`AuditLogSink`); §Long-Running Auth Lifecycle & Re-Consent Test Matrix; §Token Broker Audit Taxonomy, Operational Alerts & Security Assurance Gates; §Temporal Codec Server Access Controls & Payload Encryption Assurance; §Ephemeral Secret Envelopes & Zero-Token Serialization Guardrails; §Distributed Cache Isolation & Sensitive Data Prohibition; §Principal Attribution & Audit Logging for Scheduled Agent Runs; §PII Minimization & Log Hygiene for Resolved User Profiles; §Automated Secret-Leak & Structured-Logging Assertions in Test Harnesses; §Multi-Client Identity Normalization & Steering Auditability
 - `docs/incoming/ANALYSIS_ANYTHING_LLM.md` — Executive summary item 4; §5 Agent skills, tool discovery and MCP identity; §9 Programmatic access and embedded chat; §12 Prioritized decisions (identity provenance and revocation); Pass 3 §3 External channels need identity and delivery contracts (corroborating: forwarded or caller-supplied identity is not authentication or delegation)
-- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14); `3.1.PL-06`, `3.2.PL-17`, `3.4.PL-02`, `3.4.PL-08`, `3.4.UR-03` (CF-05 / SD-08 analysis and Backstage OAuth findings), `3.4.UR-04` (account and instance binding), `3.5.PL-07`, `3.6.PL-07`, `3.6.PL-20`, `3.6.UR-07`, `3.7.PL-06`, `3.7.PL-12`; §5 SD-01, SD-03, SD-04, SD-08, SD-09, SD-10, SD-13, SD-14 and the P14 row; §6 CF-05; §7 BD-05; §8 OWN-12
+- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14); `3.1.PL-06`, `3.2.PL-17`, `3.4.PL-02`, `3.4.PL-08`, `3.4.UR-03` (CF-05 / SD-08 analysis and Backstage OAuth findings), `3.4.UR-04` (account and instance binding), `3.5.PL-07`, `3.6.PL-07`, `3.6.PL-20`, `3.6.UR-07`, `3.7.PL-06`, `3.7.PL-12`; §5 resolved SD-01, SD-03, SD-04, SD-08, SD-09, SD-10, SD-13, SD-14 and the P14 row; §6 CF-05; §7 BD-05; §8 OWN-12
+- `docs/adr/ADR-001-single-organization-tenancy.md` — accepted tenancy definition, server-side resolution, and subsystem isolation guarantees
 - `docs/rfc/RFC-001-portable-core-and-middleware.md` — Lane 3 infrastructure interceptors; Lane 1 credential prohibition
 - `docs/rfc/RFC-002-determinism-retries-and-resilience.md` — dispositions; principal vs. platform credentials; per-attempt authorization (§4)
 - `docs/rfc/RFC-200-control-plane-worker-topology.md` — `RunEnvelope`; internal service API; worker pools; Q13
@@ -743,7 +740,7 @@ The RFC also fixes a flaw in the encryption proposal: it bound the key version i
 
 **Decisions needed from you** (the full list is Q1–Q17 in §5):
 
-- **Q1 (SD-01):** the tenancy model. I recommend keeping a tenant reference on every record even if launch is a single organization.
+- **Q1 (SD-01):** **Resolved by ADR-001 on 2026-11-30.** A single Backstage installation represents one organization by default; `TenantRef` remains a required opaque administrative boundary defaulting to `"default"`, with multi-organization SaaS explicitly out of scope.
 - **Q2 and Q3 (SD-08):** which providers need users' own credentials at launch, and whether the platform may store refresh tokens.
 - **Q4 (spike):** a GitHub flow on our Backstage version, paused past token expiry and resumed with the browser closed.
 - **Q6:** 07 needs to agree to narrow its environment-only credentials rule.

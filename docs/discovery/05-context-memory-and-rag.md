@@ -2,6 +2,8 @@
 
 This staging file collects all raw research and design notes related to short-term execution checkpoints, cross-session semantic memory via Mem0, vector database abstractions, and enterprise Retrieval-Augmented Generation (RAG) over the Backstage Software Catalog and TechDocs. All notes captured here govern how agents persist, scope, and retrieve knowledge across different time horizons.
 
+> **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Every relational query, state record, and Mem0/vector namespace enforces it through PostgreSQL RLS or composite partition keys. “Multi-tenant” below means these administrative boundaries, not multi-organization SaaS or mutually untrusted organizations with separate IdPs.
+
 ### Ephemeral Run Artifact Spillover Store
 <!-- Source: incoming/AGENT_COMMON_DESIGN_FLAWS.md (Prompt & Context Anti-Patterns) -->
 

@@ -4,7 +4,7 @@
 - **RFC ID:** `RFC-200`
 - **Originating Subsystem:** 02 Durable Execution Engine (BD-04 lists 02 as its expected first pass)
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 04 (capability adapters on workers) and 05 (store bindings on workers) consume the worker composition contract but don't define it.
-- **Related Candidates:** BD-04 (resolves). CF-01 (proposes the architectural reconciliation; the launch choice stays with SD-02). SD-02 (provides the options and a recommendation for the PO; doesn't decide it). Answers RFC-002 Q15 (revision pinning per attempt). Consumes CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15. Coordinates with BD-05 (identity crossing the boundary), BD-02 (stores and run state), BD-06 (event transport), SD-01 (tenant admission), SD-10 (local task queues), SD-11 (sandbox fleet), SD-19 (stable surface), SD-21 (product rollout governance).
+- **Related Candidates:** BD-04 (resolves). CF-01 (proposes the architectural reconciliation; the launch choice stays with SD-02). SD-02 (provides the options and a recommendation for the PO; doesn't decide it). Answers RFC-002 Q15 (revision pinning per attempt). Consumes CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15 and ADR-001 (single-organization tenancy and administrative boundaries). Coordinates with BD-05 (identity crossing the boundary), BD-02 (stores and run state), BD-06 (event transport), SD-10 (local task queues), SD-11 (sandbox fleet), SD-19 (stable surface), SD-21 (product rollout governance).
 - **Related Capability Map IDs:** `3.1.PL-01` (`.compile` output split only), `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01` (worker-topology half only), `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`
 - **Dependent REQ IDs:** `TBD`
 - **Target ADR(s):** `TBD`
@@ -76,12 +76,12 @@ RFC-001 and RFC-002 are still `Draft`. This RFC builds on their proposals. If ei
 | Topic | Owner |
 | :-- | :-- |
 | Which topology ships at launch (dev-only embedded, dedicated-only, or embedded low-volume production) | SD-02 (PO). This RFC recommends an option and states what each answer changes. |
-| Principal/tenant fields, Token Broker, OBO, service-to-service authentication of callbacks | BD-05, SD-01, SD-08 |
+| Principal/tenant fields, Token Broker, OBO, service-to-service authentication of callbacks | BD-05, SD-08; canonical tenant meaning and required scoping from ADR-001 |
 | Checkpoint authority, `CheckpointStore`, run projections, operation-ledger store placement | BD-02, OWN-01 (the other half of `3.2.UR-01`) |
 | Run-event schema, cursors, and the distributed event transport | BD-06 (this RFC only requires that the transport is not process-local) |
 | Determinism boundary, retry ownership, failure dispositions | RFC-002 |
 | Revision identity algorithm (digest vs. sequence) | `3.1.PL-05` (01) |
-| Tenant admission quota semantics | SD-01 and pass 02 (this RFC only places enforcement) |
+| Tenant admission quota thresholds and counter semantics | Pass 02 within ADR-001's administrative-boundary model (this RFC only places enforcement) |
 | Sandbox worker fleet for untrusted execution | SD-11 (this RFC reserves its queue class) |
 | Local-companion / hybrid task queues | SD-10 |
 | Staged agent rollouts and product-level rollback | SD-21 (distinct from code deployment versioning here) |
@@ -171,7 +171,7 @@ sequenceDiagram
     participant W as Worker (Current version)
 
     C->>CP: POST start {definitionId, input}
-    CP->>CP: httpAuth, PermissionsService, admission (SD-01)
+    CP->>CP: httpAuth, TenantResolver, PermissionsService, admission (ADR-001)
     CP->>RC: resolve(definitionId) → {revision, handlersDigest}
     CP->>CP: validate input against manifest JSON Schema (advisory)
     CP->>T: startWorkflow(interpreter, args{envelope, definitionRef, input|inputRef}, versioning: Pinned)
@@ -207,7 +207,7 @@ Temporal documents that a Pinned workflow completes on the Deployment Version wh
 
 Context crosses the boundary as **serializable references only** (CD-08). It's rebuilt per Activity attempt from the worker's own composition root:
 
-1. **Run envelope:** The interpreter receives a `RunEnvelope` in its start args (durable, replay-visible). An infrastructure interceptor (RFC-001 Lane 3) propagates the envelope's identity references and `traceparent` to Activities through Temporal headers. **BD-05 owns the identity fields**; this RFC defines only the slot and the rule that it holds opaque references.
+1. **Run envelope:** The interpreter receives a `RunEnvelope` in its start args (durable, replay-visible). An infrastructure interceptor (RFC-001 Lane 3) propagates the envelope's identity references and `traceparent` to Activities through Temporal headers. Under ADR-001 and RFC-201, the verified `tenantId` is also attached as an indexed Temporal search attribute and a derived context header for admission quotas, rate limiting, and provider/driver routing. These are non-secret claims, not authorization proof. **BD-05 owns the remaining identity fields**; this RFC defines only the slot and the rule that it holds opaque references.
 2. **Port bindings:** The worker composition root binds RFC-001 Zone A ports (`ModelExecutor`, `CapabilityGateway`, memory, stores, `ArtifactSink`, logger) to adapters at boot. Configuration is validated at boot (CD-14). Secrets are environment-injected (07 §Environment-Driven Credentials Policy).
 3. **Per-attempt context:** `executeStepActivity` resolves the handler by `(definitionRef, handlersDigest, nodeId)`, builds a tenant-scoped `StepExecutionContext` from (1) and (2), and binds per-attempt authority through the Token Broker (BD-05). Short-lived tokens are minted inside the attempt and discarded with it (02 §Out-of-Process Worker Reconciliation for `ctx.auth.getPluginRequestToken()`).
 4. **No Backstage DI in handlers, in any mode.** A co-located worker binds the same ports. It may reuse a Backstage-provided resource (for example a database connection pool) **only** through the same adapter interface a dedicated worker uses (Q9).
@@ -256,7 +256,7 @@ Launch proposal, with namespacing and exact names left to the 02 pass:
 **Capacity:**
 
 - **Per-queue worker limits:** Each pod pool sets explicit concurrent workflow-task, Activity, and cached-workflow limits, or a resource-based tuner (02 §Temporal Worker Memory & Concurrency Governance). Optional server-side per-queue Activity rate caps apply. These are worker-deployment configuration validated at boot.
-- **Tenant admission quotas** are **not** a worker concern. They're enforced before `startWorkflow` in the control plane, and before child-run start in the interpreter (through an Activity), against a shared counter store (BD-02). Semantics: SD-01 and pass 02.
+- **Tenant admission quotas** are **not** a worker concern. They're enforced before `startWorkflow` in the control plane, and before child-run start in the interpreter (through an Activity), against a shared counter store (BD-02). ADR-001 fixes the administrative boundary; pass 02 owns quota thresholds and counter semantics. The same verified `tenantId` keys rate limiting and provider/driver routing overrides.
 
 ### 2.10 Lifecycle: startup, drain, shutdown (`3.2.PL-13`)
 
@@ -317,7 +317,7 @@ export interface InterpreterStartArgs {
   readonly input: SerializedPayload | PayloadRef;
 }
 
-/** Durable run envelope. Identity field shapes are owned by BD-05 / SD-01 and are placeholders here. */
+/** Durable run envelope. Tenant meaning is fixed by ADR-001; remaining identity field shapes are owned by BD-05 / RFC-201 and are placeholders here. */
 export interface RunEnvelope {
   readonly envelopeVersion: 1;
   readonly runId: string;
@@ -533,7 +533,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 | `3.1.PL-01` | **Constrains**: `.compile()` output must be splittable into a data-only manifest and a handler registry | Primitive set and topology validation (01); router placement (RFC-002) |
 | `3.2.PL-01` | **Owns** where the interpreter and Activities run, version routing, and IR loading | Determinism boundary (RFC-002) |
 | `3.2.PL-13` | **Owns** drain/shutdown per topology and version retirement | Recovery semantics and dispositions (RFC-002) |
-| `3.2.PL-16` | **Owns** the queue taxonomy and per-queue capacity placement. **Constrains** where tenant admission is enforced. | Admission semantics (SD-01, pass 02); counter store (BD-02) |
+| `3.2.PL-16` | **Owns** the queue taxonomy and per-queue capacity placement. **Constrains** where tenant admission is enforced. | Tenant meaning from ADR-001; admission thresholds/counter semantics from pass 02; counter store from BD-02 |
 | `3.2.UR-01` | **Owns** the worker-topology half | Checkpoint authority half (BD-02) |
 | `3.6.PL-01` | **Constrains**: lifecycle APIs reach runs only through Temporal; start resolves a servable revision | Rollback semantics (BD-02); authorization (BD-05) |
 | `3.6.PL-09.1` | **Constrains**: fleet health comes from Temporal APIs and OTel, never from direct worker probes | Dashboard design (06); break-glass (`3.6.PL-09.2`) |
@@ -546,7 +546,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - BD-05: `RunEnvelope` identity fields, Token Broker, internal API authentication
 - BD-02 / OWN-01: catalog, counter, and run-projection stores; payload claim-check
 - BD-06: cross-process event transport
-- SD-01: tenancy and admission quotas
+- ADR-001: single-organization tenancy, administrative-boundary propagation, and admission/routing scope
 - SD-10 / SD-11: local and sandbox queue classes
 - SD-15: mid-flight migration between revisions
 - SD-19: whether `DefinitionManifest` and `RunEnvelope` are public stable surfaces
@@ -559,7 +559,8 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - `docs/discovery/06-backstage-control-plane.md` — §Operator Fleet Health & Administrative Recovery Controls (P16); §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture; §Lightweight Backstage `@temporalio/client` Gateway Configuration; §Backstage Extension Point Packaging (`-node` + `createBackendModule`) & Hardened `/execute` Flow; §Control-Plane Isolation & Worker Mode Configuration; §Internal Backstage Policy Evaluation Bridge for Remote Workers; §Ingress Principal Extraction & Internal Identity Resolution Endpoint; §Real-Time SSE Event Broker & Pre-Wire Egress Pipeline (reconciliation note 2); §Headless Control-Plane vs. Worker Pod Separation
 - `docs/discovery/07-nfrs-security-observability.md` — §Worker-Fleet Telemetry, Saturation Alerts & Recovery Runbooks (P16); §Environment-Driven Credentials Policy & Pluggable Envelope Encryption; §Boot-First Worker OTel Instrumentation & Container Hardening; §Outbound-Only Worker Perimeter Isolation
 - `docs/incoming/ANALYSIS_ANYTHING_LLM.md` — §11 Deployment and coordination (corroborating: a shared SQL database doesn't coordinate in-process work; test mixed-version rollout and worker failure)
-- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15); `3.1.PL-01`, `3.1.PL-05`, `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01`, `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`; §5 SD-01, SD-02, SD-10, SD-11, SD-15, SD-19; §6 CF-01; §7 BD-02, BD-04, BD-05, BD-06
+- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15); `3.1.PL-01`, `3.1.PL-05`, `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01`, `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`; §5 resolved SD-01, SD-02, SD-10, SD-11, SD-15, SD-19; §6 CF-01; §7 BD-02, BD-04, BD-05, BD-06
+- `docs/adr/ADR-001-single-organization-tenancy.md` — accepted tenant meaning, propagation, and administrative-boundary isolation
 - `docs/rfc/RFC-001-portable-core-and-middleware.md` — §2.2 zones; §2.5 composition roots and OTel; §2.6 workers bind the same ports
 - `docs/rfc/RFC-002-determinism-retries-and-resilience.md` — §2.1 determinism boundary and pinned IR; Q5 (per-provider queues); Q15 (revision pinning per attempt)
 - Temporal documentation — [Worker Versioning](https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning); [`VersioningBehavior` (TypeScript SDK)](https://typescript.temporal.io/api/enums/proto.temporal.api.enums.v1.VersioningBehavior)
@@ -598,5 +599,5 @@ Temporal's docs confirm pinned runs send their Activities to the same version, e
 - **Q10:** Whether per-provider task queues ship at launch. RFC-002's cooldown question (Q5) depends on this.
 - **Q13:** Which worker-to-Backstage callbacks exist at launch. This needs BD-05 and SD-13.
 
-**Dependent requirements:** all REQ IDs are TBD. §6 assigns them to subsystems 01, 02, 06 and 07, with 04 and 05 as consumers. The RFC doesn't redefine anything owned by BD-02, BD-05, BD-06, SD-01, SD-10, SD-11, SD-15 or SD-19.
+**Dependent requirements:** all REQ IDs are TBD. §6 assigns them to subsystems 01, 02, 06 and 07, with 04 and 05 as consumers. The RFC honors ADR-001 and doesn't redefine anything owned by BD-02, BD-05, BD-06, SD-10, SD-11, SD-15 or SD-19.
 
