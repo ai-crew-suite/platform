@@ -26,7 +26,7 @@ Each item below comes either from the kickoff Project Direction or from a constr
 | CD-08 | No raw secrets or live credentials in workflow state, Temporal history, checkpoints, or telemetry. Only opaque references cross the boundary. | 02 §Zero Token Persistence in History (P14); 01 §Stale `ONBOARDING.md`; 02 §Checkpoint & State-Patch Secret Rejection Guard |
 | CD-09 | Tracing uses the standard OpenTelemetry SDK with W3C propagation. Core packages define no bespoke tracing or APM extension points. | 06 §No Custom APM/Tracing Extension Points; 07 §OpenTelemetry Standardization |
 | CD-10 | Dependencies use permissive licenses only (no copyleft), so commercial white-label distribution stays possible. | 06 §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture |
-| CD-11 | When Mem0 memory is enabled, both self-hosted OSS and the managed Mem0 Platform API are supported backend modes, selected through validated configuration and tenant/data-class policy. Platform-only features are optional and are not implied by the shared contract. | 05 §Mem0 API Modes, Shared Contract & Platform-Only Capabilities; [Mem0 Platform vs. Open Source](https://docs.mem0.ai/platform/platform-vs-oss) |
+| CD-11 | Mem0 is a core platform dependency at launch (resolved SD-03). Both self-hosted OSS and the managed Mem0 Platform API are supported backend modes, selected through validated configuration and tenant/data-class policy. Platform-only features are optional and are not implied by the shared contract. | 05 §Mem0 API Modes, Shared Contract & Platform-Only Capabilities; [Mem0 Platform vs. Open Source](https://docs.mem0.ai/platform/platform-vs-oss) |
 | CD-12 | New providers for an existing capability category require zero core changes. Core never switches on provider identity, and provider IDs are open strings. | 06 §Capability Category Extensibility |
 | CD-13 | Prohibitions: no runtime "define your own extension point" escape hatch; no config-driven (YAML/JSON) tool generation; no legacy Temporal `cronSchedule`; no in-memory `SimpleVectorStore` outside dev/test. | 06 §Capability Category Extensibility (Non-Goals); 02 §Pull-Based Worker Polling; 05 §Database-Agnostic RAG Abstraction Layer |
 | CD-14 | Startup fails on invalid configuration or registrations ("fail boot, not first run"), and the tool/capability registry freezes after boot. | 07 §"Fail Boot, Not First Run"; 07 §Post-Boot Tool Registry Immutability Gate; 06 §Strict `config.d.ts` Schema |
@@ -305,9 +305,9 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 - **3.5.PL-12 Versioned session compaction checkpoints, separate from Mem0 and `continueAsNew` (P15).**
 
-**Unresolved**
+- **3.5.UR-01 Governed cross-run long-term memory powered by Mem0 at launch (resolved SD-03).** Mem0 is a core platform dependency alongside short-term session/checkpoint state and stateless RAG. This ID is retained for traceability although SD-03 no longer blocks the capability.
 
-- **3.5.UR-01 Whether Mem0 long-term memory ships at launch (SD-03).**
+**Unresolved**
 
 - **3.5.UR-02 Vector backend(s) (CF-06).**
 
@@ -346,7 +346,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 - **3.6.PL-07 Capability preflight and connection-settings (OAuth consent / callback) UI with CSRF binding.** Callback binding and consent hand-off to the broker: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
-- **3.6.PL-08 "Manage My Memory" UI / API (if SD-03 is Launch).**
+- **3.6.PL-08 "Manage My Memory" UI / API for the launch Mem0 memory capability (SD-03 resolved).**
 
 - **3.6.PL-09.1 Operator fleet health and background-jobs dashboard.** Fleet-health data sources: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
@@ -481,11 +481,18 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 - **Architecture contract:** [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) defines the dedicated-worker process boundary, artifact distribution, version routing, context hydration, lifecycle, and observability contracts. It contains no embedded or co-located fallback path.
 - **Explicit non-goal:** Embedded Temporal mode—bundling a lightweight, single-process, SQLite-backed Temporal server inside or alongside the Backstage runtime for local development or low-volume production—is explicitly out of scope. Co-locating a Temporal worker inside the Backstage backend is also out of scope in every environment. The standard Temporal container in Docker Compose is an external service, not embedded mode.
 
+### Resolved — SD-03: Long-Term Memory (Mem0) at Launch
+
+- **Status:** **Resolved** (2026-11-30). The subsystem 05 launch-scope blocker is closed. This product-scope decision is recorded directly here; no ADR is created for SD-03.
+- **Decision:** Mem0 is a **core platform dependency at launch**. The platform ships governed cross-run long-term memory powered by Mem0 alongside short-term session/checkpoint state and stateless RAG. These are complementary launch capabilities, not alternative memory modes.
+- **Tenancy and governance:** Under [ADR-001](../adr/ADR-001-single-organization-tenancy.md) and [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md), every Mem0 memory namespace, vector partition, and retrieval/extraction operation must enforce the verified `tenantId` and applicable `principalId` / scope boundaries. Long-term memories are strictly isolated per administrative tenant; unscoped or cross-boundary access is denied.
+- **Architecture contract:** The upcoming BD-02 `state-and-memory-lifecycle` RFC will specify the Mem0 integration, state/vector lifecycle, and backend placement contracts. Vector-backend selection under CF-06 remains an architectural decision and does not reopen the Mem0 launch decision.
+- **Explicit non-goal:** A stripped-down launch mode without Mem0—session memory plus stateless RAG only—is explicitly out of scope.
+
 ### Unresolved Scope Decisions
 
 | ID | Decision | Affects | Blocking? |
 | :-- | :-- | :-- | :-- |
-| SD-03 | **Long-term memory (Mem0) at launch.** Ship governed cross-run memory, or launch with session memory plus stateless RAG only. | 05, 03, 06, 07 | **Blocking** (05) |
 | SD-04 | **Interaction channels at launch.** Backstage UI only, or also Slack, CLI, CI webhook clients, and email. | 06, 07, 04 | Blocking (06) |
 | SD-05 | **Voice** (STT ingress, barge-in, voice output mode). | 02, 03, 06, 07 | No (likely isolated) |
 | SD-06 | **Goal-reconciliation mode.** Whether launch includes the opt-in, predicate-driven reconciliation controller (approved goal contract, independent predicate verification, bounded outer repair loop, honest stop reasons, publication separate from verification), and if so, its first slice and scale gate. Scope is limited to the reconciliation-specific items in §5.1; the general P3–P17 capabilities from the same gap analysis are scoped by their subsystems and other `SD-xx` entries. | 01, 02, 03, 04, 06, 07 | **Blocking** (01, 02) |
@@ -499,7 +506,7 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 | SD-14 | **Compliance posture at launch.** Which regimes (SOC-2, HIPAA, FINRA) are launch claims vs. designed-for. Also the scope of `regulated` data class, WORM archival, DSSE attestation, PITR/DR drills, and BYOK. | 05, 07, 04 | Blocking (07) |
 | SD-15 | **Advanced builder primitives:** `.addHypothesisFork`, `.addStreamingStep`, `.configureVersion` mid-flight migrations. | 01, 02, 06 | No |
 | SD-16 | **Visualizer depth.** Which run-inspector and DAG widgets ship (06 §Dynamic Branch Highlighting through §Emergency Triage Alert Banner). | 06 | No |
-| SD-17 | **Advanced memory.** Organizational knowledge promotion, self-healing memory, consolidation workflows, AST / code-graph indexing, learned user defaults. | 05, 02 | No (if SD-03 is resolved) |
+| SD-17 | **Advanced memory.** Organizational knowledge promotion, self-healing memory, consolidation workflows, AST / code-graph indexing, learned user defaults. | 05, 02 | No (SD-03 is resolved; these advanced features remain separate scope decisions) |
 | SD-18 | **Skills supply chain.** GitOps skill bundles, agent-authored skill PRs, third-party capability-pack distribution, tool-poisoning CI audit. | 01, 04, 07 | No |
 | SD-19 | **Public stable surface.** Which SDK / IR (workflow intermediate representation) / API surfaces are semver-stable at first release, and the upgrade-evidence bar (CD-15). | 01, 02, 06 | Blocking for release readiness |
 | SD-20 | **Evaluations.** Offline CI evals only, or also online production evals, continuous eval loop, and trust KPIs. | 03, 07 | No |
@@ -578,7 +585,7 @@ Each conflict must be resolved by a `RFC-###` / `ADR-###` (architectural) or an 
 | CF-03 | **Circuit breakers** | Distributed three-state breakers in Redis/PostgreSQL: 04 §Distributed Capability Circuit Breakers; 03 §Model-Agnostic Failover Router, Redis Circuit Breakers; 01 §`.configureResilience`; 02 §Temporal `RetryPolicy` Compilation & Fast-Fail Circuit Breaking | Ban on distributed breakers in favor of local cooldowns: 07 §Lightweight Local Cooldowns; 03 §Local Per-Model Cooldowns; 04 §Local Failure-Count Cooldowns | BD-10; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
 | CF-04 | **Lifecycle hooks vs. tracing-hook ban** | `.addInterceptor()` / `.extend()` lifecycle middleware (01); Langfuse bridge (07 §Unified Observability; §Self-Hosted Langfuse Trace Anatomy) | No custom tracing/APM hooks: 06 §No Custom APM/Tracing Extension Points; 07 §OpenTelemetry Standardization | Likely reconcilable (business middleware ≠ tracing hooks; Langfuse via OTel exporter) → BD-11 + SD-12; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
 | CF-05 | **Secret storage** | No vendor KMS SDKs in core; environment-injected secrets: 07 §Environment-Driven Credentials Policy | KMS envelope-encrypted `CredentialStore` for OAuth tokens: 04 §`CredentialStore` Interface; 04 §Open Architectural Decisions #1 | Reconcilable via a pluggable KMS port → SD-08 + BD-05; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
-| CF-06 | **Vector backend** | Qdrant as primary production backend via `@vectorstores/*`: 05 §Database-Agnostic RAG Abstraction Layer (source file missing) | Converged PostgreSQL + `pgvector` substrate: 05 §Converged Storage Substrate; 05 §Mem0 Integration Architecture | SD-03 → BD-02 |
+| CF-06 | **Vector backend** | Qdrant as primary production backend via `@vectorstores/*`: 05 §Database-Agnostic RAG Abstraction Layer (source file missing) | Converged PostgreSQL + `pgvector` substrate: 05 §Converged Storage Substrate; 05 §Mem0 Integration Architecture | BD-02; Mem0 launch scope is resolved by SD-03, but vector-backend selection remains open |
 | CF-07 | **Memory taxonomy** | Three-tier hierarchy: 05 §Three-Tier Memory Hierarchy; 05 §Three-Tier Scoped Memory Hierarchy | Five-type / five-tier architecture: 05 §Five-Type Memory Architecture; 05 §Mem0 Integration Architecture | 05 SUBSYSTEM pass (scope axis vs. type axis may be orthogonal) |
 | CF-08 | **Run stream wire protocol** | `AgentEvent` v2 frames: 06 §SSE Asynchronous Error Propagation; 03 §Node-Level Token Usage | AI SDK UI Message Stream Protocol over Redis Streams: 06 §Frontend/Backend AI SDK Package Split. Zod `AgentStreamPart` union: 06 §Typed Discriminated-Union SSE Protocol; 03 §Mapping AI SDK 7 Stream Events | BD-06 |
 | CF-09 | **Side-effect / autonomy taxonomy** | `effect: read | write | destructive` + `reversibility`: 04 §Recommended Tool Architecture; 04 §Provider-Independent Tool IDs & Effect Classification | `READ | REVERSIBLE_STAGE | DESTRUCTIVE_MUTATION`: 04 §Three-Tier Capability Side-Effect Risk Classification; 02 §Automatic Temporal Suspension on `DESTRUCTIVE_MUTATION`. Four-tier autonomy: 04 §Four-Tier Progressive Autonomy; 04 §Tiered Autonomy by Reversibility | BD-07 |
@@ -597,7 +604,7 @@ These boundaries change subsystem contracts. The **first** SUBSYSTEM pass that d
 | ID | Boundary | Suggested Slug | Expected First Pass | Blocks Drafting Of | Related |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | BD-01 | **Determinism boundary and retry semantics.** What runs in workflow code vs. Activities, and how Activity retries, idempotency keys, and tool-level `isError` results interact. Replay-safe does not mean exactly-once external writes. | `determinism-boundary` | 01 | 01, 02, 03, 04 | CD-04; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
-| BD-02 | **State and memory lifecycle.** Execution authority (Temporal) vs. product records and projections (PostgreSQL) vs. `CheckpointStore` / `SessionStore` (which can drive resume?) vs. long-term memory (Mem0) vs. ephemeral cache (Redis). Includes vector backend placement. | `state-and-memory-lifecycle` | 02 | 02, 05, 06 | CF-06, CF-11, SD-03 |
+| BD-02 | **State and memory lifecycle.** Execution authority (Temporal) vs. product records and projections (PostgreSQL) vs. `CheckpointStore` / `SessionStore` (which can drive resume?) vs. long-term memory (Mem0) vs. ephemeral cache (Redis). Includes vector backend placement and the required launch Mem0 integration contract. | `state-and-memory-lifecycle` | 02 | 02, 05, 06 | CF-06, CF-11, SD-03 (resolved launch scope; remaining integration and lifecycle contract only) |
 | BD-03 | **Fluent API type inference.** What `.addStep()` carries forward, and what `.addChoice()` / `.addParallelForEach()` guarantee at branch joins. Proved with compile-pass and compile-fail examples. | `fluent-api-type-inference` | 01 | 01 | - |
 | BD-04 | **Control-plane / worker deployment boundary.** SD-02 fixes dedicated out-of-process workers against an external Temporal service; the remaining boundary covers the `graphIR` vs. `handlers` split, revision routing, context hydration, and lifecycle across processes. | `control-plane-worker-topology` | 02 | 02, 06 | CF-01 and SD-02 (resolved); [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) |
 | BD-05 | **Identity and tenant context across Temporal.** Which principal and tenant identifiers may enter workflow args and history, how the tool boundary gets fresh, narrowly scoped authority (Token Broker / OBO), and behavior on mid-run revocation. No live Backstage credentials in history. | `identity-and-tenant-context` | 02 | 02, 04, 06, 07 | SD-08, CF-05; [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (resolved tenancy); [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
@@ -649,7 +656,7 @@ The first public release is ready when all of the following hold. Final evidence
 | 3 | **07 Cross-Cutting** | Establishes canonical platform-wide guarantees (errors, audit, redaction policy, identity, secrets, telemetry, budgets, test standards) so later passes link rather than duplicate. 01 and 02 will have raised cross-cutting stubs by then for this pass to absorb. | SD-14 answered |
 | 4 | **04 Tool & Capability Registry** | Defines `CapabilityGateway`, the effect taxonomy, and the Token Broker. 03 and 05 depend on these. Raises BD-07. | SD-08, SD-11, SD-13 answered |
 | 5 | **03 Agent Reasoning Runtime** | Builds on the determinism boundary, capability contracts, and redaction policy. Raises BD-06, BD-09, BD-10. | 04 drafted |
-| 6 | **05 Context, Memory & RAG** | Depends on the state-lifecycle boundary, prompt assembly (03), and store ownership. | SD-03 answered; BD-02 proposed |
+| 6 | **05 Context, Memory & RAG** | Depends on the state-lifecycle boundary, prompt assembly (03), and store ownership. | SD-03 resolved (Mem0 required at launch); BD-02 proposed |
 | 7 | **06 Backstage Control Plane** | Surfaces every other subsystem's contracts (run APIs, streams, approvals, memory UI, settings). Doing it last resolves the most `[CONTRACT-STUB]`s against already-drafted contracts. | SD-04 answered; BD-06 proposed |
 
 After pass 3, run the ADR_BATCH mode once for BD-01 through BD-05 and BD-08 before passes 4-7. That way the remaining passes link to proposed ADRs instead of multiplying `RFC-###` entries. Run a final ADR_BATCH and then AUDIT after pass 7.
