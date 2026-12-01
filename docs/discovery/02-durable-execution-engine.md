@@ -4,6 +4,8 @@ This staging file collects all raw research and design notes related to workflow
 
 > **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Temporal workflows propagate it as an indexed search attribute and derived context header for admission quotas, rate limiting, and provider/driver routing. “Multi-tenant” below means these administrative boundaries, not multi-organization SaaS or mutually untrusted organizations with separate IdPs.
 
+> **Governing MCP launch decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support at launch in both directions (DF-05). At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are post-launch design exploration only, not launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
+
 ### Checkpoint & State-Patch Secret Rejection Guard
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
 

@@ -637,6 +637,29 @@ Resolve open scope issue **[ISSUE-ID, e.g., SD-01]** across our active planning 
 ```
 
 ```markdown
+Read `docs/PLANNING.md` and `docs/requirements/RELEASE-SCOPE.md` to understand our current planning state, conventions, and index structure.
 
+### Scope Boundaries
+* **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`.
+* **Strictly ignore `docs/incoming/`:** Those are raw historical notes already extracted into `docs/discovery/`. Do not list, read, or grep inside `docs/incoming/`.
+
+### Task
+Resolve open scope issue **SD-09** (MCP at Launch) across our active planning documentation. Do **not** create an ADR for this decision—record it directly in `docs/requirements/RELEASE-SCOPE.md` and propagate it to the affected discovery and index files.
+
+### Locked Decision
+**Model Context Protocol (MCP) support is excluded at launch** in both directions: the platform neither consumes external MCP servers as tool providers nor exposes its own workflows, agents, or capabilities as an MCP server.
+
+* **Canonical Tooling Scope:** At launch, all agent tools and external integrations are authored and executed through the platform's native tool/capability registry, driver abstractions, and Temporal activity model.
+* **Explicit Non-Goals:**
+  * Consuming external MCP servers (local/stdio or remote/SSE/HTTP) as tool providers.
+  * Exposing platform workflows, agents, or tool registries as an MCP server (read or write capability).
+
+### Execution Rules
+1. **Search active docs first:** Search `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/` for all occurrences of `SD-09`, `MCP`, and `Model Context Protocol` so no index or dependent file is left out of sync.
+2. **Preserve all IDs:** Do **not** renumber any existing `REQ-*`, `SD-*`, `ADR-*`, or `RFC-*` identifiers—they are cross-referenced across multiple files.
+3. **Update affected docs:**
+   - Mark `SD-09` as resolved in `docs/requirements/RELEASE-SCOPE.md` (and `docs/requirements/00-INDEX.md` if status is tracked there) with the locked decision and explicit non-goals.
+   - Update `docs/discovery/04-tool-and-capability-registry.md` (and any other referencing discovery/RFC files) to remove any "TBD / open scope question" markers around MCP at launch.
+4. **Report changes:** Summarize every file modified, confirm no IDs were renumbered, and list any upcoming RFCs in `docs/rfc/00-RFC-INDEX.md` (such as the Tool Registry RFC) that will reflect this native-only tooling boundary.
 ```
 
