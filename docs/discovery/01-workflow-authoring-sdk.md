@@ -4,6 +4,8 @@ This staging file collects all raw research and design notes related to the deve
 
 > **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`). Authoring and execution contexts receive it from the server-verified RFC-201 identity contract, never raw client input. Provider/driver routing overrides use that boundary; multi-organization SaaS and mutually untrusted organizations with separate IdPs are out of scope.
 
+> **Governing MCP launch decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support at launch in both directions (DF-05). At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are post-launch design exploration only, not launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
+
 ### Agent-Level Provider Restriction Policy (`AgentDefinition`)
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Section 6) -->
 

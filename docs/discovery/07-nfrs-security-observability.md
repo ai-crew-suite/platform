@@ -4,6 +4,8 @@ This staging file collects all raw research and design notes related to system-w
 
 > **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Storage/vector isolation uses RLS or composite partition keys; Token Broker key and connection scopes use `(tenantId, principalId)`; Temporal carries the boundary for quotas, rate limits, and routing. “Multi-tenant” below does not imply multi-organization SaaS or mutually untrusted organizations with separate IdPs.
 
+> **Governing MCP launch decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support at launch in both directions (DF-05). At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are post-launch design exploration only, not launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
+
 ### Structured Token Usage & Cost Observability
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 

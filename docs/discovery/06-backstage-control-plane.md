@@ -4,6 +4,8 @@ This staging file collects all raw research and design notes related to the Back
 
 > **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01 and narrows “multi-tenant” in this note to administrative boundaries within one organization's installation. `tenantId` is a required, non-empty opaque string (normally `"default"`), resolved strictly server-side by the Backstage auth/context resolver from verified user entity claims, group membership, or Catalog namespace mapping—never raw client headers. Business-unit, subsidiary, and regulated-domain mappings are allowed; multi-organization SaaS and mutually untrusted organizations with separate IdPs are out of scope.
 
+> **Governing MCP launch decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support at launch in both directions (DF-05). At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are post-launch design exploration only, not launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
+
 ### Observability Plugin Surface & Usage Read API
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 

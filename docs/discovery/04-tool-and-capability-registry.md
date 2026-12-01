@@ -1,8 +1,10 @@
 # Discovery: 04 - Tool & Capability Registry
 
-This staging file collects all raw research and design notes related to the unified tool interface, tool discovery and categorization, Model Context Protocol (MCP) server adapters, native Backstage capability wrappers, per-tool permission metadata, and downstream credential exchange via the token broker. All notes captured here govern how external actions are registered, authorized, and safely invoked by agents.
+This staging file collects all raw research and design notes related to the unified tool interface, tool discovery and categorization, Model Context Protocol (MCP) server adapters, native Backstage capability wrappers, per-tool permission metadata, and downstream credential exchange via the token broker. Except where a governing scope decision marks material as deferred or post-launch, all notes captured here govern how external actions are registered, authorized, and safely invoked by agents.
 
 > **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Token Broker KMS contexts, DEKs, and OAuth/PAT connection IDs are scoped to `(tenantId, principalId)`, and driver routing uses the verified boundary. “Multi-tenant” below does not imply multi-organization SaaS or mutually untrusted organizations with separate IdPs.
+
+> **Governing MCP launch decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support at launch in both directions (DF-05). At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below—including adapters, server deployment, identity forwarding, and custom write-capability servers—are post-launch design exploration only, not launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
 
 ### Provider-Independent Tool IDs & Effect Classification
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Section 4) -->

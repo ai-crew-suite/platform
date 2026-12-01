@@ -32,6 +32,7 @@ Each item below comes either from the kickoff Project Direction or from a constr
 | CD-14 | Startup fails on invalid configuration or registrations ("fail boot, not first run"), and the tool/capability registry freezes after boot. | 07 §"Fail Boot, Not First Run"; 07 §Post-Boot Tool Registry Immutability Gate; 06 §Strict `config.d.ts` Schema |
 | CD-15 | Before first release, decide which surfaces are public and stable. Show that a representative upgrade from the first release to the next preserves workflow definitions and in-flight Temporal runs. | `docs/PLANNING.md` (post-migration revision) |
 | CD-16 | The canonical capability category IDs are `scm`, `incidents`, and `scorecards`. The former labels `vcs`, `incident-management`, and `quality-scorecards` are historical names, not aliases; they must not be used as category values, category requirements, or category-prefixed capability IDs. | `docs/incoming/TOOLS_CATEGORIES.md` (Koine-to-Crew Suite mapping and category standardization) |
+| CD-17 | At launch, all agent tools and external integrations are authored and executed through the platform's native tool/capability registry, driver abstractions, and Temporal Activity model (resolved SD-09). | 04 §Provider-Independent Tool IDs & Effect Classification; 04 §Recommended Tool Architecture; 02 §Temporal Execution Authority |
 
 ## 3. Proposed Launch Scope - Capability Map by Subsystem
 
@@ -214,8 +215,8 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 | Category | Capabilities |
 | :-- | :-- |
-| Confirmed Direction | CD-12, CD-13, CD-14, CD-16. |
-| Explicit Deferrals | Option D standalone Driver Gateway service (04 §Recommended Tool Architecture: "Future Deployment Topology"). **Constraint:** the gateway must stay separable. WASM sandbox tier, conditional on confirmation (SD-11; 04 §Open Architectural Decisions #5). |
+| Confirmed Direction | CD-12, CD-13, CD-14, CD-16, CD-17. |
+| Explicit Deferrals | Option D standalone Driver Gateway service (04 §Recommended Tool Architecture: "Future Deployment Topology"). **Constraint:** the gateway must stay separable. WASM sandbox tier, conditional on confirmation (SD-11; 04 §Open Architectural Decisions #5). MCP support in both directions (DF-05; resolved SD-09), covering `3.4.PL-14` and `3.4.UR-09`. |
 
 **Proposed Launch**
 
@@ -245,7 +246,11 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 - **3.4.PL-13 AI SDK `tool()` projection.**
 
-- **3.4.PL-14 MCP server integration with digest pinning.**
+**Explicitly Deferred**
+
+- **3.4.PL-14 MCP server integration with digest pinning (DF-05; resolved SD-09).** External MCP servers are not consumed as launch tool providers.
+
+- **3.4.UR-09 Custom write-capability MCP server authoring (DF-05; resolved SD-09).** The ID is retained for traceability although SD-09 no longer blocks this capability's launch disposition; platform workflows, agents, and capability registries are not exposed as an MCP server at launch.
 
 **Unresolved**
 
@@ -266,8 +271,6 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 - **3.4.UR-07 Sandboxed container/microVM execution depth (SD-11), including isolated candidate workspaces and reproducible execution-environment profiles (P4, P9).**
 
 - **3.4.UR-08 Predicate provider contract, grader protection, and publication separation for goal reconciliation (SD-06; see §5.1).**
-
-- **3.4.UR-09 Custom write-capability MCP server authoring (SD-09).**
 
 - **3.4.UR-10 Embedding-guided virtual tool clustering (SD-22).**
 
@@ -456,9 +459,10 @@ Only items recorded here may carry `Scope: Deferred`. Each still constrains arch
 | ID | Deferred Item | Source | Architectural Constraint at Launch |
 | :-- | :-- | :-- | :-- |
 | DF-01 | LangGraph compatibility, integration, or dependency relationship | Kickoff Project Direction | Explicitly out of scope, not deferred for later. LangGraph was used only in V1; that is historical context, not a technical relationship to preserve. No LangGraph APIs, data formats, workflow definitions, or adapters carry forward. Platform-owned agent runtime uses the Vercel AI SDK (CD-06). |
-| DF-02 | Option D standalone Driver Gateway service (extracted gateway, MCP facade, network-isolated OBO) | 04 §Recommended Tool Architecture | The gateway must be extractable without rewriting drivers or workflows. |
+| DF-02 | Option D standalone Driver Gateway service (extracted gateway, MCP facade, network-isolated OBO) | 04 §Recommended Tool Architecture | The gateway must be extractable without rewriting drivers or workflows. The optional MCP facade is post-launch and additionally governed by DF-05. |
 | DF-03 | *(Proposed, pending SD-11)* WASM `prepare`/`fill` sandbox tier for untrusted third-party drivers | 04 §Open Architectural Decisions #5 | Driver contract must not preclude a later sandboxed tier. |
 | DF-04 | Mem0 Platform-only capabilities beyond the shared memory operations (for example Graph Memory, Dream, Memory Decay, Temporal Reasoning, and product-specific dashboard or event surfaces) | 05 §Mem0 API Modes, Shared Contract & Platform-Only Capabilities | Optional extensions; the managed Platform API and self-hosted OSS API are both supported modes under CD-11. |
+| DF-05 | Model Context Protocol (MCP) support in both directions: consuming external MCP servers as tool providers and exposing platform workflows, agents, tool registries, or capabilities as an MCP server (resolved SD-09; covers `3.4.PL-14` and `3.4.UR-09`) | 04 §External MCP Server Integration; 04 §MCP as a Standardized Capability Protocol vs. Bespoke Drivers; 04 §Authoring & Composing Custom Write-Capability MCP Servers | All launch tools and external integrations use the platform-native tool/capability registry, driver abstractions, and Temporal Activity model (CD-17). MCP material in discovery is retained only as post-launch design exploration and does not create launch requirements. |
 
 ## 5. Scope Decisions (`SD-xx`)
 
@@ -489,6 +493,16 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 - **Architecture contract:** The upcoming BD-02 `state-and-memory-lifecycle` RFC will specify the Mem0 integration, state/vector lifecycle, and backend placement contracts. Vector-backend selection under CF-06 remains an architectural decision and does not reopen the Mem0 launch decision.
 - **Explicit non-goal:** A stripped-down launch mode without Mem0—session memory plus stateless RAG only—is explicitly out of scope.
 
+### Resolved — SD-09: MCP at Launch
+
+- **Status:** **Resolved → DF-05** (2026-11-30). The subsystem 04 and 07 MCP scope question is closed. This product-scope decision is recorded directly here; no ADR is created for SD-09.
+- **Decision:** Model Context Protocol (MCP) support is **excluded at launch in both directions**. The platform neither consumes external MCP servers as tool providers nor exposes its own workflows, agents, tool registries, or capabilities as an MCP server.
+- **Canonical tooling scope:** At launch, all agent tools and external integrations are authored and executed through the platform's native tool/capability registry, driver abstractions, and Temporal Activity model (CD-17). `CapabilityGateway` remains the governed dispatch point for those native capabilities.
+- **Explicit non-goals:**
+  - Consuming external MCP servers (local/stdio or remote/SSE/HTTP) as tool providers.
+  - Exposing platform workflows, agents, tool registries, or capabilities as an MCP server, for either read or write capability.
+- **Traceability:** `3.4.PL-14` (MCP server integration with digest pinning) and `3.4.UR-09` (custom write-capability MCP server authoring) are retained as stable capability IDs and deferred by DF-05. MCP discovery material is post-launch design exploration, not an open launch question or launch requirement.
+
 ### Unresolved Scope Decisions
 
 | ID | Decision | Affects | Blocking? |
@@ -498,7 +512,6 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 | SD-06 | **Goal-reconciliation mode.** Whether launch includes the opt-in, predicate-driven reconciliation controller (approved goal contract, independent predicate verification, bounded outer repair loop, honest stop reasons, publication separate from verification), and if so, its first slice and scale gate. Scope is limited to the reconciliation-specific items in §5.1; the general P3–P17 capabilities from the same gap analysis are scoped by their subsystems and other `SD-xx` entries. | 01, 02, 03, 04, 06, 07 | **Blocking** (01, 02) |
 | SD-07 | **Launch integrations and test fixtures.** Which of the default driver candidates and base intents in 04 §Default Driver Candidates & Base Intent Catalog ship, and what minimal non-production test-agent or workflow fixtures are needed to validate the Platform. Production Crew Suite agents belong to a separate project and are out of scope. Candidate defaults alone do not set launch scope. | 04, 06, release readiness | **Blocking** for release readiness; non-blocking for contract passes |
 | SD-08 | **Token Broker day-one scope.** Providers that need `user` standing, and approval of KMS-encrypted server-side refresh-token storage. Custody options: [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). | 04, 07 | Blocking (04) |
-| SD-09 | **MCP at launch.** Consuming external MCP servers, and authoring custom write-capability MCP servers. | 04, 07 | No |
 | SD-10 | **Local and browser execution.** Browser automation capabilities, local companion / workstation capabilities, hybrid cloud/local task queues, and `local-private` model tier. | 02, 03, 04, 07 | No |
 | SD-11 | **Sandbox tier at launch.** Ephemeral container / microVM sandbox for untrusted execution; whether third-party drivers are ever supported (triggers the WASM tier). | 02, 04, 07 | Blocking (04) |
 | SD-12 | **Langfuse.** Required launch dependency, optional OTel exporter target, or deferred. | 03, 07 | No |
