@@ -86,7 +86,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 | Category | Capabilities |
 | :-- | :-- |
-| Confirmed Direction | CD-04, CD-08. Temporal Schedules for user and workflow runs, with no second fleet scheduler (02 §Single-Scheduler Discipline; reconciled with 06 §Schedule Management & Static Control-Plane Housekeeping Split). |
+| Confirmed Direction | CD-04, CD-08. **Resolved worker topology (SD-02):** dedicated out-of-process Temporal worker pools connect only to an external Temporal cluster; the Backstage backend is a Temporal client and never executes workflows or Activities. Temporal Schedules for user and workflow runs, with no second fleet scheduler (02 §Single-Scheduler Discipline; reconciled with 06 §Schedule Management & Static Control-Plane Housekeeping Split). |
 | Explicit Deferrals | None stated. |
 
 **Proposed Launch**
@@ -129,7 +129,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 **Unresolved**
 
-- **3.2.UR-01 Worker topology (CF-01 / SD-02). Checkpoint authority vs. `CheckpointStore` (CF-11 / BD-02).** Worker topology: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
+- **3.2.UR-01 Checkpoint authority vs. `CheckpointStore` (CF-11 / BD-02).** The worker-topology portion of this capability ID is resolved by SD-02: dedicated out-of-process workers and an external Temporal service in every environment (see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md)). The ID is retained for the unresolved checkpoint-authority half.
 
 - **3.2.UR-02 Hybrid cloud / local routing and local-node heartbeat failover (SD-10).**
 
@@ -327,7 +327,7 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 | Category | Capabilities |
 | :-- | :-- |
-| Confirmed Direction | CD-03, CD-07, CD-09, CD-12, CD-14. A thin control plane with `@temporalio/client` only that returns `202 Accepted` (06 §Lightweight Backstage `@temporalio/client` Gateway). The agent host owns sessions independently of UI clients (06 §Transport-Agnostic Client / Agent Host Architecture). |
+| Confirmed Direction | CD-03, CD-07, CD-09, CD-12, CD-14. A thin control plane with `@temporalio/client` only for workflow operations, plus cross-process event streaming, that returns `202 Accepted` and never executes workflows or Activities (06 §Lightweight Backstage `@temporalio/client` Gateway; resolved SD-02). The agent host owns sessions independently of UI clients (06 §Transport-Agnostic Client / Agent Host Architecture). |
 | Explicit Deferrals | None stated. |
 
 **Proposed Launch**
@@ -462,7 +462,7 @@ Only items recorded here may carry `Scope: Deferred`. Each still constrains arch
 
 ## 5. Scope Decisions (`SD-xx`)
 
-Requirements that depend on open decisions are marked `Scope: Undecided` and link the `SD-##`. Items marked **Blocking** must be decided before the named SUBSYSTEM pass can draft stable requirements. Resolved decisions remain recorded here with their governing ADR.
+Requirements that depend on open decisions are marked `Scope: Undecided` and link the `SD-##`. Items marked **Blocking** must be decided before the named SUBSYSTEM pass can draft stable requirements. Resolved decisions remain recorded here with their governing ADR or RFC where one exists.
 
 ### Resolved — SD-01: Tenancy Model
 
@@ -473,11 +473,18 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 - **Rejected alternatives:** Multiple organizations per installation are rejected because core Backstage plugins lack cross-organization isolation and separate-IdP webhook/token demultiplexing is brittle. SaaS-hosted multi-tenancy is rejected because onboarding, billing, and multi-tenant control planes would create a standalone SaaS product and add heavy first-release risk.
 - **Explicit non-goal:** Multi-organization SaaS hosting and multiple mutually untrusted organizations with separate IdPs inside one Backstage instance are out of scope.
 
+### Resolved — SD-02: Worker Topology at Launch
+
+- **Status:** **Resolved** (2026-11-30). The subsystem 02 blocker is closed, and **CF-01** is reconciled in favor of dedicated workers only. This product-scope decision is recorded directly here; no ADR is created for SD-02.
+- **Decision:** At launch, the platform supports **dedicated out-of-process Temporal worker pools connecting to an external Temporal cluster only**. All workflow and Activity execution runs in those worker pools. The Backstage backend plugin operates strictly as a Temporal **client**, starting, signaling, querying, and otherwise controlling workflows through Temporal and streaming run events; it never hosts a worker or executes workflow or Activity code.
+- **Local development parity:** Local development uses the existing Docker Compose stack to run the standard Temporal container alongside the other infrastructure dependencies, with dedicated worker processes connecting to that external service. Local development uses the same client/control-plane/worker separation as production.
+- **Architecture contract:** [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) defines the dedicated-worker process boundary, artifact distribution, version routing, context hydration, lifecycle, and observability contracts. It contains no embedded or co-located fallback path.
+- **Explicit non-goal:** Embedded Temporal mode—bundling a lightweight, single-process, SQLite-backed Temporal server inside or alongside the Backstage runtime for local development or low-volume production—is explicitly out of scope. Co-locating a Temporal worker inside the Backstage backend is also out of scope in every environment. The standard Temporal container in Docker Compose is an external service, not embedded mode.
+
 ### Unresolved Scope Decisions
 
 | ID | Decision | Affects | Blocking? |
 | :-- | :-- | :-- | :-- |
-| SD-02 | **Worker topology at launch.** Dedicated Temporal worker pool only, or embedded Temporal mode supported and if so, for development only or also for low-volume production. An **embedded mode for Temporal** means bundling a lightweight, single-process Temporal server (backed by SQLite) directly alongside or inside the Backstage runtime instead of deploying external Temporal clusters and databases. See **CF-01**. Architecture options: [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md). | 02, 06, 07 | **Blocking** (02) |
 | SD-03 | **Long-term memory (Mem0) at launch.** Ship governed cross-run memory, or launch with session memory plus stateless RAG only. | 05, 03, 06, 07 | **Blocking** (05) |
 | SD-04 | **Interaction channels at launch.** Backstage UI only, or also Slack, CLI, CI webhook clients, and email. | 06, 07, 04 | Blocking (06) |
 | SD-05 | **Voice** (STT ingress, barge-in, voice output mode). | 02, 03, 06, 07 | No (likely isolated) |
@@ -550,14 +557,14 @@ If SD-06 is still undecided during passes 01 and 02, those passes must not precl
 | P13 | Durable waits for external operations with callbacks, bounded polling, and final status verification. | Proposed Launch: 02 (see also 04 §Async External Operation Handles & Status Verification Contract (P13); 06 §Authenticated Provider Callback Ingress for Async Operations (P13)). |
 | P14 | Just-in-time credential resolution; a `reauth_required` pause with verified resume; no fallback to broader credentials; separate audit facts for actor, credential standing, and approval. | Proposed Launch: 02, 04, 06 (CD-08; BD-05; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md)). Token Broker providers: SD-08. |
 | P15 | Versioned session compaction checkpoints, separate from Mem0 and `continueAsNew`. | Proposed Launch: 03, 05. |
-| P16 | Worker drain and rollout, queue capacity limits, fleet-health visibility, and abandoned-run recovery. | Proposed Launch: 02, 06, 07. Worker topology: SD-02. |
+| P16 | Worker drain and rollout, queue capacity limits, fleet-health visibility, and abandoned-run recovery. | Proposed Launch: 02, 06, 07. Dedicated-worker topology resolved by SD-02; see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md). |
 | P17 | Explicit overlap, timezone and jitter, bounded catch-up, and pause-on-failure policies, with skipped and recovered occurrences in history. | Proposed Launch: 01, 02, 06. |
 
 ## 6. Conflicting Notes (`CF-xx`)
 
 Each conflict must be resolved by a `RFC-###` / `ADR-###` (architectural) or an `SD-##` (scope) before dependent requirements can be `Launch`.
 
-- **`CF-01`, worker placement:** one set of notes supports running the Temporal worker inside Backstage; another says it must never be embedded.
+- **`CF-01`, worker placement (resolved by SD-02):** historical notes conflicted over running the Temporal worker inside Backstage. The launch topology is dedicated out-of-process workers only, connected to an external Temporal service; neither workers nor a Temporal server run inside Backstage.
 - **`CF-02`, redaction:** a reversible PII tokenization proxy is proposed, while another note explicitly bans reversible vaults.
 - **`CF-03`, failure handling:** distributed circuit breakers are proposed, while the coding standards ban them in favour of local cooldowns.
 - **`CF-08`, stream format:** three competing formats for the run event stream.
@@ -566,7 +573,7 @@ Each conflict must be resolved by a `RFC-###` / `ADR-###` (architectural) or an 
 
 | ID | Conflict | Side A | Side B | Resolution path |
 | :-- | :-- | :-- | :-- | :-- |
-| CF-01 | **Worker placement** | Embedded worker inside the Backstage backend is supported (dev / low volume): 02 §Temporal Worker Deployment Topologies; 06 §Control-Plane Isolation & Worker Mode Configuration; 01 §Three-Tier Monorepo Package Split | Worker is "never embedded" in the Backstage process: 02 §Standalone Temporal Worker Microservice; 06 §Headless Control-Plane vs. Worker Pod Separation | SD-02 → BD-04; [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) |
+| CF-01 | **Worker placement (resolved)** | Historical, superseded proposal: embedded worker inside the Backstage backend for dev / low volume | Dedicated out-of-process worker pools only, connected to an external Temporal service: 02 §Standalone Temporal Worker Microservice; 02 §Temporal Worker Deployment Topologies: Dedicated Worker Pools Only; 06 §Headless Control-Plane vs. Worker Pod Separation | **Resolved by SD-02** → BD-04; [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md). No embedded worker or bundled Temporal server fallback. |
 | CF-02 | **PII/PHI redaction reversibility** | Reversible session-scoped tokenization proxy in `ModelExecutor`: 03 §Reversible PII / PHI Tokenization Proxy | Explicit ban on reversible vaults: 07 §Irreversible Egress Redaction & Ban on Re-Identification Vaults | BD-09 |
 | CF-03 | **Circuit breakers** | Distributed three-state breakers in Redis/PostgreSQL: 04 §Distributed Capability Circuit Breakers; 03 §Model-Agnostic Failover Router, Redis Circuit Breakers; 01 §`.configureResilience`; 02 §Temporal `RetryPolicy` Compilation & Fast-Fail Circuit Breaking | Ban on distributed breakers in favor of local cooldowns: 07 §Lightweight Local Cooldowns; 03 §Local Per-Model Cooldowns; 04 §Local Failure-Count Cooldowns | BD-10; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
 | CF-04 | **Lifecycle hooks vs. tracing-hook ban** | `.addInterceptor()` / `.extend()` lifecycle middleware (01); Langfuse bridge (07 §Unified Observability; §Self-Hosted Langfuse Trace Anatomy) | No custom tracing/APM hooks: 06 §No Custom APM/Tracing Extension Points; 07 §OpenTelemetry Standardization | Likely reconcilable (business middleware ≠ tracing hooks; Langfuse via OTel exporter) → BD-11 + SD-12; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
@@ -592,7 +599,7 @@ These boundaries change subsystem contracts. The **first** SUBSYSTEM pass that d
 | BD-01 | **Determinism boundary and retry semantics.** What runs in workflow code vs. Activities, and how Activity retries, idempotency keys, and tool-level `isError` results interact. Replay-safe does not mean exactly-once external writes. | `determinism-boundary` | 01 | 01, 02, 03, 04 | CD-04; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
 | BD-02 | **State and memory lifecycle.** Execution authority (Temporal) vs. product records and projections (PostgreSQL) vs. `CheckpointStore` / `SessionStore` (which can drive resume?) vs. long-term memory (Mem0) vs. ephemeral cache (Redis). Includes vector backend placement. | `state-and-memory-lifecycle` | 02 | 02, 05, 06 | CF-06, CF-11, SD-03 |
 | BD-03 | **Fluent API type inference.** What `.addStep()` carries forward, and what `.addChoice()` / `.addParallelForEach()` guarantee at branch joins. Proved with compile-pass and compile-fail examples. | `fluent-api-type-inference` | 01 | 01 | - |
-| BD-04 | **Control-plane / worker deployment boundary.** Embedded vs. dedicated workers, and the `graphIR` vs. `handlers` split across processes. | `control-plane-worker-topology` | 02 | 02, 06 | CF-01, SD-02; [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) |
+| BD-04 | **Control-plane / worker deployment boundary.** SD-02 fixes dedicated out-of-process workers against an external Temporal service; the remaining boundary covers the `graphIR` vs. `handlers` split, revision routing, context hydration, and lifecycle across processes. | `control-plane-worker-topology` | 02 | 02, 06 | CF-01 and SD-02 (resolved); [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) |
 | BD-05 | **Identity and tenant context across Temporal.** Which principal and tenant identifiers may enter workflow args and history, how the tool boundary gets fresh, narrowly scoped authority (Token Broker / OBO), and behavior on mid-run revocation. No live Backstage credentials in history. | `identity-and-tenant-context` | 02 | 02, 04, 06, 07 | SD-08, CF-05; [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (resolved tenancy); [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
 | BD-06 | **Run event / stream protocol.** Canonical event schema, sequence cursors, persistence for replay-to-live, and the mapping to the frontend rendering protocol. | `run-event-stream-protocol` | 03 | 03, 06 | CF-08 |
 | BD-07 | **Capability side-effect and autonomy taxonomy.** One classification that drives approval, checkpointing, batching, and hypothesis-branch restrictions. | `capability-effect-taxonomy` | 04 | 02, 03, 04 | CF-09 |
@@ -638,7 +645,7 @@ The first public release is ready when all of the following hold. Final evidence
 | Order | Pass | Why this position | Prerequisites |
 | :-- | :-- | :-- | :-- |
 | 1 | **01 Workflow Authoring SDK** (pilot) | Defines the Graph IR and authoring contracts that every other subsystem consumes. It is the smallest file (74 sections), so it is a good test of the template. Raises BD-01, BD-03, BD-08, BD-11. | SD-01 resolved by [ADR-001](../adr/ADR-001-single-organization-tenancy.md); SD-06 answered (or explicitly left `Undecided`) |
-| 2 | **02 Durable Execution Engine** | Consumes the IR. Settles the determinism, state authority, worker topology, and identity-across-Temporal boundaries before any runtime subsystem builds on them. Raises BD-02, BD-04, BD-05. | 01 drafted; SD-02 answered |
+| 2 | **02 Durable Execution Engine** | Consumes the IR. Settles the determinism, state authority, dedicated-worker topology, and identity-across-Temporal boundaries before any runtime subsystem builds on them. Raises BD-02, BD-04, BD-05. | 01 drafted; SD-02 resolved (dedicated out-of-process workers and external Temporal only) |
 | 3 | **07 Cross-Cutting** | Establishes canonical platform-wide guarantees (errors, audit, redaction policy, identity, secrets, telemetry, budgets, test standards) so later passes link rather than duplicate. 01 and 02 will have raised cross-cutting stubs by then for this pass to absorb. | SD-14 answered |
 | 4 | **04 Tool & Capability Registry** | Defines `CapabilityGateway`, the effect taxonomy, and the Token Broker. 03 and 05 depend on these. Raises BD-07. | SD-08, SD-11, SD-13 answered |
 | 5 | **03 Agent Reasoning Runtime** | Builds on the determinism boundary, capability contracts, and redaction policy. Raises BD-06, BD-09, BD-10. | 04 drafted |

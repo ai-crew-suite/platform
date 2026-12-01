@@ -73,7 +73,7 @@ Each subsystem pass will write retry and error requirements. Without one contrac
 | Topic | Owner |
 | :-- | :-- |
 | `ErrorCode` names and HTTP/SSE mapping | OWN-10 (07 taxonomy); this RFC adds only the disposition dimension |
-| Embedded vs. dedicated workers, version-pinned task queues | BD-04 / SD-02 |
+| Dedicated out-of-process worker topology (fixed by SD-02) and version-pinned task queues | BD-04 / RFC-200 |
 | Per-attempt credential minting, revocation, re-consent | BD-05 |
 | Effect and reversibility taxonomy and approval triggers | BD-07 / CF-09, OWN-04 |
 | Budget reservation, spend ledger, and enforcement | OWN-02 (consumes §2.9) |

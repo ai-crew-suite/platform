@@ -279,7 +279,7 @@ This staging file collects all raw research and design notes related to the Back
 ### Lightweight Backstage `@temporalio/client` Gateway Configuration
 <!-- Source: incoming/TEMPORAL_WORKER.md -->
 
-* **Thin Pass-Through Client Role:** Keep the Backstage backend plugin lightweight by depending solely on `@temporalio/client` (gRPC) to enqueue runs onto the configured Temporal cluster (`temporal.address`, `temporal.taskQueue`) and immediately return `202 Accepted` with `{ workflowId, runId }`, leaving all heavy runtime dependencies isolated in the standalone worker fleet.
+* **Thin Pass-Through Client Role:** Keep the Backstage backend plugin lightweight by depending solely on `@temporalio/client` (gRPC) for workflow operations against the configured external Temporal cluster (`temporal.address`, `temporal.taskQueue`) and immediately return `202 Accepted` with `{ workflowId, runId }`. All workflow and Activity execution remains isolated in the dedicated out-of-process worker fleet; local development uses the standard Temporal container in Docker Compose with the same separation.
 
 ### Schedule Backfill, Immediate Trigger & Visibility Consistency Handling
 <!-- Source: incoming/TEMPORAL_WORKERS_AND_SCHEDULES.md -->
@@ -740,13 +740,14 @@ Before dispatching a workflow start request to Temporal, the control-plane route
 3. **Collision-Free Instance IDs:** Generate workflow execution IDs using `agent-${tenantId}-${workflowId}-${crypto.randomUUID()}` (or a tenant-scoped idempotency key) rather than `Date.now()`.
 4. **Scoped Metadata Propagation:** Attach `tenantId`, `userId`, and `workflowId` to Temporal `searchAttributes` / `memo` (never raw secrets or unredacted PII) and return `202 Accepted` with `{ instanceId }`.
 
-### Control-Plane Isolation & Worker Mode Configuration
+### Control-Plane Isolation & Dedicated Worker Configuration
 <!-- Source: incoming/GRAPH_ORCHESTRATOR_INTEGRATION.md (Sections: Embedded vs. Pooled Temporal Workers) -->
 
-To protect core Backstage IDP responsiveness (Software Catalog, Scaffolder, TechDocs) from CPU- and memory-intensive agent workloads:
+To protect core Backstage IDP responsiveness (Software Catalog, Scaffolder, TechDocs) from CPU- and memory-intensive agent workloads, **SD-02 resolves the earlier embedded-versus-dedicated conflict in favor of one dedicated-only topology**:
 
-* **Config-Driven Worker Toggle:** `plugins-agent-orchestrator-backend` exposes a `app-config.yaml` flag (`agentOrchestrator.worker.embedded: boolean`, defaulting to `true` in local development and `false` in production).
-* **Control-Plane-Only Role in Production:** When `embedded` is `false`, Backstage backend pods register only workflow metadata and input/output schemas via `agentWorkflowExtensionPointRef` to power API validation and UI discovery, delegating all step execution over `temporalClient` to the dedicated `agent-workflows` Temporal worker pool.
+* **Client-Only Control Plane in Every Environment:** Backstage backend pods register only data-only workflow manifests and input/output schemas to power API validation and UI discovery. They start, signal, query, and control workflows through `temporalClient` and stream run events, but never import handler code or execute workflows or Activities.
+* **Dedicated Workers and External Temporal Only:** All workflow and Activity execution runs in dedicated out-of-process `agent-workflows` Temporal worker pools connected to an external Temporal cluster. There is no `agentOrchestrator.worker.embedded` toggle or alternative co-located worker path.
+* **Local Development Parity:** Local development runs the standard Temporal container in the existing Docker Compose stack alongside other infrastructure dependencies, with separate dedicated worker processes. No Temporal server or worker is embedded inside or bundled alongside the Backstage runtime.
 
 ### Authenticated SSE Stream Endpoint & Live Markdown UI Card
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .addStreamingStep(name, handler, options?)) -->

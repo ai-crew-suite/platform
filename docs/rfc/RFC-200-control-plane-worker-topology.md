@@ -4,7 +4,7 @@
 - **RFC ID:** `RFC-200`
 - **Originating Subsystem:** 02 Durable Execution Engine (BD-04 lists 02 as its expected first pass)
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 04 (capability adapters on workers) and 05 (store bindings on workers) consume the worker composition contract but don't define it.
-- **Related Candidates:** BD-04 (resolves). CF-01 (proposes the architectural reconciliation; the launch choice stays with SD-02). SD-02 (provides the options and a recommendation for the PO; doesn't decide it). Answers RFC-002 Q15 (revision pinning per attempt). Consumes CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15 and ADR-001 (single-organization tenancy and administrative boundaries). Coordinates with BD-05 (identity crossing the boundary), BD-02 (stores and run state), BD-06 (event transport), SD-10 (local task queues), SD-11 (sandbox fleet), SD-19 (stable surface), SD-21 (product rollout governance).
+- **Related Candidates:** BD-04 (resolves). CF-01 and SD-02 (resolved: dedicated out-of-process Temporal worker pools connected to an external Temporal service only; no embedded worker or bundled server fallback). Answers RFC-002 Q15 (revision pinning per attempt). Consumes CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15 and ADR-001 (single-organization tenancy and administrative boundaries). Coordinates with BD-05 (identity crossing the boundary), BD-02 (stores and run state), BD-06 (event transport), SD-10 (local task queues), SD-11 (sandbox fleet), SD-19 (stable surface), SD-21 (product rollout governance).
 - **Related Capability Map IDs:** `3.1.PL-01` (`.compile` output split only), `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01` (worker-topology half only), `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`
 - **Dependent REQ IDs:** `TBD`
 - **Target ADR(s):** `TBD`
@@ -13,17 +13,16 @@
 
 ### 1.1 Why decide this now
 
-Discovery describes two incompatible deployments of the same platform (**CF-01**):
+Discovery historically described two incompatible deployments of the same platform (**CF-01**): an embedded Backstage worker for local development and low-volume deployments, and a standalone worker that must never be embedded. **SD-02 now resolves that conflict:** only dedicated out-of-process Temporal worker pools are supported, and they connect only to an external Temporal service. The Backstage backend is strictly a Temporal client and event-streaming control plane; it never executes workflows or Activities. The former embedded-worker and bundled SQLite-backed Temporal-server options are rejected in every environment.
 
-- **Embedded worker supported:** The Temporal worker runs inside the Backstage backend for local development and low-volume deployments, and reads live step handlers from the in-memory registry (02 §Temporal Worker Deployment Topologies; 06 §Control-Plane Isolation & Worker Mode Configuration; 01 §Three-Tier Monorepo Package Split).
-- **Never embedded:** The worker is a standalone service, "never embedded inside the Backstage HTTP backend process" (02 §Standalone Temporal Worker Microservice; 06 §Headless Control-Plane vs. Worker Pod Separation).
+Local development has the same process separation. The existing Docker Compose stack runs the standard Temporal container alongside other infrastructure dependencies, and dedicated worker processes connect to it.
 
-SD-02 asks the PO which of these ships. That answer alone doesn't settle the architecture. Whichever mode ships, several contracts must be defined before passes 02 and 06 can write stable requirements:
+The launch topology is fixed, but several contracts must still be defined before passes 02 and 06 can write stable requirements:
 
 1. **What crosses the process boundary.** `.compile()` produces `graphIR` (data) and `handlers` (live closures) (01 §`.compile()`; 02 §Blueprint Split). The control plane needs schemas and IR for validation and the UI. Workers need handler code. Discovery doesn't say how each process obtains its half, or how the two halves are kept consistent.
 2. **Which code version runs a run.** RFC-002 §2.1 moves all author code into Activities and requires that **all attempts of one Activity execute the same pinned handler revision** (RFC-002 Q15). Discovery proposes two mechanisms: Worker Versioning / Build-ID routing (02 §Worker-Fleet Deployment Lifecycle) and version-suffixed task queues (02 §Headless Worker Deployment Topology). It chooses neither.
 3. **How worker context is built without Backstage DI.** Dedicated workers can't use `coreServices` (02 §Out-of-Process Activity Context Hydration). Discovery also proposes worker-to-control-plane callbacks for permissions and profile lookup (06 §Internal Backstage Policy Evaluation Bridge for Remote Workers; 06 §Ingress Principal Extraction & Internal Identity Resolution Endpoint).
-4. **How capacity, drain, and fleet health work per topology** (`3.2.PL-13`, `3.2.PL-16`, `3.6.PL-09.1`, `3.7.PL-11`).
+4. **How capacity, drain, and fleet health work within the dedicated-worker topology** (`3.2.PL-13`, `3.2.PL-16`, `3.6.PL-09.1`, `3.7.PL-11`).
 
 These choices change deployment artifacts, scaling signals, failure blast radius, and the upgrade story required by CD-15. They are expensive to reverse after passes 02 and 06 build on them.
 
@@ -31,13 +30,13 @@ These choices change deployment artifacts, scaling signals, failure blast radius
 
 | # | Contradiction or gap | Where |
 | :-- | :-- | :-- |
-| T1 | Embedded worker for dev/low volume vs. "never embedded" | 02 §Temporal Worker Deployment Topologies; 06 §Control-Plane Isolation vs. 02 §Standalone Temporal Worker Microservice; 06 §Headless Control-Plane vs. Worker Pod Separation |
-| T2 | SD-02 describes "embedded mode for Temporal" as a bundled single-process Temporal *server* backed by SQLite. CF-01 and discovery describe an embedded *worker* against an external Temporal service. These are different decisions. | RELEASE-SCOPE §5 SD-02 vs. §6 CF-01 |
-| T3 | Embedded mode reads "live `WorkflowBuilder` step handlers directly from the in-memory registry". Dedicated mode imports a shared definition package. These are two code paths with different failure behavior. | 02 §Temporal Worker Deployment Topologies (§1 vs. §3) |
+| T1 | **Resolved by SD-02:** the historical embedded-worker alternative is rejected; dedicated out-of-process workers are required in every environment | 02 §Temporal Worker Deployment Topologies: Dedicated Worker Pools Only; 06 §Control-Plane Isolation & Dedicated Worker Configuration; 02 §Standalone Temporal Worker Microservice; 06 §Headless Control-Plane vs. Worker Pod Separation |
+| T2 | **Resolved by SD-02:** both an embedded *worker* and a bundled single-process SQLite-backed Temporal *server* are rejected. Docker Compose Temporal is an external development service. | RELEASE-SCOPE §5 resolved SD-02; §6 resolved CF-01 |
+| T3 | **Resolved by SD-02:** the live in-memory handler-registry path is rejected. Every environment uses the dedicated worker artifact path. | 02 §Temporal Worker Deployment Topologies: Dedicated Worker Pools Only |
 | T4 | Backstage pods "register only workflow metadata and input/output schemas" via `agentWorkflowExtensionPointRef`. But the extension point's proposed signature takes a full `WorkflowBuilder`, and importing a workflow module also imports its handlers and their dependencies. That breaks "never import the worker bundle into the Backstage server bundle." | 06 §Control-Plane Isolation; 06 §Canonical Plugin & Module Topology vs. 02 §Standalone Temporal Worker Microservice (Decouple Backend Client) |
 | T5 | Build-ID Worker Versioning vs. `-v{version}` task-queue suffixes for rollout isolation | 02 §Worker-Fleet Deployment Lifecycle (P16) vs. 02 §Headless Worker Deployment Topology |
-| T6 | Workers have "zero inbound ports", but they also need `/healthz` for liveness eviction and metrics scraping | 02 §Temporal Worker Deployment Topologies; 07 §Outbound-Only Worker Perimeter Isolation vs. 01 §`ctx.health.flagLivenessFailure` |
-| T7 | `flagLivenessFailure()` recycles the hosting container. In embedded mode, that container is the Backstage backend. | 01 §`ctx.health.flagLivenessFailure`; 02 §Preventing Poison-Pill Pod Eviction Storms |
+| T6 | Workers have "zero inbound ports", but they also need `/healthz` for liveness eviction and metrics scraping | 02 §Temporal Worker Deployment Topologies: Dedicated Worker Pools Only; 07 §Outbound-Only Worker Perimeter Isolation vs. 01 §`ctx.health.flagLivenessFailure` |
+| T7 | **Resolved by SD-02:** `flagLivenessFailure()` can target only a dedicated worker container, never the Backstage backend | 01 §`ctx.health.flagLivenessFailure`; 02 §Preventing Poison-Pill Pod Eviction Storms |
 | T8 | A process-local event broker drops events when the worker and the SSE subscriber are in different processes | 06 §Real-Time SSE Event Broker (reconciliation note 2) |
 
 ### 1.3 Non-negotiable invariants (inputs, not decided here)
@@ -67,15 +66,15 @@ RFC-001 and RFC-002 are still `Draft`. This RFC builds on their proposals. If ei
 3. How a run is bound to a definition revision and a code version, from start through retries, suspension, and upgrade.
 4. How workers build step context without Backstage DI, and which channels may connect workers to the control plane.
 5. The task-queue taxonomy and where capacity limits apply.
-6. Embedded (co-located) worker rules, if SD-02 allows it.
-7. Startup, drain, and shutdown behavior per topology.
+6. The dedicated-only worker prohibition and local-development Docker Compose parity fixed by SD-02.
+7. Startup, drain, and shutdown behavior for dedicated worker pools.
 8. The data sources for fleet health.
 
 **Out of scope (consumed from other decisions):**
 
 | Topic | Owner |
 | :-- | :-- |
-| Which topology ships at launch (dev-only embedded, dedicated-only, or embedded low-volume production) | SD-02 (PO). This RFC recommends an option and states what each answer changes. |
+| Launch topology | **Resolved by SD-02:** dedicated out-of-process workers and an external Temporal service only. This RFC implements that fixed boundary and does not reopen it. |
 | Principal/tenant fields, Token Broker, OBO, service-to-service authentication of callbacks | BD-05, SD-08; canonical tenant meaning and required scoping from ADR-001 |
 | Checkpoint authority, `CheckpointStore`, run projections, operation-ledger store placement | BD-02, OWN-01 (the other half of `3.2.UR-01`) |
 | Run-event schema, cursors, and the distributed event transport | BD-06 (this RFC only requires that the transport is not process-local) |
@@ -90,17 +89,17 @@ RFC-001 and RFC-002 are still `Draft`. This RFC builds on their proposals. If ei
 
 ## 2. Proposed Architecture & Shared Contracts
 
-> Everything in this section is a **proposal** for review, not an approved decision.
+> The process topology in §2.1 and §2.8 is fixed by resolved SD-02. The remaining contracts in this section are **proposals** for review, not approved decisions.
 
 ### 2.1 Three separate axes
 
-SD-02 and CF-01 combine three questions. This RFC treats them separately:
+SD-02 and CF-01 combined three questions. SD-02 now fixes all three launch boundaries:
 
-| Axis | Question | Proposal |
+| Axis | Question | Locked boundary |
 | :-- | :-- | :-- |
-| **A. Temporal service placement** | Where does the Temporal *server* run? | **Always outside the Backstage process.** Production uses an operator-managed Temporal cluster or Temporal Cloud. Local development uses the Temporal CLI dev server (`temporal server start-dev`, optionally with SQLite file persistence) as a **separate process**. A Temporal server is never bundled inside the Backstage runtime. See Decision D and Q1. |
-| **B. Worker process placement** | Does the Temporal *worker* run in its own process or inside the Backstage backend? | **Dedicated worker processes in production.** A **co-located** worker inside the Backstage backend is allowed only where SD-02 allows it, and only under the rules in §2.8. See Decision A. |
-| **C. Control-plane role** | What does the Backstage backend do? | **Dispatch, govern, and observe. Never execute steps.** Even when a co-located worker shares its process, the control-plane code path is unchanged. |
+| **A. Temporal service placement** | Where does the Temporal *server* run? | **Always outside the Backstage runtime.** Production uses an operator-managed external Temporal cluster or Temporal Cloud. Local development uses the standard Temporal container in the existing Docker Compose stack. A lightweight SQLite-backed Temporal server is never bundled inside or alongside Backstage. See Decision D. |
+| **B. Worker process placement** | Does the Temporal *worker* run in its own process or inside the Backstage backend? | **Dedicated out-of-process worker pools in every environment.** No co-located worker, development exception, or low-volume production exception. See Decision A and §2.8. |
+| **C. Control-plane role** | What does the Backstage backend do? | **Temporal client and event-streaming control plane only.** It starts, signals, queries, and controls workflows and streams run events. It never hosts a worker or executes workflow or Activity code. |
 
 ### 2.2 Process roles and composition roots
 
@@ -112,7 +111,6 @@ flowchart LR
         TC["@temporalio/client<br/>start · signal · update · query · cancel"]
         SSE["SSE endpoints"]
         Internal["Internal service API<br/>(worker callbacks; auth per BD-05)"]
-        Colo["Optional co-located worker module<br/>(only if SD-02 allows; same bootstrap as Worker)"]
     end
     Temporal[("Temporal service<br/>external; never inside Backstage")]
     subgraph W["Worker — composition root: worker<br/>Deployment Version = {deploymentName, buildId}"]
@@ -125,7 +123,6 @@ flowchart LR
 
     Client --> Ingress --> TC --> Temporal
     W -- "outbound gRPC polling" --> Temporal
-    Colo -. "polls (same rules as W)" .-> Temporal
     Handlers -- "outbound only" --> Deps
     Handlers -- "outbound only" --> Internal
     Handlers --> Events --> SSE --> Client
@@ -133,7 +130,7 @@ flowchart LR
 
 | Role | Runs | Must not |
 | :-- | :-- | :-- |
-| **Control plane** (Backstage backend) | Authentication, authorization, admission, input validation against manifest JSON Schema, Temporal client commands, SSE, operator APIs, the internal service API for workers, and the Revision Catalog | Import handler code. Execute steps or Activities. Hold driver/provider credentials needed only by workers (in dedicated mode). Depend on a worker being reachable. |
+| **Control plane** (Backstage backend) | Authentication, authorization, admission, input validation against manifest JSON Schema, Temporal client commands, SSE, operator APIs, the internal service API for workers, and the Revision Catalog | Import handler code. Host a Temporal worker. Execute workflows, steps, or Activities. Hold driver/provider credentials needed only by workers. Depend on a worker being reachable. |
 | **Worker** | The interpreter workflow (from a prebuilt bundle) and all Activities. Builds `StepExecutionContext` from its own composition root. | Accept public ingress. Use Backstage `coreServices` from handlers. Read live definitions from the control plane during replay. |
 | **Temporal service** | Durable history, task queues, timers, schedules, and version routing | Run inside the Backstage process (Axis A) |
 
@@ -150,7 +147,7 @@ flowchart LR
 **Consequences:**
 
 - **The control plane never imports handler code** (resolves T4). It receives manifests, not `WorkflowBuilder` instances. Option B2 keeps `agentWorkflowExtensionPointRef` as a *manifest* registration path. B1, the recommended option, removes the need for it (Q4).
-- **One path in every mode** (resolves T3). A co-located worker loads the same worker artifact through the same bootstrap. Neither mode reads a live in-memory registry populated by Backstage modules.
+- **One path in every environment** (resolves T3). Every dedicated worker loads the same worker artifact through the same bootstrap, including local development. Backstage never reads a live in-memory handler registry populated by Backstage modules.
 - **Control-plane validation is advisory; worker validation is authoritative.** The control plane validates input against the manifest's JSON Schema for a fast `400`. The worker re-validates with the authoritative schema (for example Zod) in the first Activity, because two schema representations can drift. A worker-side rejection is a terminal, user-visible failure; the error code is OWN-10's.
 - **Revision identity must cover code, not only IR.** Two builds can produce the same IR with different handler code. The manifest therefore carries a `handlersDigest` alongside the IR `revision` (Q5, with `3.1.PL-05`).
 
@@ -210,7 +207,7 @@ Context crosses the boundary as **serializable references only** (CD-08). It's r
 1. **Run envelope:** The interpreter receives a `RunEnvelope` in its start args (durable, replay-visible). An infrastructure interceptor (RFC-001 Lane 3) propagates the envelope's identity references and `traceparent` to Activities through Temporal headers. Under ADR-001 and RFC-201, the verified `tenantId` is also attached as an indexed Temporal search attribute and a derived context header for admission quotas, rate limiting, and provider/driver routing. These are non-secret claims, not authorization proof. **BD-05 owns the remaining identity fields**; this RFC defines only the slot and the rule that it holds opaque references.
 2. **Port bindings:** The worker composition root binds RFC-001 Zone A ports (`ModelExecutor`, `CapabilityGateway`, memory, stores, `ArtifactSink`, logger) to adapters at boot. Configuration is validated at boot (CD-14). Secrets are environment-injected (07 §Environment-Driven Credentials Policy).
 3. **Per-attempt context:** `executeStepActivity` resolves the handler by `(definitionRef, handlersDigest, nodeId)`, builds a tenant-scoped `StepExecutionContext` from (1) and (2), and binds per-attempt authority through the Token Broker (BD-05). Short-lived tokens are minted inside the attempt and discarded with it (02 §Out-of-Process Worker Reconciliation for `ctx.auth.getPluginRequestToken()`).
-4. **No Backstage DI in handlers, in any mode.** A co-located worker binds the same ports. It may reuse a Backstage-provided resource (for example a database connection pool) **only** through the same adapter interface a dedicated worker uses (Q9).
+4. **No Backstage DI in handlers.** Every worker is out of process and binds the same ports through its own composition root. Backstage-provided resources are never shared through an embedded worker path; any shared infrastructure is accessed through the same explicit adapter contracts.
 
 ### 2.7 Channels between processes
 
@@ -223,21 +220,18 @@ Context crosses the boundary as **serializable references only** (CD-08). It's r
 | **Telemetry** | Both → OTel collector | Traces, metrics, logs | CD-09. Each composition root installs the OTel SDK once (RFC-001 §2.5). |
 | **Health/metrics endpoint** | Pod-local → kubelet / scraper | Liveness, readiness, metrics | Cluster-internal only, with no public ingress and no run commands (resolves T6). |
 
-**Prohibited in every mode:** a process-local event emitter shared between worker and SSE; handlers reaching Backstage services through module globals; control-plane code paths that behave differently when a co-located worker is present.
+**Prohibited:** a process-local event emitter shared between worker and SSE; handlers reaching Backstage services through module globals; any worker module or workflow/Activity execution path inside the Backstage backend; a local-development fallback that bypasses the external Temporal service.
 
-### 2.8 Co-located (embedded) worker rules — only if SD-02 allows it
+### 2.8 Dedicated-only topology and local-development parity (resolved SD-02)
 
-If SD-02 allows an embedded worker anywhere, it is a **co-located dedicated worker**, not a separate execution path:
+The launch topology has no embedded or co-located alternative:
 
-1. **Same artifact and bootstrap.** A Backstage backend module starts the worker bootstrap from §2.3 in-process. It loads the same worker artifact, registers through the same internal API contract (it may short-circuit the transport but not the checks), and polls the same queues under its own `WorkerDeploymentIdentity`.
-2. **Explicit, profile-gated opt-in.** The mode is set by a validated config key (for example `worker.mode: colocated | none`). Boot fails if the deployment profile is one SD-02 doesn't allow (for example `production` under Option A1).
-3. **Process-global conflicts resolved by the host.** The Temporal `Runtime` is installed once per process, and Backstage's composition root owns the OTel SDK. In co-located mode the Backstage root installs both, and the worker module consumes them. The worker module must not install its own.
-4. **Bounded resource share.** Separate, conservative slot and cache limits for co-located workers `[TBD: threshold]`, so that worker load can't starve the Backstage API.
-5. **No self-eviction.** `ctx.health.flagLivenessFailure()` must not recycle the Backstage process (resolves T7). In co-located mode it only quarantines the run (02 §Preventing Poison-Pill Pod Eviction Storms, step 1) and raises an operator alert.
-6. **Conformance.** The same end-to-end conformance suite runs against both co-located and dedicated topologies in CI. That includes restart recovery, approval suspend/resume, cancellation, and a version rollover.
-7. **Security disclosure.** Co-locating places worker secrets (model and provider credentials, Token Broker client credentials) inside the Backstage process. Operators must be told this expands the Backstage blast radius.
-
-If SD-02 chooses dedicated-only (Option A2), this section becomes a **prohibition**: Backstage has no worker module, and local development runs the worker as a second process.
+1. **Backstage is client-only.** The Backstage backend has no Temporal worker module and executes no workflow or Activity code. It starts, signals, queries, and controls workflows through Temporal and streams run events over the cross-process event transport.
+2. **Workers are always out of process.** Dedicated worker pools use the artifact and bootstrap in §2.3, register through the internal API contract, and poll the external Temporal service under their own `WorkerDeploymentIdentity`.
+3. **Temporal is always external.** Production uses an operator-managed Temporal cluster or Temporal Cloud. Local development uses the standard Temporal container in the existing Docker Compose stack alongside other infrastructure dependencies.
+4. **Local development preserves parity.** Separate dedicated worker processes connect to the Docker Compose Temporal service. There is no `worker.mode` / `worker.embedded` switch, profile-gated co-location, or alternate in-memory handler-registry path.
+5. **Embedded Temporal is an explicit non-goal.** A lightweight, single-process, SQLite-backed Temporal server must not be bundled inside or alongside the Backstage runtime for local development or low-volume production. Docker Compose Temporal is an external container and is not embedded mode.
+6. **Failure isolation is unconditional.** Worker crashes, resource exhaustion, credentials, drains, and liveness eviction remain outside the Backstage failure and security domains in every environment.
 
 ### 2.9 Task-queue taxonomy and capacity (`3.2.PL-16`)
 
@@ -260,17 +254,17 @@ Launch proposal, with namespacing and exact names left to the 02 pass:
 
 ### 2.10 Lifecycle: startup, drain, shutdown (`3.2.PL-13`)
 
-| Phase | Dedicated worker | Co-located worker |
-| :-- | :-- | :-- |
-| **Startup** | Validate config → install OTel and Temporal `Runtime` → bind ports → verify manifest digests → register with catalog → start polling → readiness `ready` | Same steps inside the Backstage boot. Backstage readiness doesn't depend on worker registration, so the API stays available if the worker can't start (Q11). |
-| **Drain** (`SIGTERM` / rollout) | Readiness flips → `worker.shutdown()` stops polling → in-flight Activities get a bounded grace period, heartbeat, and run `ctx.lifecycle` shutdown hooks (02 §Worker Graceful Shutdown) → flush telemetry → exit. Grace period < orchestrator termination grace `[TBD: threshold]`. | Driven by Backstage's root lifecycle shutdown hook, inside the same overall budget |
-| **Abandoned work** | Heartbeat and `scheduleToClose` timeouts return work to Temporal. Recovery semantics belong to RFC-002 and pass 02. Topology only guarantees that a worker death never needs a control-plane action to resume pinned runs while the version still has pollers. | Same |
-| **Version retirement** | See §2.5 (drain status, retention ceiling, audited operator action) | Same |
+| Phase | Dedicated worker pool |
+| :-- | :-- |
+| **Startup** | Validate config → install OTel and Temporal `Runtime` in the worker composition root → bind ports → verify manifest digests → register with catalog → start polling the external Temporal service → readiness `ready`. Backstage starts independently as a client-only control plane. |
+| **Drain** (`SIGTERM` / rollout) | Readiness flips → `worker.shutdown()` stops polling → in-flight Activities get a bounded grace period, heartbeat, and run `ctx.lifecycle` shutdown hooks (02 §Worker Graceful Shutdown) → flush telemetry → exit. Grace period < orchestrator termination grace `[TBD: threshold]`. |
+| **Abandoned work** | Heartbeat and `scheduleToClose` timeouts return work to Temporal. Recovery semantics belong to RFC-002 and pass 02. Topology guarantees that a worker death never needs a control-plane action to resume pinned runs while the version still has pollers. |
+| **Version retirement** | See §2.5 (drain status, retention ceiling, audited operator action). |
 
 ### 2.11 Fleet observability (`3.6.PL-09.1`, `3.7.PL-11`)
 
 - **Sources of truth:** Temporal APIs (task-queue and Worker Deployment description, version drainage status, visibility queries for stalled runs) plus OTel metrics from workers. The control plane **never** probes workers directly. They have no inbound API.
-- **Mandatory resource attributes** on worker telemetry: `service.name`, deployment name, build ID, worker mode (`dedicated` | `colocated`), task-queue class, and pod pool. These make the metrics in 07 §Worker-Fleet Telemetry sliceable by version and queue. 07 owns the metric standard.
+- **Mandatory resource attributes** on worker telemetry: `service.name`, deployment name, build ID, task-queue class, and pod pool. Worker mode is not a variable: SD-02 fixes it to `dedicated`. These attributes make the metrics in 07 §Worker-Fleet Telemetry sliceable by version and queue. 07 owns the metric standard.
 - **Operator dashboard (`3.6.PL-09.1`):** Reads these sources through the control plane's authorized operator API. Recovery actions are Temporal commands issued by the control plane with audit. Break-glass authority belongs to `3.6.PL-09.2` / BD-05.
 
 ### 2.12 Shared contracts (illustrative TypeScript)
@@ -298,7 +292,6 @@ export interface DefinitionManifest {
 export interface WorkerDeploymentIdentity {
   readonly deploymentName: string;
   readonly buildId: string;
-  readonly mode: 'dedicated' | 'colocated';
   readonly taskQueues: readonly string[];
   readonly serves: readonly DefinitionRef[];
 }
@@ -339,20 +332,22 @@ export interface HandlerActivityInput {
 
 ## 3. Alternatives Considered & Trade-offs
 
-### Decision A — Worker process placement (CF-01; recommendation for SD-02)
+### Decision A — Worker process placement (CF-01; resolved by SD-02)
 
-#### Option A1: Dedicated in production; co-located only for development, test, and evaluation profiles (Recommended)
+> **Locked resolution:** Option A2 is selected. Dedicated out-of-process worker pools are required in every environment, including local development. Options A1 and A3 are rejected and retained only to document the trade-offs; neither is a supported fallback.
+
+#### Option A1: Dedicated in production; co-located only for development, test, and evaluation profiles (Rejected by SD-02)
 
 - **Pros:**
   - Production gets the isolation discovery argues for: independent scaling on queue backlog, worker OOMs or CPU spikes never degrade the Catalog or TechDocs, outbound-only worker perimeter, and driver credentials kept out of Backstage.
   - Low-friction local development and Backstage-only evaluation installs are preserved.
-  - The co-located rules in §2.8 keep it to one code path.
+  - A shared artifact and bootstrap could have limited divergence between co-located and dedicated execution.
 - **Cons / Risks:**
-  - A second topology doubles part of the CI matrix (§2.8 item 6).
+  - A second topology would double part of the CI matrix.
   - The convenience is modest: a Temporal service is still a separate process (Axis A), so co-location saves only one process.
   - The profile gate must be robust, or "dev-only" leaks into production.
 
-#### Option A2: Dedicated only, everywhere
+#### Option A2: Dedicated only, everywhere (Selected by SD-02)
 
 - **Pros:**
   - One topology and no co-location rules.
@@ -362,10 +357,10 @@ export interface HandlerActivityInput {
   - Local development and demos need a second process (one more script or compose service).
   - Small evaluation installs need container orchestration on day one.
 
-#### Option A3: Co-located also allowed for low-volume production
+#### Option A3: Co-located also allowed for low-volume production (Rejected by SD-02)
 
 - **Pros:**
-  - Cheapest small deployments, closest to 02 §Temporal Worker Deployment Topologies as written.
+  - Cheapest small deployments, closest to the historical embedded-worker discovery proposal.
 - **Cons / Risks:**
   - A poison-pill step, OOM, or event-loop stall takes down the Backstage API.
   - Worker credentials sit inside Backstage.
@@ -441,18 +436,19 @@ export interface HandlerActivityInput {
   - Author code would need replay-compatibility discipline, or every image must carry every live handler revision, which isn't practical with npm dependency graphs.
   - It contradicts RFC-002's rule that author code needs revision pinning rather than version markers.
 
-### Decision D — Temporal service for development (Axis A, T2)
+### Decision D — Temporal service for development (Axis A, T2; resolved by SD-02)
 
-#### Option D1: External process (Temporal CLI dev server locally, cluster or Cloud in production) (Recommended)
+#### Option D1: External service (Docker Compose locally, external cluster or Cloud in production) (Selected by SD-02)
 
+- **Locked behavior:** Local development uses the standard Temporal container in the existing Docker Compose stack alongside other infrastructure dependencies. Dedicated worker processes and the Backstage client connect to that service exactly as they connect to an external cluster in production.
 - **Pros:**
-  - The same client and worker code in every environment.
-  - The dev server is a supported, single-binary tool with optional SQLite persistence.
-  - No server code enters the Backstage dependency tree.
+  - The same client and worker code and the same process separation in every environment.
+  - The standard Temporal container is an external service with an independently managed lifecycle.
+  - No server code enters the Backstage dependency tree or runtime.
 - **Cons / Risks:**
-  - One extra process locally.
+  - Local development requires the Docker Compose infrastructure and separate worker processes.
 
-#### Option D2: Bundle a Temporal server inside the Backstage runtime
+#### Option D2: Bundle a lightweight SQLite-backed Temporal server inside or alongside the Backstage runtime (Rejected by SD-02; explicit non-goal)
 
 - **Pros:**
   - A single process for demos.
@@ -467,13 +463,13 @@ export interface HandlerActivityInput {
 
 | Failure | Behavior under this proposal |
 | :-- | :-- |
-| Worker pod crash / OOM | In-flight Activities time out by heartbeat or `startToClose` and retry on another pod of the **same version** (RFC-002 dispositions). The control plane and other pods are unaffected. In co-located mode the Backstage replica is lost too (A1 restricts this to non-production). |
+| Worker pod crash / OOM | In-flight Activities time out by heartbeat or `startToClose` and retry on another pod of the **same version** (RFC-002 dispositions). The client-only Backstage control plane and other worker pods are unaffected. |
 | Control plane down | Running workflows continue. Starts, signals, and SSE are unavailable. Activities that need the internal service API get a retryable dependency failure, or suspend per RFC-002, never fail open. |
 | Temporal unavailable | Starts return `503` with a structured error (OWN-10). There's no local fallback execution path in the control plane. Workers retry polling. |
 | Version skew during rollout | New runs go to the Current version. Pinned runs stay on their version. The catalog refuses revisions with no Current/Ramping server. |
 | Misrouted handler Activity (queue missing from a version) | V2 rejects it non-retryably with an operator alert. V1 is checked at deploy time (Q12). |
 | Revision retired with open runs | Blocked by default. An audited operator action is required (§2.5). |
-| Poison-pill step | Quarantine first, then (dedicated only) pod recycle. Never an eviction storm (02 §Preventing Poison-Pill Pod Eviction Storms). |
+| Poison-pill step | Quarantine first, then recycle the affected dedicated worker pod. Never recycle Backstage or create an eviction storm (02 §Preventing Poison-Pill Pod Eviction Storms). |
 | Event transport down | Runs progress. Events are delayed or replayed per BD-06. |
 | Manifest/handler mismatch at boot | The worker fails boot (CD-14) and never polls. |
 
@@ -484,11 +480,11 @@ export interface HandlerActivityInput {
 
 ### 4.3 Security
 
-- **Credentials:** Worker secrets are environment-injected per pod pool. In dedicated mode the control plane holds no model-provider or driver credentials it doesn't use itself. Only opaque references cross Temporal (CD-08). Per-attempt authority comes from BD-05.
+- **Credentials:** Worker secrets are environment-injected per dedicated pod pool. The client-only control plane holds no model-provider or driver credentials it doesn't use itself. Only opaque references cross Temporal (CD-08). Per-attempt authority comes from BD-05.
 - **Network:** Workers are outbound-only, inside the private perimeter (07 §Outbound-Only Worker Perimeter Isolation). The health/metrics endpoint is cluster-internal.
 - **Internal service API:** This is a new privileged surface. It needs service authentication, tenant scoping, rate limits, and audit. Its callers are workers only (BD-05). A compromised worker could call it, so each endpoint authorizes the *run's* principal and tenant, not the worker's identity alone.
 - **Least privilege by pool:** Pools that serve different queue classes can receive different credential sets, for example a reasoning pool with no SCM write credentials. This is a deployment recommendation now. It becomes mandatory if SD-11 adopts a sandbox class.
-- **Co-located mode** widens the Backstage blast radius (§2.8 item 7).
+- **Process isolation:** SD-02 prohibits co-located workers, so worker credentials and execution failures never widen the Backstage process's blast radius.
 
 ### 4.4 Operational cost and observability
 
@@ -498,17 +494,17 @@ export interface HandlerActivityInput {
 
 ## 5. Open Questions & Resolution Checklist
 
-- [ ] **Q1 — SD-02 wording (PO):** Split SD-02 into (a) worker placement and (b) Temporal service bundling. Confirm D1: a Temporal server is never bundled inside Backstage.
-- [ ] **Q2 — SD-02 answer (PO):** A1 (recommended), A2, or A3. If A1, list the deployment profiles where co-location is allowed (development, test, evaluation).
-- [ ] **Q3 — Single-node evaluation installs:** Under A1, may an "evaluation" profile run co-located on a shared host with real integrations, or only with test fixtures (SD-07)?
+- [x] **Q1 — SD-02 wording (PO):** Resolved. Worker placement and Temporal service bundling are both fixed: dedicated out-of-process workers and an external Temporal service only; no server is bundled inside or alongside Backstage.
+- [x] **Q2 — SD-02 answer (PO):** Resolved as A2, dedicated only everywhere. A1 and A3 are rejected.
+- [x] **Q3 — Single-node evaluation installs:** Resolved by A2. Evaluation installs use separate dedicated worker processes and an external Temporal service; co-location is not permitted. SD-07 still owns the required fixtures.
 - [ ] **Q4 — Extension point fate:** Under B1, retire `agentWorkflowExtensionPointRef`, or keep it as a manifest-only registration path for Backstage-hosted catalogs? Coordinate with RFC-001 §2.6 and CD-13.
 - [ ] **Q5 — Revision identity (with `3.1.PL-05`, SD-19):** Is `handlersDigest` part of the revision identity, or a separate code identity recorded on the run? How is it computed reproducibly (bundle digest vs. source digest)?
 - [ ] **Q6 — Catalog feed:** Worker registration at boot (proposed), CI publication, or both? Where is the catalog stored (BD-02)?
 - [ ] **Q7 — Version retention ceiling:** Maximum time a draining version is kept `[TBD: threshold]`. What the operator action offers when the ceiling is reached. Whether this ties to the maximum suspension TTL in `3.2.PL-03` / `3.2.PL-17`.
 - [ ] **Q8 — Worker Versioning readiness:** Spike confirming the target Temporal server, Temporal Cloud, and TypeScript SDK support Worker Deployments with Pinned behavior, drainage status, and upgrade-on-continue-as-new. If not, fall back to C2.
-- [ ] **Q9 — Co-located resource reuse:** May a co-located worker reuse Backstage-provided pools (database, cache) through the port adapters, or must it open its own connections to keep failure domains separate?
+- [x] **Q9 — Co-located resource reuse:** Closed by SD-02. There is no co-located worker, so all workers open or access resources through their own out-of-process composition root and explicit adapters.
 - [ ] **Q10 — Per-provider queues at launch:** Adopt `act.provider.<instance>` at launch (it affects RFC-002 Q5's cooldown effectiveness), or defer?
-- [ ] **Q11 — Co-located startup coupling:** If the co-located worker fails to start, does the Backstage backend still boot (proposed), or fail boot under CD-14?
+- [x] **Q11 — Co-located startup coupling:** Closed by SD-02. Backstage and workers have independent process lifecycles; no co-located worker can affect Backstage boot. Worker configuration still fails that worker's boot under CD-14.
 - [ ] **Q12 — Enforcing V1:** How deployment tooling proves every handler queue is polled by every serving version (deploy-time check against Temporal's deployment description, CI manifest check, or both).
 - [ ] **Q13 — Internal service API scope (BD-05 / SD-13):** Which worker-to-control-plane bridges exist at launch (permission evaluation, profile lookup, registration only)? Their authentication mechanism.
 - [ ] **Q14 — Worker configuration source:** Should workers load the Backstage config schema (`app-config` with `config.d.ts` validation) for parity, or a separate worker config schema?
@@ -520,9 +516,9 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 | Subsystem | Canonical Responsibility | Target REQ Block / IDs |
 | :-------- | :----------------------- | :--------------------- |
 | `01 workflow-authoring-sdk` | `.compile()` output split into a deterministic `DefinitionManifest` and a handler registry; manifest schema and digest inputs (with `3.1.PL-05`); build-time manifest validation. | `REQ-1xx` (TBD) |
-| `02 durable-execution-engine` | Process roles; worker composition root and bootstrap; Pinned version routing and invariants V1/V2; IR loading by `definitionRef`; upgrade-on-continue-as-new; task-queue taxonomy and per-queue capacity; drain/shutdown lifecycle; co-located worker rules (if SD-02 allows). | `REQ-2xx` (TBD) |
-| `06 backstage-control-plane` | Dispatch-only control plane; Revision Catalog and servability check; advisory input validation; internal service API surface (contracts from BD-05); profile-gated co-located worker module (if allowed); fleet-health operator API and dashboard data sources. | `REQ-6xx` (TBD) |
-| `07 nfrs-security-observability` | Mandatory worker telemetry resource attributes; fleet metrics and alerts standard; outbound-only perimeter and pod-local health endpoint rule; co-located security disclosure; conformance-suite requirement across topologies. | `REQ-0xx` (TBD) |
+| `02 durable-execution-engine` | Process roles; dedicated worker composition root and bootstrap; Pinned version routing and invariants V1/V2; IR loading by `definitionRef`; upgrade-on-continue-as-new; task-queue taxonomy and per-queue capacity; drain/shutdown lifecycle; Docker Compose development parity. | `REQ-2xx` (TBD) |
+| `06 backstage-control-plane` | Client-only control plane with no worker module or execution path; Revision Catalog and servability check; advisory input validation; internal service API surface (contracts from BD-05); cross-process event streaming; fleet-health operator API and dashboard data sources. | `REQ-6xx` (TBD) |
+| `07 nfrs-security-observability` | Mandatory worker telemetry resource attributes; fleet metrics and alerts standard; outbound-only perimeter and pod-local health endpoint rule; dedicated-worker failure/security isolation and local/production topology conformance. | `REQ-0xx` (TBD) |
 | `04 tool-and-capability-registry` *(consumer)* | Capability adapters bound in the worker composition root; least-privilege credential sets per pool. | `REQ-4xx` (TBD) |
 | `05 context-memory-and-rag` *(consumer)* | Store adapters bound identically in worker and control-plane roots; catalog storage per BD-02. | `REQ-5xx` (TBD) |
 
@@ -532,9 +528,9 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 | :-- | :-- | :-- |
 | `3.1.PL-01` | **Constrains**: `.compile()` output must be splittable into a data-only manifest and a handler registry | Primitive set and topology validation (01); router placement (RFC-002) |
 | `3.2.PL-01` | **Owns** where the interpreter and Activities run, version routing, and IR loading | Determinism boundary (RFC-002) |
-| `3.2.PL-13` | **Owns** drain/shutdown per topology and version retirement | Recovery semantics and dispositions (RFC-002) |
+| `3.2.PL-13` | **Owns** drain/shutdown for dedicated worker pools and version retirement | Recovery semantics and dispositions (RFC-002) |
 | `3.2.PL-16` | **Owns** the queue taxonomy and per-queue capacity placement. **Constrains** where tenant admission is enforced. | Tenant meaning from ADR-001; admission thresholds/counter semantics from pass 02; counter store from BD-02 |
-| `3.2.UR-01` | **Owns** the worker-topology half | Checkpoint authority half (BD-02) |
+| `3.2.UR-01` | **Records the resolved worker-topology half:** dedicated out-of-process workers and external Temporal only (SD-02) | Checkpoint authority half remains with BD-02 |
 | `3.6.PL-01` | **Constrains**: lifecycle APIs reach runs only through Temporal; start resolves a servable revision | Rollback semantics (BD-02); authorization (BD-05) |
 | `3.6.PL-09.1` | **Constrains**: fleet health comes from Temporal APIs and OTel, never from direct worker probes | Dashboard design (06); break-glass (`3.6.PL-09.2`) |
 | `3.7.PL-11` | **Owns** the topology dimensions on worker metrics | Metric and alert standard (07) |
@@ -555,49 +551,21 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 ## 7. Sources
 
 - `docs/discovery/01-workflow-authoring-sdk.md` — §Three-Tier Monorepo Package Split for Worker Portability; §`.compile()` — Static Topology Verification & Sealed Blueprint Finalizer; §`ctx.health.flagLivenessFailure(reason)` — Worker Container Eviction Escape Hatch
-- `docs/discovery/02-durable-execution-engine.md` — §Worker-Fleet Deployment Lifecycle, Queue Capacity & Abandoned-Run Recovery (P16); §Standalone Temporal Worker Microservice & Determinism Boundary; §Pull-Based Worker Polling & Temporal Scheduling Primitive Selection; §Per-Provider Task Queues, `awaitOperation` Hybrid Wait & Claim-Check Payloads; §Isolated Sandbox Worker Fleet & Split Untrusted/Trusted Execution (queue reservation only); §Hybrid Cloud/Local Routing via User-Scoped Temporal Task Queues (exclusion only); §Temporal Worker Memory & Concurrency Governance; §Temporal Worker Deployment Topologies: Embedded vs. Dedicated Worker Pool; §Decoupled Worker Interceptors: Context Propagation, Logging & OpenTelemetry; §Out-of-Process Activity Context Hydration & Serialization Boundary; §Blueprint Split Across Control Plane & Temporal Workers (`graphIR` vs. `handlers`); §Out-of-Process Worker Reconciliation for `ctx.auth.getPluginRequestToken()`; §Preventing Poison-Pill Pod Eviction Storms on `flagLivenessFailure()`; §Worker Graceful Shutdown & Cancellation Signal Wiring for `ctx.lifecycle`; §Headless Worker Deployment Topology & Version-Isolated Task Queues
-- `docs/discovery/06-backstage-control-plane.md` — §Operator Fleet Health & Administrative Recovery Controls (P16); §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture; §Lightweight Backstage `@temporalio/client` Gateway Configuration; §Backstage Extension Point Packaging (`-node` + `createBackendModule`) & Hardened `/execute` Flow; §Control-Plane Isolation & Worker Mode Configuration; §Internal Backstage Policy Evaluation Bridge for Remote Workers; §Ingress Principal Extraction & Internal Identity Resolution Endpoint; §Real-Time SSE Event Broker & Pre-Wire Egress Pipeline (reconciliation note 2); §Headless Control-Plane vs. Worker Pod Separation
+- `docs/discovery/02-durable-execution-engine.md` — §Worker-Fleet Deployment Lifecycle, Queue Capacity & Abandoned-Run Recovery (P16); §Standalone Temporal Worker Microservice & Determinism Boundary; §Pull-Based Worker Polling & Temporal Scheduling Primitive Selection; §Per-Provider Task Queues, `awaitOperation` Hybrid Wait & Claim-Check Payloads; §Isolated Sandbox Worker Fleet & Split Untrusted/Trusted Execution (queue reservation only); §Hybrid Cloud/Local Routing via User-Scoped Temporal Task Queues (exclusion only); §Temporal Worker Memory & Concurrency Governance; §Temporal Worker Deployment Topologies: Dedicated Worker Pools Only; §Decoupled Worker Interceptors: Context Propagation, Logging & OpenTelemetry; §Out-of-Process Activity Context Hydration & Serialization Boundary; §Blueprint Split Across Control Plane & Temporal Workers (`graphIR` vs. `handlers`); §Out-of-Process Worker Reconciliation for `ctx.auth.getPluginRequestToken()`; §Preventing Poison-Pill Pod Eviction Storms on `flagLivenessFailure()`; §Worker Graceful Shutdown & Cancellation Signal Wiring for `ctx.lifecycle`; §Headless Worker Deployment Topology & Version-Isolated Task Queues
+- `docs/discovery/06-backstage-control-plane.md` — §Operator Fleet Health & Administrative Recovery Controls (P16); §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture; §Lightweight Backstage `@temporalio/client` Gateway Configuration; §Backstage Extension Point Packaging (`-node` + `createBackendModule`) & Hardened `/execute` Flow; §Control-Plane Isolation & Dedicated Worker Configuration; §Internal Backstage Policy Evaluation Bridge for Remote Workers; §Ingress Principal Extraction & Internal Identity Resolution Endpoint; §Real-Time SSE Event Broker & Pre-Wire Egress Pipeline (reconciliation note 2); §Headless Control-Plane vs. Worker Pod Separation
 - `docs/discovery/07-nfrs-security-observability.md` — §Worker-Fleet Telemetry, Saturation Alerts & Recovery Runbooks (P16); §Environment-Driven Credentials Policy & Pluggable Envelope Encryption; §Boot-First Worker OTel Instrumentation & Container Hardening; §Outbound-Only Worker Perimeter Isolation
 - `docs/incoming/ANALYSIS_ANYTHING_LLM.md` — §11 Deployment and coordination (corroborating: a shared SQL database doesn't coordinate in-process work; test mixed-version rollout and worker failure)
-- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15); `3.1.PL-01`, `3.1.PL-05`, `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01`, `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`; §5 resolved SD-01, SD-02, SD-10, SD-11, SD-15, SD-19; §6 CF-01; §7 BD-02, BD-04, BD-05, BD-06
+- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15); `3.1.PL-01`, `3.1.PL-05`, `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01`, `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`; §5 resolved SD-01 and SD-02, plus open SD-10, SD-11, SD-15, SD-19; §6 resolved CF-01; §7 BD-02, BD-04, BD-05, BD-06
 - `docs/adr/ADR-001-single-organization-tenancy.md` — accepted tenant meaning, propagation, and administrative-boundary isolation
 - `docs/rfc/RFC-001-portable-core-and-middleware.md` — §2.2 zones; §2.5 composition roots and OTel; §2.6 workers bind the same ports
 - `docs/rfc/RFC-002-determinism-retries-and-resilience.md` — §2.1 determinism boundary and pinned IR; Q5 (per-provider queues); Q15 (revision pinning per attempt)
 - Temporal documentation — [Worker Versioning](https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning); [`VersioningBehavior` (TypeScript SDK)](https://typescript.temporal.io/api/enums/proto.temporal.api.enums.v1.VersioningBehavior)
 
-## Chat Notes
+## Resolution Notes
 
-I've drafted **RFC-200** (`RFC-200-control-plane-worker-topology.md`) at `Draft` status, added its row to `00-RFC-INDEX.md`, and added 11 links to it in `RELEASE-SCOPE.md`. The links are on the 8 capability-map entries plus the SD-02, CF-01 and BD-04 rows. Nothing was validated beyond checking the diffs; the Mermaid diagrams haven't been rendered.
-
-There were no accepted ADRs and no RFC covering this decision. It uses the subsystem 02 ID block, so it's numbered RFC-200 (the block starts at 200, not 201).
-
-**SD-02 mixes two separate decisions.** It describes "embedded" as bundling a Temporal *server* inside Backstage, while CF-01 is about running the *worker* inside Backstage. The RFC treats them separately and proposes the server always runs as its own process, including in local development.
-
-**Main recommendations (proposals, not decisions):**
-
-| Decision                                  | Recommended                                                  | Alternatives                                                 | Main trade-off                                               |
-| ----------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| A. Where the worker runs (input to SD-02) | Separate worker processes in production. Running inside Backstage is allowed only for dev, test and evaluation, using the same startup code and a profile check at boot. | Separate everywhere; or inside Backstage also for low-volume production | Easier local development vs. keeping worker failures and credentials away from Backstage |
-| B. What crosses the process boundary      | A build step produces a data-only workflow definition file. Workers register these with a catalog in Backstage. Backstage never imports step code. | Backstage imports the workflow packages; or Backstage sends the graph with each run | A build step and registration API vs. Backstage loading worker dependencies and drifting out of version |
-| C. Which code version a run uses          | Temporal Worker Versioning, with each run pinned to one deployment version | Version-suffixed task queues; or runs auto-upgrade to new code | Old versions stay deployed until their runs finish (some of which wait days for approval) |
-| D. Temporal server in development         | Temporal CLI dev server as a separate process                | Bundle a server inside Backstage                             | One extra local process                                      |
-
-**RFC-002's open question about pinning (Q15)** is answered by two rules:
-
-- Every task queue that runs step code must be served by every deployment version that serves a workflow revision.
-- Each Activity carries the expected code digest, and a worker without that code rejects it rather than running something close.
-
-Temporal's docs confirm pinned runs send their Activities to the same version, except when a queue has no workers in that version; the second rule covers that exception.
-
-**Decisions needed from you** (the full list is Q1–Q14 in §5):
-
-- **Q1:** Split SD-02 into "where the worker runs" and "whether to bundle a Temporal server". I couldn't change the SD-02 text in this mode.
-- **Q2 / Q3:** The SD-02 answer itself, and whether an evaluation install may run the worker inside Backstage with real integrations.
-- **Q5:** Whether the step-code digest is part of the workflow's revision identity. This needs agreement from the 01 pass, which owns revision identity.
-- **Q7:** The longest time an old version is kept running for unfinished runs.
-- **Q8:** A spike to confirm our Temporal server, Temporal Cloud and TypeScript SDK support pinned Worker Versioning. If they don't, the fallback is version-suffixed queues.
-- **Q10:** Whether per-provider task queues ship at launch. RFC-002's cooldown question (Q5) depends on this.
-- **Q13:** Which worker-to-Backstage callbacks exist at launch. This needs BD-05 and SD-13.
-
-**Dependent requirements:** all REQ IDs are TBD. §6 assigns them to subsystems 01, 02, 06 and 07, with 04 and 05 as consumers. The RFC honors ADR-001 and doesn't redefine anything owned by BD-02, BD-05, BD-06, SD-10, SD-11, SD-15 or SD-19.
+- **SD-02 is resolved directly in RELEASE-SCOPE; no ADR was created.** CF-01 is closed in favor of dedicated out-of-process workers only. Option A2 and Option D1 are selected; A1, A3, and D2 are rejected and are not fallback paths.
+- **Canonical topology:** The Backstage backend is a Temporal client and event-streaming control plane only. Dedicated out-of-process worker pools execute all workflows and Activities against an external Temporal service.
+- **Local development parity:** The existing Docker Compose stack runs the standard Temporal container alongside other infrastructure dependencies, with separate dedicated worker processes. The former Temporal CLI dev-server proposal and all embedded/co-located alternatives were removed from the active architecture.
+- **Resolved checklist items:** Q1, Q2, Q3, Q9, and Q11 are closed by SD-02. Q8's possible C2 fallback concerns only version-suffixed task queues if Worker Versioning is unavailable; it does not permit embedded execution or a bundled Temporal server.
+- **Remaining work:** Q4–Q8 and Q10–Q14 retain their existing IDs and cover artifact registration, revision identity, catalog storage, version retention/readiness, queue policy, enforcement, internal API scope, and worker configuration. All REQ IDs remain `TBD` until the SUBSYSTEM passes assign them.
 

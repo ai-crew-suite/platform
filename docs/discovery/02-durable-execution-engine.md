@@ -726,16 +726,20 @@ The core engine runs a single generic, deterministic Temporal Workflow (`Generic
 3. **Conditional Choice Routing & Loop Guard:** After each step, `workflowActivities.evaluateChoiceActivity(...)` (or deterministic expression evaluation over compact state) resolves the next target node, enforcing a strict `maxSteps` iteration ceiling to prevent infinite graph cycles.
 4. **Terminal Outcome Handling:** When routing reaches a terminal outcome (`completeWithoutAction`, `insufficientEvidence`, or final completion), `workflowActivities.executeTerminalOutcome(...)` persists final audit/episodic state before exiting cleanly.
 
-### Temporal Worker Deployment Topologies: Embedded vs. Dedicated Worker Pool
+### Temporal Worker Deployment Topologies: Dedicated Worker Pools Only
 <!-- Source: incoming/GRAPH_ORCHESTRATOR_INTEGRATION.md (Sections: The Workflow Lifecycle in a Monolith, Embedded vs. Pooled Temporal Workers) -->
 
-The platform supports two deployment modes for Temporal workers while sharing identical workflow and activity definitions:
+**Resolution:** SD-02 supersedes the earlier embedded/co-located option. The platform supports one worker topology in production and local development, sharing identical workflow and Activity definitions.
 
-#### 1. Embedded Mode (Local Dev & Low-Volume Deployments)
-* The Temporal worker (`Worker.create(...)`) runs in-process inside the Backstage backend plugin (`plugins-agent-orchestrator-backend`), reading live `WorkflowBuilder` step handlers directly from the in-memory registry with zero extra container orchestration overhead.
+#### 1. Canonical Dedicated Worker Pool
+* The Temporal worker (`Worker.create(...)`) always runs out of process in a dedicated worker pool. The Backstage backend is strictly a Temporal client: it starts, signals, queries, and controls workflows and streams run events, but never hosts a worker or executes workflow or Activity code.
+* Workers poll an external Temporal cluster over outbound gRPC. There is no `worker.embedded` configuration, in-memory handler-registry execution path, or low-volume production exception.
 
-#### 2. Dedicated Worker Pool Pattern (Production Scale)
-For production environments running heavy LLM reasoning loops, embedding pipelines, or long-lived tool executions, worker execution is stripped out of the Backstage API pods (`worker.embedded: false`) and isolated into a dedicated, horizontally autoscaled Node.js **Temporal Worker Pool**:
+#### 2. External Temporal Service & Local Development Parity
+* Production connects both the Backstage client and dedicated worker pools to an operator-managed external Temporal cluster or Temporal Cloud.
+* Local development uses the existing Docker Compose stack to run the standard Temporal container alongside other infrastructure dependencies, with separate dedicated worker processes. Bundling a lightweight SQLite-backed Temporal server or a worker inside/alongside the Backstage runtime is explicitly out of scope.
+
+For heavy LLM reasoning loops, embedding pipelines, or long-lived tool executions, the dedicated Node.js **Temporal Worker Pool** is horizontally autoscaled independently of Backstage:
 
 | Architectural Dimension    | Backstage Control-Plane API Tier                             | Dedicated Temporal Worker Tier                               |
 | :------------------------- | :----------------------------------------------------------- | :----------------------------------------------------------- |
@@ -745,8 +749,8 @@ For production environments running heavy LLM reasoning loops, embedding pipelin
 | **Failure Blast Radius**   | Worker spikes or OOMs never degrade Backstage Software Catalog or TechDocs availability. | Pod crashes/restarts pause in-flight steps safely and resume from the last Temporal checkpoint. |
 
 #### 3. Shared Monorepo Package Structure & Worker Bootstrapping
-* **Decoupled Workflow Libraries:** Author domain workflows (Zod schemas, Graph IR builders, and step handlers) in shared workspace libraries (e.g., `@internal/workflows-*`) free of Backstage HTTP server dependencies so both the Backstage backend module and the minimal Temporal worker image import the exact same workflow code.
-* **Production Activity Context & Lifecycle:** Inside the dedicated worker process, `executeStepActivity` resolves the target handler from the shared workflow registry, hydrates a real tenant-scoped `StepExecutionContext` (`ModelExecutor`, `MemoryManager`, `CapabilityGateway`, `ArtifactSink`, structured `LoggerService`—never a mock context), and wires `SIGTERM`/`SIGINT` to `worker.shutdown()` for clean task draining.
+* **Decoupled Workflow Libraries:** Author domain workflows (Zod schemas, Graph IR builders, and step handlers) in shared workspace libraries (e.g., `@internal/workflows-*`) free of Backstage HTTP server dependencies. The minimal dedicated Temporal worker image imports the workflow code, while the Backstage control plane consumes only data-only definition manifests and never imports handlers.
+* **Activity Context & Lifecycle in Every Environment:** Inside each dedicated worker process, `executeStepActivity` resolves the target handler from the shared workflow registry, hydrates a real tenant-scoped `StepExecutionContext` (`ModelExecutor`, `MemoryManager`, `CapabilityGateway`, `ArtifactSink`, structured `LoggerService`—never a mock context), and wires `SIGTERM`/`SIGINT` to `worker.shutdown()` for clean task draining.
 
 ### Decoupled Worker Interceptors: Context Propagation, Logging & OpenTelemetry
 <!-- Source: incoming/GRAPH_ORCHESTRATOR_INTEGRATION.md (Sections: Auth, Logging, and Telemetry in a decoupled worker pool.) -->
@@ -923,7 +927,7 @@ To evolve Graph IR topologies and `TState` shapes safely across rolling worker d
 ### Blueprint Split Across Control Plane & Temporal Workers (`graphIR` vs. `handlers`)
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .compile()) -->
 
-Separating `CompiledWorkflowBlueprint` into `graphIR` and `handlers` enables seamless execution in both embedded and pooled Temporal worker topologies:
+Separating `CompiledWorkflowBlueprint` into `graphIR` and `handlers` supports the single dedicated out-of-process worker topology while keeping non-serializable handler closures out of the Backstage control plane. SD-02 supersedes the earlier embedded-worker alternative:
 
 * **`graphIR` in Workflow Orchestration:** The Generic Temporal Orchestrator consumes the pure JSON-serializable `graphIR` to traverse node order, enforce `StepOptions` timeouts/retries, evaluate `.configureFinOps()` / `.configureStorage()` thresholds, and track checkpoints deterministically.
 * **`handlers` in Worker Activities:** Dedicated Temporal worker pods import the exported `CompiledWorkflowBlueprint` and look up live TypeScript functions from `blueprint.handlers` inside `executeStepActivity`, `evaluateChoiceActivity`, and `executeTerminalOutcome`—keeping non-serializable closures completely off the Temporal gRPC wire.
