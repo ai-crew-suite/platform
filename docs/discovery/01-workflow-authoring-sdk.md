@@ -192,7 +192,7 @@ Workflow definitions declare abstract capability requirements (e.g., `scm.pull_r
 ### Three-Tier Monorepo Package Split for Worker Portability
 <!-- Source: incoming/GRAPH_ORCHESTRATOR_INTEGRATION.md (Sections: Shared Memory in Backstage Backend Modules vs. Temporal Workers) -->
 
-To let identical authored workflows run in both embedded Backstage mode and standalone Temporal worker containers without bundling Backstage HTTP server dependencies into worker images, split workflow code across three workspace tiers:
+To let identical authored workflows run in dedicated out-of-process Temporal worker containers in every environment without bundling Backstage HTTP server dependencies into worker images, split workflow code across three workspace tiers. **SD-02 supersedes the earlier embedded Backstage option:** the Backstage control plane is a Temporal client only, and local development uses the same dedicated workers against the external Temporal container in Docker Compose.
 
 1. **`plugin-agent-orchestrator-common` (SDK & Contracts):** Pure TypeScript package containing Zod schemas, Graph IR types, `StepExecutionContext` interfaces, and the fluent `WorkflowBuilder` class.
 2. **`agent-drivers` (Standalone Capability Adapters):** Framework-agnostic Node.js clients and `CapabilityGateway` adapters (e.g., PagerDuty, Datadog, GitHub) that accept short-lived per-request credentials from the Token Broker without depending on Backstage `coreServices`.
@@ -1011,7 +1011,7 @@ authorize(options: {
 getId(): string;
 ```
 
-* **Architectural Reconciliation Note (Registration-Time Stamping for Workers & Modules):** Standalone Temporal worker pods cannot access Backstage's in-memory `coreServices.pluginMetadata` service—and in Backstage's New Backend System, modules targeting `pluginId: 'agent-orchestrator'` share the host plugin's runtime metadata unless the domain origin is captured explicitly. Therefore, the Core Orchestrator stamps `ownerPluginId` (derived from the registering plugin/module ID) onto `CompiledWorkflowBlueprint` at registration time and propagates it in the Temporal workflow envelope so `ctx.plugin.getId()` works identically in both embedded Backstage pods and remote workers.
+* **Architectural Reconciliation Note (Registration-Time Stamping for Workers & Modules):** Dedicated out-of-process Temporal worker pods cannot access Backstage's in-memory `coreServices.pluginMetadata` service—and in Backstage's New Backend System, modules targeting `pluginId: 'agent-orchestrator'` share the host plugin's runtime metadata unless the domain origin is captured explicitly. Therefore, the Core Orchestrator stamps `ownerPluginId` (derived from the registering plugin/module ID) onto the data-only workflow definition at registration/build time and propagates it in the Temporal workflow envelope so `ctx.plugin.getId()` returns the same immutable origin in every dedicated worker. Under resolved SD-02, workflow and Activity execution never runs in embedded Backstage pods.
 * **Distinct from `ctx.instanceId`:** Use `ctx.plugin.getId()` to identify the *workflow package origin* (for policy routing, model tier selection in `.addInterceptor()`, and log/metric grouping) and `ctx.instanceId` to identify the *specific workflow execution run*.
 
 ### `ctx.scheduler.scheduleTask(config)` — Declarative Recurring Workflow Scheduling

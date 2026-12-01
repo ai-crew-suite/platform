@@ -644,24 +644,22 @@ Read `docs/PLANNING.md` and `docs/requirements/RELEASE-SCOPE.md` to understand o
 * **Strictly ignore `docs/incoming/`:** Those are raw historical notes already extracted into `docs/discovery/`. Do not list, read, or grep inside `docs/incoming/`.
 
 ### Task
-Resolve open scope issue **SD-02** (Worker Topology at Launch) across our active planning documentation. Do **not** create an ADR for this decision — record it directly in `RELEASE-SCOPE.md` and propagate it to the affected RFC and discovery files.
+Resolve open scope issue **SD-03** (Long-Term Memory / Mem0 at Launch) across our active planning documentation. Do **not** create an ADR for this decision—record it directly in `RELEASE-SCOPE.md` and propagate it to the affected discovery and index files.
 
 ### Locked Decision
-At launch, the platform supports **dedicated out-of-process Temporal worker pools connecting to an external Temporal cluster only** (or the standard Temporal container in Docker Compose for local development).
+**Mem0 is a core platform dependency at launch**, shipping governed cross-run long-term memory alongside session memory and stateless RAG.
 
-* **Canonical Topology:** The Backstage backend plugin operates strictly as a Temporal **client** (starting, signaling, and querying workflows and streaming events). All workflow and activity execution runs in dedicated out-of-process worker pools against an external Temporal service.
-* **Local Development Parity:** Local development uses the existing Docker Compose stack to run external Temporal alongside other infrastructure dependencies rather than an embedded runtime.
-* **Cross-Reference Alignment (`CF-01` & `RFC-200`):** Ensure `CF-01` and `docs/rfc/RFC-200-control-plane-worker-topology.md` reflect this single external-cluster + dedicated-worker model with no embedded fallback paths.
-* **Explicit Non-Goal:** Embedded Temporal mode (bundling a lightweight, single-process SQLite-backed Temporal server inside or alongside the Backstage runtime for local development or low-volume production) is explicitly out of scope.
+* **Canonical Scope:** The platform launches with governed cross-run long-term memory powered by Mem0 (in addition to short-term session/checkpoint state and stateless RAG).
+* **Tenancy & Governance Alignment (`ADR-001` / `RFC-201`):** All Mem0 memory namespaces, vector partitions, and retrieval/extraction operations must enforce `tenantId` (and `principalId` / scope boundaries as applicable) so long-term memories are strictly isolated per administrative tenant.
+* **Explicit Non-Goal:** Shipping a stripped-down launch mode without Mem0 (session memory + stateless RAG only) is out of scope.
 
 ### Execution Rules
-1. **Search active docs first:** Search `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/` for all occurrences of `SD-02`, `CF-01`, `embedded`, `worker topology`, and `RFC-200` so no index or dependent file is left out of sync.
+1. **Search active docs first:** Search `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/` for all occurrences of `SD-03`, `Mem0`, `long-term memory`, and `cross-run memory` so no index or dependent file is left out of sync.
 2. **Preserve all IDs:** Do **not** renumber any existing `REQ-*`, `SD-*`, `ADR-*`, or `RFC-*` identifiers—they are cross-referenced across multiple files.
 3. **Update affected docs:**
-   - Mark `SD-02` as resolved in `docs/requirements/RELEASE-SCOPE.md` (and `docs/requirements/00-INDEX.md` if status is tracked there) with the locked decision and explicit non-goal.
-   - Check `CF-01` in `docs/requirements/RELEASE-SCOPE.md` (or wherever `CF-01` is defined) to verify consistency and remove any open ambiguity tied to `SD-02`.
-   - Propagate the locked worker topology into `docs/rfc/RFC-200-control-plane-worker-topology.md` and any affected `docs/discovery/` files (`02-durable-execution-engine.md`, `06-backstage-control-plane.md`, etc.).
-4. **Report changes:** Summarize every file modified, confirm no IDs were renumbered, and list any upcoming RFCs in `docs/rfc/00-RFC-INDEX.md` that will need to honor this decision.
+   - Mark `SD-03` as resolved in `docs/requirements/RELEASE-SCOPE.md` (and `docs/requirements/00-INDEX.md` if status is tracked there) with the locked decision and explicit non-goal.
+   - Update `docs/discovery/05-context-memory-and-rag.md` (and any other referencing discovery/RFC files) to remove any "TBD / open scope question" markers around Mem0 at launch.
+4. **Report changes:** Summarize every file modified, confirm no IDs were renumbered, and list any upcoming RFCs in `docs/rfc/00-RFC-INDEX.md` (such as the Context/Memory RFC) that will specify the Mem0 integration contract.
 
 ```
 

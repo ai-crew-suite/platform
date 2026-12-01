@@ -20,7 +20,7 @@
 
 Two unresolved boundaries share one underlying question: **which code may know about which frameworks, and through what sanctioned seams can behavior be added?**
 
-- **BD-08 (portable core):** Discovery proposes a core free of Backstage, Temporal, databases, and direct I/O (07 §Zero-Framework Core Package Boundary; 03 §Framework-Agnostic Reasoning Core). It also proposes a three-tier split so identical workflows run in embedded and dedicated workers (01 §Three-Tier Monorepo Package Split). Discovery doesn't say whether AI SDK types are allowed, which contracts belong inside the core, or what lint gates must enforce. If AI SDK types were banned everywhere, we would rebuild the AI SDK message model, which CD-06 rejects.
+- **BD-08 (portable core):** Discovery proposes a core free of Backstage, Temporal, databases, and direct I/O (07 §Zero-Framework Core Package Boundary; 03 §Framework-Agnostic Reasoning Core). It also proposes a three-tier split for worker portability (01 §Three-Tier Monorepo Package Split). Resolved SD-02 fixes execution in dedicated out-of-process workers, so this portability boundary must not introduce an embedded Backstage execution path. Discovery doesn't say whether AI SDK types are allowed, which contracts belong inside the core, or what lint gates must enforce. If AI SDK types were banned everywhere, we would rebuild the AI SDK message model, which CD-06 rejects.
 - **BD-11 / CF-04 (middleware vs. tracing ban):** 01 proposes two overlapping lifecycle APIs: `.extend()` (with `onExtend`, `onStepAdded`, and `onStepRun`) and `.addInterceptor()` (with `onStepEnter`, `onStepExit`, and `transformEvent`). `.extend()` lists **telemetry wrappers** as an intended use. CD-09, 06 §No Custom APM/Tracing Extension Points, and 07 §OpenTelemetry Standardization forbid bespoke tracing or APM hooks. 07 §Unified Observability and §Self-Hosted Langfuse Trace Anatomy also propose a Langfuse "bridge" without saying how it is packaged.
 
 Each subsystem builds on both decisions: the first 01 requirements pass, the worker-side interpreter (02), the reasoning core (03), and Backstage extension points (06). If we leave them open, 01 will draft its `Undecided` extension API on top of an `Undecided` package boundary.
@@ -59,7 +59,7 @@ Each subsystem builds on both decisions: the first 01 requirements pass, the wor
 | Retry, idempotency, and uncertain outcomes | BD-01 |
 | Store semantics and state authority | BD-02, OWN-01, OWN-05 |
 | Fluent type inference | BD-03 |
-| Embedded vs. dedicated workers | BD-04 / SD-02 |
+| Worker deployment topology (dedicated out-of-process only, fixed by SD-02) and version routing | BD-04 / RFC-200 |
 | Identity header contents | BD-05 |
 | Run-stream wire format | BD-06 / CF-08 |
 | Redaction policy and reversibility | BD-09 |
@@ -426,7 +426,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 **Contracts consumed, not defined:**
 
 - BD-01: retry and idempotency
-- BD-04: worker topology
+- BD-04 / SD-02 / RFC-200: dedicated out-of-process worker topology and its composition-root boundary
 - BD-05: identity propagation contents
 - BD-06: event taxonomy and framing
 - BD-09: redaction policy
