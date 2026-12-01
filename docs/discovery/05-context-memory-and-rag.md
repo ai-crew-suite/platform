@@ -4,6 +4,8 @@ This staging file collects all raw research and design notes related to short-te
 
 > **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Every relational query, state record, and Mem0/vector namespace enforces it through PostgreSQL RLS or composite partition keys. “Multi-tenant” below means these administrative boundaries, not multi-organization SaaS or mutually untrusted organizations with separate IdPs.
 
+> **Governing launch-scope decision:** [SD-03](../requirements/RELEASE-SCOPE.md#resolved--sd-03-long-term-memory-mem0-at-launch) is resolved. Mem0 is a **core platform dependency at launch**, providing governed cross-run long-term memory alongside short-term session/checkpoint state and stateless RAG. Every Mem0 memory namespace, vector partition, and retrieval/extraction operation must enforce the verified `tenantId` and applicable `principalId` / scope boundaries under ADR-001 and RFC-201. A stripped-down launch with session memory and stateless RAG but without Mem0 is explicitly out of scope.
+
 ### Ephemeral Run Artifact Spillover Store
 <!-- Source: incoming/AGENT_COMMON_DESIGN_FLAWS.md (Prompt & Context Anti-Patterns) -->
 
@@ -564,7 +566,7 @@ Every candidate write must pass through the transactional Promotion Gate before 
 ### Architectural Boundary: Stateless RAG vs. Governed Stateful Memory
 <!-- Source: incoming/MEMORY_CHECKPOINTS_AND_RETRIEVAL_AUGMENTATION.md (Sections: A final note on what counts as memory) -->
 
-Basic semantic document lookup belongs to standard RAG; a dedicated **Memory Layer** is warranted only when the platform must satisfy four stateful requirements:
+Basic semantic document lookup remains standard stateless RAG. The launch platform also includes a dedicated **Mem0-powered Memory Layer** that satisfies four stateful requirements:
 
 1. **Cross-Session Continuity:** Maintaining coherent state across independent workflow runs and user sessions rather than stateless API turns.
 2. **Structured Recall Accuracy:** Separating deterministic policies and user preferences from probabilistic semantic facts and episodic patterns.
@@ -595,7 +597,7 @@ When `memory.add(...)` runs asynchronously after a stabilized turn, Mem0's inter
 
 #### 3. Hardened Adapter Configuration
 * **No Hardcoded Credentials:** Never embed PostgreSQL connection strings or provider API keys in source code; inject via Backstage `RootConfigService` / Secret Manager.
-* **Mandatory Tenant Predicate:** Every `memory.add()` and `memory.search()` call must pass `tenant_id` in scope/filter metadata so `pgvector` queries enforce tenant isolation prior to ranking.
+* **Mandatory Tenant Predicate:** Every Mem0 memory namespace, vector partition, and retrieval/extraction operation must be bound to the verified `tenantId` and applicable `principalId` / scope boundaries. Every `memory.add()` and `memory.search()` call must pass `tenant_id` in scope/filter metadata so `pgvector` queries enforce tenant isolation prior to ranking; unscoped or cross-boundary access is denied.
 
 ### Mem0 Compiler Boundaries, Safety Gating & Categorical Configuration
 <!-- Source: incoming/MEM0.md (Sections: Why Mem0 Only Asks for One LLM and One Embedder, Safety Gating: Mem0 vs. Client Code, Architecture for Vercel AI SDK & Temporal) -->
@@ -624,7 +626,7 @@ When end users create, edit, or delete memories via the Backstage "Manage My Mem
 ### Mem0 API Modes, Shared Contract & Platform-Only Capabilities
 <!-- Sources: https://docs.mem0.ai/platform/platform-vs-oss; https://docs.mem0.ai/open-source/features/rest-api; https://docs.mem0.ai/api-reference -->
 
-When governed Mem0 memory is enabled, the platform supports both self-hosted OSS and the managed Mem0 Platform API. The official product documentation identifies a shared core operation set (`add`, `search`, `get`, `get_all`, `update`, `delete`, `delete_all`, and per-memory `history`), but deployment, identity, authentication, filtering, and optional feature surfaces differ.
+Mem0 is a core platform dependency at launch. The platform supports both self-hosted OSS and the managed Mem0 Platform API. The official product documentation identifies a shared core operation set (`add`, `search`, `get`, `get_all`, `update`, `delete`, `delete_all`, and per-memory `history`), but deployment, identity, authentication, filtering, and optional feature surfaces differ.
 
 | Concern | Managed Mem0 Platform API | Self-Hosted Mem0 OSS API |
 | :-- | :-- | :-- |
