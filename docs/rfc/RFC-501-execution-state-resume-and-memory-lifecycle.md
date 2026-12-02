@@ -1,0 +1,367 @@
+# RFC-501: Execution State, Resume, and Memory Lifecycle
+
+- **Status:** Accepted → ADR-006
+- **RFC ID:** `RFC-501`
+- **Originating Subsystem:** 05 Context, Memory & RAG
+- **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs/Security/Observability
+- **Related Candidates:** **BD-02** (resolves the remaining state/memory lifecycle boundary; the vector-backend dimension was resolved separately by ADR-002 / RFC-500); **CF-11** (resolves); **CF-07** (resolves); **OWN-01** (resolves); `3.5.UR-03` and `3.5.UR-04` (resolve); `3.2.UR-01` (checkpoint-authority half only; the worker-topology half was resolved by SD-02 / RFC-200); **SD-03** (consumed as resolved Mem0 launch scope); **SD-14** (WORM archival guarantees, acknowledgement modes, and launch compliance posture explicitly deferred to Proposed RFC #7). Registers planning **Proposed RFC #5** from `docs/PLANNING.md` (grouping number, not an RFC ID).
+- **Related Capability Map IDs:** `3.2.PL-12`, `3.2.UR-01`; `3.5.PL-01`, `3.5.PL-02`, `3.5.PL-03`, `3.5.PL-07`, `3.5.PL-08`, `3.5.PL-09`, `3.5.PL-11`, `3.5.PL-12`, `3.5.UR-03`, `3.5.UR-04`; `3.6.PL-08`, `3.6.PL-19`; constrains `3.1.PL-01` (`.checkpoint`), `3.2.PL-07`, `3.2.PL-11`, `3.3.PL-07`, `3.4.PL-02`, `3.5.PL-10`, `3.6.PL-12`, `3.7.PL-13`, `3.7.PL-17`.
+- **Dependent REQ IDs:** `TBD`
+- **Target ADR(s):** [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md)
+
+## 1. Problem Statement & Constraints
+
+### 1.1 Resolution
+
+BD-02, CF-11, CF-07, OWN-01, `3.5.UR-04`, and the checkpoint-authority half of `3.2.UR-01` are resolved by ADR-006 and this RFC. This document is the registered form of planning **Proposed RFC #5** (*Execution state, resume, and memory lifecycle*). The platform makes Temporal the sole execution and resume authority, keeps PostgreSQL as the durable system of record for `SessionStore` and `RunStore`, retires the standalone `CheckpointStore` storage contract, defines the `ArtifactSink` claim-check envelope consumed by RFC-500, reconciles the memory taxonomy into orthogonal axes, confines Redis to ephemeral caching, and fixes Mem0 write-governance and erasure mechanics. This RFC is normative for the contracts it specifies; it does not reopen resolved SD-03, CF-06, or SD-02 scope.
+
+The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document are normative. TypeScript and SQL blocks define contract shape; concrete source-file layout remains an implementation concern under CD-03.
+
+### 1.2 Non-negotiable invariants
+
+| Reference | Required constraint |
+| :-- | :-- |
+| CD-04, RFC-002 | Deterministic workflow code performs no database, cache, object-storage, memory, or network I/O. Every persistence operation executes inside Temporal Activities with explicit retry and idempotency behavior. |
+| CD-05, RFC-200 | Fluent calls compile to serializable Graph IR plus pinned handlers executed on dedicated out-of-process workers. Live store clients and author closures are never serialized into Graph IR. |
+| CD-08 | Raw secrets and live credentials never enter workflow state, Temporal history, milestone snapshots, artifacts, or telemetry. Only opaque references cross those boundaries. |
+| ADR-001, RFC-201 | `tenantId` is required, non-empty, opaque, and resolved server-side from the trusted run/caller binding. Every store row, cache key, memory scope, and artifact enforces it fail-closed. |
+| CD-11, SD-03 | Mem0 is a core launch dependency for governed cross-run memory. This RFC integrates and governs Mem0; it does not make it optional. |
+| ADR-002, RFC-500 | Mem0 governed memory, `@vectorstores` document/inspection workloads, and direct Catalog lookups stay separate. RFC-500's `ArtifactRef` consumer contract is preserved unchanged; this RFC owns its issuance and persistence. |
+| CD-14 | Invalid store, cache, serializer, or upcaster configuration fails boot, not first run. |
+| 02 §Temporal Execution Authority | Temporal workflow state and history are authoritative for execution lifecycle. SQL state is projection or product record, never a resume cursor. |
+
+### 1.3 Ownership boundary
+
+| State / data class | Canonical owner | System of record |
+| :-- | :-- | :-- |
+| Execution cursor, step progress, crash recovery, resumption | Temporal workflow state & history | Temporal service |
+| Run product record & status projections | `RunStore` (hybrid per-column ownership, §2.4) | PostgreSQL |
+| Sessions, transcripts, compaction summaries | `SessionStore` | PostgreSQL |
+| `.checkpoint()` business milestones / evidence snapshots | `RunStore` milestone events + `ArtifactSink` payloads | PostgreSQL + object storage |
+| Artifact metadata & bytes | `ArtifactSink` (metadata) + artifact-bytes driver | PostgreSQL + object storage |
+| Cross-run governed memory | Memory Manager over Mem0 | Mem0 (OSS or Platform API) + PostgreSQL canonical index |
+| Ephemeral cache / scratch | Redis via `coreServices.cache` or a dedicated isolated connection | None (best-effort, TTL-bound) |
+| Audit records | `AuditLogSink` | PostgreSQL (WORM archival deferred to Proposed RFC #7) |
+
+### 1.4 Scope limits
+
+This RFC does not reopen vector storage (ADR-002 / RFC-500), worker topology (SD-02 / RFC-200), retry and determinism semantics (RFC-002), identity and credential contracts (RFC-201), or the run-event stream protocol (BD-06). It specifies the `AuditLogSink` interface boundary and correlation model, but WORM / immutable archival guarantees, acknowledgement and durability modes, and the launch compliance posture claims (SD-14) are **explicitly deferred to Proposed RFC #7** (*Shared redaction policy and boundary enforcement*), which also owns the redaction-policy internals consumed by `3.5.PL-10`. SD-17's advanced memory features (organizational knowledge promotion, self-healing memory, consolidation workflows, learned defaults) remain separate product decisions and are not implied by this state architecture.
+
+## 2. Proposed Architecture & Shared Contracts
+
+> This section is normative following acceptance into ADR-006. The heading retains the standard RFC template name.
+
+### 2.1 Temporal as sole execution and resume authority (CF-11, `3.2.PL-12`, `3.2.UR-01`)
+
+Temporal is the sole authority for workflow execution progress, crash recovery, and resumption. The only resume cursor is Temporal workflow state plus event history, addressed by `workflowId`:
+
+- `RunStore`, `SessionStore`, Redis, and any other store **MUST NOT** act as a resume cursor, and no component may reconstruct execution position by replaying SQL or cache rows into a live workflow.
+- Control-plane resume, steer, cancel, and approval-resolution operations dispatch through the Temporal client (signal/query/update against the running workflow) with state-validated continuation; they never mutate store rows to effect resumption.
+- SQL run projections answer *"what is visible about this run"* for UI, audit, and reporting. They never answer *"where does execution resume from."*
+- No store may fork or rewind execution. Restoring a prior business state requires explicit workflow logic (§2.5).
+
+### 2.2 PostgreSQL as the durable system of record; Redis confined to ephemeral caching (`3.5.UR-04`)
+
+PostgreSQL is the durable system of record for `SessionStore`, `RunStore`, `ArtifactSink` metadata, `AuditLogSink`, and the platform's canonical memory index, co-located with Backstage's `coreServices.database` under the DF-06 configuration seam. The prototype's `redis` backend option for `SessionStore` / `CheckpointStore` is removed: a cache cannot satisfy multi-day durability, transactional lineage, or RLS isolation requirements, and a second durable store would create a competing source of truth.
+
+Redis (via `coreServices.cache`, or a dedicated isolated connection per 05 §Backstage CacheService Backing Store & Redis Isolation) MAY hold strictly ephemeral, TTL-bound data: hot read caches of session transcripts and compaction summaries, rate-limit counters, and transient scratch (`ctx.cache`). Every cache entry MUST be rebuildable from PostgreSQL; every cache read MUST degrade to a PostgreSQL read on miss; cache keys MUST be hierarchically namespaced (`tenant:{tenantId}:principal:{principalRef}:session:{sessionId}:{key}`) to prevent cross-tenant or cross-session leakage; cache eviction MUST NOT lose any durable fact. Production deployments use TLS (`rediss://`), Redis ACLs, and boot-time connectivity probes; `store: memory` is development/test only.
+
+### 2.3 `SessionStore`: durable sessions, transcripts, and compaction (`3.5.PL-11`, `3.5.PL-12`)
+
+`SessionStore` persists first-class durable `Session` entities that span zero, one, or many sequential Temporal runs:
+
+- **Session record:** `sessionId`, `tenantId`, `initiatedByPrincipalId`, `catalogEntityRef?`, `visibilityScope`, status, timestamps, and bidirectional links to runs, message transcripts, approvals, and artifacts so follow-up runs reconstruct complete, auditable task context.
+- **Append-only transcript:** every user turn, ReAct reasoning/action step, tool call, tool result, and final response is an immutable directed-tree entry (`entryId`, `parentEntryId`, `branchId`, `entryType: 'message' | 'tool_call' | 'tool_result' | 'compaction_summary'`, `runId`, `nodeId`, `seq`, `schemaVersion`). Entries are never mutated or deleted in place; corrections and compaction append new nodes linked by `parentEntryId`.
+- **Versioned session compaction summaries (`3.5.PL-12`):** bounded, schema-versioned summary entries preserving the goal/contract reference, key decisions, open questions, and explicit lineage references back to source entries and artifacts. Compaction summaries are a compressed working view — never an authority capable of mutating or overriding an approved goal/workflow contract — and are strictly separate from (a) Mem0 cross-run long-term memory and (b) Temporal `continueAsNew` history compaction (`3.2.PL-07`), which is an execution-engine history-size concern invisible to session state.
+
+All `SessionStore` tables use tenant-first composite keys with RLS enforcement equivalent to RFC-500 §2.4 and carry `schemaVersion` handled by the upcaster registry (§2.10). Transcript reads for prompt assembly pass through the same redaction and scope policy as other memory reads.
+
+### 2.4 `RunStore`: hybrid per-column ownership (`3.2.PL-12`, CF-11)
+
+`RunStore` is a PostgreSQL table family whose columns are classified by authority:
+
+| Classification | Columns | Authority & conflict rule |
+| :-- | :-- | :-- |
+| **Temporal-reconcilable projection** | `status`, `temporalWorkflowId`, `temporalRunId`, `startedAt`, `completedAt`, `stepOutcomes`, `errorSummary` | Temporal wins on conflict. Values are rebuilt and reconciled from Temporal Visibility and History; the reconciler MAY overwrite them at any time. |
+| **Application-owned product** | `runId`, `tenantId`, `initiatedByPrincipalId`, `sessionId`, `catalogEntityRef`, `skillBundleVersion`, `.checkpoint()` milestone events, `artifactRefs`, `feedbackScoreId` | PostgreSQL is authoritative. These columns survive Temporal namespace retention expiry and MUST NOT be overwritten by reconciliation. |
+
+Rules:
+
+- The reconciler MUST write only Temporal-reconcilable projection columns. A reconciler write to an application-owned column is a contract violation and fails verification.
+- Application-owned columns are written once at run start, or appended (milestone events, `artifactRefs`) through idempotent Activities using RFC-002 stable operation keys.
+- Reads for UI/API may join both classes freely; only writes are classified. Every new column added to `RunStore` MUST be assigned exactly one classification at schema review.
+- Milestone events are append-only rows keyed `(runId, seq)` carrying `name`, `schemaVersion`, optional `artifactRef`, and timestamps — inheriting the retired `CheckpointStore`'s append-only and version-validation invariants (02 §Append-Only Checkpoints & Resume Version Validation) without acting as resume state.
+
+The full trade-off analysis against pure-projection and pure-application-owned designs is in §3 (Option set A) and is binding.
+
+### 2.5 Retiring `CheckpointStore`; `.checkpoint(name, data?)` milestone DSL (OWN-01, `3.5.PL-01`, CF-11)
+
+The standalone `CheckpointStore` storage contract is **retired and removed** from the runtime persistence contract set and from the `runtimeStoreExtensionPoint` registration surface; a `CheckpointStore` registration MUST fail boot. The launch persistence contracts are exactly four: `SessionStore`, `RunStore`, `ArtifactSink`, `AuditLogSink`. `CheckpointStore` existed to hold engine-managed resumable orchestration state for the pre-Temporal prototype; under CD-04 that role is fully served by Temporal workflow state and history, and keeping a second resumable-state store would re-create the dual-authority ambiguity recorded in CF-11.
+
+The author-facing `.checkpoint(name, data?)` fluent primitive is **retained** as an author-declared business milestone / evidence snapshot, with these semantics:
+
+1. **Compilation:** the builder records a `checkpoint` Graph IR node carrying the milestone `name`, an optional author Zod schema for `data`, and a pinned serialization handler reference. Compilation performs no I/O.
+2. **Execution:** the interpreter schedules an idempotent Temporal Activity (stable RFC-002 `operationKey` derived from run and node identity). The Activity appends a milestone event to `RunStore` (§2.4).
+3. **Optional snapshot data:** when `data` is supplied, the Activity validates it against the declared schema, serializes it with versioned schema metadata (`schemaId`, `schemaVersion`), encrypts it per deployment policy through the pluggable `StateSerializer` seam (retained from the retired contract — field-level payload encryption distinct from, and complementary to, Temporal's payload codec), rejects credential-shaped content per CD-08, and persists the payload to `ArtifactSink` (§2.6). The milestone row stores the resulting `ArtifactRef`.
+4. **No rewind semantics:** `.checkpoint()` NEVER rewinds Temporal execution, restores prior workflow state, or undoes external mutations. Any compensation requires explicit workflow logic (RFC-002 saga compensation). A dedicated `RestorePointStore` is reserved only if a future multi-resource rollback feature proves `RunStore` + `ArtifactSink` insufficient; no such store exists at launch.
+
+Invariants from the retired contract are preserved on their new homes: append-only `(runId, seq)` uniqueness and strict `stateVersion` validation move to `RunStore` milestone events and the upcaster registry (§2.10); the `StateSerializer` seam moves to the `ArtifactSink` / milestone write path; boot connectivity probes apply to all remaining stores (CD-14).
+
+### 2.6 `ArtifactSink` and the canonical `ArtifactRef` claim-check envelope (BD-02; consumed by RFC-500)
+
+`ArtifactSink` splits artifact metadata from artifact bytes (claim-check). The combined contract — PostgreSQL metadata registry plus a pluggable bytes driver — is the "ArtifactStore" capability referenced by RFC-500 and `docs/PLANNING.md`; this RFC owns its issuance, resolution, offload thresholds, TTL/retention, and cleanup.
+
+- **Metadata (PostgreSQL, tenant-first composite keys + RLS):** `artifactId`, `tenantId`, `runId`, `sessionId`, `sha256`, `contentType`, `byteSize`, `classification`, `retentionUntil`, `legalHold`, `storageUri`, `createdAt`, `schemaVersion`.
+- **Bytes (pluggable driver):** object storage (S3 / GCS / Azure Blob) in production, behind a driver interface bound in the worker composition root. A local filesystem / PostgreSQL dev driver MAY be used for development and test only and MUST NOT be a production fallback. Deployments MAY configure inline SQL (`bytea`) storage for small artifacts below a configured byte threshold `[TBD: threshold]`; at or above the threshold, bytes MUST go to the object driver. `storageUri` records the driver-relative location and is never exposed to workflows or models as a fetchable URL.
+- **`ArtifactRef` envelope:** the opaque handle defined by RFC-500 §2.6 (`artifactId`, optional `mediaType`, optional `contentSha256`) is the canonical claim-check reference. It carries no tenant or principal claim; every resolution re-verifies scope against authoritative metadata (anti-IDOR), integrity against `sha256`, and `retentionUntil` / `legalHold` state before any bytes are read.
+- **Offload discipline:** producers (`CapabilityGateway` output offload, large Activity results, `.checkpoint()` snapshots) MUST offload oversized values before scheduling a Temporal Activity; receiving an oversized inline payload inside an Activity is already too late to protect history (RFC-500 §2.6, ADR-002 Decision 5).
+- **Payload treatment:** bytes are encrypted at rest per deployment policy (KMS/envelope seam, `3.7.PL-13`) and pass the pre-persistence redaction gate (`3.5.PL-10`; policy internals owned by Proposed RFC #7). Logs, traces, and metrics record artifact IDs, sizes, classifications, and outcomes — never content.
+- **Lifecycle:** `retentionUntil` is enforced by the retention sweepers (§2.11); `legalHold: true` blocks purge; run/session linkage supports erasure propagation (§2.9) and session lineage (§2.3).
+
+### 2.7 Orthogonal memory taxonomy (CF-07, `3.5.UR-03`)
+
+CF-07 is reconciled by treating memory as three orthogonal axes rather than competing tier lists:
+
+1. **Dataflow horizon (where data lives):** ephemeral working context (in-turn messages and run scratch held in Temporal workflow state) → durable session and compaction (`SessionStore` in PostgreSQL) → cross-run governed memory (Mem0) and audit (`AuditLogSink`). Promotion between horizons is explicit and gated; nothing crosses horizons implicitly.
+2. **Scope hierarchy (who may see it):** the structural scope tuple `(tenantId, principalId, agentId, entityRef?, sessionId?, runId?)`. `tenantId` and `principalId` come only from the RFC-201 trusted binding — never from model output, author filters, or client headers. Scope components are hard pre-ranking predicates on every read and write, never post-ranking filters. Relevance signals (repository, project, tags) live in metadata columns, not in the scope tuple.
+3. **Memory type and prompt eligibility (what it is):**
+
+| Type | Content | Retrieval | Prompt eligibility |
+| :-- | :-- | :-- | :-- |
+| `Policy` | Admin-authored rules, compliance guardrails, approval thresholds | Exact structured lookup only | Injected deterministically |
+| `Preference` | User/team defaults and formatting/workflow rules | Exact structured lookup; Mem0 extraction for candidates | Injected; user-editable |
+| `Fact` | Verified domain/entity knowledge with provenance | Semantic retrieval via Mem0 under hard scope predicates | Injected (bounded, provenance-tagged) |
+| `Episodic` | Distilled past run outcomes and lessons | Semantic retrieval via Mem0 under hard scope predicates | Injected (bounded, provenance-tagged) |
+| `Trace` | Audit/telemetry records (transcripts, step logs, spans) | Direct replay by `runId`; audit queries only | **Strictly forbidden from raw prompt injection** |
+
+Mem0 mapping: `Policy` is never auto-extracted (admin/GitOps authoring only, deterministic SQL lookup); `Preference`, `Fact`, and `Episodic` are the only Mem0 `customCategories`; `Trace` is excluded from Mem0 entirely and lives in `SessionStore` / `RunStore` / `AuditLogSink` / OTel. Raw transcripts MUST NOT be embedded into semantic memory; only distilled, redacted candidates enter Mem0 through the write-gates in §2.8. Retrieved memories are advisory, provenance- and freshness-tagged context: they never override approved goal contracts, RBAC decisions, budgets, or verification evidence.
+
+### 2.8 Mem0 governance: tiered provenance write-gates (`3.5.PL-07`)
+
+Every candidate memory write passes two mandatory platform gates and one policy-configurable gate:
+
+1. **Pre-persistence redaction (mandatory, non-overridable):** before any text reaches Mem0 or an embedding call, the shared redaction policy (`3.5.PL-10`; internals owned by Proposed RFC #7) screens and redacts or drops it. No configuration, role, or user toggle disables this gate.
+2. **Source provenance tagging (mandatory, non-overridable):** every candidate is tagged with exactly one provenance class: `USER_EXPLICIT` (direct authenticated user statements), `AGENT_SYNTHESIZED_INTERNAL` (agent-derived from first-party run context), or `UNTRUSTED_EXTERNAL_DATA` (issue bodies, PR text, CI logs, web fetches, third-party payloads).
+3. **Org/tenant admin policy-configurable approval:** candidates derived from `UNTRUSTED_EXTERNAL_DATA`, or targeting shared/organizational scope (`entityRef` or tenant-wide), are blocked from auto-promotion by default and require policy-configured human approval or quarantine. `USER_EXPLICIT` candidates targeting `principal` scope auto-admit after redaction. Administrators may tighten — never loosen below — these defaults per tenant and data class.
+
+Write status (`active`, `provisional`, `quarantined`) is computed internally by the Memory Manager — never caller-supplied — and deduplication uses `(contentHash, scopeTuple)`. The full trade-off analysis against blunt taint blocking and user-toggled gates is in §3 (Option set D) and is binding.
+
+### 2.9 Temporal-backed asynchronous erasure (`3.6.PL-08`, `3.5.PL-08`)
+
+User-initiated memory deletion ("Manage My Memory") executes as:
+
+1. The control plane marks the canonical PostgreSQL memory index row `PENDING_DELETION` in the same transaction that records the deletion request and an `AuditLogSink` event. `PENDING_DELETION` rows are excluded from prompt assembly and retrieval immediately — before any Mem0 call completes.
+2. It launches a `deleteUserMemoryWorkflow` (Temporal) that performs paginated deletion against the configured Mem0 backend (OSS or Platform API), then read-back verification that no in-scope records remain.
+3. On verified completion the row transitions to `COMPLETE` and is hard-deleted or tombstoned per retention policy; caches are invalidated. On failure the row stays `PENDING_DELETION` (still excluded from prompts) with workflow retry and operator alerting — a failed remote erasure is never reported as complete.
+
+The same workflow family propagates erasure to artifact bytes and derived data whose classification requires it, honoring `legalHold`.
+
+### 2.10 Startup-validated upcaster registry (`3.5.PL-02`)
+
+Each persisted record family (`SessionStore` entries, `RunStore` rows and milestone events, `ArtifactSink` metadata) carries an explicit `schemaVersion`. Schema evolution is handled by an upcaster registry:
+
+- Upcasters are pure, deterministic functions forming explicit version chains (`v1 → v2 → v3`) per record family; they perform no I/O, clock, or random access.
+- All registered chains are validated at boot (CD-14): every persisted version must have a complete upcast path to the current version, or boot fails.
+- Reads upcast to the current version at the store boundary; writes always persist the current version. Upcasting is total — no reader outside the store boundary may branch on `schemaVersion`.
+- This registry is strictly separate from Temporal workflow versioning (`3.2.PL-08`; `patched` / `getVersion`), which governs replay compatibility of workflow code, not the shape of stored payloads.
+
+### 2.11 Policy-driven retention sweepers (`3.5.PL-09`)
+
+Scheduled Temporal sweeper workflows (single-scheduler discipline, `3.2.PL-18`) enforce per-class TTLs across `ArtifactSink`, `SessionStore`, and `RunStore`:
+
+- Every record carries its retention class (`retentionUntil` / `expiresAt`); sweepers evaluate plaintext metadata only, never decrypted payloads.
+- `legalHold` (artifacts) and active-session linkage block purge; every hold and skip is recorded with provenance.
+- Purges are hard deletes — tenant-scoped, batched, and idempotent — and every purge emits an `AuditLogSink` event. Sweepers are isolated background workflows, never coupled into run orchestration loops.
+- Sweepers also collect expired claim-check bytes, orphaned artifacts (metadata without bytes or bytes without metadata), and `.checkpoint()` snapshot payloads past retention.
+
+### 2.12 `AuditLogSink` boundary and the SD-14 deferral
+
+`AuditLogSink` is an append-only PostgreSQL sink for non-repudiable records: HITL decisions, authorization decisions, credential usage, capability invocations, memory governance actions (promotion, quarantine, erasure), retention purges, and administrative changes. Every record carries correlation identifiers (`tenantId`, `runId?`, `sessionId?`, `principalId`, OTel `traceId`) so audit trails join deterministically to `RunStore` runs and `SessionStore` sessions without embedding payload content.
+
+**Deferred to Proposed RFC #7** (*Shared redaction policy and boundary enforcement*): WORM / immutable archival guarantees, acknowledgement and durability modes (synchronous write vs. transactional outbox), and the launch compliance posture claims (SOC-2 / HIPAA / FINRA) under SD-14, together with the redaction-policy internals consumed by `3.5.PL-10`. No requirement may claim WORM archival or a named compliance regime from this RFC alone.
+
+## 3. Alternatives Considered & Trade-offs
+
+### Option set A — `RunStore` ownership model
+
+#### Option A1: Hybrid per-column classification (Recommended)
+
+- **Pros:** One queryable run record serves UI, audit, and reconciliation. Status projections stay rebuildable from Temporal Visibility/History while product lineage (initiator, session linkage, catalog entity, skill-bundle version, milestone events, artifact refs, feedback linkage) survives Temporal namespace retention expiry. The reconciler physically cannot destroy business lineage, and conflict rules stay simple: Temporal wins on its columns, the application owns its own.
+- **Cons / Risks:** Column classification must be enforced by typed write paths and contract tests; every new column requires a classification decision at schema review. Mitigated by the write-path guard and boot-time schema validation in §2.4.
+
+#### Option A2: Pure Temporal-reconcilable projection
+
+- **Pros:** A single authority for the whole record; trivial conflict rules; the store can be dropped and rebuilt wholesale.
+- **Cons / Risks:** Temporal namespace retention expiry would erase the only copy of product lineage; reconciliation could clobber user-facing corrections and appended product data; long-lived session and audit queries would depend on history availability. Rejected.
+
+#### Option A3: Pure application-owned SQL record
+
+- **Pros:** Simple ownership; no reconciler required.
+- **Cons / Risks:** SQL status would drift from Temporal truth after crashes, retries, and abandoned runs, inviting control-plane decisions from stale state and re-introducing a second execution authority — exactly the CF-11 ambiguity. Rejected.
+
+### Option set B — Checkpoint authority (CF-11, OWN-01)
+
+#### Option B1: Temporal authority + milestone DSL; retire `CheckpointStore` (Recommended)
+
+- **Pros:** Eliminates the dual resume-authority ambiguity. Execution state has exactly one home (Temporal), business milestones have exactly one home (`RunStore` + `ArtifactSink`), and authors keep the expressive `.checkpoint()` primitive for evidence capture. Store surface shrinks from five contracts to four.
+- **Cons / Risks:** The prototype's `RedisCheckpointStore` and `CheckpointStore` extension registration must be removed (greenfield; no migration obligation under CD-01). Authors migrating from the prototype must learn that `.checkpoint()` is not a restore point — mitigated by DSL documentation and the compile-time schema contract.
+
+#### Option B2: Keep `CheckpointStore` (Redis or SQL) as resumable orchestration state alongside Temporal
+
+- **Pros:** Preserves the prototype contract unchanged.
+- **Cons / Risks:** Two stores claiming resume authority can diverge after crashes and retries (split-brain resume); sliding-TTL eviction of "durable" state; duplicated encryption/versioning machinery; resume semantics no longer benefit from Temporal's replay verification. Rejected.
+
+#### Option B3: Keep `.checkpoint()` as a true restore-point mechanism with a dedicated `RestorePointStore` now
+
+- **Pros:** Would support future multi-resource rollback scenarios.
+- **Cons / Risks:** No launch capability requires cross-resource rollback; rewind semantics would conflict with Temporal's execution authority and require compensation design the platform has deliberately scoped to explicit saga logic (RFC-002). Rejected for launch; the store is reserved as a future addition if `RunStore` + `ArtifactSink` prove insufficient.
+
+### Option set C — Session/checkpoint backing store (`3.5.UR-04`)
+
+#### Option C1: PostgreSQL system of record + ephemeral Redis cache (Recommended)
+
+- **Pros:** Single durable substrate with RLS, transactions, and backup/restore parity with the rest of the platform (05 §Persistence Split); cache layer adds read latency relief without any durability claim; no competing source of truth.
+- **Cons / Risks:** Session read paths must implement disciplined cache invalidation and namespacing; hot transcript reads add PostgreSQL load on cache miss storms. Accepted with the rebuildable-cache rules in §2.2.
+
+#### Option C2: Redis as the primary store for sessions and checkpoints
+
+- **Pros:** Low-latency key access; simple TTL model.
+- **Cons / Risks:** Eviction under memory pressure silently destroys "durable" sessions; no RLS, joins, or transactional lineage to runs/approvals/artifacts; multi-day paused sessions outlive cache comfort; a second stateful service duplicates retention, backup, and isolation machinery. Rejected.
+
+#### Option C3: Temporal history as the only session/transcript store
+
+- **Pros:** No additional store.
+- **Cons / Risks:** History is execution-scoped, retention-limited, and not queryable product data; sessions span multiple runs and outlive workflow retention; transcript search and compaction lineage would require scanning histories. Rejected.
+
+### Option set D — Mem0 write-gates (`3.5.PL-07`)
+
+#### Option D1: Tiered provenance + policy gates (Recommended)
+
+- **Pros:** Safety-critical gates (redaction, provenance tagging) are always on and non-overridable, while the business judgment call — whether external-data-derived or shared-scope candidates auto-promote — sits with org/tenant admins as policy. Explicit user preferences keep a frictionless path. Provenance classes make every later governance decision (quarantine, decay, erasure) auditable.
+- **Cons / Risks:** Requires disciplined provenance tagging at every candidate source and a policy surface admins must understand. Mitigated by computing provenance in trusted Activity code, never from model output.
+
+#### Option D2: Blunt run-wide taint blocking
+
+- **Pros:** Trivially simple: a tainted run writes nothing durable.
+- **Cons / Risks:** Any run that touches external data (most real workflows) can never produce durable learnings — including verified, user-confirmed outcomes — gutting the memory capability. All-or-nothing run granularity confuses data provenance with run identity. Rejected as the sole mechanism; an equivalent posture remains available to admins as a strict policy configuration of Option D1.
+
+#### Option D3: User-toggled gates
+
+- **Pros:** Maximum end-user control and transparency.
+- **Cons / Risks:** Safety screening becomes a preference: prompt injection or social engineering can steer a user (or a helpful agent) into loosening the gate, and governance stops being enforceable by the organization. Rejected; user controls are limited to memory CRUD and feedback, never to disabling mandatory gates.
+
+### Option set E — Artifact persistence
+
+#### Option E1: Metadata/bytes claim-check split with pluggable drivers (Recommended)
+
+- **Pros:** PostgreSQL stays lean for metadata, lineage, retention, and RLS while bulk bytes use purpose-built object storage; the dev driver preserves local parity; inline small artifacts avoid object-storage round-trips for bounded payloads; encryption and lifecycle policies apply per classification.
+- **Cons / Risks:** Two storage paths to operate and sweep (metadata vs. bytes), requiring orphan collection and consistency checks. Accepted with the sweeper duties in §2.11.
+
+#### Option E2: All-inline SQL blobs
+
+- **Pros:** One store; transactional simplicity.
+- **Cons / Risks:** Bloats the operational database and its backups, weakens lifecycle and encryption tiering, and couples artifact throughput to the relational engine. Rejected except for the bounded small-artifact inline option within E1.
+
+## 4. Failure Modes, Security & Operational Impact
+
+### 4.1 Failure and retry behavior
+
+| Condition | Required behavior |
+| :-- | :-- |
+| Component attempts to resume from `RunStore` / `SessionStore` / Redis state | Contract violation. Resume paths accept only a Temporal `workflowId` and dispatch via the Temporal client; architecture tests enforce. |
+| Reconciler conflict on projection columns | Temporal wins; the projection is overwritten and a drift metric emitted. |
+| Reconciler attempts to write application-owned columns | Rejected by the typed write path; contract test failure and runtime guard error. |
+| `.checkpoint()` Activity retry after milestone write | Idempotent via `operationKey` and `(runId, seq)` uniqueness; no duplicate milestone or artifact. |
+| Snapshot schema-validation, redaction, or encryption failure | Non-retryable contract error; no milestone row and no partial artifact is recorded. |
+| Artifact missing, expired, held, digest-mismatched, or cross-tenant | Fail closed with a sanitized, non-enumerating, non-retryable result; never substitute another tenant's artifact or fetch a handle as a URL. |
+| Redis unavailable or entries evicted | Degrade to PostgreSQL reads; runs never fail over cache loss; cache contents are never treated as durable. |
+| Pre-persistence redaction failure on a memory candidate | Candidate dropped or quarantined; the Mem0 write is not attempted; audit event emitted. |
+| Mem0 backend failure during erasure | Row stays `PENDING_DELETION` (still excluded from prompts); `deleteUserMemoryWorkflow` retries with operator alerting; completion is never reported prematurely. |
+| Sweeper encounters `legalHold` or active-session linkage | Record skipped with provenance; held data is never purged. |
+| Unknown `schemaVersion` encountered at read | Fail closed; boot chain validation should have prevented this, so it is treated and alerted as a data-corruption signal. |
+
+### 4.2 Security and data governance
+
+- Every store table uses tenant-first composite keys with RLS equivalent to RFC-500 §2.4; cache keys and Mem0 scopes carry the same verified `tenantId` / `principalId` from RFC-201's trusted binding, never from model output or client input.
+- No raw secrets in workflow state, milestone snapshots, artifacts, memory records, or telemetry (CD-08); the `StateSerializer` / KMS envelope seam encrypts artifact and snapshot payloads at rest, complementary to Temporal's payload codec.
+- Redaction runs before Mem0 writes, embedding calls, and artifact persistence (`3.5.PL-10`); retrieved memories are advisory, provenance-tagged context — never authority over goal contracts, RBAC, budgets, or evidence.
+- `Trace`-type records are excluded from prompt assembly by construction; raw transcripts are never embedded into semantic memory.
+- Audit records correlate via identifiers only; they never embed payload content. WORM and compliance-posture claims await Proposed RFC #7 (SD-14).
+
+### 4.3 Operational and verification impact
+
+Deployments provision PostgreSQL schemas/RLS for the four contracts, an object-storage bucket and credentials for the artifact bytes driver, optional Redis, and sweeper schedules; boot validates connectivity, configuration, RLS presence, and upcaster-chain completeness (CD-14). Retention classes, offload thresholds, and cache TTLs are typed `config.d.ts` values `[TBD: threshold]`.
+
+The launch verification suite MUST include:
+
+1. **Store contract tests:** the four persistence contracts; a `CheckpointStore` registration fails boot; `StateSerializer` seam behavior.
+2. **Authority tests:** resume/steer/cancel dispatch only through Temporal; reconciler writes only projection columns; conflict resolution favors Temporal.
+3. **Temporal replay tests:** no store/cache/object I/O in workflow code; `.checkpoint()` Activity idempotence across retries; history contains no snapshot payloads — only `ArtifactRef` handles.
+4. **Tenant-isolation tests:** RLS on all store tables, cache-key namespacing, Mem0 scope enforcement, artifact anti-IDOR and non-enumerating denial.
+5. **Write-gate tests:** provenance-class assignment, mandatory redaction before Mem0/embeddings, default approval blocking for `UNTRUSTED_EXTERNAL_DATA` and shared-scope candidates, auto-admit for `USER_EXPLICIT` principal-scope candidates, no user toggle disables mandatory gates.
+6. **Erasure tests:** immediate `PENDING_DELETION` prompt exclusion, paginated Mem0 deletion, read-back verification, failure semantics, cache invalidation.
+7. **Upcaster tests:** boot-time chain completeness validation, upcaster purity, golden `v1 → current` fixtures per record family; no interaction with Temporal `patched`/`getVersion` behavior.
+8. **Sweeper drills:** TTL purges across `ArtifactSink` / `SessionStore` / `RunStore`, legal-hold blocking, orphan bytes/metadata collection, audit emission.
+9. **Artifact tests:** threshold routing between inline SQL and object driver, digest verification, dev-driver rejected in production configuration.
+
+## 5. Open Questions & Resolution Checklist
+
+No architectural question remains open for BD-02, CF-11, CF-07, OWN-01, `3.5.UR-04`, or the checkpoint-authority half of `3.2.UR-01`. Numeric size, TTL, and retention values remain `[TBD: threshold]` for downstream requirements and configuration and do not reopen this decision. WORM archival, audit acknowledgement modes, and compliance posture (SD-14) are explicitly deferred to Proposed RFC #7 and remain open there.
+
+- [x] Make Temporal the sole execution and resume authority; forbid store-based resume cursors.
+- [x] Keep PostgreSQL as the durable system of record for `SessionStore` and `RunStore`; confine Redis to ephemeral, rebuildable caching.
+- [x] Resolve `RunStore` authority with hybrid per-column classification (Temporal-reconcilable projection vs. application-owned product columns).
+- [x] Retire the standalone `CheckpointStore`; retain `.checkpoint(name, data?)` as an idempotent milestone/evidence primitive with no rewind semantics.
+- [x] Define the `ArtifactSink` metadata/bytes claim-check split and canonical `ArtifactRef` envelope consumed by RFC-500.
+- [x] Reconcile the memory taxonomy into orthogonal dataflow-horizon, scope-hierarchy, and memory-type axes; forbid `Trace` prompt injection.
+- [x] Fix Mem0 governance: mandatory redaction + provenance tagging, policy-configurable approval for external-data and shared-scope candidates.
+- [x] Specify Temporal-backed asynchronous erasure with immediate prompt exclusion and read-back verification.
+- [x] Define the startup-validated upcaster registry, policy-driven retention sweepers, and the `AuditLogSink` boundary with SD-14 deferred to Proposed RFC #7.
+
+## 6. Subsystem Responsibility & Target REQ Mapping
+
+All REQ IDs are `TBD` until their SUBSYSTEM passes assign IDs from the blocks in `docs/requirements/00-INDEX.md`.
+
+| Subsystem | Canonical Responsibility | Target REQ Block / IDs |
+| :-------- | :----------------------- | :--------------------- |
+| `01 workflow-authoring-sdk` | Own the `.checkpoint(name, data?)` DSL signature, its Graph IR node shape, author Zod schema binding, and compile-time documentation that milestones are not restore points. | `REQ-1xx` (TBD) |
+| `02 durable-execution-engine` | Own Temporal resume/authority dispatch, interpreter Activity scheduling for milestones/reconciliation/erasure/sweepers, stable `operationKey` derivation, replay protection, and the reconciler honoring the `RunStore` column classification. | `REQ-2xx` (TBD) |
+| `03 agent-reasoning-runtime` | Own prompt assembly honoring memory-type eligibility (`Trace` never injected; bounded provenance-tagged memory injection) and session compaction triggers consumed from `SessionStore`. | `REQ-3xx` (TBD) |
+| `04 tool-and-capability-registry` | Own `CapabilityGateway` pre-dispatch offload of oversized outputs to `ArtifactSink` and bounded inline results; no semantic clustering (OOS-04). | `REQ-4xx` (TBD) |
+| `05 context-memory-and-rag` | Own the `SessionStore` / `RunStore` / `ArtifactSink` / `AuditLogSink` contracts and PostgreSQL schemas/RLS, the upcaster registry, the memory taxonomy and Memory Manager write-gates, the erasure workflow Activities, the retention sweepers, and the artifact bytes drivers. | `REQ-5xx` (TBD) |
+| `06 backstage-control-plane` | Own session/memory management APIs and UI (including "Manage My Memory"), resume endpoints that dispatch to Temporal, erasure launch endpoints, and validated store/cache/driver registration and configuration. | `REQ-6xx` (TBD) |
+| `07 nfrs-security-observability` | Own redaction/encryption seam standards, the data-retention purge standard, tenant-isolation and secret/payload-leak verification, and the audit-correlation standard. | `REQ-0xx` (TBD) |
+
+| Capability-map ID | This RFC | Remaining owner |
+| :-- | :-- | :-- |
+| `3.2.PL-12` | **Owns** Temporal authority and the `RunStore` hybrid column classification | 02 reconciler implementation |
+| `3.2.UR-01` | **Owns and resolves** the checkpoint-authority half (worker-topology half: SD-02 / RFC-200) | ADR-006 |
+| `3.5.PL-01` | **Owns** the four-contract persistence surface; retires `CheckpointStore` | ADR-006 |
+| `3.5.PL-02` | **Owns** the upcaster registry contract | ADR-006 |
+| `3.5.PL-03` | **Owns** artifact spillover persistence, thresholds, and lifecycle | RFC-500 (inspection consumer only) |
+| `3.5.PL-07` | **Owns** tiered provenance write-gates; consumes scope keys from RFC-201 | ADR-006 |
+| `3.5.PL-08` | **Owns** erasure mechanics shared with `3.6.PL-08` | 06 control-plane surface |
+| `3.5.PL-09` | **Owns** sweeper workflow policy and legal-hold handling | ADR-006 |
+| `3.5.PL-11` / `3.5.PL-12` | **Owns** `SessionStore` session, transcript, and compaction contracts | ADR-006 |
+| `3.5.UR-03` | **Owns and resolves** the memory taxonomy (CF-07) | ADR-006 |
+| `3.5.UR-04` | **Owns and resolves** Redis-vs-SQL placement (BD-02) | ADR-006 |
+| `3.6.PL-08` | **Owns** erasure/governance mechanics behind the UI | 06 UI/API surface |
+| `3.6.PL-19` | **Constrains** session APIs to re-authorized `SessionStore` reads | 06 control plane |
+| `3.5.PL-10` | **Consumes** the pre-persistence redaction gate | Proposed RFC #7 (policy internals) |
+| `3.7.PL-05` / `3.6.PL-12` | **Defines** the `AuditLogSink` interface and correlation boundary | Proposed RFC #7 (WORM, ack modes, SD-14) |
+
+**Contracts consumed, not redefined:** ADR-001 and RFC-201 (tenant/principal authority); RFC-001 (portable ports and composition roots); RFC-002 (Activity placement, retry ownership, stable operation identity); RFC-200 (dedicated workers, pinned handlers); ADR-002 / RFC-500 (`ArtifactRef` consumer contract, `@vectorstores` separation); CD-11 / SD-03 (Mem0 as a core launch dependency).
+
+## 7. Sources
+
+- `docs/PLANNING.md` — Proposed RFC #5 grouping (execution state, resume, and memory lifecycle)
+- `docs/requirements/RELEASE-SCOPE.md` — BD-02, CF-07, CF-11, OWN-01, SD-03, SD-14, `3.2.UR-01`, `3.5.UR-03`, `3.5.UR-04`
+- `docs/discovery/02-durable-execution-engine.md` — §Temporal Execution Authority, Projection Reconciliation & Cascading Cancellation (P3); §Authoritative Workflow State vs. Conversation History; §Append-Only Checkpoints & Resume Version Validation; §Checkpoint & State-Patch Secret Rejection Guard; §Temporal `Continue-As-New` Compaction & Async Post-Turn Mem0 Extraction; §Single-Writer Temporal State Machine & Serialized Mem0 Writer Workflows; §Temporal Namespace Retention & Nightly Compliance Sweeper Workflow
+- `docs/discovery/05-context-memory-and-rag.md` — §Decoupled Runtime Persistence Contracts & Dedicated Redis Isolation; §Short-Term Checkpoint Store Schema & Composite Key Invariant; §Pluggable `StateSerializer` Seam on `CheckpointStore`; §First-Class Durable `Session` Entity & Relational Lineage (P7); §Long-Session Context Compaction & Traceable Checkpoints (P15); §Unified Append-Only Session & ReAct Step Transcript Model; §Three-Tier Memory Hierarchy, Multi-Tenant Mem0 Scoping & Poisoning Write-Gates; §Five-Type Memory Architecture, Pre-Ranking Scope Predicates & Promotion Gates; §Memory Manager Architecture & Write-Path Governance; §Memory Privacy Primitives, Atomic Erasure & Retention Sweepers; §Converged Storage Substrate; §Mem0 Integration Architecture & Taxonomy Mapping; §Mem0 Compiler Boundaries, Safety Gating & Categorical Configuration; §User-Initiated Memory CRUD & Governance Reconciliation; §Backstage CacheService Backing Store & Redis Isolation; §Persistence Split: PostgreSQL State Logs & Mem0 + Vector Store; §Directed-Tree Session Persistence & Anti-Escalation Memory Scoping
+- `docs/discovery/06-backstage-control-plane.md` — §`runtimeStoreExtensionPoint` & Per-Contract Registration Guards; §Governed Task Session APIs & Cross-Surface Re-Authorization (P7); §"Manage My Memory" Backstage UI & Control Plane API; §Control-Plane Outcome Webhook Reconciliation (`RunStore` Survival Updates); §Pluggable `AuditLogSink` Extension Point & Identity Binding
+- `docs/adr/ADR-001-single-organization-tenancy.md` — tenant boundary and storage isolation
+- `docs/adr/ADR-002-vector-storage-and-rag-architecture.md` — vector separation and claim-check inspection decision
+- `docs/rfc/RFC-002-determinism-retries-and-resilience.md` — Activity boundary, retry ownership, operation identity
+- `docs/rfc/RFC-200-control-plane-worker-topology.md` — dedicated workers and control-plane dispatch
+- `docs/rfc/RFC-201-identity-and-tenant-context.md` — trusted tenant/principal binding
+- `docs/rfc/RFC-500-vector-stores-and-large-output-inspection.md` — `ArtifactRef` consumer contract and inspection boundary
