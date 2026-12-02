@@ -43,7 +43,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 
 ### 1.4 Scope limits
 
-This RFC owns payload treatment (detection, redaction, blocking) and the audit pipeline; it does not own the run-event wire protocol or SSE event framing (BD-06), Temporal payload-codec encryption (02), approval digest mechanics (ADR-007), memory write-gate provenance policy (ADR-006), or budget accounting (OWN-02 / upcoming Proposed RFC #8). The "Model response → runtime" ingress treatment is an ingress classification/scrubbing stage of the model gate (§2.4.2), not a separate engine. Reversible tokenization, DSSE attestation, automated PITR/DR drill orchestration, and customer-managed BYOK rotation are explicitly deferred (DF-10–DF-13) with seams preserved.
+This RFC owns payload treatment (detection, redaction, blocking) and the audit pipeline; it does not own the run-event wire protocol or SSE event framing (BD-06), Temporal payload-codec encryption (02), approval digest mechanics (ADR-007), memory write-gate provenance policy (ADR-006), or budget accounting (OWN-02 — resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md)). The "Model response → runtime" ingress treatment is an ingress classification/scrubbing stage of the model gate (§2.4.2), not a separate engine. Reversible tokenization, DSSE attestation, automated PITR/DR drill orchestration, and customer-managed BYOK rotation are explicitly deferred (DF-10–DF-13) with seams preserved.
 
 ## 2. Proposed Architecture & Shared Contracts
 

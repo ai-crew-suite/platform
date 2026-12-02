@@ -12,6 +12,8 @@ This staging file collects all raw research and design notes related to single-n
 
 > **Governing execution-boundary decision:** [SD-10](../requirements/RELEASE-SCOPE.md#resolved--sd-10-local-and-browser-execution) is resolved by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md): workflow model calls are never routed to end-user developer machines, so there is no `local-private` workstation model tier ([§9 `OOS-08`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)) — a permanent non-goal, not a deferral. `ModelRegistry` logical tiers and failover chains resolve only to server-side, centrally governed enterprise endpoints under platform policy, budgets, and redaction. Notes below describing workstation GPU / Ollama tiers or on-device inference are historical design exploration only; on-device analysis of sensitive local content belongs to local IDE coding agents.
 
+> **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). `ModelExecutor` executes pre-call `reserve()` and post-call `settle()` against the `FinOpsLedgerStore`, prices usage at execution time against the active rate card (snapshotting `rateCardVersion` and unit rates onto each immutable ledger entry), and triggers a mid-stream `AbortSignal` cutoff at remaining-budget exhaustion (minor overshoot possible from provider chunk granularity). Provider-omitted usage settles as `usageStatus: 'UNKNOWN'` with null tokens/cost — never coerced to zero — capped per run (`maxUnknownCallsPerRun`, default `1`, `FINOPS_UNKNOWN_USAGE_LIMIT`). Notes below computing "exact USD cost" are superseded by currency-aware `Money` metering with same-currency V1 enforcement (`FINOPS_CURRENCY_MISMATCH`).
+
 ### Node-Level Token Usage Emission & Run Budget Enforcement
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
@@ -596,6 +598,8 @@ When `ModelExecutor` executes `ctx.ai.streamText` or `ctx.ai.streamObject`:
 
 ### Rate-Card Token Metering & Mid-Stream Budget Cutoff in `ModelExecutor`
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureFinOps(config)) -->
+
+> **Governing decision (ADR-009 / RFC-005):** Metering is currency-aware `Money` math against the versioned `RateCard` (not "exact USD cost"); each ledger entry snapshots `rateCardVersion` and unit rates so historical spend never reprices retroactively. Mid-stream cutoff uses incremental estimates against reserved headroom and aborts via `AbortSignal`; overshoot from provider chunk granularity is settled honestly into the ledger.
 
 * **Rate-Card Calculation:** After every `generateText`, `streamText`, or `generateObject` call, `ModelExecutor` multiplies reported `promptTokens` and `completionTokens` against the platform's centrally maintained model rate card to compute exact USD cost.
 * **Mid-Stream Ceiling Enforcement:** During `.addStreamingStep()` calls, `ModelExecutor` tracks incremental output token cost against the workflow's remaining budget headroom and aborts generation immediately if the active call alone would breach `maxWorkflowBudget`.

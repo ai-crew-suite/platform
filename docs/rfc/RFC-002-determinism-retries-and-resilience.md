@@ -370,7 +370,7 @@ export interface CooldownPolicy {          // operator configuration, validated 
 
 ### 2.9 Settlement record consumed by the budget ledger (OWN-02 interface only)
 
-The budget ledger (`3.2.PL-14`, `3.7.PL-09`) **consumes** one record per Activity attempt that may incur cost. This RFC defines only the identity and outcome fields that retries affect. Usage shape, pricing, reservation, and enforcement belong to OWN-02.
+The budget ledger (`3.2.PL-14`, `3.7.PL-09`) **consumes** one record per Activity attempt that may incur cost. This RFC defines only the identity and outcome fields that retries affect. Usage shape, pricing, reservation, and enforcement belong to OWN-02 (resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md), whose `reservationKey` = `stepId` + `logicalAttemptId` is the concrete form of the `operationKey` + `attempt` identity below).
 
 ```typescript
 export interface AttemptSettlement {
