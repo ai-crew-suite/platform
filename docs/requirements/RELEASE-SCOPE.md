@@ -69,19 +69,19 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.1.PL-11 Capability-pack contract (`defineAgentCapabilityPack`).**
 
+- **3.1.UR-03 GitOps skill bundles and agent-authored skill PRs (resolved SD-18).** Git-managed bundles are the single source of truth with immutable pinning, SHA-256 verification, mandatory `SKILL.md` metadata, branch-and-PR agent authoring, and an inline one-line prompt escape hatch: see [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) and [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md). This ID is retained for traceability although SD-18 no longer blocks the capability.
+
 **Unresolved**
 
 - **3.1.UR-01 `.addHypothesisFork`, `.addStreamingStep`, `.configureVersion` mid-flight state migrations (SD-15).**
 
 - **3.1.UR-02 Goal-reconciliation opt-in mode: the `GoalRevision` contract, approval provenance, and the authoring surface for opting a workflow into reconciliation (SD-06; see §5.1).**
 
-- **3.1.UR-03 GitOps skill bundles and agent-authored skill PRs (SD-18).**
-
 - **3.1.UR-04 Type guarantees at branch joins (BD-03 ).**
 
 - **3.1.UR-05 Whether `ctx.*` primitives stay a separate facade or become governed capabilities (OWN-07; 04 §Reconciling `AgentContext` Primitives into Governed Capabilities).**
 
-- **3.1.UR-06 `.addInterceptor` / `.extend` vs. the tracing-hook ban (CF-04).** See [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
+- **3.1.UR-06 `.addInterceptor` / `.extend` vs. the tracing-hook ban (CF-04).** The tracing-hook portion is **resolved by [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)**: the rule prohibits a parallel proprietary APM/tracing callback API in core while permitting standard OTel instrumentation, domain child spans, Temporal OTel interceptors, and behavioral workflow middleware. The `.extend()` vs. `.addInterceptor()` consolidation mechanics remain open (BD-11): see [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
 
 ### 3.2 Subsystem 02 - Durable Execution & Orchestration Engine
 
@@ -120,7 +120,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.2.PL-14 Replay testing in CI. Durable spend ledger and budget exhaustion.**
 
-- **3.2.PL-15 Trace-context propagation across Temporal boundaries.**
+- **3.2.PL-15 Trace-context propagation across Temporal boundaries.** Baseline OTel GenAI semantic conventions and W3C propagation: see [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md).
 
 - **3.2.PL-16 Tenant admission quotas and per-task-queue capacity limits (P6, P16).** Task-queue taxonomy and capacity placement: see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
 
@@ -157,7 +157,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.3.PL-04 Rate-card metering with mid-stream budget cutoff.**
 
-- **3.3.PL-05 Egress redaction gate before provider calls.**
+- **3.3.PL-05 Egress redaction gate before provider calls.** The same redaction policy gates apply to telemetry: span attributes are redacted before span serialization per [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md).
 
 - **3.3.PL-06 Prompt assembly with per-turn deterministic reassembly, cache-boundary architecture, and token-budgeted slots.**
 
@@ -373,7 +373,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.6.PL-15 UI Markdown exfiltration hardening.**
 
-- **3.6.PL-16 Trace deep-links.**
+- **3.6.PL-16 Trace deep-links.** Correlate via explicit OTel `traceId` metadata (never assume Temporal `workflowId` equals a Langfuse `traceId`); deep-links are gated behind backend configuration with graceful fallback to copying the OTel `traceId` or linking to the Temporal UI: see [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md).
 
 - **3.6.PL-18 Webhook / event trigger ingress with provenance gatekeeping.**
 
@@ -416,7 +416,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.7.PL-02 Structured key-value logging.**
 
-- **3.7.PL-03 OTel span conventions, including GenAI span trees.**
+- **3.7.PL-03 OTel span conventions, including GenAI span trees.** Baseline attribute set and enrichment: see [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md).
 
 - **3.7.PL-04 Configurable redaction policy and credential scanning.**
 
@@ -446,17 +446,19 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.7.PL-17 Data-retention purge standard. Architecture lint gates (core package boundary, driver network imports).** Core-boundary lint gates: see [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
 
+**Resolved — retained for traceability**
+
+- **3.7.UR-02 Langfuse as a launch dependency (resolved SD-12).** Langfuse is an optional OTel exporter target with zero runtime dependency in core; runtime SDK prompt fetching and Langfuse-hosted evals are permanent non-goals (§9 `OOS-05`, `OOS-06`): see [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md). This ID is retained for traceability although SD-12 no longer blocks the capability. Integration mechanics for the OTel-only path: see [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) (Decision C, consumed by ADR-003).
+
+- **3.7.UR-05 Tool-poisoning semantic CI audit and agent-authored skill PR gates (resolved SD-18).** Scanner-neutral CI policy gates with SARIF/JSON blocking output and branch-and-PR agent authoring: see [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) and [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md). This ID is retained for traceability although SD-18 no longer blocks the capability.
+
 **Unresolved**
 
 - **3.7.UR-01 Compliance regimes claimed at launch (SOC-2 / HIPAA / FINRA), WORM archival, DSSE attestation, PITR / DR drills, cryptographic per-tenant isolation (SD-14).**
 
-- **3.7.UR-02 Langfuse as a launch dependency (SD-12).** Integration path (not launch role): see [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
-
 - **3.7.UR-03 Online production evals and developer-trust KPIs (SD-20).**
 
 - **3.7.UR-04 Four-stage model rollout protocol (SD-21).**
-
-- **3.7.UR-05 Tool-poisoning semantic CI audit and agent-authored skill PR gates (SD-18).**
 
 - **3.7.UR-06 Reconciliation acceptance-test matrix and pre-scale comparative evaluation gate (SD-06, SD-20; see §5.1).**
 
@@ -471,8 +473,6 @@ Only items recorded here may carry `Scope: Deferred`. Each still constrains arch
 | DF-06 | Adopting Backstage's experimental Connections framework (`coreServices.connections` / `ConnectionsService`) as the unified static configuration and bootstrap-credential provider across tool drivers, LLM providers, and external vector database services | `docs/incoming/BACKSTAGE_CONNECTIONS.md` (§Registry Restriction; §LLMs and PostgreSQL; §Vector Databases) | **Blocker:** `ConnectionsService` supports only a hard-coded registry of 21 built-in connection types, and external/custom `ConnectionType` registration is not yet a public Backstage API; unregistered providers — including LLM providers, vector databases, and custom tools — cannot be configured under `connections` or looked up via `ConnectionsService`, even when using static tokens. **Launch baseline & seam:** Backstage's own PostgreSQL (`pgvector`) stays on `coreServices.database` (`backend.database`; 06 §Backstage `rootConfig` Secret Resolution & Router Factory DI Wiring), while all external tool drivers, LLM providers, and external vector stores resolve static configuration and bootstrap credentials through the unified, plugin-scoped `app-config.yaml` (`coreServices.rootConfig`) and a client/credential factory interface, alongside the Token Broker for dynamic/per-tenant credentials per [ADR-001](../adr/ADR-001-single-organization-tenancy.md) / [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). Drivers must keep credential lookup encapsulated behind this factory seam so `ConnectionsService` can be adopted cleanly across tool drivers, LLM providers, and vector stores once custom type registration becomes a public Backstage API. |
 | DF-07 | Catalog and TechDocs semantic indexing and RAG, including hybrid vector retrieval, Merkle/content-addressed synchronization, and Catalog-triggered re-index hooks (`3.5.PL-05`, `3.6.PL-17`) | 05 §Backstage Search Integration as Enterprise Document RAG Tier; 05 §Content-Addressed RAG Indexing & Merkle/SHA Incremental Sync; 05 §Deterministic Pre-Loop Entity & TechDocs Hydration; CF-06; [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md); [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) | `@vectorstores` must preserve tenant-scoped logical collections, versioned embedding/chunker metadata, source provenance, content hashes, metadata filters, and trusted deletion/tombstone/rebuild seams for a post-launch ingestion pipeline. Direct Catalog entity/relationship APIs and explicitly referenced bounded document reads remain launch capabilities; they are not a semantic Catalog/TechDocs index. |
 | DF-08 | Repository-wide source-code embeddings, asynchronous AST indexing, and code-graph/vector weaving (`3.5.UR-06`; AST/code-graph indexing dimension of SD-17 only) | 05 §Hybrid Catalog Graph Weaver, Asynchronous AST Indexing & Run-Scoped Workspace Store; SD-17; CF-06; [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md); [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) | `@vectorstores` must preserve source, repository, path, blob/content hash, chunker/embedding version, collection, and metadata seams so source-code indexing can be introduced without replacing the core API. No launch requirement may build repository AST embeddings or a code graph. SD-17 remains open for organizational knowledge promotion, self-healing memory, consolidation workflows, and learned defaults. |
-
-**Moved to §9 (Out of Scope / Explicit Non-Goals) on 2026-12-01:** `DF-01` (LangGraph compatibility, integration, or dependency relationship), `DF-04` (Mem0 Platform-only capabilities beyond the shared memory operations), and `DF-05` (MCP support in both directions) record permanent exclusions, not postponable deferrals. They are now recorded in §9 as `OOS-01`, `OOS-02`, and `OOS-03`, which preserve the source `DF-##` IDs for traceability. The retired IDs are not reused, and the remaining deferrals above keep their original numbers; nothing was renumbered.
 
 ## 5. Scope Decisions (`SD-xx`)
 
@@ -513,6 +513,25 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
   - Exposing platform workflows, agents, tool registries, or capabilities as an MCP server, for either read or write capability.
 - **Traceability:** `3.4.PL-14` (MCP server integration with digest pinning) and `3.4.UR-09` (custom write-capability MCP server authoring) are retained as stable capability IDs and excluded from launch scope by §9 `OOS-03`. MCP discovery material is retained only as historical design exploration, not an open launch question or launch requirement, and is not a post-launch commitment.
 
+### Resolved — SD-12: Langfuse
+
+- **Status:** **Resolved → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)** (2026-12-02). The Langfuse launch-role question is closed, and the tracing-hook portion of **CF-04** (`3.1.UR-06`) is reconciled with it; **BD-11 remains open** for the `.extend()` / `.addInterceptor()` consolidation mechanics under [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
+- **Decision:** Langfuse is an **optional OTel exporter target (progressive enhancement)**. The core platform runs on Backstage, Temporal, and PostgreSQL with zero runtime dependency on Langfuse. Telemetry exports asynchronously out-of-band via standard OTLP HTTP/protobuf (`OTEL_EXPORTER_OTLP_ENDPOINT` → `/api/public/otel` when targeting Langfuse); Langfuse outages never block, fail, or retry Temporal activities.
+- **Baseline telemetry contract:** All Temporal activities executing LLM calls or tool invocations emit W3C-propagated OpenTelemetry spans adhering to the OTel GenAI Semantic Conventions (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.prompt.version`), enriched with `tenantId`, `principalId`, `workflowRunId`, and `langfuse.trace.metadata.skillBundleVersion`. Egress/span redaction (`3.3.PL-05`) applies before span serialization. Trace deep-links (`3.6.PL-16`) correlate via explicit OTel `traceId` metadata — never assuming Temporal `workflowId` equals a Langfuse `traceId` — and are gated behind backend configuration (`observability.langfuse.baseUrl` or a configured trace viewer URL) with graceful fallback to copying the OTel `traceId` or linking to the Temporal UI. Explicit user feedback (thumbs up/down) is recorded as a first-class `Score` attached to a `traceId` (optional `observationId` / `sessionId`) via a backend feedback adapter that forwards to Langfuse when enabled and degrades to local audit/product feedback without failing when unconfigured.
+- **CF-04 clarification:** the tracing-hook ban prohibits introducing a parallel proprietary APM/tracing callback API in core; it permits standard OTel instrumentation, domain child spans, Temporal OTel interceptors, and behavioral workflow lifecycle middleware.
+- **Explicit non-goals (recorded in §9):** runtime Langfuse SDK prompt fetching (`langfuse.getPrompt()`) and Langfuse Prompt Management as a prompt CMS (`OOS-05`); Langfuse-hosted LLM-as-a-judge evaluation pipelines (`OOS-06`). The general online-evaluation scope question remains with SD-20.
+- **Traceability:** `3.7.UR-02` is retained as a stable capability ID, resolved by ADR-003.
+
+### Resolved — SD-18: Skills Supply Chain
+
+- **Status:** **Resolved → [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) and [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md)** (2026-12-02). The skills supply-chain scope question and the **OWN-08** ownership ambiguity are closed. This converts Proposed RFC #13 (*Skill and capability-pack trust lifecycle*) from conditional to active; the RFC is accepted into ADR-004.
+- **Decision:** Git-managed workspace files and GitOps skill bundles are the **single source of truth for prompts and skills** (not a database CMS). Launch scope includes GitOps skill bundles, agent-authored skill PRs (branch-and-PR only, never direct `main` commits, with the taint guard), third-party capability-pack distribution under supply-chain governance, and tool-poisoning CI audits. Per-version observability analytics are achieved by stamping Git commit SHA / bundle version onto OTel span attributes (`gen_ai.prompt.version`, `langfuse.trace.metadata.skillBundleVersion`) with zero SDK coupling.
+- **Supply-chain contract:** the Backstage Entity Provider requires external skill references to resolve to an immutable Git commit SHA or OCI digest (rejecting floating branches/tags), computes a SHA-256 content hash of the skill directory (and linked tool schemas) at discovery, and the agent runtime verifies that hash before mounting the skill into context. Skill packs follow the canonical `SKILL.md` + `scripts/` + `references/` + `assets/` layout with mandatory frontmatter (`name`, `description`, `compatibility`, `metadata`, `allowed-tools`) enforced by automated linting. CI admission gates enforce scanner-neutral policy checks (static script analysis, secret scanning, hidden-Unicode linting, semantic prompt-injection / tool-poisoning audit, immutable-pin verification) emitting SARIF/JSON reports that block merges automatically; no specific third-party scanner product is mandated in the architecture.
+- **Ownership (OWN-08 resolved):** 01 owns the authoring surface (GitOps conventions, branch-and-PR authoring, inline-prompt escape hatch, plugin `skills/` layout); 03 owns progressive disclosure in the prompt; 04 owns the skill as a governed capability artifact (Entity Provider pinning, digest storage, runtime hash verification, `load_skill`); 05 owns nothing for skills (Git is the only authority); 07 owns the supply-chain CI gates, attestation, and SARIF/JSON report contract.
+- **Fluent API escape hatch:** the fluent LLM call API supports an explicit inline prompt option (`default`) alongside `skillRef` for simple one-line prompts, with CLI-enforced guardrails (mutual exclusion, length ceiling, no tool schemas). The recommended plugin convention is top-level package `skills/<skill-name>/` exported as package assets (RFC-003 §6).
+- **Cross-repository follow-up:** the platform CLI lives in a separate repository; the exact commands, SARIF/JSON output contract, and CI gate checks it must implement are specified in [RFC-003 §8](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md) and are a launch-blocking deliverable.
+- **Traceability:** `3.1.UR-03` and `3.7.UR-05` are retained as stable capability IDs, resolved by ADR-004 / RFC-003.
+
 ### Unresolved Scope Decisions
 
 | ID | Decision | Affects | Blocking? |
@@ -524,13 +543,11 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 | SD-08 | **Token Broker day-one scope.** Providers that need `user` standing, and approval of KMS-encrypted server-side refresh-token storage. Custody options: [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). | 04, 07 | Blocking (04) |
 | SD-10 | **Local and browser execution.** Browser automation capabilities, local companion / workstation capabilities, hybrid cloud/local task queues, and `local-private` model tier. | 02, 03, 04, 07 | No |
 | SD-11 | **Sandbox tier at launch.** Ephemeral container / microVM sandbox for untrusted execution; whether third-party drivers are ever supported (triggers the WASM tier). | 02, 04, 07 | Blocking (04) |
-| SD-12 | **Langfuse.** Required launch dependency, optional OTel exporter target, or deferred. See LANGFUSE_PROMPT_MGMT.md | 03, 07 | No |
 | SD-13 | **Approval-policy authority.** Backstage Permission Policy, `AgentDefinition` manifests, or an external engine (OPA / Cedar / OpenFGA). See CF-13. | 04, 06, 07 | Blocking (04) |
 | SD-14 | **Compliance posture at launch.** Which regimes (SOC-2, HIPAA, FINRA) are launch claims vs. designed-for. Also the scope of `regulated` data class, WORM archival, DSSE attestation, PITR/DR drills, and BYOK. | 05, 07, 04 | Blocking (07) |
 | SD-15 | **Advanced builder primitives:** `.addHypothesisFork`, `.addStreamingStep`, `.configureVersion` mid-flight migrations. | 01, 02, 06 | No |
 | SD-16 | **Visualizer depth.** Which run-inspector and DAG widgets ship (06 §Dynamic Branch Highlighting through §Emergency Triage Alert Banner). | 06 | No |
 | SD-17 | **Advanced memory.** Organizational knowledge promotion, self-healing memory, consolidation workflows, and learned user defaults. Repository/AST/code-graph indexing is no longer part of this decision: it is deferred by `DF-08` through [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md). | 05, 02 | No (SD-03 is resolved; the remaining advanced features are separate scope decisions) |
-| SD-18 | **Skills supply chain.** GitOps skill bundles, agent-authored skill PRs, third-party capability-pack distribution, tool-poisoning CI audit. See LANGFUSE_PROMPT_MGMT.md | 01, 04, 07 | No |
 | SD-19 | **Public stable surface.** Which SDK / IR (workflow intermediate representation) / API surfaces are semver-stable at first release, and the upgrade-evidence bar (CD-15). | 01, 02, 06 | Blocking for release readiness |
 | SD-20 | **Evaluations.** Offline CI evals only, or also online production evals, continuous eval loop, and trust KPIs. See LANGFUSE_PROMPT_MGMT.md | 03, 07 | No |
 | SD-21 | **Release and rollout governance.** Staged agent rollouts and rollback, the four-stage model migration protocol, consecutive-failure auto-rollback. | 02, 06, 07 | No |
@@ -599,7 +616,7 @@ Each conflict must be resolved by a `RFC-###` / `ADR-###` (architectural) or an 
 | CF-01 | **Worker placement (resolved)** | Historical, superseded proposal: embedded worker inside the Backstage backend for dev / low volume | Dedicated out-of-process worker pools only, connected to an external Temporal service: 02 §Standalone Temporal Worker Microservice; 02 §Temporal Worker Deployment Topologies: Dedicated Worker Pools Only; 06 §Headless Control-Plane vs. Worker Pod Separation | **Resolved by SD-02** → BD-04; [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md). No embedded worker or bundled Temporal server fallback. |
 | CF-02 | **PII / PHI redaction reversibility** | Reversible session-scoped tokenization proxy in `ModelExecutor`: 03 §Reversible PII / PHI Tokenization Proxy | Explicit ban on reversible vaults: 07 §Irreversible Egress Redaction & Ban on Re-Identification Vaults | BD-09 |
 | CF-03 | **Circuit breakers** | Distributed three-state breakers in Redis/PostgreSQL: 04 §Distributed Capability Circuit Breakers; 03 §Model-Agnostic Failover Router, Redis Circuit Breakers; 01 §`.configureResilience`; 02 §Temporal `RetryPolicy` Compilation & Fast-Fail Circuit Breaking | Ban on distributed breakers in favor of local cooldowns: 07 §Lightweight Local Cooldowns; 03 §Local Per-Model Cooldowns; 04 §Local Failure-Count Cooldowns | BD-10; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
-| CF-04 | **Lifecycle hooks vs. tracing-hook ban** | `.addInterceptor()` / `.extend()` lifecycle middleware (01); Langfuse bridge (07 §Unified Observability; §Self-Hosted Langfuse Trace Anatomy) | No custom tracing/APM hooks: 06 §No Custom APM/Tracing Extension Points; 07 §OpenTelemetry Standardization | Likely reconcilable (business middleware ≠ tracing hooks; Langfuse via OTel exporter) → BD-11 + SD-12; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
+| CF-04 | **Lifecycle hooks vs. tracing-hook ban (tracing-hook portion resolved)** | `.addInterceptor()` / `.extend()` lifecycle middleware (01); Langfuse bridge (07 §Unified Observability; §Self-Hosted Langfuse Trace Anatomy) | No custom tracing/APM hooks: 06 §No Custom APM/Tracing Extension Points; 07 §OpenTelemetry Standardization | **Tracing-hook portion resolved by [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md) (with resolved SD-12):** the rule prohibits a parallel proprietary APM/tracing callback API in core while permitting standard OTel instrumentation, domain child spans, Temporal OTel interceptors, and behavioral workflow middleware; Langfuse integrates via the OTel exporter only. The `.extend()` vs. `.addInterceptor()` consolidation mechanics remain open → BD-11; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
 | CF-05 | **Secret storage** | No vendor KMS SDKs in core; environment-injected secrets: 07 §Environment-Driven Credentials Policy | KMS envelope-encrypted `CredentialStore` for OAuth tokens: 04 §`CredentialStore` Interface; 04 §Open Architectural Decisions #1 | Reconcilable via a pluggable KMS port → SD-08 + BD-05; [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
 | CF-06 | **Vector backend (resolved)** | Qdrant as primary production backend via `@vectorstores/*`: 05 §Database-Agnostic RAG Abstraction Layer | Converged PostgreSQL + `pgvector` substrate: 05 §Converged Storage Substrate; 05 §Mem0 Integration Architecture | **Resolved by [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md).** `@vectorstores` is separate from Mem0, `@vectorstores/postgres` (`pgvector`) is the default launch driver, Qdrant and other drivers remain pluggable, and every operation enforces verified `tenantId`. Fluent vector operations and large-output inspection execute in Temporal Activities. Catalog/TechDocs semantic retrieval is `DF-07`; source/AST/code-graph indexing is `DF-08`; semantic tool clustering is `OOS-04`. |
 | CF-07 | **Memory taxonomy** | Three-tier hierarchy: 05 §Three-Tier Memory Hierarchy; 05 §Three-Tier Scoped Memory Hierarchy | Five-type / five-tier architecture: 05 §Five-Type Memory Architecture; 05 §Mem0 Integration Architecture | 05 SUBSYSTEM pass (scope axis vs. type axis may be orthogonal) |
@@ -650,7 +667,7 @@ For example, `Trace` memory is explicitly audit / replay-only and must not be in
 
 So CF-07 is not saying the platform lacks a memory design. It says the design has **multiple overlapping taxonomies whose relationship and normative API / storage model still need to be resolved**. The planning document identifies it as a likely direct reconciliation alongside execution state, session/checkpoint storage, and vector backend decisions: `PLANNING.md:449-451`.
 
-## 7. Architectural Boundary Decisions (ADR Candidates, `BD-xx`)
+## 7. Architectural Boundary Decisions (`BD-xx`)
 
 These boundaries change subsystem contracts. The **first** SUBSYSTEM pass that depends on a boundary creates the `RFC-###` in its own RFC block, using the suggested slug. Later passes append their dependent `REQ-###` IDs to that existing entry. **Blocks drafting** means the named pass will produce mostly `Undecided` requirements until the boundary is proposed.
 
@@ -666,7 +683,7 @@ These boundaries change subsystem contracts. The **first** SUBSYSTEM pass that d
 | BD-08 | **Framework-agnostic core boundary.** Which contracts must be free of Backstage, Temporal, and AI SDK imports (authoring SDK, reasoning core), enforced by architecture lint. | `framework-agnostic-core` | 01 | 01, 03, 06 | CF-12; 07 §Zero-Framework Core Package Boundary; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
 | BD-09 | **Egress redaction model.** Reversible vs. irreversible, and its placement across `ModelExecutor`, `CapabilityGateway` output, SSE egress, telemetry, and persistence. | `egress-redaction-model` | 03 | 03, 04, 06 | CF-02 |
 | BD-10 | **Resilience model.** Local cooldowns vs. distributed breakers vs. Temporal retry policy, for model calls and capabilities. | `resilience-and-backpressure` | 03 | 03, 04 | CF-03; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
-| BD-11 | **Extension and middleware model.** Builder `.extend()` / `.addInterceptor()`, Temporal interceptors, mandatory platform interceptors, and the no-custom-tracing rule. | `workflow-middleware-model` | 01 | 01, 02, 06 | CF-04; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
+| BD-11 | **Extension and middleware model.** Builder `.extend()` / `.addInterceptor()`, Temporal interceptors, mandatory platform interceptors, and the no-custom-tracing rule. The no-custom-tracing rule itself is settled by [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md) (parallel proprietary APM/tracing callback APIs are banned; standard OTel instrumentation and behavioral middleware are permitted); this boundary remains open only for the `.extend()` vs. `.addInterceptor()` consolidation mechanics and the mandatory-interceptor set. | `workflow-middleware-model` | 01 | 01, 02, 06 | CF-04 (tracing-hook portion resolved by ADR-003); [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
 
 ---
 
@@ -683,7 +700,7 @@ The SUBSYSTEM pass named under **Proposed Owner** holds the canonical requiremen
 | OWN-05 | Audit (`AuditLogSink`) | 05 (store), 06 (extension point), 07 (standard) | 07: record schema and guarantees. 06: extension point. 05: default store. | - |
 | OWN-06 | Sub-agents / child runs | 01, 02, 03, 04 (least-privilege cascade), 07 | 02: lifecycle and budget roll-up. 03: context isolation. 04: capability narrowing. | - |
 | OWN-07 | `AgentContext` (`ctx.*`) primitives | 01 (API), 02 (execution semantics per primitive), 04 (§Reconciling `AgentContext` Primitives into Governed Capabilities) | 01: author-facing surface. 04: execution via `CapabilityGateway`. | Decide whether `ctx.catalog`, `ctx.search`, `ctx.urlReader`, etc. are capabilities. |
-| OWN-08 | Skills (bundles, disclosure, `load_skill`, hydration, supply chain) | 01, 03, 04, 05, 07 | 04: skill as a governed capability artifact. 03: disclosure in the prompt. 07: supply-chain gates. | SD-18 |
+| OWN-08 | Skills (bundles, disclosure, `load_skill`, hydration, supply chain) — **resolved** | 01, 03, 04, 05, 07 | 01: authoring surface (GitOps conventions, branch-and-PR, inline escape hatch, plugin `skills/` layout). 03: disclosure in the prompt. 04: skill as a governed capability artifact (pinning, digests, `load_skill`). 05: no skill ownership (Git is the only authority). 07: supply-chain gates and SARIF/JSON report contract. | Resolved by SD-18 → [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) / [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md) |
 | OWN-09 | Evaluations | 03, 07 | 07 | Test and eval standards are cross-cutting. |
 | OWN-10 | Error taxonomy (`ErrorCode`, quota vs. throttling) | 02, 03, 06, 07 | 07: taxonomy. Others: mapping. | Retryability/disposition dimension: [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
 | OWN-11 | Schedules | 01 (declaration), 02 (Temporal Schedules semantics), 06 (UI/API), 07 (anti-proliferation governance) | 02 | - |
@@ -691,7 +708,7 @@ The SUBSYSTEM pass named under **Proposed Owner** holds the canonical requiremen
 
 ## 9. Out of Scope / Explicit Non-Goals
 
-Unlike the §4 deferrals (`DF-##`), the items in this section are **permanently excluded** from the platform: they are explicit non-goals, not capabilities postponed to a later release. No requirement, RFC, ADR, or implementation plan may be drafted to deliver them, and they must not be reintroduced as launch or post-launch scope without a recorded product-owner decision that replaces the entry here. `OOS-01` through `OOS-03` moved here from the §4 deferral table on 2026-12-01; each entry preserves its source `DF-##` ID for traceability. `OOS-04` was added as a new permanent exclusion on 2026-12-01 and has no retired `DF-##` source.
+Unlike the §4 deferrals (`DF-##`), the items in this section are **permanently excluded** from the platform: they are explicit non-goals, not capabilities postponed to a later release. No requirement, RFC, ADR, or implementation plan may be drafted to deliver them, and they must not be reintroduced as launch or post-launch scope without a recorded product-owner decision that replaces the entry here. `OOS-01` through `OOS-03` moved here from the §4 deferral table on 2026-12-01; each entry preserves its source `DF-##` ID for traceability. `OOS-04` was added as a new permanent exclusion on 2026-12-01 and has no retired `DF-##` source. `OOS-05` and `OOS-06` were added as new permanent exclusions on 2026-12-02 with resolved SD-12 and have no retired `DF-##` source.
 
 | ID | Excluded Capability | Source / Related IDs | Rationale |
 | :-- | :-- | :-- | :-- |
@@ -699,6 +716,8 @@ Unlike the §4 deferrals (`DF-##`), the items in this section are **permanently 
 | OOS-02 | **Mem0 Platform-only capabilities beyond the shared memory operations:** Graph Memory, Dream, Memory Decay, Temporal Reasoning, and product-specific dashboard or event surfaces. | Formerly `DF-04`. 05 §Mem0 API Modes, Shared Contract & Platform-Only Capabilities; CD-11; SD-03 (resolved) | Permanently excluded, not optional extensions. Both the managed Platform API and the self-hosted OSS API are supported strictly for the shared memory operations under CD-11. |
 | OOS-03 | **Model Context Protocol (MCP) support in both directions:** consuming external MCP servers as tool providers, and exposing platform workflows, agents, tool registries, or capabilities as an MCP server (read or write). | Formerly `DF-05`. 04 §External MCP Server Integration; 04 §MCP as a Standardized Capability Protocol vs. Bespoke Drivers; 04 §Authoring & Composing Custom Write-Capability MCP Servers; SD-09 (resolved); `3.4.PL-14`; `3.4.UR-09`; CD-17 | All tools and integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model (CD-17). MCP material in discovery is retained only as historical design exploration and creates no launch or post-launch requirements. |
 | OOS-04 | **Semantic or embedding-based tool clustering and vector pre-filtering of tool registries:** capability-descriptor embeddings, semantic cluster formation, virtual tool-group expansion, and pre-activating tool subsets through vector similarity. | 04 §Embedding-Guided Virtual Tool Clustering (`CapabilityDescriptor` Scaling); 04 §Pack-Scoped Virtual Tool Cluster Registration; `3.4.UR-10`; SD-22 (tool-clustering dimension only); [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md); [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) | Permanently excluded, not deferred. Tool selection remains governed by deterministic capability requirements, `PermissionsService`/policy, allow-lists, registry negotiation, and the native capability registry. This exclusion does not affect document RAG, author-defined `@vectorstores` operations, or large-output inspection. |
+| OOS-05 | **Runtime Langfuse SDK prompt fetching and Langfuse Prompt Management as a prompt CMS/registry:** `langfuse.getPrompt()` (including its hardcoded `fallback` pattern), Langfuse prompt environment labels as a deployment mechanism, and any bidirectional Git↔Langfuse prompt sync. | `docs/incoming/LANGFUSE_PROMPT_MGMT.md` (§Prompt Management; §Where Langfuse Persists Prompts; §How the Hardcoded Fallback Works; §Analysis: "Two Competing Sources of Truth"); 07 §LLM Observability & Flight Recorder Architecture (Versioned Prompt Management pillar); SD-12 (resolved); `3.7.UR-02`; [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md); [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) | Permanently excluded to preserve zero-dependency portability and single-source-of-truth GitOps governance. A runtime prompt CMS would couple Temporal activities to a vendor SDK, split prompt ownership across two systems (bypassing the Git audit trail via mutable UI labels), create version skew against Git-versioned tool schemas, and break agent-authored skill PR diffing. Per-version trace analytics are achieved instead by stamping `gen_ai.prompt.version` / `langfuse.trace.metadata.skillBundleVersion` onto OTel spans. |
+| OOS-06 | **Langfuse-hosted LLM-as-a-judge evaluation pipelines:** Langfuse-managed eval runners, Langfuse dataset/LLM-judge pipelines hosted in the Langfuse deployment, and any platform runtime dependency on Langfuse evaluation APIs. | `docs/incoming/LANGFUSE_PROMPT_MGMT.md` (§Recommended Scope Decision Phrasing — Explicit Exclusions at Launch); 07 §Two-Tier CI/CD Regression & Evaluation Pipeline; SD-12 (resolved); [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md) | Permanently excluded to keep the observability integration OTel-only and exporter-portable. This excludes only Langfuse-*hosted* evaluation: offline CI evaluation (`3.7.PL-16`) and the general online-evaluation scope question (SD-20) are unaffected, and harvested traces/feedback may still feed offline evaluation datasets. |
 
 **Related explicit non-goals recorded with their resolving decisions** (cross-referenced here for completeness; their canonical records remain with the decisions named below):
 

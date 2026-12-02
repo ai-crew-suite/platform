@@ -4,13 +4,13 @@
 - **RFC ID:** `RFC-001`
 - **Originating Subsystem:** 07 Cross-Cutting (NFRs, Security, Observability & Testing). BD-08 and BD-11 list 01 as their expected first pass; this RFC uses the cross-cutting block because the boundary spans five subsystems.
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 06 Backstage Control Plane, 07 NFRs/Security/Observability
-- **Related Candidates:** BD-08, BD-11, CF-04. Consumes the confirmed CD-03, CD-04, CD-05, CD-06, CD-08, CD-09, CD-13, and CD-14. Depends on the SD-12 scope call (Langfuse) but does not decide it. SD-19 constrains stability. CF-12 (package naming) is explicitly out of scope.
+- **Related Candidates:** BD-08, BD-11, CF-04. Consumes the confirmed CD-03, CD-04, CD-05, CD-06, CD-08, CD-09, CD-13, and CD-14. Consumes resolved SD-12 ([ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)): the tracing-hook portion of CF-04 is settled (no parallel proprietary APM/tracing callback API in core; standard OTel instrumentation, domain child spans, Temporal OTel interceptors, and behavioral middleware are permitted), and this RFC's Decision C is answered (C1 adopted, C2 as fallback). SD-19 constrains stability. CF-12 (package naming) is explicitly out of scope.
 - **Related Capability Map IDs:**
   - `3.1.UR-06` `.addInterceptor` / `.extend` vs. the tracing-hook ban (owns)
   - `3.3.UR-07` Framework-agnostic core ports-and-adapters boundary (owns)
   - `3.6.PL-12` `AuditLogSink` and `runtimeStoreExtensionPoint` extension points (constrains where port contracts live; does not define store semantics)
   - `3.7.PL-17` Data-retention purge standard. Architecture lint gates - core package boundary, driver network imports (owns the architecture lint gate portion only; retention purge is out of scope)
-  - `3.7.UR-02` Langfuse as a launch dependency (constrains how Langfuse could integrate; does not decide its launch role)
+  - `3.7.UR-02` Langfuse as a launch dependency (constrains how Langfuse integrates: OTel-only and outside the core; launch role resolved by SD-12 → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md))
 - **Dependent REQ IDs:** `TBD`
 - **Target ADR(s):** `TBD`
 
@@ -47,14 +47,14 @@ Each subsystem builds on both decisions: the first 01 requirements pass, the wor
 2. Where AI SDK types are allowed.
 3. What the architecture lint gates enforce.
 4. The set of sanctioned extension and middleware lanes, with their execution placement, ordering, and limits.
-5. How observability integrations (including Langfuse, if SD-12 includes it) attach without custom tracing hooks.
+5. How observability integrations (including Langfuse under resolved SD-12) attach without custom tracing hooks.
 
 **Out of scope (consumed from other decisions):**
 
 | Topic | Owner |
 | :-- | :-- |
 | Package names and count | CF-12 / implementation plan |
-| Langfuse launch role | SD-12 |
+| Langfuse launch role | SD-12 (resolved → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)) |
 | Which surfaces are semver-stable | SD-19 |
 | Retry, idempotency, and uncertain outcomes | BD-01 |
 | Store semantics and state authority | BD-02, OWN-01, OWN-05 |
@@ -231,10 +231,10 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
 
 - **Composition roots install the SDK.** The Backstage backend and each worker process are composition roots. Each installs the OTel SDK once, registers the Temporal OTel interceptors (Lane 3), and installs a **mandatory redaction span processor** whose policy is owned by BD-09. AI SDK telemetry is enabled in the model adapter. Recording raw inputs and outputs is off unless redaction policy permits it.
 - **Telemetry can never control outcome.** Exporter or Collector failures may drop spans, but they must never fail, retry, or alter a run.
-- **Langfuse "ships separately" (proposed answer to the dependency question):** Regardless of SD-12, Langfuse is never a dependency of Zones A–C or of the authoring surface. If SD-12 chooses *Required* or *Optional*, traces reach Langfuse only through OTel:
-  - **C1 (preferred):** Collector or OTLP exporter configuration that targets Langfuse's OTLP ingestion. This is deployment configuration with no platform code. Endpoint and attribute-mapping compatibility needs verification in a spike.
-  - **C2 (fallback):** An optional, separately installable adapter that a composition root registers as an additional OTel span processor or exporter. This is still no custom hook: it uses the OTel SDK's own extension seam.
-- **Not covered here.** Langfuse prompt management and evaluation features are **not** tracing. If adopted, they need their own ports (for example, a prompt-source port) under SD-12 and SD-20. They must not enter through this RFC's lanes. The trace deep-link mapping (Temporal workflow ID → trace ID, `3.6.PL-16`) is not assumed. It needs verification in requirements work.
+- **Langfuse "ships separately" (dependency question resolved by SD-12 → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)):** SD-12 is resolved: Langfuse is an **optional OTel exporter target**. Langfuse is never a dependency of Zones A–C or of the authoring surface, and traces reach Langfuse only through OTel:
+  - **C1 (adopted by ADR-003):** Collector or OTLP exporter configuration that targets Langfuse's OTLP ingestion (`/api/public/otel`). This is deployment configuration with no platform code. Endpoint and attribute-mapping compatibility still needs verification in a spike.
+  - **C2 (fallback, retained):** An optional, separately installable adapter that a composition root registers as an additional OTel span processor or exporter. This is still no custom hook: it uses the OTel SDK's own extension seam.
+- **Not covered here.** Langfuse prompt management and Langfuse-hosted evaluation features are **not** tracing; they are permanent non-goals (`OOS-05`, `OOS-06` under ADR-003) and must never enter through this RFC's lanes. The trace deep-link mapping (`3.6.PL-16`) is settled by ADR-003: correlate via explicit OTel `traceId` metadata — never assume the Temporal `workflowId` equals a Langfuse `traceId` — with config-gated links and graceful fallback.
 
 ### 2.6 Backstage extension points and port contracts (`3.6.PL-12`)
 
@@ -322,9 +322,9 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
   - Fragments cross-process correlation.
   - Listed only so the rejection is recorded.
 
-### Decision C - Langfuse integration path (dependency for SD-12; does not decide launch role)
+### Decision C - Langfuse integration path (resolved by SD-12 → ADR-003: C1 adopted; does not reopen launch role)
 
-#### Option C1: OTel Collector / OTLP exporter configuration only (Recommended if SD-12 ≠ Deferred)
+#### Option C1: OTel Collector / OTLP exporter configuration only (Adopted by [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md))
 
 - **Pros:**
   - Zero platform code.
@@ -369,7 +369,7 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
 - **Authorization and authority:**
   - Lane 1 executes under the step's principal and capability grants. It can't obtain credentials (CD-08), can't call the network directly, and can't register capabilities.
   - Lane 2 is outermost, so author code can't run before authorization or after redaction.
-  - Extension code has the same trust level as handler code because it deploys with it. Third-party extension distribution is a supply-chain question for SD-18.
+  - Extension code has the same trust level as handler code because it deploys with it. Third-party extension distribution follows the resolved supply-chain governance of SD-18 ([ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) / [RFC-003](./RFC-003-skill-capability-pack-trust-lifecycle.md)).
 - **Redaction and ZDR:**
   - The mandatory span processor and egress redaction stage are hookup points. Their policy belongs to BD-09.
   - Event transforms can't produce unredacted output because egress runs after them.
@@ -396,7 +396,7 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
 - [ ] **Q6 - Failure translation:** May execution middleware convert a failure into a success (for example, cache fallback), or change retryability? If yes, under what audit and taxonomy rules (BD-01, OWN-10)?
 - [ ] **Q7 - Remove `.addInterceptor()`:** Approve B1 (single `.extend()`) over B2 (two narrowed APIs).
 - [ ] **Q8 - Deployment-wide author extensions:** Is "apply extension X to all workflows" needed at launch? If so, how is it reconciled with CD-13? Proposed: not at launch.
-- [ ] **Q9 - Langfuse path:** PO decides SD-12 (Required / Optional / Deferred). If not Deferred, run a spike validating C1 (OTLP) before considering C2. Prompt management and evals stay out of this RFC.
+- [x] **Q9 - Langfuse path:** **Resolved by SD-12 → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md):** Langfuse is an optional OTel exporter target; C1 (OTLP) is adopted with C2 retained as fallback pending an OTLP attribute-mapping spike. Prompt management and hosted evals are permanent non-goals (`OOS-05`, `OOS-06`) and stay out of this RFC.
 - [ ] **Q10 - Revision identity:** Do extension manifest entries (name + version) participate in workflow definition revision identity and the CD-15 upgrade evidence?
 - [ ] **Q11 - Lint tooling and strictness:** Choose tooling. Confirm that Zone A forbids even type-only imports of all forbidden frameworks (proposed yes).
 - [ ] **Q12 - Clock and randomness in Zone A:** Do authoring-time utilities need injected clock and ID ports, or is ambient use acceptable at compile time when it's never part of the IR?
@@ -411,7 +411,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 | `02 durable-execution-engine` | Placement of execution hooks inside step Activities; `StepAttemptInfo`; ordering relative to the platform chain; Lane 3 Temporal interceptor set (OTel and identity-reference propagation per BD-05). | `REQ-2xx` (TBD) |
 | `03 agent-reasoning-runtime` | Zone B reasoning core rules; the model adapter as the only runtime AI SDK and provider import site; AI SDK telemetry settings. | `REQ-3xx` (TBD) |
 | `06 backstage-control-plane` | Backstage adapter and extension points as Zone C registration adapters (`3.6.PL-12`); final egress stage for events; inspector badges from the extension manifest. | `REQ-6xx` (TBD) |
-| `07 nfrs-security-observability` | Zone definitions and architecture lint gates (`3.7.PL-17`, lint portion); OTel standard and composition-root SDK bootstrap; mandatory redaction span processor hookup; Langfuse integration path contingent on SD-12. | `REQ-0xx` (TBD) |
+| `07 nfrs-security-observability` | Zone definitions and architecture lint gates (`3.7.PL-17`, lint portion); OTel standard and composition-root SDK bootstrap; mandatory redaction span processor hookup; Langfuse integration path per resolved SD-12 / [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md). | `REQ-0xx` (TBD) |
 
 **Capability-map responsibilities:**
 
@@ -421,7 +421,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 | `3.3.UR-07` | **Owns** the portable-core boundary | - |
 | `3.6.PL-12` | **Constrains**: ports are Zone A, extension points are Zone C | Store semantics from BD-02 / OWN-05 |
 | `3.7.PL-17` | **Owns** the lint-gate rules for zones | Retention purge and the driver network rule are owned elsewhere |
-| `3.7.UR-02` | **Constrains**: any Langfuse integration is OTel-only and outside the core | Launch role from SD-12 |
+| `3.7.UR-02` | **Constrains**: any Langfuse integration is OTel-only and outside the core | Launch role resolved by SD-12 → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md) |
 
 **Contracts consumed, not defined:**
 
@@ -433,8 +433,8 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - OWN-02: metering
 - OWN-05: audit schema
 - OWN-10: error taxonomy
-- SD-12: Langfuse role
-- SD-18: third-party extension distribution
+- SD-12: Langfuse role (resolved → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md); consumes this RFC's Decision C)
+- SD-18: third-party extension distribution (resolved → [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) / [RFC-003](./RFC-003-skill-capability-pack-trust-lifecycle.md))
 - SD-19: stability tier
 
 ## 7. Sources
@@ -444,5 +444,5 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - `docs/discovery/03-agent-reasoning-runtime.md` - §Framework-Agnostic Reasoning Core (`@internal/agent-core` Ports & Adapters)
 - `docs/discovery/06-backstage-control-plane.md` - §No Custom APM/Tracing Extension Points; §`runtimeStoreExtensionPoint` & Per-Contract Registration Guards; §Middleware Extension Badges in the Backstage Run Inspector; §Outbound SSE Event Shaping & Mandatory Platform Interceptors
 - `docs/discovery/07-nfrs-security-observability.md` - §OpenTelemetry Standardization & Ban on Custom Tracing Hooks; §Unified Observability: OpenTelemetry + Langfuse Bridge & Pre-Ingestion Redaction; §LLM Observability & Flight Recorder Architecture; §Self-Hosted Langfuse Trace Anatomy & Deployment Topology; §Cross-Service Trace Continuity & Secret-Free Header Propagation; §Automatic OpenTelemetry Child Spans for `ctx.helpers.*`; §Zero-Framework Core Package Boundary & Architecture Lint Gates
-- `docs/requirements/RELEASE-SCOPE.md` - §2 (CD-03, CD-04, CD-05, CD-06, CD-08, CD-09, CD-13, CD-14); `3.1.UR-06`; `3.3.UR-07`; `3.6.PL-12`; `3.6.PL-16`; `3.7.PL-17`; `3.7.UR-02`; §5 SD-12, SD-19; §6 CF-04, CF-12; §7 BD-08, BD-11
+- `docs/requirements/RELEASE-SCOPE.md` - §2 (CD-03, CD-04, CD-05, CD-06, CD-08, CD-09, CD-13, CD-14); `3.1.UR-06`; `3.3.UR-07`; `3.6.PL-12`; `3.6.PL-16`; `3.7.PL-17`; `3.7.UR-02`; §5 SD-12 (resolved → ADR-003), SD-19; §6 CF-04 (tracing-hook portion resolved → ADR-003), CF-12; §7 BD-08, BD-11
 

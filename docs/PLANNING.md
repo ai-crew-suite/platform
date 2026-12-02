@@ -450,17 +450,17 @@ These aren’t necessarily errors: several map items intentionally span boundari
       **Subsystems / discovery:** 02, 04, 07; `04 §Open Architectural Decisions—Third-Party Driver Distribution`, `07 §Sandbox Isolation Threat Model & Degraded-Isolation Auditing`.
       **Dependencies:** Decide whether untrusted/third-party code is in scope. If isolation is needed only for reconciliation, cover the shared isolation contract once and keep the reconciliation RFC dependent on it.
 
-12. **Hybrid cloud / local execution, if SD-10 is Launch.** A local companion, hybrid queues, browser execution, and a private model tier create a distinct process, credential, and data-routing boundary; do not bury it in the general worker-topology RFC.
+12. **Hybrid cloud / local execution, if SD-10 (Local and browser execution) is Launch.** A local companion, hybrid queues, browser execution, and a private model tier create a distinct process, credential, and data-routing boundary; do not bury it in the general worker-topology RFC.
       **Related:** **SD-10** (Local and browser execution).
       **Capability map:** 3.2.UR-02, 3.3.UR-04.1, 3.4.UR-06.
       **Subsystems / discovery:** 02, 03, 04, 07.
       **Dependencies:** Resolve SD-10 first; build on identity, worker topology, and model-routing contracts.
 
-13. **Skill and capability-pack trust lifecycle, if SD-18 includes external distribution.** Third-party bundles, agent-authored changes, and poisoning checks become a cross-system supply-chain boundary if included; otherwise settle internal bundle ownership and disclosure directly in subsystem requirements.
-      **Related:** **SD-18** (Skills supply chain), **OWN-08** (Skills bundles).
-      **Capability map:** 3.1.UR-03, 3.7.UR-05.
-      **Subsystems / discovery:** 01, 03, 04, 05, 07; `04 §Zero-Trust MCP & Skill Supply Chain`, `07 §Agent Capability Pack Supply-Chain Governance`.
-      **Dependencies:** Answer SD-18 first. This should not be assumed from the presence of skill-related proposals.
+13. **Skill and capability-pack trust lifecycle.** Define the canonical GitOps skill bundle layout (`SKILL.md`, `scripts/`, `references/`, `assets/`), backend plugin directory convention, immutable Git commit SHA / OCI digest pinning, SHA-256 content-hash discovery and runtime verification, mandatory `SKILL.md` frontmatter metadata, fluent inline one-line prompt fallback, and external org CLI linting/SARIF CI gates. Promoted from conditional to active following resolution of `SD-18` (`ADR-004`).
+   **Related:** **SD-18** (Skills supply chain — resolved via `ADR-004`), **OWN-08** (Skills bundles — resolved), **SD-12** / **ADR-003** (OTel `gen_ai.prompt.version` & `langfuse.trace.metadata.skillBundleVersion` stamping).
+   **Capability map:** 3.1.UR-03, 3.7.UR-05.
+   **Subsystems / discovery:** 01, 03, 04, 05, 07; `04 §Zero-Trust MCP & Skill Supply Chain`, `07 §Agent Capability Pack Supply-Chain Governance`.
+   **Dependencies:** `SD-18` (`ADR-004`) and `SD-12` (`ADR-003`) resolved. Requires follow-up implementation of `SKILL.md` linting, immutable-pin checks, and SARIF/JSON reporting in the separate organization CLI repository.
 
 ### Direct product-scope decisions and local reconciliations
 
