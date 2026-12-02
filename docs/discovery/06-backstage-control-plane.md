@@ -19,6 +19,8 @@ This staging file collects all raw research and design notes related to the Back
 ### Backstage Configuration Surface for Redaction (`ai.redaction.*`)
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
 
+> **Governing decision (ADR-008 / RFC-004):** BD-09 / OWN-03 are resolved. Operator-supplied `keyPatterns` / `valuePatterns` compile into the shared `RedactionEngine` under the widen-never-weaken rule: they may only add restrictions on top of the mandatory non-overridable baseline, and any weakening rule fails boot validation (CD-14).
+
 * **App-Config Schema (`config.d.ts`):** Expose `ai.redaction` in the Backstage backend plugin's configuration schema so operators can supply additional `keyPatterns` and `valuePatterns` via `app-config.yaml` without modifying code, while enforcing the immutable built-in pattern floor at startup.
 
 ### Capability Category Extensibility (The Module Contract Pattern)
@@ -980,6 +982,8 @@ The platform is segregated into three isolated tiers to decouple user-facing str
 
 ### Real-Time SSE Event Broker & Pre-Wire Egress Pipeline (`HardenedEventBroker`)
 <!-- Source: incoming/ARCHITECTURE_WHITE_PAPER.md (Section: Real-Time Telemetry & Egress Filters (EventBroker) — plugins/agent-orchestrator-backend/src/service/EventBroker.ts) -->
+
+> **Governing decision (ADR-008 / RFC-004):** BD-09 / OWN-03 are resolved. The stream gate runs a `fast-redact` hot path plus full `RedactionEngine` scanning unconditionally before any workflow-specific transformer hooks and before wire emission (including `Last-Event-ID` resume and structured error events). Payload treatment only — event framing, replay, and channel topology remain with BD-06.
 
 `HardenedEventBroker` mediates outbound Server-Sent Events (SSE) between workflow execution activities and connected Backstage frontend clients through a staged pre-wire transformation and filtering pipeline:
 
