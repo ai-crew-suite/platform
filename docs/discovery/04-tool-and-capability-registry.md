@@ -17,6 +17,8 @@ This staging file collects all raw research and design notes related to the unif
 ### Provider-Independent Tool IDs & Effect Classification
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Section 4) -->
 
+> **Governing decision (ADR-007 / RFC-400):** CF-09 / BD-07 are resolved. The `effect: 'read' | 'write'` split below is one of the orthogonal `CapabilityDescriptor` base fields; the former `destructive` tier maps to `effect: 'write'` + `reversibility: 'irreversible' | 'unknown'` + `riskFloor`, with approval disposition derived by policy.
+
 * **Provider-Neutral Tool Naming:** Capability modules must register tools under provider-independent IDs (e.g., `feature_flags.flag.list`, `feature_flags.flag.get`) rather than vendor-specific IDs (`launchdarkly.list_flags`). Active driver selection happens inside the tool via configuration or per-call arguments so agent `toolIds` allow-lists remain portable across providers.
 * **Read vs. Write Effect Separation:** Every tool definition must explicitly classify its side-effect tier (`effect: 'read'` vs. `effect: 'write'`). Read operations form the baseline contract; write operations require deliberate review and approval-policy integration.
 * **Typed Limitations Over Silent Failures:** When a concrete driver does not support a capability defined on the category contract, the tool must return a structured `limitations` field rather than throwing an unhandled error or returning empty arrays (`[]`).
@@ -69,6 +71,8 @@ This staging file collects all raw research and design notes related to the unif
 
 ### Tiered Autonomy by Reversibility & Blast Radius
 <!-- Source: incoming/AGENT_COMMON_DESIGN_FLAWS.md (Autonomy & UX Design Flaws) -->
+
+> **Governing decision (ADR-007 / RFC-400):** CF-09 is resolved. The three autonomy tiers below are preserved as policy-derived dispositions computed from the orthogonal fields (`effect` × `reversibility` × `riskFloor` × context), not as a normative enum; tier overrides may only elevate, never lower, the mandatory floor.
 
 * **Replace Binary Autonomy with Reversibility Tiers:** Avoid forcing an all-or-nothing choice between approving every trivial read or granting unrestricted write access. Every tool definition must declare its side-effect and reversibility tier:
   1. **Read-Only (`effect: 'read'`):** Executes automatically without interruption.
@@ -242,6 +246,8 @@ Static Zod schema validation is necessary but insufficient when agent arguments 
 ### Risk-Tiered Tool Policies, OBO Token Broker & Dry-Run Approval Previews
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 3: Unintended Actions and Permissions) -->
 
+> **Governing decision (ADR-007 / RFC-400):** CF-09 and OWN-04 are resolved. `WRITE_LOW` / `WRITE_HIGH` become policy-derived dispositions from the orthogonal fields; dry-run previews follow the two-phase `stage` contract, and high-risk writes lacking a preview are approval-eligible only with the mandatory `"No dry-run preview available"` badge (org-configurable to hard-block). Approvals are bound to the exact action by SHA-256 digest.
+
 To eliminate "confused deputy" vulnerabilities and prevent unreviewed infrastructure mutations, every capability registered in `CapabilityGateway` enforces least-privilege scoping and risk-tiered execution gates:
 
 1. **Three-Tier Cascading Tool Policy Filtering:**
@@ -321,6 +327,8 @@ Neither the LLM context window, worker `process.env`, nor sandboxed subprocesses
 
 ### Four-Tier Progressive Autonomy, Blast-Radius Budgets & Reversible-First Design
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 13: Approval Fatigue vs. Autonomy) -->
+
+> **Governing decision (ADR-007 / RFC-400):** CF-09 is resolved. The four-tier autonomy ladder below is superseded as a normative taxonomy by the orthogonal `CapabilityDescriptor` fields plus policy-derived dispositions; it remains useful product guidance for reversible-first capability design.
 
 To prevent approval fatigue without exposing enterprise infrastructure to unreviewed mutations, `CapabilityGateway` enforces a four-tier progressive autonomy model paired with reversible-first capability design:
 
@@ -677,6 +685,8 @@ The prototype `InMemoryToolRegistry` (which stored and returned callable `tool.i
 
 ### Hybrid Auth Matrix & Two-Layer Provider-Agnostic Authorization (Backstage / OPA / OpenFGA)
 <!-- Source: incoming/TOOLS_PERMISSIONS_RBAC.md (Sections: Service-Account Tokens, The Verdict: A Hybrid Strategy for AI Agents, Why the Tool Registry is the Wrong Enforcement Layer, The Recommended Architecture: Layered Access Control, Handling Layer 2 Without OPA, Other Authorization Systems Used with Backstage) -->
+
+> **Governing decision (ADR-007 / RFC-400):** SD-13 and CF-13 are resolved. Central platform policy via native `PermissionsService` + `app-config` rules is the launch authority; OPA / OpenFGA / Cedar plug into the async `PolicyEvaluator` seam post-launch without gateway rewrites. The two-layer PEP split (ingress + pre-execution guardrail) is preserved as the enforcement model.
 
 The capability layer separates **static policy metadata** (owned by `CapabilityCatalog`) from **active policy enforcement** (executed at Ingress and Pre-Execution Guardrail boundaries) while remaining completely agnostic to the customer's downstream policy engine (native Backstage RBAC, OPA Rego, OpenFGA ReBAC, Entra ID, or Okta):
 
@@ -1248,6 +1258,8 @@ To guarantee that plaintext credentials never cross into Temporal event history,
 ### Layered Capability Policy Resolution Cascade (Least-Privilege Subagent Delegation)
 <!-- Source: incoming/OPENCLAW_LESSONS.md (Section: OpenClaw Lessons Worth Applying to a Backstage IDP Platform — Layered Policy Resolution Over Flat RBAC) -->
 
+> **Governing decision (ADR-007 / RFC-400):** SD-13 and the authority/security portion of OWN-06 are resolved. The ordered intersection cascade below is adopted with two refinements: kill switches sit above it at the absolute top of evaluation (live pre-dispatch re-check), and central platform policy is the mandatory floor that lower layers may only tighten. Monotonic privilege narrowing for subagents is normative via `ChildWorkflowDelegationSpec`.
+
 * **Ordered Intersection Cascade:** Rather than evaluating tool availability from a flat static list, `CapabilityGateway` resolves allowed capabilities through an ordered, strictly narrowing intersection cascade:
   `Global Platform Policy` $\cap$ `Tenant / Compliance Tier` $\cap$ `Backstage PermissionsService & Entity Ownership` $\cap$ `Workflow / Agent Declared Requirements` $\cap$ `Sandbox / Subagent Scope`
 * **Monotonic Privilege Narrowing:** Delegated child workflows or subagents can only receive a **subset** of the parent run's resolved capability descriptors and RBAC scopes—never escalating privileges beyond the initiating principal (`principalRef`).
@@ -1364,6 +1376,8 @@ Modeled on VS Code Copilot Chat's whitespace-tolerant file patching paired with 
 
 ### Three-Tier Capability Side-Effect Risk Classification (`READ` | `REVERSIBLE_STAGE` | `DESTRUCTIVE_MUTATION`)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 29: Interactive vs. Autonomous Terminal & Tool Risk Classification) -->
+
+> **Governing decision (ADR-007 / RFC-400):** CF-09 / BD-07 are resolved. This three-tier enum is superseded as a normative taxonomy by the orthogonal `CapabilityDescriptor` base fields: `READ` → `effect: 'read'`; `REVERSIBLE_STAGE` → `effect: 'write'` + `reversibility: 'reversible'` + `twoPhase.stage`; `DESTRUCTIVE_MUTATION` → `effect: 'write'` + `reversibility: 'irreversible' | 'unknown'` + policy-evaluated `riskFloor`. Environment-aware elevation is a policy rule over governed context attributes, not a reclassification.
 
 Rather than treating tool authorization as a binary all-allow or all-prompt toggle, every registered `CapabilityDescriptor` declares an explicit **side-effect risk classification** (modeled on VS Code Copilot Chat's command risk classification):
 

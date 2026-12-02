@@ -73,6 +73,8 @@ This staging file collects all raw research and design notes related to the deve
 ### Explicit Child-Agent Delegation Primitives (P10)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P10 - Bounded child-agent delegation) -->
 
+> **Governing decision (ADR-007 / RFC-400):** The authority/security portion of OWN-06 is resolved. Child runs inherit the parent's verified identity and can **only narrow** the parent's effective capability allow-list, permission ceiling, delegation depth, budget, and deadline (`ChildWorkflowDelegationSpec`); widening is a non-retryable contract violation. Lifecycle orchestration and budget roll-up accounting remain with OWN-02 / upcoming Proposed RFC #8.
+
 * **Opt-In Specialist Delegation Over Default Multi-Agent Hierarchies:** Keep single-loop workflows as the default authoring model; expose explicit fluent primitives for parallel investigation or specialist handoffs only when a workflow author intentionally declares a context-isolated child run.
 * **Required Child Subgoal & Policy Contract:** Every delegated child definition must declare an explicit `subgoal`, bounded sub-budget/depth, narrow tool/provider scope, and structured return schema, requiring the parent workflow to record how child outputs informed its final decision.
 
@@ -406,6 +408,8 @@ addHypothesisFork<TBranches extends Record<string, (subBuilder: WorkflowBuilder<
 
 ### `.requireApproval(name, config)` — Durable Human-in-the-Loop (HITL) Gate
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .requireApproval(name, config)) -->
+
+> **Governing decision (ADR-007 / RFC-400):** OWN-04 is resolved. `.requireApproval()` maps to the shared HITL contract: SHA-256 payload-digest binding, shared eligible-queue routing, atomic single-responder settlement, TTL fail-closed semantics, and the `approvals: ApprovalRequirement[]` seam (multi-approver quorum chains deferred by DF-09).
 
 `.requireApproval()` inserts a durable Human-in-the-Loop (HITL) suspension gate into the workflow pipeline, pausing execution cleanly until an authorized human reviewer submits a Zod-validated approval or rejection payload via Backstage.
 

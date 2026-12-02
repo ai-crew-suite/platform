@@ -112,6 +112,8 @@ This staging file collects all raw research and design notes related to the Back
 ### Backstage `PermissionsService` Integration & Separation of Duties
 <!-- Source: incoming/CODING_STANDARDS.md (Section E.2) -->
 
+> **Governing decision (ADR-007 / RFC-400):** SD-13 and OWN-04 are resolved. `PermissionsService` backs the native `PolicyEvaluator` (central platform policy authority at launch); separation of duties is enforced deterministically at decision time as `approverPrincipalId !== requesterPrincipalId` when policy requires it.
+
 * **Controller Entry-Boundary Authorization:** Inject Backstage's `PermissionsService` (`coreServices.permissions`) into the HTTP controller layer and enforce explicit authorization checks **before** invoking any execution or state-mutating action (`startRun`, `approveRun`, `streamRunEvents`).
 * **Standardized Permission Asset Namespacing:** Register all AI platform permission definitions under the plugin's structural identity prefix (e.g., `kernel.agent.run`, `kernel.agent.approve`, `kernel.run.read`) so Backstage permission policies can target resources predictably.
 * **Separation of Duties (Anti-Self-Approval Enforcement):** Enforce explicit organizational separation-of-duties rules at the API routing/approval boundary—preventing the initiating principal (`UserRef`) from self-approving their own generated deployment or mutating workflow iterations.
@@ -485,6 +487,8 @@ Shared collaboration surfaces (Slack `#team-*` / `#incident-*` channels, GitHub 
 
 ### Idempotent Approval Card Lifecycle & Expired-Link UX
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 36: Resuming Paused Workflows Across Days) -->
+
+> **Governing decision (ADR-007 / RFC-400):** OWN-04 is resolved. Card settlement is atomic single-responder via compare-and-swap on `status`/`version` in PostgreSQL; approval signals carry the SHA-256 payload digest recomputed at execution; multi-approver quorum cards are deferred by DF-09.
 
 - **Control-Plane Fresh Grant Minting on Approval:** When an authorized reviewer clicks **Approve** on a delayed notification card, the `/runs/:runId/approvals/:checkpointId` endpoint validates caller identity (`HttpAuthService`) and RBAC (`PermissionsService`), mints a fresh `oboGrantRef`, and signals Temporal with `(checkpointId, decision, oboGrantRef)`.
 - **Card State Synchronization (`Pending` -> `Approved` | `Expired` | `Drifted`):** Update Backstage Notification records and Slack Block Kit messages in place whenever a checkpoint settles or expires after `7 days`, ensuring double-clicks or days-old links return clear status feedback rather than silent errors.
@@ -1140,6 +1144,8 @@ Modeled on VS Code Copilot Chat's typed `ChatResponsePart` discriminated union, 
 
 ### Dynamic Enterprise Policy & Admin Kill-Switch Hooks
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 46: Enterprise Policy & Admin Governance Hooks (Org-Level Kill Switches)) -->
+
+> **Governing decision (ADR-007 / RFC-400):** SD-13 is resolved. These governance hooks are adopted as the central platform policy surface and top-of-cascade kill switches: they override cached permissions and prior approvals, are re-evaluated live before every `commit` / `invoke`, and cannot be weakened by tenant, workflow, or agent layers.
 
 Modeled on GitHub Copilot's organization-level enterprise policy flags, the Backstage control plane provides **zero-redeploy centralized governance hooks** backed by Backstage dynamic configuration (`ConfigService` hot-reload) and/or a feature-flag provider:
 

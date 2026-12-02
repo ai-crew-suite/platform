@@ -160,6 +160,8 @@ This staging file collects all raw research and design notes related to workflow
 ### Bounded Child-Run Lifecycle, Depth Caps & Parent Budget Rollup (P10)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P10 - Bounded child-agent delegation) -->
 
+> **Governing decision (ADR-007 / RFC-400):** The authority/security portion of OWN-06 is resolved: child-run authority is strictly monotonic-narrowing (`ChildWorkflowDelegationSpec` validated before child start). This section's lifecycle, depth-cap, and budget roll-up mechanics remain the operative discovery input; budget accounting internals belong to OWN-02 / upcoming Proposed RFC #8.
+
 * **v1 Gap — No Parent/Child Execution Lifecycle:** The current workflow rough-in supports only a single flat dispatched workflow with no parent-to-child orchestration, status inspection, or cascading cancellation.
 * **First-Class Child-Run Operations:** Enable a parent workflow to spawn (via Temporal Child Workflows), await, inspect status/progress of, and deterministically cancel child runs when the parent finishes, fails, or is cancelled.
 * **Hard Fan-Out & Nesting Limits:** Enforce configurable caps on maximum concurrent/total child runs per parent (`maxChildren`) and maximum delegation depth (`maxNestingDepth`) to prevent runaway recursive agent spawning.
@@ -262,6 +264,8 @@ To prevent agent retries from causing duplicate side effects or orphaned infrast
 ### Durable HITL Approval Suspension & TTL Enforcement
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 3: Unintended Actions and Permissions) -->
 
+> **Governing decision (ADR-007 / RFC-400):** OWN-04 is resolved. The `WRITE_HIGH` label below maps to a policy-derived disposition from the orthogonal `CapabilityDescriptor` fields (CF-09 resolved); approval payloads carry IDs, references, and the SHA-256 payload digest only; settlement is atomic single-responder via compare-and-swap.
+
 High-stakes tool invocations (`WRITE_HIGH`) must never block worker threads or lose state while awaiting human review:
 
 - **Signal-Driven Pause & Resume:** Upon receiving a `dryRun` preview from a `WRITE_HIGH` capability, the Temporal workflow persists the pending approval request in checkpoint state and suspends deterministically via `Workflow.condition(() => approvalDecision !== undefined, approvalTtl)`.
@@ -270,6 +274,8 @@ High-stakes tool invocations (`WRITE_HIGH`) must never block worker threads or l
 
 ### Workflow Taint Tracking & Dynamic Risk Escalation
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 4: Prompt Injection) -->
+
+> **Governing decision (ADR-007 / RFC-400):** CF-09 is resolved. Taint-driven escalation is preserved as a policy rule: a `tainted` run promotes any write whose base disposition is autonomous to mandatory HITL approval — expressed against the orthogonal `CapabilityDescriptor` fields rather than the `WRITE_LOW`/`WRITE_HIGH` enum.
 
 To contain indirect prompt injections across multi-step durable executions, Temporal workflow state tracks data-provenance taint deterministically:
 
@@ -344,6 +350,8 @@ Because Temporal persists workflow and activity inputs/outputs in its event hist
 
 ### HITL `Approve / Reject / Modify` Signals & Unattended Background Fail-Closed Policy
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 13: Approval Fatigue vs. Autonomy) -->
+
+> **Governing decision (ADR-007 / RFC-400):** OWN-04 is resolved. `APPROVE` executes only the exact digest-bound payload; `MODIFY` requires re-`stage` and a fresh SHA-256 digest before execution; TTL expiry fails closed for interactive and unattended runs alike.
 
 Temporal governs human approval suspensions across both interactive and unattended background workflows:
 
@@ -1222,6 +1230,8 @@ Modeled on VS Code Copilot Chat's `ask_questions` mid-turn clarification tool, t
 
 ### Automatic Temporal Suspension on `DESTRUCTIVE_MUTATION` Capabilities
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 29: Interactive vs. Autonomous Terminal & Tool Risk Classification) -->
+
+> **Governing decision (ADR-007 / RFC-400):** CF-09 is resolved. `DESTRUCTIVE_MUTATION` is no longer a normative enum; it maps to `effect: 'write'` + `reversibility: 'irreversible' | 'unknown'` + policy-evaluated `riskFloor`, which defaults to mandatory HITL approval. The zero-worker-hold suspension mechanism below is preserved with the SHA-256 approval digest replacing the HMAC-signed argument digest.
 
 * **Zero-Worker-Hold Approval Suspension:** When an agent invokes a `DESTRUCTIVE_MUTATION` capability, the activity returns an `APPROVAL_REQUIRED` suspension envelope containing the HMAC-signed argument digest and diff preview; `dynamic-agent-executor.workflow.ts` persists a checkpoint, emits `agent:approval_requested`, and suspends via `workflow.condition()` until a verified approval signal is received.
 
