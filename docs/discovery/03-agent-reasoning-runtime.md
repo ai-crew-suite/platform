@@ -14,6 +14,8 @@ This staging file collects all raw research and design notes related to single-n
 
 > **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). `ModelExecutor` executes pre-call `reserve()` and post-call `settle()` against the `FinOpsLedgerStore`, prices usage at execution time against the active rate card (snapshotting `rateCardVersion` and unit rates onto each immutable ledger entry), and triggers a mid-stream `AbortSignal` cutoff at remaining-budget exhaustion (minor overshoot possible from provider chunk granularity). Provider-omitted usage settles as `usageStatus: 'UNKNOWN'` with null tokens/cost — never coerced to zero — capped per run (`maxUnknownCallsPerRun`, default `1`, `FINOPS_UNKNOWN_USAGE_LIMIT`). Notes below computing "exact USD cost" are superseded by currency-aware `Money` metering with same-currency V1 enforcement (`FINOPS_CURRENCY_MISMATCH`).
 
+> **Governing stream-protocol decision:** [BD-06](../requirements/RELEASE-SCOPE.md#7-architectural-boundary-decisions-bd-xx) and CF-08 are resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md). `ModelExecutor` translates Vercel AI SDK 7 stream parts into the canonical, Zod-validated `AgentStreamPart` discriminated union inside the worker — the raw AI SDK UI Message Stream Protocol never reaches frontend clients, and raw private reasoning/thinking blocks are stripped or redacted before emission.
+
 ### Node-Level Token Usage Emission & Run Budget Enforcement
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
@@ -905,6 +907,8 @@ Rather than routing every internal orchestration and housekeeping task through a
 
 ### Mapping AI SDK 7 Stream Events into Typed `AgentStreamPart` Frames
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 32: Typed Streaming Response Parts (ChatResponsePart Protocol)) -->
+
+> **Governing decision (ADR-010 / RFC-006):** This mapping is now normative (`3.3.PL-16`): `text-delta` → ephemeral `text.delta` (composite cursor), `tool-call`/`tool-result` → durable `tool.call`/`tool.result` (redacted summaries), `reasoning`/`reasoning-delta` → stripped, `error` → typed `run.error`, `finish` → `message.completed` + `usage.recorded` (ADR-009 `UNKNOWN` never coerced to zero).
 
 * **Structured Stream Adapter:** The runtime's stream bridge transforms Vercel AI SDK 7 `streamText` chunks (`text-delta`, `tool-call`, `tool-result`, `reasoning-delta`, `finish`) and capability `uiDetails` envelopes into typed `AgentStreamPart` events—keeping high-resolution UI card data (`uiDetails`) out of the LLM's token window (`llmContent`) while delivering rich structured state to the frontend.
 

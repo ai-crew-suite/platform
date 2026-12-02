@@ -10,6 +10,8 @@ This staging file collects all raw research and design notes related to workflow
 
 > **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). Durable spend tracking uses the two-phase `reserve` / `settle` protocol keyed deterministically by `(tenantId, workflowId, runId, stepId, logicalAttemptId)`, idempotent across Temporal Activity retries and `continueAsNew` rollovers; budget exhaustion (`FINOPS_BUDGET_EXCEEDED`) is non-retryable. Parent workflows carve bounded sub-allocations (`reservedFromParent`) for child runs with ledger roll-up to `rootRunId` and return of unspent budget on child completion. Notes below using USD-specific field names (`stepCostUsd`, `totalSpendUsd`) or `number`-typed amounts are superseded by the decimal-safe `Money` contract.
 
+> **Governing stream-protocol decision:** [BD-06](../requirements/RELEASE-SCOPE.md#7-architectural-boundary-decisions-bd-xx) and CF-08 are resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md). Durable run milestone events persist in PostgreSQL `run_events` with a strictly monotonic per-`runId` integer `seq`; ephemeral token deltas carry composite `<baseSeq>.<deltaIndex>` cursors over best-effort Redis/in-memory fan-out (never a durable authority, per ADR-006). Replay-to-live follows the subscribe-first, replay, dedupe, gapless-verify handover with `Last-Event-ID` resume.
+
 ### Checkpoint & State-Patch Secret Rejection Guard
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
 
@@ -54,6 +56,8 @@ This staging file collects all raw research and design notes related to workflow
 
 ### Monotonic Event Cursors for Gapless Replay-to-Live Streaming
 <!-- Source: incoming/CODING_STANDARDS.md (Section B.2) -->
+
+> **Governing decision (ADR-010 / RFC-006):** Resolved as the `run_events` cursor contract: durable events carry the monotonic integer `seq`; ephemeral deltas carry composite `<baseSeq>.<deltaIndex>` cursors; the handover subscribes live first, replays `seq > lastDurableSeq`, deduplicates, and verifies gapless continuity (a gap fails with typed `run.error`, never silent skipping).
 
 * **Consistent Event Cursor & Pub/Sub Ordering:** The run event store and in-flight event hub must assign strictly monotonic event IDs (`seq`) and support race-free subscription handover so an SSE consumer replaying historical events up to `seq = N` transitions smoothly to live events starting at `seq = N + 1`.
 
