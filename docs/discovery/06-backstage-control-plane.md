@@ -10,6 +10,8 @@ This staging file collects all raw research and design notes related to the Back
 
 > **Governing observability decision:** [SD-12](../requirements/RELEASE-SCOPE.md#resolved--sd-12-langfuse) is resolved by [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md). Langfuse is an **optional OTel exporter target** with zero runtime dependency in core. Trace deep-links correlate via **explicit OTel `traceId` metadata** — the note below (§Backstage Trace Deep-Linking for Workflow Runs) that assumes the Temporal `workflowId` serves directly as the root Langfuse `traceId` is superseded — and are gated behind backend configuration (`observability.langfuse.baseUrl` or a configured trace viewer URL) with graceful fallback to copying the OTel `traceId` or linking to the Temporal UI. Explicit user feedback (thumbs up/down) is recorded as a first-class `Score` attached to a `traceId` via a backend feedback adapter that enforces Backstage RBAC/audit and degrades to local feedback persistence without failing when Langfuse is unconfigured. Where notes below conflict, the ADR governs.
 
+> **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). The Usage/Cost Read API (`3.6.PL-10`) is anti-IDOR (server-verified `tenantId` + `PermissionsService`), returns recorded `estimatedCost` by default with an optional read-only simulated `repriceWithCurrentRates` mode, and surfaces `UNKNOWN` usage honestly (never summed as zero). Rate-card/budget configuration lives in typed `config.d.ts` (`3.6.PL-11`) with same-currency V1 validation and stable i18next-ready error codes (`FINOPS_BUDGET_EXCEEDED`, `FINOPS_CURRENCY_MISMATCH`, `FINOPS_UNKNOWN_USAGE_LIMIT`); UI strings translate from codes, and user locale/language never implicitly overrides budget currency.
+
 ### Observability Plugin Surface & Usage Read API
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
@@ -824,6 +826,8 @@ To protect core Backstage IDP responsiveness (Software Catalog, Scaffolder, Tech
 
 ### Live Billing Tracker Widget & Cost-Center Attribution
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureFinOps(config)) -->
+
+> **Governing decision (ADR-009 / RFC-005):** Tracker values come from the ledger's reserved/settled `Money` snapshots in the run's configured ISO 4217 currency (locale formats display only — it never selects the budget currency); threshold badges map to `warningThresholdPercent`, and exhausted runs surface `FINOPS_BUDGET_EXCEEDED` through i18next UI keys.
 
 * **Live Billing Tracker UI:** When a workflow includes `.configureFinOps()`, the Backstage run inspector renders a real-time **Live Billing Tracker** progress bar displaying accrued spend vs. `maxWorkflowBudget`, soft-threshold warning indicators (`thresholdPercent`), and per-step cost breakdowns.
 * **Tenant & Department Cost-Center Stamping:** Global platform interceptors automatically attach corporate department billing codes and `tenant_id` metadata onto workflow execution records and final compliance attestations (`agent:attestation_signed`) for enterprise chargeback reporting.

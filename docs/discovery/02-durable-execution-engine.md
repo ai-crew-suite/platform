@@ -8,6 +8,8 @@ This staging file collects all raw research and design notes related to workflow
 
 > **Governing execution-boundary decision:** [SD-10](../requirements/RELEASE-SCOPE.md#resolved--sd-10-local-and-browser-execution) is resolved by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md): the platform is strictly a server-side / cloud-executed orchestration platform running on dedicated out-of-process Temporal worker pools (SD-02 / RFC-200). Hybrid cloud/local Temporal task queues (`local-node:*`), workstation companion daemons, workstation presence/heartbeat registries and consent prompts, local-to-cloud task failover, and platform-executed browser automation are permanent non-goals ([§9 `OOS-07`, `OOS-09`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), never planned and not deferred. Notes below describing local companion routing, lid-close/heartbeat failover, or Playwright browser activities are historical design exploration only; workstation-local tasks are served by local IDE coding agents, not remote IDP workflows.
 
+> **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). Durable spend tracking uses the two-phase `reserve` / `settle` protocol keyed deterministically by `(tenantId, workflowId, runId, stepId, logicalAttemptId)`, idempotent across Temporal Activity retries and `continueAsNew` rollovers; budget exhaustion (`FINOPS_BUDGET_EXCEEDED`) is non-retryable. Parent workflows carve bounded sub-allocations (`reservedFromParent`) for child runs with ledger roll-up to `rootRunId` and return of unspent budget on child completion. Notes below using USD-specific field names (`stepCostUsd`, `totalSpendUsd`) or `number`-typed amounts are superseded by the decimal-safe `Money` contract.
+
 ### Checkpoint & State-Patch Secret Rejection Guard
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
 
@@ -160,7 +162,7 @@ This staging file collects all raw research and design notes related to workflow
 ### Bounded Child-Run Lifecycle, Depth Caps & Parent Budget Rollup (P10)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P10 - Bounded child-agent delegation) -->
 
-> **Governing decision (ADR-007 / RFC-400):** The authority/security portion of OWN-06 is resolved: child-run authority is strictly monotonic-narrowing (`ChildWorkflowDelegationSpec` validated before child start). This section's lifecycle, depth-cap, and budget roll-up mechanics remain the operative discovery input; budget accounting internals belong to OWN-02 / upcoming Proposed RFC #8.
+> **Governing decision (ADR-007 / RFC-400; ADR-009 / RFC-005):** The authority/security portion of OWN-06 is resolved: child-run authority is strictly monotonic-narrowing (`ChildWorkflowDelegationSpec` validated before child start). Budget roll-up accounting is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md): the parent carves a bounded sub-allocation (`reservedFromParent`), child spend rolls up to `rootRunId`, and unspent budget returns to the parent on child completion. This section's lifecycle and depth-cap mechanics remain the operative discovery input.
 
 * **v1 Gap — No Parent/Child Execution Lifecycle:** The current workflow rough-in supports only a single flat dispatched workflow with no parent-to-child orchestration, status inspection, or cascading cancellation.
 * **First-Class Child-Run Operations:** Enable a parent workflow to spawn (via Temporal Child Workflows), await, inspect status/progress of, and deterministically cancel child runs when the parent finishes, fails, or is cancelled.
@@ -885,6 +887,8 @@ When the Generic Temporal Orchestrator crosses a `.checkpoint(name)` node:
 ### Durable Spend Ledger & Saga Unwind on `BudgetExhaustionException`
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureFinOps(config)) -->
 
+> **Governing decision (ADR-009 / RFC-005):** `stepCostUsd` / `totalSpendUsd` are superseded by decimal-safe `Money` micro-unit values keyed to the logical run; pre-step gating becomes the `reserve(reservationKey, …)` phase of the two-phase protocol (idempotent across Activity retries), and `BudgetExhaustionException` maps to `FINOPS_BUDGET_EXCEEDED`.
+
 To preserve accurate cost accounting across Temporal activity retries, parallel branches, and `continueAsNew` history rollovers:
 
 * **Deterministic Workflow Spend Ledger:** Each completed activity returns its metered `stepCostUsd` (combining LLM token spend and `capabilityCostWeights`) as part of the activity result envelope. The Generic Temporal Orchestrator accumulates `totalSpendUsd` in durable workflow state (persisting across `continueAsNew` boundaries) and supplies the current ledger balance into `ctx.finops.getCurrentSpend()` for subsequent steps.
@@ -1118,6 +1122,8 @@ Before step outputs (`stateMutation`) or event payloads are returned from activi
 
 ### Idempotent FinOps Ledger Activity Execution
 <!-- Source: incoming/ARCHITECTURE_WHITE_PAPER.md (Section: Permanent Financial Accounting Ledger (PostgreSQL)) -->
+
+> **Governing decision (ADR-009 / RFC-005):** Resolved as the `settle(reservationKey, settledUsage)` contract: the deterministic dedupe key is `(tenantId, workflowId, runId, stepId, logicalAttemptId)` — logical attempt identity rather than Temporal `activityId`, per RFC-002 §2.9 — with `ON CONFLICT DO NOTHING` so retried Activities never double-charge or reset accumulated run spend.
 
 * **At-Least-Once Retry Safety:** `commitTransactionToLedger` must derive a deterministic `step_execution_id` from Temporal's `Context.current().info` (`workflowExecution.workflowId`, `runId`, `activityId`) so Temporal activity retries are idempotent via PostgreSQL `ON CONFLICT DO NOTHING`.
 

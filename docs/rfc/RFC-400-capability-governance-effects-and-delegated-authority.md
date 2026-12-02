@@ -4,7 +4,7 @@
 - **RFC ID:** `RFC-400`
 - **Originating Subsystem:** 04 Tool & Capability Registry
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 05 (artifact persistence for staged previews and audit) consumes the contracts but doesn't define them.
-- **Related Candidates:** **BD-07** (resolves); **CF-09** (resolves); **CF-13** (resolves); **SD-13** (resolves); **OWN-04** (resolves); **OWN-06** (authority/security portion only — child-run capability narrowing and zero-trust authorization; lifecycle orchestration and budget roll-up internals remain with OWN-02 / upcoming Proposed RFC #8); `3.4.UR-01` (resolves). Registers planning **Proposed RFC #6** from `docs/PLANNING.md` (grouping number, not an RFC ID). Adds **DF-09** (multi-approver / multi-stage quorum chains).
+- **Related Candidates:** **BD-07** (resolves); **CF-09** (resolves); **CF-13** (resolves); **SD-13** (resolves); **OWN-04** (resolves); **OWN-06** (authority/security portion only — child-run capability narrowing and zero-trust authorization; lifecycle orchestration and budget roll-up internals resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md)); `3.4.UR-01` (resolves). Registers planning **Proposed RFC #6** from `docs/PLANNING.md` (grouping number, not an RFC ID). Adds **DF-09** (multi-approver / multi-stage quorum chains).
 - **Related Capability Map IDs:** `3.1.PL-01`, `3.1.PL-03`, `3.1.PL-09`; `3.2.PL-03`, `3.2.PL-06`, `3.2.PL-10`; `3.4.PL-01`, `3.4.PL-02`, `3.4.PL-05`, `3.4.PL-06`, `3.4.PL-09`, `3.4.UR-01`; `3.6.PL-03`, `3.6.PL-07`; `3.7.PL-05`, `3.7.PL-06`, `3.7.PL-07`.
 - **Dependent REQ IDs:** `TBD`
 - **Target ADR(s):** [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md)
@@ -43,11 +43,11 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | Approval audit, separation-of-duties standard, compliance verification | 07 cross-cutting |
 | Child-run capability narrowing contract | 04 (narrowing evaluation) with 02 (delegation mechanics) and 01 (authoring surface) |
 | Credential standing / Token Broker mechanics | 04 Token Broker (RFC-201; day-one providers remain SD-08) |
-| Budget roll-up and child-run spend aggregation | OWN-02 / upcoming Proposed RFC #8 (consumed, not defined here) |
+| Budget roll-up and child-run spend aggregation | Resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md) (consumed, not defined here) |
 
 ### 1.4 Scope limits
 
-This RFC does not choose Token Broker day-one providers or refresh-token custody (SD-08 / RFC-201), OAuth consent callback and CSRF mechanics (RFC-201), redaction-policy internals (Proposed RFC #7), WORM archival or launch compliance posture (SD-14 → Proposed RFC #7), budget ledger internals (OWN-02 → upcoming Proposed RFC #8), sandbox isolation tiers (SD-11), or the run-event stream protocol (BD-06). Multi-approver / multi-stage quorum chains are explicitly deferred as **DF-09** with a preserved schema seam (§2.7). It resolves SD-13 as a launch-authority decision (central platform policy) without mandating an external policy engine at launch (CF-13).
+This RFC does not choose Token Broker day-one providers or refresh-token custody (SD-08 / RFC-201), OAuth consent callback and CSRF mechanics (RFC-201), redaction-policy internals (Proposed RFC #7), WORM archival or launch compliance posture (SD-14 → Proposed RFC #7), budget ledger internals (OWN-02 → resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md)), sandbox isolation tiers (SD-11), or the run-event stream protocol (BD-06). Multi-approver / multi-stage quorum chains are explicitly deferred as **DF-09** with a preserved schema seam (§2.7). It resolves SD-13 as a launch-authority decision (central platform policy) without mandating an external policy engine at launch (CF-13).
 
 ## 2. Proposed Architecture & Shared Contracts
 
@@ -352,7 +352,7 @@ export interface ChildWorkflowDelegationSpec {
   /** Strictly less than the parent's remaining delegation depth. */
   readonly maxDelegationDepth: number;
   /** Must not exceed the parent's remaining budget and wall-clock deadline
-      (roll-up accounting: OWN-02 / Proposed RFC #8). */
+      (roll-up accounting: ADR-009 / RFC-005). */
   readonly budgetAllocation: unknown; // BudgetSlice, owned by FinOps RFC
   readonly deadlineAt: string;
 }
@@ -531,7 +531,7 @@ All REQ IDs are `TBD` until their SUBSYSTEM passes assign IDs from the blocks in
 | `3.1.PL-03` | **Owns** delegation authority-narrowing semantics | 02 lifecycle mechanics |
 | `3.1.PL-09` | **Owns** `ctx.*` governance bridge contract | 01 facade surface |
 | `3.2.PL-03` | **Owns** approval state machine inputs (digest, TTL, outcomes) | 02 suspension mechanics |
-| `3.2.PL-06` | **Owns** monotonic narrowing contract | 02 child lifecycle; budget roll-up → Proposed RFC #8 |
+| `3.2.PL-06` | **Owns** monotonic narrowing contract | 02 child lifecycle; budget roll-up → [RFC-005](./RFC-005-budgets-and-finops-accounting.md) / [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) |
 | `3.2.PL-10` | **Owns** declarative idempotency strategies + logical keys for capability writes | RFC-002 retry semantics |
 | `3.4.PL-01` | **Owns** orthogonal `CapabilityDescriptor` classification | ADR-007 |
 | `3.4.PL-02` | **Owns** gateway pipeline and allow-list/anti-IDOR/offload gates | ADR-007 |

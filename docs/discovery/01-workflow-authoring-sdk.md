@@ -8,6 +8,8 @@ This staging file collects all raw research and design notes related to the deve
 
 > **Governing skills supply-chain decision:** [SD-18](../requirements/RELEASE-SCOPE.md#resolved--sd-18-skills-supply-chain) is resolved by [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) and [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md). Git-managed workspace files and GitOps skill bundles are the **single source of truth for prompts and skills** (not a database CMS). Skill packs follow the canonical `SKILL.md` + `scripts/` + `references/` + `assets/` layout with mandatory frontmatter (`name`, `description`, `compatibility`, `metadata`, `allowed-tools`) enforced by automated linting; external references must pin to an immutable Git commit SHA or OCI digest with SHA-256 content-hash verification before runtime mounting; agent-authored skill changes remain branch-and-PR only (never direct `main` commits). The fluent LLM call API adds an explicit inline one-line prompt escape hatch (`default` alongside `skillRef`), and skills shipped inside a Backstage agent backend plugin live in a top-level package `skills/<skill-name>/` directory exported as package assets (RFC-003 §6). Where notes below conflict, the ADR governs.
 
+> **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) and the budget roll-up portion of OWN-06 are resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) and [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). `.configureFinOps()` compiles a currency-aware `FinOpsBudgetConfig` with four hard run-limit dimensions (monetary `Money`, total tokens, step/LLM-call count, wall-clock) plus optional warning thresholds. All amounts are decimal-safe integer micro-unit `Money` with an explicit ISO 4217 currency — illustrative `amount: number; currency: 'USD'` snippets below are superseded. V1 requires the run budget currency and all active rate-card currencies to match (`FINOPS_CURRENCY_MISMATCH`); multi-currency FX conversion is deferred by `DF-14` with the `ExchangeRateProvider` seam preserved, and user locale/language never implicitly overrides budget currency.
+
 ### Agent-Level Provider Restriction Policy (`AgentDefinition`)
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Section 6) -->
 
@@ -73,7 +75,7 @@ This staging file collects all raw research and design notes related to the deve
 ### Explicit Child-Agent Delegation Primitives (P10)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P10 - Bounded child-agent delegation) -->
 
-> **Governing decision (ADR-007 / RFC-400):** The authority/security portion of OWN-06 is resolved. Child runs inherit the parent's verified identity and can **only narrow** the parent's effective capability allow-list, permission ceiling, delegation depth, budget, and deadline (`ChildWorkflowDelegationSpec`); widening is a non-retryable contract violation. Lifecycle orchestration and budget roll-up accounting remain with OWN-02 / upcoming Proposed RFC #8.
+> **Governing decision (ADR-007 / RFC-400):** The authority/security portion of OWN-06 is resolved. Child runs inherit the parent's verified identity and can **only narrow** the parent's effective capability allow-list, permission ceiling, delegation depth, budget, and deadline (`ChildWorkflowDelegationSpec`); widening is a non-retryable contract violation. Lifecycle orchestration and budget roll-up accounting are resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md) (`reservedFromParent` sub-allocation, `rootRunId` roll-up, unspent return).
 
 * **Opt-In Specialist Delegation Over Default Multi-Agent Hierarchies:** Keep single-loop workflows as the default authoring model; expose explicit fluent primitives for parallel investigation or specialist handoffs only when a workflow author intentionally declares a context-isolated child run.
 * **Required Child Subgoal & Policy Contract:** Every delegated child definition must declare an explicit `subgoal`, bounded sub-budget/depth, narrow tool/provider scope, and structured return schema, requiring the parent workflow to record how child outputs informed its final decision.
@@ -569,6 +571,8 @@ useHelpers<
 
 ### `.configureFinOps(config)` — Declarative Budget & Cost-Ceiling Guardrails
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureFinOps(config)) -->
+
+> **Governing decision (ADR-009 / RFC-005):** The `WorkflowFinOpsConfig` sketch below is superseded: `maxWorkflowBudget` becomes `maxSpend: Money` (integer micro-units with an explicit ISO 4217 currency — never `number`), `thresholdPercent` becomes `warningThresholdPercent`, and the compiled config adds `maxTotalTokens`, `maxSteps`, `maxWallClockMs`, and `maxUnknownCallsPerRun` (default `1`). `BudgetExhaustionException` maps to the stable error code `FINOPS_BUDGET_EXCEEDED`.
 
 `.configureFinOps()` attaches a workflow-wide financial ceiling and cost-accounting policy (`WorkflowFinOpsConfig`) to the compiled Graph IR, preventing runaway loops or unbounded model calls from exhausting cloud or LLM budgets.
 

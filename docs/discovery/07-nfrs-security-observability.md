@@ -12,6 +12,8 @@ This staging file collects all raw research and design notes related to system-w
 
 > **Governing execution-boundary decision:** [SD-10](../requirements/RELEASE-SCOPE.md#resolved--sd-10-local-and-browser-execution) is resolved by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md): workstation companion execution, `local-private` workstation model tiers, and headless/sandboxed browser automation are permanent non-goals ([§9 `OOS-07`–`OOS-09`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), never planned and not deferred. Security, retention, threat-model, and right-to-forget notes below referencing encrypted Playwright `storageState`, browser profiles, or workstation-local execution surfaces are historical design exploration only — those surfaces never exist, so they create no erasure, custody, or containment obligations. The server-side sandboxed container/microVM execution tier for untrusted code (SD-11) is a separate, unaffected scope decision.
 
+> **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). Canonical `FinOpsLedgerEntry` schema, decimal-safe `Money` micro-unit math, `UNKNOWN`-never-zero invariants, and multi-dimensional budget rules are owned by this subsystem (07) per ADR-009 Decision 7. The query-time-only repricing notes below (§Structured Token Usage & Cost Observability, §Query-Time Cost Computation & Pricing Map Design) are reconciled into a dual mode: execution-time metering with immutable `rateCardVersion` snapshots is authoritative, and query-time repricing survives only as an explicitly simulated read mode (`repriceWithCurrentRates`). Platform `estimatedCost` is always distinct from external provider billing invoices.
+
 ### Structured Token Usage & Cost Observability
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
@@ -46,6 +48,8 @@ This staging file collects all raw research and design notes related to system-w
 
 ### Query-Time Cost Computation & Pricing Map Design
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Usage Table Add) -->
+
+> **Governing decision (ADR-009 / RFC-005):** Superseded as the sole pricing model. Execution-time metering writes `estimatedCost` (micro-unit `Money`) with `rateCardVersion` / unit-rate snapshots onto immutable ledger entries; retroactive repricing of recorded history is not permitted. Query-time recomputation survives only as the optional read-only `repriceWithCurrentRates` simulated mode (`3.6.PL-10`, `3.7.PL-08`).
 
 * **Store Raw Token Counts Only:** The `usage_records` table must persist raw `input` and `output` token counts per `modelRef` and **not** denormalize a `costUsd` column at write time.
 * **Query-Time Spend Calculation:** Dollar spend (`costUsd`) must be computed dynamically at query time using a config-driven pricing map (`modelRef -> $/1K input and output tokens`). Computing cost at query time ensures historical usage data can be accurately repriced retroactively whenever LLM provider rates change or pricing corrections are applied.

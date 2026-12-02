@@ -10,6 +10,8 @@ This staging file collects all raw research and design notes related to short-te
 
 > **Governing vector-storage decision:** [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) resolve CF-06 / `3.5.UR-02`. Mem0 owns governed cross-run memory; `@vectorstores` owns document RAG, author-defined `.vectorSearch()` / `.vectorUpsert()` operations, and large-output inspection; direct Backstage Catalog APIs own exact entity and relationship lookup. `@vectorstores/postgres` (`pgvector`) is the default launch driver with pluggable alternatives, Temporal Activity execution, and mandatory verified-tenant isolation. Catalog/TechDocs semantic retrieval is deferred by `DF-07`, repository/AST/code-graph indexing by `DF-08`, and semantic tool clustering is permanently excluded by `OOS-04`. `ArtifactStore` / blob claim-check persistence remains with upcoming Proposed RFC #5.
 
+> **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). The `FinOpsLedgerStore` persists immutable append-only `FinOpsLedgerEntry` rows in the plugin PostgreSQL database scoped by verified `tenantId` (RLS, `BEFORE UPDATE OR DELETE` trigger, revoked `UPDATE`/`DELETE` grants, `UNIQUE` reservation key), separated from `RunStore` projections (RFC-501). Entries snapshot `rateCardVersion` and unit rates so historical spend never mutates retroactively; `UNKNOWN` usage rows carry null tokens/cost, never zero.
+
 ### Ephemeral Run Artifact Spillover Store
 <!-- Source: incoming/AGENT_COMMON_DESIGN_FLAWS.md (Prompt & Context Anti-Patterns) -->
 
@@ -688,6 +690,8 @@ The platform leverages Backstage's native **Cache Service** (`coreServices.cache
 
 ### FinOps Ledger Persistence & PostgreSQL Governance (`FinOpsLedgerStore`)
 <!-- Source: incoming/ARCHITECTURE_WHITE_PAPER.md (Section: Permanent Financial Accounting Ledger (PostgreSQL)) -->
+
+> **Governing decision (ADR-009 / RFC-005):** The store contract is normative: `reserve`, `settle`, `allocateChildBudget`, `releaseChildBudget`, `getRunSpend`, and `queryLedger`, with `UNIQUE (reservation_key)` idempotency, `BIGINT` micro-unit columns, and tenant RLS. Co-location with `RunStore` is physical only; ledger rows are immutable financial records, not run-state projections.
 
 * **Co-Located Audit & FinOps Schema:** `agent_finops_ledger` resides in the Backstage plugin's managed PostgreSQL database (`coreServices.database`) alongside `RunStore`, `CheckpointStore`, and `AuditLogSink`, partitioned by `recorded_at` and indexed on `(tenant_id, recorded_at)` and `(tenant_id, run_id)` for fast per-tenant rollups and FINRA/SOC-2 retention archival.
 
