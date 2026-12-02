@@ -13,7 +13,7 @@
   - `3.2.PL-08` Replay-safe versioning (`patched` / `getVersion`) and state upcasting
   - `3.2.PL-09` Error taxonomy split between retryable Activity failures and non-retryable tool errors (`AuthenticationRequiredError`, `context_length_exceeded`)
   - `3.2.PL-10` Idempotency keys and saga compensation
-  - `3.3.UR-02` Hybrid cloud / local routing and local-node heartbeat failover (SD-10)
+  - `3.2.UR-02` Hybrid cloud / local routing and local-node heartbeat failover (SD-10 — resolved as a permanent non-goal by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) / `OOS-07`; removed from this RFC's scope, no local retry/failover contract is needed)
   - `3.4.PL-07 `Write idempotency keys, with external-outcome reconciliation before retrying uncertain side effects (P4)
   - `3.7.PL-15` Deterministic test fixtures, byte-identical replay, boundary fault-injection standard, secret-leak assertions in harnesses, and driver contract tests (replay and fault-injection portions only)
 - **Dependent REQ IDs:** `TBD`

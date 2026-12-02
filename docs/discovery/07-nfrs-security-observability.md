@@ -10,6 +10,8 @@ This staging file collects all raw research and design notes related to system-w
 
 > **Governing skills supply-chain decision:** [SD-18](../requirements/RELEASE-SCOPE.md#resolved--sd-18-skills-supply-chain) and [OWN-08](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) are resolved by [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) and [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md). Git-managed skill bundles are the single source of truth for prompts and skills. This subsystem canonically owns the supply-chain CI admission gates: scanner-neutral policy checks (static script analysis, secret scanning, hidden-Unicode linting, semantic prompt-injection / tool-poisoning audit, immutable-pin verification) that emit SARIF/JSON reports blocking merges automatically, plus attestation and audit guarantees. Where notes below conflict, the ADR governs.
 
+> **Governing execution-boundary decision:** [SD-10](../requirements/RELEASE-SCOPE.md#resolved--sd-10-local-and-browser-execution) is resolved by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md): workstation companion execution, `local-private` workstation model tiers, and headless/sandboxed browser automation are permanent non-goals ([§9 `OOS-07`–`OOS-09`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), never planned and not deferred. Security, retention, threat-model, and right-to-forget notes below referencing encrypted Playwright `storageState`, browser profiles, or workstation-local execution surfaces are historical design exploration only — those surfaces never exist, so they create no erasure, custody, or containment obligations. The server-side sandboxed container/microVM execution tier for untrusted code (SD-11) is a separate, unaffected scope decision.
+
 ### Structured Token Usage & Cost Observability
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
@@ -429,7 +431,7 @@ Because agent data spans four persistence layers (Temporal event histories, Post
 3. **Metadata-Only Tamper-Evident `AuditLogSink` (1–7 Year Compliance Retention):**
    - Separate `AuditLogSink` completely from conversational payloads. Record structured security metadata only (`tenantId`, `actorUserRef`, `targetEntityRef`, `capabilityId`, `riskTier`, `approverUserRef`, `decision`, `timestamp`, `digest`) with zero raw prompts or tool outputs—satisfying 1–7 year SOC-2, HIPAA, and FINRA (WORM/Object-Lock) audit mandates while aggressively purging raw text every 30–90 days.
 4. **Automated Offboarding & Right-to-be-Forgotten Cascading Erasure:**
-   - Subscribe to Backstage Catalog `User` deletion events (`catalog.entity.deleted`) to trigger immediate cascading erasure of the departing user's `userId`-scoped Mem0 records, encrypted Playwright `storageState`, and active session transcripts across all stores.
+   - Subscribe to Backstage Catalog `User` deletion events (`catalog.entity.deleted`) to trigger immediate cascading erasure of the departing user's `userId`-scoped Mem0 records and active session transcripts across all stores. *(The original note also listed encrypted Playwright `storageState`; browser automation is a permanent non-goal under `OOS-09` / [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md), so no browser-profile store exists or requires erasure.)*
 
 ### Out-of-Band Financial Spend Caps, FinOps Velocity Breakers & Cost Chargeback
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 41: Financial Spend Caps and Runaway Loops) -->

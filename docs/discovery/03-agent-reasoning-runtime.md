@@ -10,6 +10,8 @@ This staging file collects all raw research and design notes related to single-n
 
 > **Governing skills supply-chain decision:** [SD-18](../requirements/RELEASE-SCOPE.md#resolved--sd-18-skills-supply-chain) is resolved by [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) and [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md). Git-managed skill bundles are the single source of truth for prompts and skills; progressive disclosure (compact index → just-in-time `load_skill` hydration) consumes only digest-verified, RBAC-filtered packs rendered as lower-trust data. Where notes below conflict, the ADR governs.
 
+> **Governing execution-boundary decision:** [SD-10](../requirements/RELEASE-SCOPE.md#resolved--sd-10-local-and-browser-execution) is resolved by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md): workflow model calls are never routed to end-user developer machines, so there is no `local-private` workstation model tier ([§9 `OOS-08`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)) — a permanent non-goal, not a deferral. `ModelRegistry` logical tiers and failover chains resolve only to server-side, centrally governed enterprise endpoints under platform policy, budgets, and redaction. Notes below describing workstation GPU / Ollama tiers or on-device inference are historical design exploration only; on-device analysis of sensitive local content belongs to local IDE coding agents.
+
 ### Node-Level Token Usage Emission & Run Budget Enforcement
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
@@ -359,6 +361,8 @@ LLMs must never compute relative dates, Daylight Saving Time (DST) transitions, 
 
 ### Hybrid `local-private` Model Tier Routing
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 38: Local vs. Cloud Capability Routing) -->
+
+> **Permanently out of scope (`OOS-08`):** The following workstation model tier design is retained only as historical exploration. It creates no launch or post-launch requirement; [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10) prohibits routing workflow model calls to end-user developer machines.
 
 - **Workstation GPU / Ollama Tier (`local-private`):** When a developer's Local Companion CLI advertises a local inference endpoint (e.g., Ollama) and tenant policy permits, `ModelRegistry` exposes a `local-private` tier for analyzing sensitive uncommitted local diffs on-device, falling back to compliant enterprise cloud endpoints (`Bedrock`, `Vertex AI`, `Azure OpenAI`) when offline.
 

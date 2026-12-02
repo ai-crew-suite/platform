@@ -89,6 +89,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 | :-- | :-- |
 | Confirmed Direction | CD-04, CD-08. **Resolved worker topology (SD-02):** dedicated out-of-process Temporal worker pools connect only to an external Temporal cluster; the Backstage backend is a Temporal client and never executes workflows or Activities. Temporal Schedules for user and workflow runs, with no second fleet scheduler (02 §Single-Scheduler Discipline; reconciled with 06 §Schedule Management & Static Control-Plane Housekeeping Split). |
 | Explicit Deferrals | None stated. |
+| Out of Scope | Hybrid cloud/local routing, workstation companion daemons, and local-node heartbeat failover (resolved SD-10; see §9, `OOS-07`), covering `3.2.UR-02`; a permanent non-goal per [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md), not a deferral. |
 
 **Proposed Launch**
 
@@ -128,11 +129,13 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.2.PL-18 Explicit schedule overlap, timezone and jitter, bounded catch-up, and pause-on-failure policies (P17).**
 
+**Out of Scope**
+
+- **3.2.UR-02 Hybrid cloud / local routing and local-node heartbeat failover (resolved SD-10; see §9, `OOS-07`).** The ID is retained for traceability as a permanent non-goal, not a deferral: under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) there are no user-scoped `local-node:*` task queues, workstation companion daemons, workstation presence/heartbeat registries, or local-to-cloud task failover in any environment. Workstation-local tasks are served by local IDE coding agents, not remote IDP workflows.
+
 **Unresolved**
 
 - **3.2.UR-01 Checkpoint authority vs. `CheckpointStore` (CF-11 / BD-02).** The worker-topology portion of this capability ID is resolved by SD-02: dedicated out-of-process workers and an external Temporal service in every environment (see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md)). The ID is retained for the unresolved checkpoint-authority half.
-
-- **3.2.UR-02 Hybrid cloud / local routing and local-node heartbeat failover (SD-10).**
 
 - **3.2.UR-03 Voice-to-Temporal barge-in bridging (SD-05).**
 
@@ -146,6 +149,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 | :-- | :-- |
 | Confirmed Direction | CD-06. |
 | Explicit Deferrals | None stated. |
+| Out of Scope | Hybrid `local-private` workstation model tier (resolved SD-10; see §9, `OOS-08`), covering `3.3.UR-04.1`; a permanent non-goal per [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md), not a deferral. |
 
 **Proposed Launch**
 
@@ -189,6 +193,10 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.3.PL-20 Live progress reported as operational milestones, never raw chain-of-thought (P8).**
 
+**Out of Scope**
+
+- **3.3.UR-04.1 Hybrid `local-private` tier (resolved SD-10; see §9, `OOS-08`).** The ID is retained for traceability as a permanent non-goal, not a deferral: under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) workflow model calls are never routed to end-user developer machines; `ModelRegistry` tiers and failover chains resolve only to server-side, centrally governed endpoints. On-device analysis of sensitive local content belongs to local IDE coding agents.
+
 **Unresolved**
 
 - **3.3.UR-01 Reversible vs. irreversible PII tokenization (CF-02).**
@@ -196,8 +204,6 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 - **3.3.UR-02 Distributed vs. local breakers (CF-03).** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 - **3.3.UR-03 Voice input pipeline and voice output mode (SD-05).**
-
-- **3.3.UR-04.1 Hybrid `local-private` tier (SD-10).**
 
 - **3.3.UR-04.2 Sovereign / ZDR routing depth (SD-14).**
 
@@ -217,7 +223,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 | :-- | :-- |
 | Confirmed Direction | CD-12, CD-13, CD-14, CD-16, CD-17. |
 | Explicit Deferrals | Option D standalone Driver Gateway service (04 §Recommended Tool Architecture: "Future Deployment Topology"). **Constraint:** the gateway must stay separable. WASM sandbox tier, conditional on confirmation (SD-11; 04 §Open Architectural Decisions #5). |
-| Out of Scope | MCP support in both directions (resolved SD-09; see §9, `OOS-03`), covering `3.4.PL-14` and `3.4.UR-09`; semantic/embedding-based tool clustering and vector pre-filtering of tool registries (see §9, `OOS-04`), covering `3.4.UR-10`. Both are permanent non-goals, not deferrals. |
+| Out of Scope | MCP support in both directions (resolved SD-09; see §9, `OOS-03`), covering `3.4.PL-14` and `3.4.UR-09`; semantic/embedding-based tool clustering and vector pre-filtering of tool registries (see §9, `OOS-04`), covering `3.4.UR-10`; workstation companion capabilities, workstation consent, and browser automation (resolved SD-10; see §9, `OOS-07` and `OOS-09`), covering `3.4.UR-06` per [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md). All are permanent non-goals, not deferrals. |
 
 **Proposed Launch**
 
@@ -255,6 +261,8 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.4.UR-10 Embedding-guided virtual tool clustering (see §9, `OOS-04`).** The ID is retained for traceability as a permanent non-goal. `@vectorstores` must not embed capability descriptors, form semantic tool clusters, expand virtual tool groups, or vector-pre-filter the tool registry; deterministic capability requirements, authorization, allow-lists, and registry negotiation remain the launch boundary.
 
+- **3.4.UR-06 Browser automation, local companion capabilities, and workstation consent (resolved SD-10; see §9, `OOS-07` and `OOS-09`).** The ID is retained for traceability as a permanent non-goal, not a deferral: under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) the capability registry admits no workstation-scoped local capabilities (`local_git_status`, `local_docker_logs`, `local_ollama_generate`, or equivalents) and no headless/sandboxed browser automation surface (Playwright/Stagehand-style adapters, per-user browser profiles or persisted `storageState`, browser ingestion fallbacks). Integrations use typed API drivers, Backstage Catalog/TechDocs, and allowlisted HTTP fetch with in-process extraction; auth walls resolve through durable `AuthenticationRequiredError` suspension with user-driven re-consent or paste/upload content fallback.
+
 **Unresolved**
 
 - **3.4.UR-01 Side-effect taxonomy (CF-09).**
@@ -268,8 +276,6 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 - **3.4.UR-05.1 Approval-policy authority (CF-13 / SD-13).**
 
 - **3.4.UR-05.2 `regulated` data-class caching rule (04 §Open Architectural Decisions #4).**
-
-- **3.4.UR-06 Browser automation, local companion capabilities, and workstation consent (SD-10).**
 
 - **3.4.UR-07 Sandboxed container/microVM execution depth (SD-11), including isolated candidate workspaces and reproducible execution-environment profiles (P4, P9).**
 
@@ -513,6 +519,18 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
   - Exposing platform workflows, agents, tool registries, or capabilities as an MCP server, for either read or write capability.
 - **Traceability:** `3.4.PL-14` (MCP server integration with digest pinning) and `3.4.UR-09` (custom write-capability MCP server authoring) are retained as stable capability IDs and excluded from launch scope by §9 `OOS-03`. MCP discovery material is retained only as historical design exploration, not an open launch question or launch requirement, and is not a post-launch commitment.
 
+### Resolved — SD-10: Local and Browser Execution
+
+- **Status:** **Resolved → [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md)** (2026-12-02). The local and browser execution scope question is closed, and **Conditional Proposed RFC #12** (*Hybrid cloud / local execution*) is **dropped** — no RFC is drafted for this excluded scope. The exclusion is permanent: it is recorded in §9 (Out of Scope / Explicit Non-Goals) as `OOS-07`–`OOS-09`, never planned and not a deferral.
+- **Decision:** The Backstage IDP agentic workflow platform is strictly a **server-side / cloud-executed orchestration platform**, running on dedicated out-of-process Temporal worker pools per resolved SD-02 and [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md). Workstation-local execution, local companion daemons, hybrid cloud/local Temporal task queues, `local-private` workstation model tiers, and browser automation are explicitly out of scope.
+- **IDP vs. IDE division of responsibility:** the IDP (this platform) is purpose-built for durable, multi-step workflows operating across external/shared enterprise systems (VCS APIs, CI/CD, cloud infrastructure, observability, ticketing) with centralized RBAC, Token Broker credentials, and auditability. Developer-local tasks — inspecting uncommitted Git diffs, tailing local Docker container logs, running local shell commands, or using workstation-hosted local models — are naturally served by local IDE coding agents rather than remote IDP workflows.
+- **Explicit non-goals (recorded in §9):**
+  - `OOS-07` — Hybrid cloud/local Temporal routing and workstation companion processes (`3.2.UR-02`, `3.4.UR-06`): no local worker daemons, workstation heartbeats, workstation consent prompts, or local-to-cloud task failover.
+  - `OOS-08` — Hybrid `local-private` workstation model tier (`3.3.UR-04.1`): no routing of workflow model calls to end-user developer machines.
+  - `OOS-09` — Sandboxed browser automation capabilities (`3.4.UR-06`): no headless/sandboxed browser execution surface for scraping or driving legacy web UIs; integrations must use APIs/drivers.
+- **Unaffected scope:** the server-side sandboxed container/microVM execution tier for untrusted code (SD-11) is a separate, unaffected scope decision; this resolution excludes workstation-attached execution and browser automation only, not server-side sandboxed compute.
+- **Traceability:** `3.2.UR-02`, `3.3.UR-04.1`, and `3.4.UR-06` are retained as stable capability IDs and excluded from launch scope by §9 `OOS-07`–`OOS-09`. Local/browser execution material in discovery is retained only as historical design exploration, not an open launch question or launch requirement, and is not a post-launch commitment.
+
 ### Resolved — SD-12: Langfuse
 
 - **Status:** **Resolved → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)** (2026-12-02). The Langfuse launch-role question is closed, and the tracing-hook portion of **CF-04** (`3.1.UR-06`) is reconciled with it; **BD-11 remains open** for the `.extend()` / `.addInterceptor()` consolidation mechanics under [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md).
@@ -541,7 +559,6 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 | SD-06 | **Goal-reconciliation mode.** Whether launch includes the opt-in, predicate-driven reconciliation controller (approved goal contract, independent predicate verification, bounded outer repair loop, honest stop reasons, publication separate from verification), and if so, its first slice and scale gate. Scope is limited to the reconciliation-specific items in §5.1; the general P3–P17 capabilities from the same gap analysis are scoped by their subsystems and other `SD-xx` entries. | 01, 02, 03, 04, 06, 07 | **Blocking** (01, 02) |
 | SD-07 | **Launch integrations and test fixtures.** Which of the default tool driver candidates and base intents in 04 §Default Driver Candidates & Base Intent Catalog ship, and what minimal non-production test-agent or workflow fixtures are needed to validate the Platform. Production Crew Suite agents belong to a separate project and are out of scope. Candidate defaults alone do not set launch scope. | 04, 06, release readiness | **Blocking** for release readiness; non-blocking for contract passes |
 | SD-08 | **Token Broker day-one scope.** Providers that need `user` standing, and approval of KMS-encrypted server-side refresh-token storage. Custody options: [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). | 04, 07 | Blocking (04) |
-| SD-10 | **Local and browser execution.** Browser automation capabilities, local companion / workstation capabilities, hybrid cloud/local task queues, and `local-private` model tier. | 02, 03, 04, 07 | No |
 | SD-11 | **Sandbox tier at launch.** Ephemeral container / microVM sandbox for untrusted execution; whether third-party drivers are ever supported (triggers the WASM tier). | 02, 04, 07 | Blocking (04) |
 | SD-13 | **Approval-policy authority.** Backstage Permission Policy, `AgentDefinition` manifests, or an external engine (OPA / Cedar / OpenFGA). See CF-13. | 04, 06, 07 | Blocking (04) |
 | SD-14 | **Compliance posture at launch.** Which regimes (SOC-2, HIPAA, FINRA) are launch claims vs. designed-for. Also the scope of `regulated` data class, WORM archival, DSSE attestation, PITR/DR drills, and BYOK. | 05, 07, 04 | Blocking (07) |
@@ -708,7 +725,7 @@ The SUBSYSTEM pass named under **Proposed Owner** holds the canonical requiremen
 
 ## 9. Out of Scope / Explicit Non-Goals
 
-Unlike the §4 deferrals (`DF-##`), the items in this section are **permanently excluded** from the platform: they are explicit non-goals, not capabilities postponed to a later release. No requirement, RFC, ADR, or implementation plan may be drafted to deliver them, and they must not be reintroduced as launch or post-launch scope without a recorded product-owner decision that replaces the entry here. `OOS-01` through `OOS-03` moved here from the §4 deferral table on 2026-12-01; each entry preserves its source `DF-##` ID for traceability. `OOS-04` was added as a new permanent exclusion on 2026-12-01 and has no retired `DF-##` source. `OOS-05` and `OOS-06` were added as new permanent exclusions on 2026-12-02 with resolved SD-12 and have no retired `DF-##` source.
+Unlike the §4 deferrals (`DF-##`), the items in this section are **permanently excluded** from the platform: they are explicit non-goals, not capabilities postponed to a later release. No requirement, RFC, ADR, or implementation plan may be drafted to deliver them, and they must not be reintroduced as launch or post-launch scope without a recorded product-owner decision that replaces the entry here. `OOS-01` through `OOS-03` moved here from the §4 deferral table on 2026-12-01; each entry preserves its source `DF-##` ID for traceability. `OOS-04` was added as a new permanent exclusion on 2026-12-01 and has no retired `DF-##` source. `OOS-05` and `OOS-06` were added as new permanent exclusions on 2026-12-02 with resolved SD-12 and have no retired `DF-##` source. `OOS-07` through `OOS-09` were added as new permanent exclusions on 2026-12-02 with resolved SD-10 and [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) and have no retired `DF-##` source.
 
 | ID | Excluded Capability | Source / Related IDs | Rationale |
 | :-- | :-- | :-- | :-- |
@@ -718,6 +735,9 @@ Unlike the §4 deferrals (`DF-##`), the items in this section are **permanently 
 | OOS-04 | **Semantic or embedding-based tool clustering and vector pre-filtering of tool registries:** capability-descriptor embeddings, semantic cluster formation, virtual tool-group expansion, and pre-activating tool subsets through vector similarity. | 04 §Embedding-Guided Virtual Tool Clustering (`CapabilityDescriptor` Scaling); 04 §Pack-Scoped Virtual Tool Cluster Registration; `3.4.UR-10`; SD-22 (tool-clustering dimension only); [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md); [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) | Permanently excluded, not deferred. Tool selection remains governed by deterministic capability requirements, `PermissionsService`/policy, allow-lists, registry negotiation, and the native capability registry. This exclusion does not affect document RAG, author-defined `@vectorstores` operations, or large-output inspection. |
 | OOS-05 | **Runtime Langfuse SDK prompt fetching and Langfuse Prompt Management as a prompt CMS/registry:** `langfuse.getPrompt()` (including its hardcoded `fallback` pattern), Langfuse prompt environment labels as a deployment mechanism, and any bidirectional Git↔Langfuse prompt sync. | `docs/incoming/LANGFUSE_PROMPT_MGMT.md` (§Prompt Management; §Where Langfuse Persists Prompts; §How the Hardcoded Fallback Works; §Analysis: "Two Competing Sources of Truth"); 07 §LLM Observability & Flight Recorder Architecture (Versioned Prompt Management pillar); SD-12 (resolved); `3.7.UR-02`; [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md); [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) | Permanently excluded to preserve zero-dependency portability and single-source-of-truth GitOps governance. A runtime prompt CMS would couple Temporal activities to a vendor SDK, split prompt ownership across two systems (bypassing the Git audit trail via mutable UI labels), create version skew against Git-versioned tool schemas, and break agent-authored skill PR diffing. Per-version trace analytics are achieved instead by stamping `gen_ai.prompt.version` / `langfuse.trace.metadata.skillBundleVersion` onto OTel spans. |
 | OOS-06 | **Langfuse-hosted LLM-as-a-judge evaluation pipelines:** Langfuse-managed eval runners, Langfuse dataset/LLM-judge pipelines hosted in the Langfuse deployment, and any platform runtime dependency on Langfuse evaluation APIs. | `docs/incoming/LANGFUSE_PROMPT_MGMT.md` (§Recommended Scope Decision Phrasing — Explicit Exclusions at Launch); 07 §Two-Tier CI/CD Regression & Evaluation Pipeline; SD-12 (resolved); [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md) | Permanently excluded to keep the observability integration OTel-only and exporter-portable. This excludes only Langfuse-*hosted* evaluation: offline CI evaluation (`3.7.PL-16`) and the general online-evaluation scope question (SD-20) are unaffected, and harvested traces/feedback may still feed offline evaluation datasets. |
+| OOS-07 | **Hybrid cloud/local Temporal routing and workstation companion processes:** user-scoped `local-node:*` task queues, Local Companion CLIs / worker daemons, workstation presence and heartbeat registries, workstation consent prompts, workstation-scoped capabilities (`local_git_status`, `local_docker_logs`, `local_ollama_generate`, or equivalents), and local-to-cloud task failover. | 02 §Hybrid Cloud/Local Routing via User-Scoped Temporal Task Queues; 02 §Connectivity-Degraded Holds & Local-Node `15s` Heartbeat Failover; 04 §Local Companion Capabilities & Two-Sided Zero-Trust Workstation Consent; 04 §HTTP Captive-Portal / Corporate-Proxy Guard & Local Companion Reachability Probe; SD-10 (resolved); `3.2.UR-02`; `3.4.UR-06`; [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) | Permanently excluded, not deferred. The platform is a strictly server-side / cloud-executed orchestration platform on dedicated out-of-process Temporal worker pools (SD-02 / RFC-200). Extending execution onto unmanaged end-user workstations breaks the centralized RBAC, Token Broker credential custody, and audit boundary; workstation-local tasks (uncommitted diffs, local container logs, local shell commands) are served by local IDE coding agents, not remote IDP workflows. |
+| OOS-08 | **Hybrid `local-private` workstation model tier:** routing workflow model calls to end-user developer machines (workstation GPU / Ollama inference endpoints), including any `ModelRegistry` tier or failover chain that resolves to a user device. | 03 §Hybrid `local-private` Model Tier Routing; SD-10 (resolved); `3.3.UR-04.1`; [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) | Permanently excluded, not deferred. Model routing resolves only to server-side, centrally governed endpoints under platform policy, budgets, and redaction. On-device analysis of sensitive local content belongs to local IDE coding agents; a workstation tier would offer an illusory residency guarantee and ungoverned model quality. |
+| OOS-09 | **Sandboxed browser automation capabilities:** headless/sandboxed browser execution surfaces for scraping or driving legacy web UIs — Playwright/Stagehand-style capability adapters, ARIA-snapshot browser tooling, per-user browser profiles or persisted `storageState`, browser ingestion fallbacks, and automated SSO/MFA form fills. | 04 §API-First Ingestion Waterfall, Accessibility Snapshots & User-Isolated Browser Contexts; 04 §Resilient Browser Abstraction: Pruned ARIA Snapshots, Action Caching & Token Ceilings; 04 §Official-API Enforcement, ToS Domain Allowlists & Human-Paced Browser Guardrails; SD-10 (resolved); `3.4.UR-06`; [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) | Permanently excluded, not deferred. Integrations must use typed API drivers, Backstage Catalog/TechDocs, or allowlisted HTTP fetch with in-process extraction; auth walls resolve through durable `AuthenticationRequiredError` suspension with user-driven re-consent or paste/upload content fallback. This exclusion does not affect the separate server-side sandboxed container/microVM execution tier decision (SD-11) or E2E test tooling. |
 
 **Related explicit non-goals recorded with their resolving decisions** (cross-referenced here for completeness; their canonical records remain with the decisions named below):
 
