@@ -118,7 +118,7 @@ flowchart LR
         Handlers["Handler registry (author code)<br/>+ Zone A ports bound to adapters"]
         Health["Pod-local health / metrics only"]
     end
-    Events[["Event transport (BD-06)"]]
+    Events[["Event transport (ADR-010 / RFC-006)"]]
     Deps["Model providers · capability targets<br/>stores · OTel collector"]
 
     Client --> Ingress --> TC --> Temporal

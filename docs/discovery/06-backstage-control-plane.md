@@ -12,6 +12,8 @@ This staging file collects all raw research and design notes related to the Back
 
 > **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). The Usage/Cost Read API (`3.6.PL-10`) is anti-IDOR (server-verified `tenantId` + `PermissionsService`), returns recorded `estimatedCost` by default with an optional read-only simulated `repriceWithCurrentRates` mode, and surfaces `UNKNOWN` usage honestly (never summed as zero). Rate-card/budget configuration lives in typed `config.d.ts` (`3.6.PL-11`) with same-currency V1 validation and stable i18next-ready error codes (`FINOPS_BUDGET_EXCEEDED`, `FINOPS_CURRENCY_MISMATCH`, `FINOPS_UNKNOWN_USAGE_LIMIT`); UI strings translate from codes, and user locale/language never implicitly overrides budget currency.
 
+> **Governing stream-protocol decision:** [BD-06](../requirements/RELEASE-SCOPE.md#7-architectural-boundary-decisions-bd-xx), CF-08, and `3.6.UR-01` are resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md). The public wire format is the versioned, Zod-validated `AgentStreamPart` discriminated union over standard SSE (`id`/`event`/`data` frames) — never the raw Vercel AI SDK UI Message Stream Protocol. The stream endpoint authorizes anti-IDOR before any emission, replays durable PostgreSQL `run_events` by monotonic `seq` with race-free `Last-Event-ID` resume, emits typed `run.error` frames for mid-stream failures, and passes every part through the ADR-008 redaction gate before serialization.
+
 ### Observability Plugin Surface & Usage Read API
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
@@ -90,6 +92,8 @@ This staging file collects all raw research and design notes related to the Back
 
 ### SSE Asynchronous Error Propagation (`AgentEvent` v2)
 <!-- Source: incoming/CODING_STANDARDS.md (Section A.3) -->
+
+> **Governing decision (ADR-010 / RFC-006):** The `AgentEvent` v2 error semantics below are absorbed into the canonical `run.error` `AgentStreamPart` variant (`{ code, messageKey, retryable, details }`, i18next-ready codes including `FINOPS_*`) — emitted before any mid-stream close or state transition; `AgentEvent` v2 is not itself the wire format.
 
 * **Structured SSE Error Events:** Because HTTP status codes cannot be changed once a Server-Sent Events (SSE) stream has opened, runtime failures occurring mid-stream must be emitted as structured `AgentEvent` v2 frames with `type: 'error'`.
 * **Required Error Event Payload:** Every SSE `type: 'error'` event must include the canonical `ErrorCode`, a sanitized client-safe message, and an explicit `retryable: boolean` flag so frontend clients know whether to reconnect/retry or surface a terminal failure.
@@ -600,6 +604,8 @@ The Backstage control plane provides a dedicated **Agent Connections** settings 
 ### Frontend/Backend AI SDK Package Split & UI Message Stream Protocol
 <!-- Source: incoming/PI_AGENT.md (Section: Are Vercel AI SDK's React Hooks a Separate Package from the Backend?) -->
 
+> **Governing decision (ADR-010 / RFC-006):** The package split below survives as a **packaging rule only**. The raw UI Message Stream Protocol is rejected as the wire format: `ModelExecutor` translates AI SDK 7 parts into the canonical `AgentStreamPart` union in the worker, and Redis Streams may serve only as an ephemeral fan-out buffer — never a durable authority (ADR-006).
+
 - **Zero Server-SDK Leakage in Frontend Bundles:** Install `@ai-crew-suite/ai-sdk-react` (`@ai-sdk/react` `useChat`) exclusively in Backstage frontend plugins (`packages/app` / UI plugins) and restrict `ai` + `@ai-sdk/*` provider packages strictly to backend/worker packages.
 - **UI Message Stream Protocol Over SSE:** Format the Backstage SSE endpoint (`GET /api/agent/runs/:runId/stream`, backed by Redis Streams) using Vercel AI SDK's **UI Message Stream Protocol** so `@ai-sdk/react` (`useChat`) natively renders streamed text deltas, tool execution states, `uiDetails` cards, and `tool-approval-request` prompts across page reloads.
 
@@ -987,7 +993,7 @@ The platform is segregated into three isolated tiers to decouple user-facing str
 ### Real-Time SSE Event Broker & Pre-Wire Egress Pipeline (`HardenedEventBroker`)
 <!-- Source: incoming/ARCHITECTURE_WHITE_PAPER.md (Section: Real-Time Telemetry & Egress Filters (EventBroker) — plugins/agent-orchestrator-backend/src/service/EventBroker.ts) -->
 
-> **Governing decision (ADR-008 / RFC-004):** BD-09 / OWN-03 are resolved. The stream gate runs a `fast-redact` hot path plus full `RedactionEngine` scanning unconditionally before any workflow-specific transformer hooks and before wire emission (including `Last-Event-ID` resume and structured error events). Payload treatment only — event framing, replay, and channel topology remain with BD-06.
+> **Governing decision (ADR-008 / RFC-004):** BD-09 / OWN-03 are resolved. The stream gate runs a `fast-redact` hot path plus full `RedactionEngine` scanning unconditionally before any workflow-specific transformer hooks and before wire emission (including `Last-Event-ID` resume and structured error events). Payload treatment only — event framing, replay, and channel topology are resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md).
 
 `HardenedEventBroker` mediates outbound Server-Sent Events (SSE) between workflow execution activities and connected Backstage frontend clients through a staged pre-wire transformation and filtering pipeline:
 
@@ -1110,6 +1116,8 @@ Modeled on VS Code's self-contained, versioned **Agent Plugins** and aligned dir
 
 ### Typed Discriminated-Union SSE Protocol (`AgentStreamPart` / `ChatResponsePart` Pattern)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 32: Typed Streaming Response Parts (ChatResponsePart Protocol)) -->
+
+> **Governing decision (ADR-010 / RFC-006):** Adopted as the canonical wire protocol. The variant set is normative in RFC-006 §2.1 (lifecycle milestones + ephemeral deltas with `schemaVersion` and Zod validation); the illustrative variants below map onto it (`markdown_delta` → `text.delta`, `error_notice` → `run.error`, etc.), and unrecognized/invalid parts fail closed.
 
 Modeled on VS Code Copilot Chat's typed `ChatResponsePart` discriminated union, the Backstage control plane never streams raw, unstructured text blobs alone over SSE. Instead, `HardenedEventBroker` and the Express SSE Router emit a **versioned, Zod-validated discriminated union** (`AgentStreamPart`) keyed by `(tenantId, runId, sequenceId)` so the Backstage React frontend renders rich, interactive IDP components inline while keeping the underlying run transcript cleanly structured:
 

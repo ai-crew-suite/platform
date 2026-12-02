@@ -430,11 +430,11 @@ These aren’t necessarily errors: several map items intentionally span boundari
    **Subsystems / discovery:** 01, 02, 03, 05, 06, 07; `01 §.configureFinOps(config)`, `02 §Idempotent FinOps Ledger Activity Execution`, `05 §FinOps Ledger Persistence`, `07 §Immutable Multi-Tenant FinOps Accounting Ledger`.
    **Dependencies:** Retry semantics (RFC-002), tenant identity (RFC-201 / ADR-001), and state/storage decisions (ADR-006 / RFC-501) are consumed as resolved. SD-20 (online evaluations) is a separate scope decision.
 
-9. **Canonical run-event and stream protocol.** Choose the event schema, cursor/replay persistence, and frontend mapping. **CF-08**’s wire-format alternatives affect both durable event delivery and UI behavior, so this needs one cross-subsystem contract.
-   **Related:** **BD-06** (Run event / stream protocol), **CF-08** (Run stream wire protocol).
+9. **Canonical run-event and stream protocol — Resolved via [ADR-010](./adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md).** Registered as [RFC-006](./rfc/RFC-006-canonical-run-event-and-stream-protocol.md) (formerly "Proposed RFC #9", a planning grouping number) and accepted into ADR-010. It settles the versioned, Zod-validated `AgentStreamPart` discriminated-union SSE wire protocol (rejecting the raw AI SDK UI Message Stream Protocol on the wire and absorbing `AgentEvent` v2 structured-error semantics as typed `run.error` / `usage.recorded` variants), the PostgreSQL `run_events` durable log with strictly monotonic per-`runId` `seq` plus ephemeral composite-cursor (`<baseSeq>.<deltaIndex>`) deltas over best-effort Redis/in-memory fan-out (per ADR-006 / RFC-501), race-free `Last-Event-ID` replay-to-live with subscribe-first buffering and anti-IDOR authorization, typed in-stream errors carrying stable codes (including `FINOPS_*`), and the mandatory ADR-008 `EventBroker` redaction gate before serialization.
+   **Related:** **BD-06** (resolved), **CF-08** (resolved); closes `3.6.UR-01`.
    **Capability map:** 3.3.PL-16, 3.6.PL-02.
-   **Subsystems / discovery:** 02, 03, 06; `02 §Monotonic Event Cursors for Gapless Replay-to-Live Streaming`, `06 §SSE Asynchronous Error Propagation`, `03 §Mapping AI SDK 7 Stream Events`, `06 §Typed Discriminated-Union SSE Protocol`.
-   **Dependencies:** Run-state/event persistence and redaction contracts should be settled or explicitly stubbed first.
+   **Subsystems / discovery:** 02, 03, 05, 06, 07; `02 §Monotonic Event Cursors for Gapless Replay-to-Live Streaming`, `06 §SSE Asynchronous Error Propagation`, `03 §Mapping AI SDK 7 Stream Events`, `06 §Typed Discriminated-Union SSE Protocol`.
+   **Dependencies:** Run-state/event persistence (ADR-006 / RFC-501) and redaction (ADR-008 / RFC-004) contracts are consumed as resolved.
 
 ### Conditional candidates—only after scope decisions
 

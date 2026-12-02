@@ -43,7 +43,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 
 ### 1.4 Scope limits
 
-This RFC owns payload treatment (detection, redaction, blocking) and the audit pipeline; it does not own the run-event wire protocol or SSE event framing (BD-06), Temporal payload-codec encryption (02), approval digest mechanics (ADR-007), memory write-gate provenance policy (ADR-006), or budget accounting (OWN-02 — resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md)). The "Model response → runtime" ingress treatment is an ingress classification/scrubbing stage of the model gate (§2.4.2), not a separate engine. Reversible tokenization, DSSE attestation, automated PITR/DR drill orchestration, and customer-managed BYOK rotation are explicitly deferred (DF-10–DF-13) with seams preserved.
+This RFC owns payload treatment (detection, redaction, blocking) and the audit pipeline; it does not own the run-event wire protocol or SSE event framing (BD-06 — resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](./RFC-006-canonical-run-event-and-stream-protocol.md)), Temporal payload-codec encryption (02), approval digest mechanics (ADR-007), memory write-gate provenance policy (ADR-006), or budget accounting (OWN-02 — resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md)). The "Model response → runtime" ingress treatment is an ingress classification/scrubbing stage of the model gate (§2.4.2), not a separate engine. Reversible tokenization, DSSE attestation, automated PITR/DR drill orchestration, and customer-managed BYOK rotation are explicitly deferred (DF-10–DF-13) with seams preserved.
 
 ## 2. Proposed Architecture & Shared Contracts
 
@@ -187,7 +187,7 @@ Intercepts writes to `SessionStore`, Mem0 (`memory.add()`), `@vectorstores` embe
 
 #### 2.4.4 `EventBroker` SSE stream gate (`3.6.PL-02`)
 
-Applies a `fast-redact` fast path for hot streaming events plus full `RedactionEngine` scanning on the authenticated, anti-IDOR SSE pipeline (`stream`), unconditionally before any workflow-specific transformer hooks and before wire emission — covering `Last-Event-ID` resume and structured error events alike. Payload treatment only; event framing and replay are owned by the stream protocol (BD-06).
+Applies a `fast-redact` fast path for hot streaming events plus full `RedactionEngine` scanning on the authenticated, anti-IDOR SSE pipeline (`stream`), unconditionally before any workflow-specific transformer hooks and before wire emission — covering `Last-Event-ID` resume and structured error events alike. Payload treatment only; event framing and replay are owned by the stream protocol (BD-06 — resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](./RFC-006-canonical-run-event-and-stream-protocol.md)).
 
 #### 2.4.5 OpenTelemetry `SpanProcessor` & log gate (per ADR-003)
 
