@@ -1,7 +1,7 @@
 # Requirements Index
 
 **Status:** Draft
-**Last updated:** 2026-11-26
+**Last updated:** 2026-12-01
 
 This index is the shared guide for writing, numbering, and finding AI Crew Suite requirements. Release scope (what the first public release must deliver) lives in [RELEASE-SCOPE.md](./RELEASE-SCOPE.md). Exploratory architectural design proposals live in [../rfc/00-RFC-INDEX.md](../rfc/00-RFC-INDEX.md) (`RFC-###`) until accepted into [../adr/00-ADR-INDEX.md](../adr/00-ADR-INDEX.md) (`docs/adr/ADR-###-<slug>.md`).
 
@@ -39,6 +39,7 @@ Requirement files describe **contracts and ownership**, not package or source-fi
 | `CF-##`  | Conflicting discovery notes requiring reconciliation         | RELEASE-SCOPE §6 |
 | `BD-##`  | Architectural boundary decision expected to become an `RFC-###` / `ADR-###` | RELEASE-SCOPE §7 |
 | `OWN-##` | Unclear canonical ownership between subsystems               | RELEASE-SCOPE §8 |
+| `OOS-##` | Explicit non-goal: permanently out of scope (never a launch or post-launch commitment) | RELEASE-SCOPE §9 |
 
 ## 2. Scope Labels
 
@@ -63,6 +64,7 @@ And one **Scope Basis**:
 - Never mark a requirement `Confirmed` on the strength of a discovery note alone.
 - Prohibitions ("shall not") are requirements like any other and carry a scope.
 - A requirement blocked by an `RFC-###` must be `Undecided` unless its statement is valid under every alternative in that RFC.
+- The `Out of Scope` entries in RELEASE-SCOPE §9 (`OOS-##`) are permanent exclusions. Never draft requirements for them and never mark them `Scope: Deferred`; cite the `OOS-##` ID when a discovery heading maps to one.
 
 ## 3. Requirement Template (exact)
 
@@ -81,7 +83,7 @@ Copy this block verbatim for every requirement. Keep fields in this order. Use `
   - **Failure Behavior:** <Required behavior when the contract is violated or a dependency fails, or `N/A`>
   - **Method:** Unit Test | Type Test | Contract Test | Integration Test | Replay Test | E2E Test | Fault-Injection Test | Inspection | Analysis | Drill
 - **Source:** `docs/discovery/<file>.md` — §<Exact Heading Text>
-- **Links:** <REQ-###, RFC-###, ADR-###, CD-##, DF-##, SD-##, CF-##, 3.x.PL-##/UR-##, `[CONTRACT-STUB: <NN subsystem-name>]`, or `None`>
+- **Links:** <REQ-###, RFC-###, ADR-###, CD-##, DF-##, OOS-##, SD-##, CF-##, 3.x.PL-##/UR-##, `[CONTRACT-STUB: <NN subsystem-name>]`, or `None`>
 - **Notes:** <User-facing context, rationale, V1 failure mode, or `[TBD: threshold]` explanation; omit nothing — use `None`>
 ```
 
@@ -113,7 +115,7 @@ Each `docs/requirements/NN-*.md` file uses this structure:
 
 - **Canonically Owns:** <Capabilities, state, and runtime boundaries owned by this subsystem.>
 - **Consumes From Others:** <Interfaces and guarantees consumed from other subsystems.>
-- **Out of Scope:** <Explicitly deferred (`DF-##`) or delegated responsibilities.>
+- **Out of Scope:** <Explicitly deferred (`DF-##`), permanently excluded (RELEASE-SCOPE §9 `OOS-##`), or delegated responsibilities.>
 
 ## 2. Requirements
 
@@ -157,6 +159,7 @@ Allowed **Disposition** values (exactly one per row):
 | `ADR` | Already governed by an accepted decision in `docs/adr/` | The `ADR-###` ID(s) (plus covering `REQ-###`s) |
 | `Duplicate` | Fully covered by another section or another subsystem's requirement | The covering `REQ-###` / heading |
 | `Explicitly Deferred` | Covered by a deferral in RELEASE-SCOPE §4 | The `DF-##` ID(s) |
+| `Out of Scope` | Covered by a permanent exclusion in RELEASE-SCOPE §9 | The `OOS-##` ID(s) |
 | `Non-Normative Note` | Illustrative code, rationale, stale-prototype caveat, or reference topology | — (Rationale required) |
 | `Open Question` | Needs product-owner input and is not an architectural boundary | `SD-##` or `OQ-NN-##` from §4 Open Questions |
 

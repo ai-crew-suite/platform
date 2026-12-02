@@ -4,7 +4,7 @@ This staging file collects all raw research and design notes related to workflow
 
 > **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`) resolved server-side under RFC-201. Temporal workflows propagate it as an indexed search attribute and derived context header for admission quotas, rate limiting, and provider/driver routing. “Multi-tenant” below means these administrative boundaries, not multi-organization SaaS or mutually untrusted organizations with separate IdPs.
 
-> **Governing MCP launch decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support at launch in both directions (DF-05). At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are post-launch design exploration only, not launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
+> **Governing MCP scope decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support in both directions as a permanent non-goal ([§9 `OOS-03`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), not a deferral. At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are historical design exploration only and create no launch or post-launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
 
 ### Checkpoint & State-Patch Secret Rejection Guard
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
@@ -1012,6 +1012,8 @@ To prevent long-lived human inbox tasks from holding Temporal worker threads ope
 
 ### Temporal Replay Determinism & Payload Bounds for `ctx.search.query()`
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: ctx.search.query(text, options)) -->
+
+> **Scope note (`DF-07` / RFC-500):** Semantic indexing and vector RAG over Backstage Catalog/TechDocs are deferred post-launch. The replay and payload rules below remain normative for any activity-backed document search that is in scope—particularly author-defined `@vectorstores` queries under RFC-500—but do not create a launch Catalog/TechDocs ingestion pipeline.
 
 * **Activity-Scoped RAG Queries:** `ctx.search.query()` is restricted to activity-backed steps (`executeStepActivity`)—never inside pure workflow `.addChoice()` routers. During Temporal replay, the workflow replays the step's compact `Partial<TState>` output delta from event history rather than re-querying live search indices that may have been re-indexed since initial execution.
 * **Per-Document Truncation:** The runtime enforces a maximum character ceiling per returned search document inside the activity so multi-megabyte TechDocs pages cannot exhaust worker memory or LLM context windows.

@@ -4,7 +4,7 @@ This staging file collects all raw research and design notes related to the deve
 
 > **Governing tenancy decision:** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) resolves SD-01. One Backstage installation represents one organization by default, while `tenantId` remains a required, non-empty opaque administrative boundary (normally `"default"`). Authoring and execution contexts receive it from the server-verified RFC-201 identity contract, never raw client input. Provider/driver routing overrides use that boundary; multi-organization SaaS and mutually untrusted organizations with separate IdPs are out of scope.
 
-> **Governing MCP launch decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support at launch in both directions (DF-05). At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are post-launch design exploration only, not launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
+> **Governing MCP scope decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support in both directions as a permanent non-goal ([§9 `OOS-03`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), not a deferral. At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are historical design exploration only and create no launch or post-launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
 
 ### Agent-Level Provider Restriction Policy (`AgentDefinition`)
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Section 6) -->
@@ -98,21 +98,31 @@ This staging file collects all raw research and design notes related to the deve
 
 <!-- Source: incoming/VECTOR_DATABASES_THRU_MEM0.md (Sections: Vectorstores, How the ORM-like Interface Works) -->
 
-To support direct vector interaction in workflow definitions without coupling authoring code to specific database vendors or credentials, the Fluent API exposes declarative vector primitives that compile into Graph IR capability steps.
+To support direct vector interaction in workflow definitions without coupling authoring code to specific database vendors or credentials, the Fluent API exposes declarative vector primitives that compile into Graph IR capability steps. CF-06 is resolved by [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md): the runtime abstraction is `@vectorstores`, the default launch driver is `@vectorstores/postgres` (`pgvector`), and alternative drivers remain pluggable server-side.
 
 #### Authoring Rules
-- **Declarative Slot Reference Only:** Workflow authors invoke fluent methods (e.g., `.vectorSearch(...)`, `.vectorUpsert(...)`) targeting a logical `storeRef` / `collectionId` and embedding profile—never importing `@vectorstores/qdrant` or `@vectorstores/pgvector` inside workflow definitions.
+- **Declarative Slot Reference Only:** Workflow authors invoke fluent methods (e.g., `.vectorSearch(...)`, `.vectorUpsert(...)`) targeting a logical `storeRef` / `collectionId` and embedding profile—never importing `@vectorstores/qdrant` or `@vectorstores/postgres` inside workflow definitions.
 - **No Inline Credentials or Clients:** Passing `process.env.*` keys or instantiated driver clients into workflow builder steps is prohibited; credential resolution and connection pooling occur exclusively inside the Temporal Activity / capability runtime.
+- **Server-Injected Tenancy:** The verified `tenantId` comes from the trusted run/caller binding under ADR-001 / RFC-201. Author filters may select domain metadata but cannot set, widen, or override tenancy.
+- **Activity Execution Only:** Embedding generation, author input projection, vector I/O, and search/upsert execution occur inside Temporal Activities—never inline in deterministic workflow code or during replay (RFC-001 / RFC-002).
 - **Capability Requirement Emission:** Any workflow using fluent vector steps automatically emits a `vectorStore` capability requirement in its compiled manifest so the Backstage control plane validates collection access and RBAC prior to execution.
 
 ```typescript
-// Declarative Fluent API usage (compiles to Graph IR activity step)
+// Declarative Fluent API usage (compiles to Graph IR activity steps)
 const workflow = defineWorkflow('catalog-impact-analysis')
   .vectorSearch('incidentContext', {
     storeRef: 'enterprise-runbooks',
+    collectionId: 'incident-runbooks-v1',
+    embeddingProfileRef: 'documentation-v1',
     query: (ctx) => ctx.input.incidentSummary,
     topK: 5,
-    filter: (ctx) => ({ tenantId: ctx.auth.tenantId }),
+    filter: (ctx) => ({ sourceKind: 'runbook' }),
+  })
+  .vectorUpsert('indexApprovedNotes', {
+    storeRef: 'enterprise-runbooks',
+    collectionId: 'incident-runbooks-v1',
+    embeddingProfileRef: 'documentation-v1',
+    documents: (ctx) => ctx.state.approvedNoteChunks,
   })
   .agentStep('synthesizeRemediation', { /* ... */ });
 ```

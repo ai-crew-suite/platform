@@ -4645,8 +4645,6 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 
 - **3.4.UR-02 Canonical category list and which categories ship drivers (CF-10, SD-07).**
 
-> We may need to add a **`changemanagement`** category.
->
 > **During investigation of a change management category, I had the thought that deeper integration with this category of tool than just access via context in agentic workflows might make sense. It seems like some of the machinery would need built into our platform (immutable audit logs, etc.), and some of the things these platforms do are things we're contemplating building ourselves (like risk severity scoring for model calls).**
 >
 > The question would be whether something like a PEP makes sense:
@@ -4658,59 +4656,59 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > **What ITSM Handles**
 >
 > - **SDLC, Build Artifacts & Production Deployments:** Automates release gating by tying CI/CD pipelines directly to Change Requests—capturing immutable build metadata (commit SHAs, container image digests, SBOMs, test coverage, and vulnerability scan results) as compliance evidence, enforcing automated policy checks or CAB approvals before promoting artifacts to production, and recording deployment outcomes and rollback plans for end-to-end auditability.
-> - **Configuration Management Database (CMDB) & Service Mapping:** Tracks all infrastructure assets (cloud accounts, Kubernetes clusters, databases, network gear, SSL certificates) and maps their dependencies—overlapping heavily with Backstage’s Software Catalog.
+>- **Configuration Management Database (CMDB) & Service Mapping:** Tracks all infrastructure assets (cloud accounts, Kubernetes clusters, databases, network gear, SSL certificates) and maps their dependencies—overlapping heavily with Backstage’s Software Catalog.
 > - **Infrastructure & Network Changes:** Firewall rule updates, DNS changes, database schema migrations, OS patching, and load balancer reconfigurations that happen outside standard app CI/CD pipelines.
 > - **Identity, Access & Entitlement Requests (Service Catalog):** Self-service workflows for granting temporary production access (JIT), provisioning cloud sandboxes, software license requests, and employee onboarding/offboarding.
 > - **Incident & Problem Management:** Tracking live outages (Incidents), linking them to recent changes ("what changed right before the outage?"), and running root-cause investigations (Problems) that generate follow-up remediation changes.
 > - **Governance, Risk, and Compliance (GRC):** Enforcing maintenance windows (freeze periods), segregation of duties (ensuring the code author cannot approve their own production change), and immutable audit trails for SOC2, HIPAA, or PCI-DSS auditors.
->
+> 
 > **Touchpoints with External Tools in a Backstage IDP**
 >
 > In a Backstage deployment, the IDP serves as the **developer-facing frontend and catalog**, while the ITSM platform acts as the **compliance and governance ledger**. Here is how ITSM/CM interacts with surrounding tool categories:
 >
 > | External Tool Category     | Examples                         | How ITSM / Change Management Interacts with It               |
-> | -------------------------- | -------------------------------- | ------------------------------------------------------------ |
+>| -------------------------- | -------------------------------- | ------------------------------------------------------------ |
 > | **Source Control & CI/CD** | GitHub, GitLab, Jenkins, ArgoCD  | CI pipelines open a Change Request (CR) via API upon build/PR merge, attach commit SHAs, test results, and SBOMs, and pause deployment until the CR transitions to `Approved`. Post-deploy webhooks close the CR. |
 > | **Incident Management**    | PagerDuty, Opsgenie, Incident.io | **Bidirectional sync:** High-severity PagerDuty alerts auto-create ITSM Incident tickets; Emergency Changes page on-call responders; post-incident reviews link the PagerDuty incident to the triggering Change Request. |
 > | **Observability & APM**    | Datadog, New Relic, Grafana      | Observability platforms send **Deployment Markers** tied to the CR number. During automated canary/progressive rollouts, CI/CD queries Datadog SLOs/monitors to auto-approve or auto-rollback the ITSM change. |
 > | **Cloud & Infrastructure** | AWS, Azure, Terraform Cloud      | Terraform runs trigger risk-scored CRs based on blast radius (e.g., modifying IAM or VPCs requires CAB approval; updating tags auto-approves as a Standard Change). Cloud discovery syncs live resources back into the CMDB. |
 > | **Security & Attestation** | Snyk, Wiz, Sigstore              | Vulnerability scan gates feed risk scores into the ITSM ticket. Critical CVEs block auto-approval and escalate the change to Security/CAB reviewers, or require a formal Security Exception waiver ticket. |
 > | **Backstage IDP**          | Backstage Catalog & Scaffolder   | **Catalog Sync:** Backstage `Component` and `Resource` entities sync with ITSM CMDB Configuration Items so CRs automatically route to the right owning team. **Scaffolder:** Templates embed automated CR creation steps for production provisioning. |
->
+> 
 > **Enterprise ITSM platforms**
 >
 > These are the standard systems of record for regulated industries (like finance and healthcare) requiring strict audit trails, CAB (Change Advisory Board) approvals, and compliance checks.
 >
 > - **ServiceNow Change Management:** The most widely used enterprise system. It uses risk scoring, automated conflict detection, and REST APIs (such as the DevOps Change Velocity plugin) to gate deployments based on ticket approval states.
-> - **Jira Service Management (JSM):** Popular with software-centric organizations already using Jira. It connects directly to CI/CD tools (Bitbucket, GitHub, Jenkins) to pull deployment metadata into change tickets and automate low-risk approvals.
+>- **Jira Service Management (JSM):** Popular with software-centric organizations already using Jira. It connects directly to CI/CD tools (Bitbucket, GitHub, Jenkins) to pull deployment metadata into change tickets and automate low-risk approvals.
 > - **BMC Helix ITSM (formerly Remedy):** A heavy-duty, legacy-friendly enterprise platform commonly used in large telecommunications, banking, and government environments for complex change orchestration.
 > - **Ivanti Neurons for ITSM:** Often used by mid-to-large enterprises needing structured change calendars, risk assessments, and automated approval workflows.
->
+> 
 > **Mid-market and agile ITSM tools**
 >
 > These platforms offer lighter-weight setup and faster API integration for teams that need compliance guardrails without heavy administrative overhead.
 >
 > - **Freshservice:** A cloud-native ITSM tool with straightforward change-control workflows, automated approval rules, and built-in integrations for modern DevOps tools.
-> - **ManageEngine ServiceDesk Plus:** Provides standard ITIL change-management workflows, role-based approvals, and API hooks at a lower cost than large enterprise suites.
+>- **ManageEngine ServiceDesk Plus:** Provides standard ITIL change-management workflows, role-based approvals, and API hooks at a lower cost than large enterprise suites.
 > - **Zendesk (with change workflows):** While primarily a customer support tool, some smaller engineering orgs configure custom ticket types and webhooks in Zendesk to act as a lightweight change ledger.
->
+> 
 > **GitOps and policy-as-code alternatives**
 >
 > In modern platform engineering, some organizations replace or supplement traditional ticket-based systems with automated, declarative governance tools that act as external gates:
 >
 > - **GitHub Environments / GitLab Protected Environments:** Built-in deployment protection rules that require manual reviewer sign-off or external webhook checks before a pipeline job can proceed.
-> - **Kosli / Sleuth:** Continuous compliance and change-tracking platforms that automatically record every deployment, artifact provenance, and approval without requiring engineers to manually fill out ITSM tickets.
->
+>- **Kosli / Sleuth:** Continuous compliance and change-tracking platforms that automatically record every deployment, artifact provenance, and approval without requiring engineers to manually fill out ITSM tickets.
+> 
 > **Open-Source ITSM & Change Management Variants**
 >
 > While many open-source helpdesk tools (like Zammad or osTicket) stop at basic ticketing, several platforms implement full **ITIL Change Enablement** (Standard, Normal, and Emergency changes, CAB approvals, risk assessments, and rollback plans):
 >
 > - **[GLPI](https://www.glpi-project.org/en/):** One of the most widely deployed open-source ITSM and IT Asset Management (ITAM) suites. It links change requests directly to hardware/software assets, problem records, and approval workflows, and exposes a REST API for CI/CD gating.
-> - **Combodo iTop:** A heavily CMDB-centric open-source ITSM platform. It models Configuration Items (CIs) and their upstream/downstream dependencies, splitting changes into Routine, Normal, and Emergency workflows with automated impact analysis.
+>- **Combodo iTop:** A heavily CMDB-centric open-source ITSM platform. It models Configuration Items (CIs) and their upstream/downstream dependencies, splitting changes into Routine, Normal, and Emergency workflows with automated impact analysis.
 > - **OTOBO[Znuny](https://www.znuny.org/en):** Actively maintained open-source forks of OTRS that include full ITIL change management, service catalogs, and SLA tracking.
 > - **[CMDBuild](https://www.cmdbuild.org/en/homepage) (READY2USE):** An open-source web environment designed for building custom CMDBs and ITIL governance workflows, featuring built-in REST webservices for external automation.
 > - **Open-Source Policy/Attestation Gates (GitOps Layer):** If you only need the automated deployment-gating half without a full ITIL desk, tools like **Open Policy Agent (OPA)**, **Sigstore (Cosign / in-toto)**, and **Keptn** act as open-source equivalents to Kosli/Sleuth by verifying artifact provenance and SLO health before promotion.
->
+> 
 > Note: Community comparisons on [OpenMSP](https://www.openmsp.ai/blog/open-source-itsm) and [GitHub CMDB directories](https://github.com/ishandutta2007/Awesome-Configuration-Management-Database) highlight GLPI and iTop as the closest self-hostable equivalents to ServiceNow for change control, though they require more upfront workflow configuration.
 >
 > **Where Enforcement Actually Lives (The 3 Patterns)**
@@ -4722,20 +4720,20 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > Depending on the tool category, touchpoints are enforced in one of three places:
 >
 > - **Execution-Layer Gates (Hard Enforcement):** The CI / CD runner (GitHub Actions, Jenkins, ArgoCD) or IaC engine (Terraform Cloud) enforces the rule. The pipeline literally pauses execution and polls the ITSM API until a `ChangeRequest` hits `Approved` - or fails the job if the ticket is rejected or inside a change freeze window.
-> - **Webhook & Event-Driven Sync (Soft Enforcement / Audit):** Tools like PagerDuty and Datadog use outbound webhooks and native bi-directional connectors configured on their platforms to keep records aligned (e.g., syncing incident state or logging deployment markers). They record *what* happened rather than blocking *whether* it can happen.
+>- **Webhook & Event-Driven Sync (Soft Enforcement / Audit):** Tools like PagerDuty and Datadog use outbound webhooks and native bi-directional connectors configured on their platforms to keep records aligned (e.g., syncing incident state or logging deployment markers). They record *what* happened rather than blocking *whether* it can happen.
 > - **Platform-Native Guardrails (First-Class Primitives):** A few developer platforms provide built-in primitives that map closely to change control, such as **GitHub Deployment Protection Rules** (which allow an external app like ServiceNow to approve / reject a deployment environment) or **AWS Systems Manager Change Manager** (which natively blocks cloud mutations without an approved change).
->
+> 
 > **Are External Tools Built for ITSM as a First-Class Concern?**
 >
 > Most modern developer tools are built around **DevOps / SRE speed and observability**, not ITIL bureaucracy. Their native ITSM support usually stops at basic bidirectional webhooks or pre-built ServiceNow / Jira apps:
 >
 > | Platform              | First-Class ITSM Support?      | How Integration & Enforcement Actually Work                  |
-> | --------------------- | ------------------------------ | ------------------------------------------------------------ |
+>| --------------------- | ------------------------------ | ------------------------------------------------------------ |
 > | **GitHub / GitLab**   | **Partial (via Environments)** | GitHub does not natively understand ITIL CABs or risk scores. However, **GitHub Environments** and **Custom Deployment Protection Rules** are first-class gating primitives: an external webhook (from ServiceNow, JSM, or your own Backstage/PEP wrapper) must send a callback approving the deployment before GitHub releases the secrets and runs the job. |
 > | **PagerDuty**         | **Strong Sync, No Gating**     | PagerDuty has mature, native bi-directional integrations (configured inside PagerDuty's Extensions/Integrations UI) for ServiceNow and JSM. It syncs incident statuses, escalation policies, and "Change Events" (showing recent deploys on an incident timeline), **but it does not block deployments**—it only correlates and notifies. |
 > | **Datadog**           | **Observability Only**         | Datadog has zero native change-gating enforcement. Its ITSM integrations simply fire webhooks to auto-create Incident tickets when a monitor alerts, or accept incoming CI/CD events to display deployment markers on dashboards. Enforcement only happens if your **CD controller** (e.g., Argo Rollouts) queries Datadog metrics and triggers a rollback. |
 > | **Terraform / Cloud** | **Via Policy-as-Code**         | AWS / GCP / Azure IAM does not natively check ServiceNow tickets on every API call unless wrapped by **Terraform Cloud Run Tasks**, **OPA / Conftest**, or AWS Service Catalog/Change Manager, which evaluate the plan's blast radius before allowing `apply`. |
->
+> 
 > **Architectural Takeaway for a Backstage IDP**
 >
 > Because external tools only expose **raw primitives** (webhooks, environment locks, APIs, and event streams) rather than unified ITIL governance, organizations using Backstage typically avoid configuring point-to-point rules across 10 different vendor UIs.
@@ -4743,8 +4741,8 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > Instead, they centralize enforcement in two places:
 >
 > 1. **Declarative CI / CD & GitOps Templates (Scaffolder):** Backstage Software Templates bake the ITSM API calls and Environment protection rules directly into every repo's pipeline by default, preventing developers from bypassing change control.
-> 2. **Centralized Policy Enforcement Point (PEP) / Wrapper:** When an agentic workflow or Backstage plugin triggers an action across GitHub, PagerDuty, or Cloud APIs, an intermediary policy wrapper (e.g., backed by OPA) intercepts the request, verifies that a valid, approved Change Request ID exists in the ITSM system for that `Component`, and attaches the audit metadata before letting the external API call execute.
->
+>2. **Centralized Policy Enforcement Point (PEP) / Wrapper:** When an agentic workflow or Backstage plugin triggers an action across GitHub, PagerDuty, or Cloud APIs, an intermediary policy wrapper (e.g., backed by OPA) intercepts the request, verifies that a valid, approved Change Request ID exists in the ITSM system for that `Component`, and attaches the audit metadata before letting the external API call execute.
+> 
 > **Automated Risk Scoring Criteria (Standard vs. Normal Changes)**
 >
 > To bypass manual Change Advisory Board (CAB) approvals while satisfying SOC-2, HIPAA, and FINRA auditors, your CI / CD pipeline must automatically calculate a **change risk score** and emit an **immutable, cryptographically verifiable audit trail** for every deployment.
@@ -4752,47 +4750,47 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > In ITIL and regulated DevOps workflows, a **Standard Change** is pre-authorized because it is low-risk, repeatable, and follows a proven, automated path. Your pipeline can compute a risk score dynamically at build / deploy time using metadata from Git, security scanners, and observability tools.
 >
 > | Risk Signal | Low Risk (Auto-Approve / Standard) | High Risk (Escalate to Manual CAB) |
-> | --- | --- | --- |
+>| --- | --- | --- |
 > | **Deployment Window** | Business hours; no active freeze or holiday | Friday afternoon, weekend, or active freeze window   |
 > | **System Health / SLOs** | Error budget > 50%; zero active P1/P2 incidents | Error budget exhausted or active service degradation  |
 > | **Blast Radius / Tier** | Tier-3/Tier-2 service; canary or blue/green rollout | Tier-0/Tier-1 core ledger, auth, or PHI database |
 > | **Code & Artifact Provenance** | Signed artifact (SLSA L2+); verified PR approvals   | Unsigned artifact, hotfix bypass, or direct push |
 > | **Security & Policy Gates** | Zero critical/high CVEs; IaC policy checks pass     | New critical/high CVEs or bypassed policy checks     |
 > | **Change Scope & History** | Small diff; service has >98% deploy success rate    | Large schema migration; recent rollback on service   |
->
+> 
 > **How the gating logic works:**
 >
 > 1. The CI / CD runner gathers these signals and sends them to your ITSM API (e.g., ServiceNow DevOps Change Velocity or Jira Service Management) or an internal policy engine (like OPA).
-> 2. If the composite score stays below your threshold (e.g., `risk_score < 20`), the ITSM system automatically transitions the Change Request to `Approved` and returns a token to the pipeline.
+>2. If the composite score stays below your threshold (e.g., `risk_score < 20`), the ITSM system automatically transitions the Change Request to `Approved` and returns a token to the pipeline.
 > 3. If any hard-stop trigger fires (such as a failed security scan or a Tier-0 database schema change), the ticket routes to a human approver queue and pauses the pipeline.
->
+> 
 > **Compliance Mapping for Audit Trails**
 >
 > Auditors for SOC-2, HIPAA, and FINRA do not require manual CAB meetings; they require proof of **segregation of duties**, **authorization**, **testing**, and **non-repudiation** (tamper-evident logs).
 >
 > | Control Area | SOC-2 (Trust Services Criteria) | HIPAA (Security Rule) | FINRA / SEC (17a-4 & Supervision) | Automated Pipeline Evidence |
-> | --- | --- | --- | --- | --- |
+>| --- | --- | --- | --- | --- |
 > | **Segregation of Duties** | **CC6.1 / CC8.1:** Author cannot approve their own production change. | **§ 164.308(a)(3):** Workforce access and authorization controls. | **FINRA Rule 3110:** Supervisory review of system changes.   | Git PR review logs proving approver ≠ commit author, enforced via branch protection. |
 > | **Change Authorization** | **CC8.1:** Changes are authorized prior to implementation.   | **§ 164.308(a)(8):** Evaluation of technical changes affecting ePHI. | **SEC Reg SCI / 17a-4:** Documented approval prior to release. | Auto-generated ITSM Change Request ID linked to the Git commit SHA and risk score payload. |
 > | **Testing & Security Verification** | **CC7.1 / CC8.1:** Changes are tested to prevent vulnerabilities. | **§ 164.308(a)(1)(ii)(A):** Risk analysis and vulnerability management. | **FINRA Rule 4370:** Business continuity and system integrity testing. | Immutable test reports, SAST/SCA scan summaries, and signed SBOMs attached to the CR. |
 > | **Tamper-Evident Audit Log** | **CC7.2:** System monitoring and anomaly/change logging.     | **§ 164.312(b):** Audit controls recording activity on ePHI systems. | **SEC Rule 17a-4(f):** WORM (Write-Once-Read-Many) retention. | Deployment events streamed to append-only storage (e.g., S3 Object Lock) with SHA-256 hashes. |
->
+> 
 > **Where ITSM/CM Systems Use Risk & Severity Scores**
 >
 > ITSM platforms compute two distinct types of scores—**Change Risk Scores** and **Incident / Vulnerability Severity Scores**—to drive automated routing, SLA timers, and approval gates far beyond SDLC deployments:
 >
 > - **Infrastructure & Network Changes:** Scoring models evaluate CMDB dependency depth, blast radius, and time-of-day (e.g., maintenance window vs. peak hours). A DNS update or firewall rule change affecting a Tier-0 database receives a high risk score and automatically triggers CAB approval, while patching a non-production VM scores low and auto-approves.
-> - **Incident Management (Priority Matrix):** ITSM tools calculate incident priority (\(Priority = Impact \times Urgency\)) based on affected user counts and CMDB service criticality. High severity scores immediately trigger PagerDuty escalations, spin up major incident war rooms, and enforce strict SLA response clocks.
+>- **Incident Management (Priority Matrix):** ITSM tools calculate incident priority (\(Priority = Impact \times Urgency\)) based on affected user counts and CMDB service criticality. High severity scores immediately trigger PagerDuty escalations, spin up major incident war rooms, and enforce strict SLA response clocks.
 > - **Identity, Access & Entitlement Requests:** Self-service requests for production SSH/database access or elevated cloud IAM roles are scored by privilege level and data sensitivity (e.g., PII/PCI scope), routing high-risk requests to Security or Data Owners instead of auto-provisioning.
 > - **Problem & Vulnerability Remediation:** When scanners (Wiz, Snyk) ingest CVEs into the ITSM CMDB, severity scores (CVSS combined with asset exposure) prioritize problem tickets and dictate whether an Emergency Change workflow is required.
->
+> 
 > **Do Backstage ITSM Plugins Act as a Centralized PEP?**
 >
 > **No.** Off-the-shelf Backstage plugins for ServiceNow, Jira Service Management, or Freshservice are primarily **UI cards and Scaffolder actions**—they display open tickets on entity pages or create/poll a Change Request during a template run.
 >
 > - **No Global Interception:** Installing a ServiceNow plugin does not automatically intercept or block calls made by *other* Backstage plugins (such as the Kubernetes, GitHub Actions, or Terraform plugins) or direct API calls from developer laptops.
-> - **Decentralized Enforcement by Design:** Under the [Backstage Permission Framework](https://backstage.io/docs/permissions/concepts/), policy evaluation is centralized, **but enforcement is decentralized**. Every individual plugin backend must explicitly ask the permission framework *"is this action allowed?"* before executing. If a community plugin doesn't implement permission checks, a centralized policy will not stop it.
->
+>- **Decentralized Enforcement by Design:** Under the [Backstage Permission Framework](https://backstage.io/docs/permissions/concepts/), policy evaluation is centralized, **but enforcement is decentralized**. Every individual plugin backend must explicitly ask the permission framework *"is this action allowed?"* before executing. If a community plugin doesn't implement permission checks, a centralized policy will not stop it.
+> 
 > **Does the Backstage OPA Plugin Provide a Centralized PEP?**
 >
 > **Not by itself—it provides a centralized Policy Decision Point (PDP), not a universal PEP.**
@@ -4800,35 +4798,35 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > The community [Backstage OPA Plugins](https://github.com/Parsifal-M/backstage-opa-plugins) (specifically `permission-backend-module-opa-wrapper`) hook into Backstage's Permission Framework:
 >
 > - **What it does well:** Whenever a Backstage plugin *does* call `permissions.authorize()`, the wrapper forwards the user identity, permission action, and resource metadata to your external OPA server. You can write Rego rules that query external data (like verifying an approved ITSM Change Request) and return `ALLOW` or `DENY` without redeploying Backstage.
-> - **Where it falls short as a PEP:**
+>- **Where it falls short as a PEP:**
 >   1. **Plugin Opt-In:** It only governs actions in plugins that actually invoke the Backstage Permission Framework.
 >   2. **Proxy & Outbound API Calls:** Backstage's built-in `proxy` backend (often used to forward REST calls to PagerDuty, Datadog, or Jenkins) only checks coarse-grained route permissions unless you build custom middleware.
 >   3. **Out-of-Band Actions:** It has zero visibility or enforcement power if a developer or CI runner calls GitHub, AWS, or PagerDuty directly outside Backstage.
->
+> 
 > **Other Plugins & Patterns for Centralized Enforcement in Backstage**
 >
 > If you want true centralized PEP enforcement across Backstage plugins and external tool APIs, teams typically combine Backstage plugins with infrastructure-level gateways:
 >
 > | Approach / Plugin                                            | Role in Architecture          | How It Enforces Policy                                       |
-> | ------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------ |
+>| ------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------ |
 > | ***\*Backstage OPA Wrapper\****                              | **In-App PDP Bridge**         | Delegates all native Backstage permission checks and Scaffolder template validations to Rego policies. Best paired with custom Scaffolder actions that require a valid ITSM `changeRequestId` input. |
 > | **Spotify RBAC Plugin (`@janus-idp/backstage-plugin-rbac` / Spotify RBAC)** | **In-App Role Management**    | Provides a UI and REST API for managing RBAC/conditional rules on top of the Backstage Permission Framework, though it still relies on individual plugins to enforce decisions. |
 > | **Custom Backend `HttpRouter` / Proxy Middleware**           | **Backstage API Gateway PEP** | A custom Express/Node middleware mounted in the Backstage backend (`coreServices.httpRouter`) that intercepts all `/api/proxy/*` or custom plugin routes, evaluates OPA/ITSM state, and injects audit headers before forwarding requests. |
 > | **API Gateway / Sidecar PEP (Envoy, Kong, Dapr + OPA)**      | **True Out-of-Band PEP**      | Places an Envoy proxy or Dapr sidecar in front of internal service endpoints and external tool integrations. Every API call (whether from Backstage, a CLI, or an AI agent) must pass an OPA external-authorization (`ext_authz`) check verifying ITSM approval before traffic is routed. |
->
+> 
 > **Implementation Architecture**
 >
 > To make this audit-ready without slowing down engineering velocity:
 >
 > 1. **Enforce Provenance at Build Time:** Generate SLSA provenance attestations and sign container images (e.g., via Cosign / Sigstore) inside isolated, hardened CI runners where developers cannot alter environment variables or runner configs.
-> 2. **Automate the Change Payload:** Have the deployment workflow POST a structured JSON payload to your ITSM or compliance ledger containing:
+>2. **Automate the Change Payload:** Have the deployment workflow POST a structured JSON payload to your ITSM or compliance ledger containing:
 >    - `git_commit_sha` and `pr_url`
 >    - `author_id` and `reviewer_ids`
 >    - `artifact_digest` (SHA-256)
 >    - `scan_results` (Trivy/SonarQube pass/fail)
 >    - `calculated_risk_score`
 > 3. **Immutable Evidence Retention:** Because ITSM tickets can sometimes be edited by admins, mirror the final approval state and deployment metadata into an append-only, WORM-compliant log store (such as AWS S3 with Object Lock in Compliance mode) to satisfy FINRA 17a-4 and SOC-2 auditor sampling.
->
+> 
 > **Reference architecture for streaming CI/CD audit events to WORM-compliant storage**
 >
 > A reference architecture for streaming CI/CD audit events to WORM-compliant storage centers on **cryptographically signing events at emission, decoupling ingestion via a durable event bus, and enforcing Write-Once-Read-Many (WORM) retention at the storage layer** so neither engineers nor cloud administrators can alter or delete records.
@@ -4854,45 +4852,45 @@ Unless something is listed in §4 (Deferred) or §5 (Undecided), every capabilit
 > Never give CI/CD runners direct `PutObject` permissions to the audit bucket; route traffic through a controlled ingestion service.
 >
 > - **Authentication & Schema Validation:** An API Gateway + lightweight compute layer (e.g., AWS Lambda or a dedicated Go/Rust microservice) validates the OIDC JWT signature, verifies the payload against a strict JSON Schema, and appends a trusted server-side UTC timestamp.
-> - **Hash-Chaining / Merkle Batching:** Before buffering, the service computes a SHA-256 digest of the record. For high-assurance environments (such as FINRA 17a-4), batch records into a Merkle tree and store the root hash in a separate ledger or transparency log (like Sigstore Rekor or AWS QLDB / managed ledger) to detect any missing files.
->
+>- **Hash-Chaining / Merkle Batching:** Before buffering, the service computes a SHA-256 digest of the record. For high-assurance environments (such as FINRA 17a-4), batch records into a Merkle tree and store the root hash in a separate ledger or transparency log (like Sigstore Rekor or AWS QLDB / managed ledger) to detect any missing files.
+> 
 > **Durable Buffering & Streaming**
 >
 > - **Event Streaming:** Push validated events to **Amazon Kinesis Data Firehose** or **Apache Kafka**. Firehose natively buffers events (e.g., every 60 seconds or 5 MB), converts JSON into columnar **Apache Parquet** (for fast auditor queries), and writes directly to object storage.
-> - **Dead-Letter Queue (DLQ):** Route any malformed or failed deliveries to an encrypted DLQ with automated paging so silent audit gaps never occur.
->
+>- **Dead-Letter Queue (DLQ):** Route any malformed or failed deliveries to an encrypted DLQ with automated paging so silent audit gaps never occur.
+> 
 > **WORM-Compliant Storage Layer**
 >
 > To meet SEC Rule 17a-4(f), HIPAA § 164.312(b), and SOC-2 CC7.2, configure storage-level immutability that blocks even root / admin deletion.
 >
 > | Cloud Provider | Service & Feature | Recommended Configuration |
-> | --- | --- | --- |
+>| --- | --- | --- |
 > | **AWS** | **S3 Object Lock** | Enable Versioning + Object Lock at bucket creation. Use **Compliance Mode** (cannot be overridden even by the AWS account root user) with a default retention period (e.g., 7 years for FINRA, 6 years for HIPAA). |
 > | **Azure** | **Immutable Blob Storage** | Configure a **Time-Based Retention Policy** on the storage container and **lock the policy** so retention intervals cannot be shortened or removed. |
 > | **GCP** | **Cloud Storage Bucket Lock** | Set a **Retention Policy** on the bucket and **lock** it permanently; combine with Object Versioning and uniform bucket-level access. |
->
+> 
 > **Security & Isolation Controls:**
 >
 > - **Dedicated Audit Account:** Host the WORM storage in a completely separate cloud account / subscription from your production workloads and CI/CD infrastructure.
-> - **Customer-Managed Keys (CMK):** Encrypt all objects at rest using KMS keys with strict key policies denying `kms:ScheduleKeyDeletion` or decryption by unauthorized roles.
+>- **Customer-Managed Keys (CMK):** Encrypt all objects at rest using KMS keys with strict key policies denying `kms:ScheduleKeyDeletion` or decryption by unauthorized roles.
 > - **Partitioning Strategy:** Write objects using Hive-style partitioning (`s3://audit-worm-bucket/year=2026/month=11/day=25/service=payments/`) so auditors can query specific date ranges efficiently without full bucket scans.
->
+> 
 > **Auditor Query & Verification Workflow**
 >
 > 1. **Read-Only Query Layer:** Point **Amazon Athena**, **Snowflake**, or **BigQuery** directly at the partitioned WORM bucket using read-only IAM roles. Auditors can run standard SQL queries to pull all deployments, risk scores, and PR approvers for a specific release window.
-> 2. **Integrity Verification Script:** Provide auditors with an automated verification CLI that pulls a target Parquet/JSONL file, recomputes its SHA-256 digest, and validates it against the KMS signature or transparency log entry to prove zero tampering since the moment of deployment.
->
+>2. **Integrity Verification Script:** Provide auditors with an automated verification CLI that pulls a target Parquet/JSONL file, recomputes its SHA-256 digest, and validates it against the KMS signature or transparency log entry to prove zero tampering since the moment of deployment.
+> 
 > **Full change management appears to be a gap.** The current taxonomy lists ServiceNow Change Management and Jira Service Management under `approval`, but that section focuses on *approval requests*, not the complete change lifecycle.
 >
 > | Function | Current best fit |
-> | --- | --- |
+>| --- | --- |
 > | Change approval or deployment gate | `approval` |
 > | Generic ticket creation and updates | `ticketing` |
 > | Pipeline execution | `ci` |
 > | Deployment and rollout | `cd` |
 > | Change calendar, risk assessment, conflict detection, change lifecycle | **No clearly defined category**  |
 > | Deployment evidence and change tracking, such as Kosli/Sleuth | **No clearly defined category**  |
->
+> 
 > So ServiceNow, JSM, BMC, Ivanti, Freshservice, and ManageEngine could span multiple categories; Zendesk depends on the configured workflow. GitHub/GitLab environment gates fit `approval`, with their pipeline operations under `ci` or `cd`.
 >
 > If we want a provider-neutral interface for **change records, calendars, and conflict checks**, I’d consider a distinct **`change-management`** category rather than stretching **`approval`** or **`ticketing`**. That would be a **proposal**, not an existing category or a commitment to implement every provider.

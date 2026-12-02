@@ -6,6 +6,10 @@ This staging file collects all raw research and design notes related to short-te
 
 > **Governing launch-scope decision:** [SD-03](../requirements/RELEASE-SCOPE.md#resolved--sd-03-long-term-memory-mem0-at-launch) is resolved. Mem0 is a **core platform dependency at launch**, providing governed cross-run long-term memory alongside short-term session/checkpoint state and stateless RAG. Every Mem0 memory namespace, vector partition, and retrieval/extraction operation must enforce the verified `tenantId` and applicable `principalId` / scope boundaries under ADR-001 and RFC-201. A stripped-down launch with session memory and stateless RAG but without Mem0 is explicitly out of scope.
 
+> **Governing connections-framework deferral:** [RELEASE-SCOPE §4, `DF-06`](../requirements/RELEASE-SCOPE.md#4-explicit-deferrals-df-xx) defers adopting Backstage's experimental Connections framework (`coreServices.connections` / `ConnectionsService`) as the unified static configuration and bootstrap-credential provider across external vector database services, tool drivers, and LLM providers. None of the framework's 21 built-in connection types is a vector database and external/custom `ConnectionType` registration is not yet a public Backstage API, so external vector stores cannot be configured under `connections` or looked up via `ConnectionsService`, even when using static tokens. Vector-store static configuration and bootstrap credentials therefore keep resolving through the plugin-scoped `app-config.yaml` (`coreServices.rootConfig`) and the core-managed client/credential factory, alongside the Token Broker for dynamic/per-tenant credentials under [ADR-001](../adr/ADR-001-single-organization-tenancy.md) / [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md), while `pgvector` co-located in Backstage's own PostgreSQL stays on `coreServices.database`; credential lookup must stay encapsulated behind the factory seam so `ConnectionsService` adoption remains clean once custom type registration becomes a public Backstage API.
+
+> **Governing vector-storage decision:** [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) resolve CF-06 / `3.5.UR-02`. Mem0 owns governed cross-run memory; `@vectorstores` owns document RAG, author-defined `.vectorSearch()` / `.vectorUpsert()` operations, and large-output inspection; direct Backstage Catalog APIs own exact entity and relationship lookup. `@vectorstores/postgres` (`pgvector`) is the default launch driver with pluggable alternatives, Temporal Activity execution, and mandatory verified-tenant isolation. Catalog/TechDocs semantic retrieval is deferred by `DF-07`, repository/AST/code-graph indexing by `DF-08`, and semantic tool clustering is permanently excluded by `OOS-04`. `ArtifactStore` / blob claim-check persistence remains with upcoming Proposed RFC #5.
+
 ### Ephemeral Run Artifact Spillover Store
 <!-- Source: incoming/AGENT_COMMON_DESIGN_FLAWS.md (Prompt & Context Anti-Patterns) -->
 
@@ -96,6 +100,8 @@ This staging file collects all raw research and design notes related to short-te
 
 <!-- Source: incoming/VECTOR_DATABASES_THRU_MEM0.md(Sections: Why Mem0 Limits Direct Access, How to Bypass This Limitation in Your Backstage Architecture)  -->
 
+> **Resolved boundary (ADR-002 / RFC-500):** Mem0 remains the governed memory orchestration layer. General document RAG, author vector operations, and large-output inspection use the separate `@vectorstores` contract with separate collections/tables, even when they share a physical cluster. Qdrant examples below are optional-driver illustrations, not the launch default.
+
 Mem0 operates strictly as a high-level **Memory Orchestration Layer** (running fact extraction, deduplication, and fusion pipelines on `memory.add()`) rather than a general-purpose vector ORM. Its internal service class encapsulates the database driver and does not expose a public `.client` handle for arbitrary queries, aggregations, or bulk wipes.
 
 #### Architectural Rules for Vector Storage
@@ -139,42 +145,26 @@ await memoryEngine.add('User prefers Datadog metrics over CloudWatch alerts.', {
 });
 ```
 
+* **Connections Framework Deferred (`DF-06`):** An external vector database is conceptually a good fit for Backstage's experimental Connections framework, but none of its 21 built-in connection types is a vector database and external/custom `ConnectionType` registration is not yet a public Backstage API, so external vector stores cannot be configured under `connections` entries or looked up via `ConnectionsService`, even when using static tokens ([RELEASE-SCOPE §4, `DF-06`](../requirements/RELEASE-SCOPE.md#4-explicit-deferrals-df-xx)). Vector-store adapters therefore keep static configuration and bootstrap-credential resolution inside the core-managed client factory shown above (`coreServices.rootConfig`, plugin-scoped `app-config.yaml`; Token Broker for dynamic/per-tenant credentials), with credential lookup encapsulated behind that factory seam so `ConnectionsService` can be adopted cleanly once custom type registration becomes public; `pgvector` co-located in Backstage's own PostgreSQL keeps resolving through `coreServices.database`, not `connections`.
+
 ### Database-Agnostic RAG Abstraction Layer (`@vectorstores/*`)
 
 <!-- Source: incoming/VECTOR_DATABASES_THRU_MEM0.md (Sections: Vectorstores, Supported Vector Databases, How the ORM-like Interface Works) -->
 
-For domain RAG, document ingestion, and catalog similarity search (distinct from Mem0 conversational/fact memory), the platform standardizes on the modular `@vectorstores/*` ecosystem (a lightweight ~77.5 KB fork of `LlamaIndexTS` with isolated provider packages).
+For domain RAG, document ingestion, author-defined workflow vector operations, and large-output inspection (distinct from Mem0 conversational/fact memory), the platform standardizes on `@vectorstores`. [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) supersede the earlier provider-specific `@vectorstores/*` package sketch while preserving the same vendor-neutrality goal.
 
-#### Supported Provider Packages & Environment Policy
-- **`@vectorstores/qdrant`:** Primary production vector backend for high-throughput hybrid search and metadata filtering.
-- **`@vectorstores/pgvector`:** Relational vector backend for teams standardized on PostgreSQL; must enforce tenant isolation via PostgreSQL `LIST` partitioning or mandatory tenant predicate filtering alongside HNSW iterative scans (`hnsw.iterative_scan = strict_order`).
-- **`@vectorstores/core` (`SimpleVectorStore`):** Built-in in-memory/local-disk adapter restricted **strictly to local development and automated Vitest suites**. Prohibited in staging/production regulated environments.
+#### Driver Packages & Environment Policy
+- **`@vectorstores`:** Core application port, driver SPI, logical store/collection/embedding references, and driver contract tests. Workflows never import concrete drivers.
+- **`@vectorstores/postgres`:** Default launch driver using `pgvector`; enforces tenant isolation through PostgreSQL RLS or mandatory tenant-first composite partitioning, with explicit tenant predicates in every query.
+- **Alternative drivers (including Qdrant):** Pluggable behind the same contract and isolation/contract-test bar. Qdrant is no longer the assumed primary production backend.
+- **In-memory/local adapters:** Restricted strictly to local development and automated Vitest suites (CD-13). Prohibited as production fallback.
 
 #### Runtime Resolution & Isolation Rules
-1. **Control-Plane Instantiation:** Provider adapters (`QdrantVectorStore`, `PGVectorStore`) are instantiated centrally in the Backstage core runtime using TLS endpoints and credentials resolved from `RootConfigService` / Secret Manager—never from raw `process.env` reads inside workflow code.
-2. **Separation from Mem0:** `@vectorstores/*` indexes operate exclusively on dedicated RAG/catalog collections or tables and must never point at collections managed by `mem0ai/oss`.
-
-```typescript
-// Runtime adapter factory (reconciled for Backstage RootConfigService)
-import { VectorStoreIndex, type BaseVectorStore } from '@vectorstores/core';
-import { QdrantVectorStore } from '@vectorstores/qdrant';
-import { PGVectorStore } from '@vectorstores/pgvector';
-
-export function createRagVectorStore(config: RootConfigService): BaseVectorStore {
-  const provider = config.getString('agentPlatform.rag.vectorStore.provider');
-
-  if (provider === 'qdrant') {
-    return new QdrantVectorStore({
-      url: config.getString('agentPlatform.rag.vectorStore.qdrant.url'),
-      apiKey: config.getString('agentPlatform.rag.vectorStore.qdrant.apiKey'),
-    });
-  }
-
-  return new PGVectorStore({
-    connectionString: config.getString('agentPlatform.rag.vectorStore.pgvector.connectionString'),
-  });
-}
-```
+1. **Worker Composition-Root Instantiation:** Provider adapters are bound centrally in dedicated Temporal workers using validated configuration and the credential/client-factory seam—never from raw `process.env` reads or clients inside workflow definitions.
+2. **Separation from Mem0:** `@vectorstores` indexes operate exclusively on dedicated document/workflow/inspection collections or tables and must never point at collections managed by `mem0ai/oss`.
+3. **Verified Scope Injection:** `tenantId`, `runId`, and principal context come from the trusted run binding under ADR-001 / RFC-201. Author metadata filters cannot establish or widen scope.
+4. **Temporal Activity Boundary:** `.vectorSearch()`, `.vectorUpsert()`, embedding generation, artifact reads, chunking, and ranking execute as Activities and return bounded results only.
+5. **Deferred Seams:** Logical collections, source provenance, content hashes, chunker/embedding versions, metadata filters, tombstones, and rebuild hooks remain available for DF-07 Catalog/TechDocs and DF-08 source-code indexing without shipping those pipelines at launch.
 
 ### Unified Append-Only Session & ReAct Step Transcript Model
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 2: Opaque Failure Points, Footnote 3) -->
@@ -328,8 +318,10 @@ To prevent operational discoveries from remaining trapped in one engineer's priv
 ### Hybrid Catalog Graph Weaver, Asynchronous AST Indexing & Run-Scoped Workspace Store
 <!-- Source: incoming/OVERALL_BLUEPRINT.md (Sections: Replicating Local Code Hierarchy, The Context & Graph Synchronizer, State & Artifact Store) -->
 
-- **Hybrid Catalog Graph + Vector Context Assembly:** Combine structural Backstage Software Catalog dependency/ownership traversal (`get_entity_neighborhood`) with semantic vector recall so agents resolve both architectural blast radius (`Service A -> Library B -> Team C`) and historical operational context.
-- **Asynchronous Tree-Sitter AST & TechDocs Indexing:** Offload repository AST parsing and TechDocs chunking to background Temporal indexing workers triggered by Catalog registration or Git webhook updates, storing code embeddings in dedicated `pgvector`/Qdrant collections isolated from Mem0 conversational/episodic memory.
+> **Deferred scope (`DF-07` / `DF-08`):** Catalog/TechDocs semantic indexing and repository AST/code-graph indexing are post-launch. The run-scoped `ArtifactSink` workspace below remains a launch artifact boundary; the vector/code indexing notes are retained only as future design exploration enabled by RFC-500's preserved metadata seams.
+
+- **Direct Catalog Graph + Scoped Context Assembly:** Combine structural Backstage Software Catalog dependency/ownership traversal (`get_entity_neighborhood`) with directly authorized document or run context. Exact Catalog truth is not replaced by vector similarity.
+- **Deferred Asynchronous Tree-Sitter AST & TechDocs Indexing:** Post-launch background workers may parse repositories and chunk TechDocs into dedicated `@vectorstores` collections isolated from Mem0 conversational/episodic memory (`DF-08` for AST/code indexing, `DF-07` for TechDocs indexing). No such launch indexing pipeline is required.
 - **Run-Scoped Ephemeral Workspace (`ArtifactSink`):** Map temporary repository checkouts, lint reports, diff patches, and build logs strictly to `${tenantId}/${runId}` inside KMS-encrypted `ArtifactSink` object storage rather than stuffing large technical payloads into conversational `SessionStore` history.
 
 ### Five-Type Memory Architecture, Pre-Ranking Scope Predicates & Promotion Gates
@@ -502,7 +494,7 @@ Raw ingested documents (meeting notes, customer reports, design docs) are indexe
 ### Converged Storage Substrate: Co-Located Relational Governance & Vector Retrieval
 <!-- Source: incoming/MEMORY_CHECKPOINTS_AND_RETRIEVAL_AUGMENTATION.md (Sections: Where the memory layer actually lives) -->
 
-To avoid the **polyglot persistence trap**—where splitting relational governance data (Postgres) from vector indexes (dedicated vector DBs) forces cross-system joins across trust, transactional, and latency boundaries—canonical operational memory and its retrieval embeddings are co-located in a single transactional database engine (**PostgreSQL + `pgvector`**, fronted by Mem0).
+To avoid the **polyglot persistence trap**—where splitting relational governance data (Postgres) from vector indexes (dedicated vector DBs) forces cross-system joins across trust, transactional, and latency boundaries—the default launch deployment co-locates `@vectorstores` document/workflow chunks and their relational governance in **PostgreSQL + `pgvector`**. Mem0 governed memory remains a separate logical store and may use its own configured vector driver; sharing a physical PostgreSQL cluster is a deployment optimization, never permission to share or mutate collections.
 
 #### 1. Core Co-Location Principles
 * **Canonical Truth vs. Derived Index:** Relational tables with foreign keys, check constraints, and Row-Level Security (RLS) hold canonical truth. Vector indexes (`pgvector` HNSW/IVFFlat) act strictly as derived retrieval accelerators, never as the system of record.
@@ -576,7 +568,7 @@ Basic semantic document lookup remains standard stateless RAG. The launch platfo
 ### Mem0 Integration Architecture & Taxonomy Mapping
 <!-- Source: incoming/MEM0.md (Sections: Mem0, Memory Categories, What Mem0 Does with its Configured LLM) -->
 
-**Mem0** (`mem0ai`) serves as the automated background extraction and semantic indexing adapter over **PostgreSQL + `pgvector`** (managing `HNSW` / `IVFFlat` vector indexes), translating raw conversational turns into candidate atomic facts, preferences, and entity-enriched summaries.
+**Mem0** (`mem0ai`) serves as the automated background extraction and semantic indexing adapter for governed cross-run memory, using its configured vector driver (for example PostgreSQL + `pgvector` managing `HNSW` / `IVFFlat` indexes). It translates raw conversational turns into candidate atomic facts, preferences, and entity-enriched summaries. This Mem0-owned path is separate from the launch-default `@vectorstores/postgres` document/workflow store under ADR-002 / RFC-500.
 
 #### 1. Mapping Platform Memory Taxonomy to Mem0 Scopes & Metadata
 Mem0's native hierarchy (`user_id`, `agent_id`, `run_id`) and metadata tags map onto our five-tier memory architecture as follows:
@@ -639,13 +631,13 @@ Mem0 is a core platform dependency at launch. The platform supports both self-ho
 * **Explicit Backend Selection and Adapter Boundary:** Resolve `platform` versus `oss` from validated server configuration and route calls through `MemoryStore`; normalize only the shared operations. Keep endpoint paths, SDK types, credentials, filters, and response/event handling inside the selected adapter. Never silently fall back to another backend, since the stores may not contain the same data.
 * **Server-Owned Scope Mapping:** Derive tenant and principal IDs from authenticated platform context. Map them to the selected backend's supported identifiers and filters; never trust model-supplied tenant filters. The OSS mode needs platform-enforced tenant predicates and storage isolation because it has no `app_id` or organization boundary.
 * **Asynchronous Remote Writes:** Treat hosted event IDs and any non-terminal backend result as durable work to poll or reconcile. Commit canonical state, audit records, and idempotent synchronization jobs locally; do not claim atomicity across the platform database and a remote Mem0 service.
-* **Capability Negotiation:** Platform-only features are optional extensions, not part of the shared `MemoryStore` contract. Advertise the selected backend's supported capabilities and fail preflight with an explicit unsupported result when a workflow requires an unavailable feature; do not silently substitute different semantics.
+* **Capability Negotiation:** Platform-only features (for example Graph Memory, Dream, Memory Decay, Temporal Reasoning, and product-specific dashboard or event surfaces) are permanently out of scope ([RELEASE-SCOPE §9 `OOS-02`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), not optional extensions, and are never part of the shared `MemoryStore` contract in either backend mode. Advertise only the selected backend's shared memory operations and fail preflight with an explicit unsupported result when a workflow requires an unavailable feature; do not silently substitute different semantics.
 * **Data-Class and Provider Policy:** Neither deployment mode is universally permitted for every tenant or data class. Route to the managed API only when tenant policy, region, contract, retention, and provider review allow it; otherwise select an approved self-hosted endpoint or fail closed. Do not treat the former blanket SaaS exclusion as a platform rule.
 
 ### Two-Stage Memory Feedback and Repair (OSS-Compatible Pattern)
 <!-- Source: incoming/MEM0.md (Sections: Implementing Platform Features in Open Source Version) -->
 
-The platform-owned feedback and repair path works across both backends. Mem0 Platform exposes a native feedback operation; OSS does not. Keep the platform's authenticated feedback/audit record authoritative and treat the native Platform operation as an optional adapter capability. The OSS-compatible repair path combines immediate retrieval down-ranking with asynchronous transactional repair:
+The platform-owned feedback and repair path works across both backends. Mem0 Platform exposes a native feedback operation; OSS does not. Keep the platform's authenticated feedback/audit record authoritative on both backends; the native Platform feedback operation is not integrated because Platform-only capabilities are permanently excluded ([RELEASE-SCOPE §9 `OOS-02`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)). The OSS-compatible repair path combines immediate retrieval down-ranking with asynchronous transactional repair:
 
 #### 1. Stage 1: Immediate Metadata Down-Ranking (Synchronous Fast Path)
 When a user submits negative feedback on a surfaced memory from the Backstage UI:
@@ -661,7 +653,9 @@ Rather than mutating vector records destructively in place, the background repai
 ### Backstage Search Integration as Enterprise Document RAG Tier
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: ctx.search.query(text, options)) -->
 
-* **Complementary RAG vs. Governed Memory Roles:** `ctx.search.query()` serves as the platform's **read-only static document RAG** interface over Backstage TechDocs and Software Catalog indices, complementing (rather than replacing) our **Mem0 + PostgreSQL/`pgvector`** stateful memory layer (`Policy`, `Preference`, `Fact`, `Episodic`).
+> **Deferred (`DF-07`):** Semantic indexing and vector RAG over Backstage Catalog entities and TechDocs are post-launch. The notes below describe the future ingestion/retrieval design and create no launch requirement. Direct Catalog API entity/relationship lookups and explicitly referenced bounded document reads remain launch behavior and do not create a semantic index.
+
+* **Future Complementary RAG vs. Governed Memory Roles:** After DF-07, `ctx.search.query()` may serve as the platform's read-only document RAG interface over Backstage TechDocs and Software Catalog indices, complementing (rather than replacing) the separate Mem0 governed-memory layer and launch `@vectorstores` author/document stores.
 * **Tenant Permission Filtering & Prompt-Injection Isolation:** Search queries propagate `(tenantId, actorEntityRef)` so Backstage's Search permission policy filters unauthorized documents prior to return. Retrieved snippets are wrapped in explicit data-delimiters (`<retrieved_doc>`) and passed through `ModelExecutor` redaction/guardrail checks so untrusted markdown content cannot execute indirect prompt injections.
 
 ### Backstage CacheService Backing Store & Redis Isolation
@@ -682,7 +676,8 @@ The platform leverages Backstage's native **Cache Service** (`coreServices.cache
 
 * **Dual-Store Topology:**
   * **PostgreSQL:** System of record for durable workflow visual/state logs (`RunStore`, `CheckpointStore`, `AuditLogSink`, and FinOps accounting ledgers).
-  * **Mem0 + Vector DB (`pgvector` / Qdrant):** Manages semantic memory and retrieval context coordinated during activity execution.
+  * **Mem0 + configured vector driver:** Manages governed semantic memory coordinated during activity execution, in collections separate from `@vectorstores`.
+  * **`@vectorstores` (default `@vectorstores/postgres`):** Manages document RAG, author-defined workflow vector operations, and derived large-output inspection indexes under ADR-002 / RFC-500.
 * **Reconciliation Note (Diagram Typo):** The architecture diagram labels the memory/vector block as `[ MemQ + Qdrant DB ]`; per the whitepaper header and platform specification, this refers to **Mem0** paired with the configured vector backend (`pgvector` in regulated PostgreSQL-consolidated deployments or Qdrant via `storage-driver`).
 
 ### `AgentContext.memory` & Ephemeral `cache` Interface Contract
@@ -753,11 +748,12 @@ The platform leverages Backstage's native **Cache Service** (`coreServices.cache
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 19: Deterministic Emergency Truncation Fallback (EmergencyTruncation / Last-Resort Dropping)) -->
 
 * **Lossless Offload Before Context Slicing:** Whenever `normalizeCapabilityOutput` or `EmergencyTruncation` slices an oversized tool output (`> 20,000` chars), the full un-truncated payload (redacted per compliance rules or KMS-encrypted at rest) is persisted to `ArtifactSink` (`tenantId`, `runId`, `toolCallId`), while the prompt context receives the deterministic **70% head / 20% tail excerpt** plus the `artifactId` handle for targeted inspection.
+* **Bounded Semantic Inspection:** RFC-500's large-output inspection Activity may consume the resulting opaque `ArtifactRef`, chunk/rank the content inside the Activity through `@vectorstores`, and return only bounded top-k chunks to Temporal history. `ArtifactStore` persistence, offload thresholds, TTL/retention, and cleanup remain owned by upcoming Proposed RFC #5.
 
 ### Structured Catalog Graph Queries vs. Unstructured Vector RAG
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 20: AST-Aware Semantic Code Search & Symbols Over Raw grep) -->
 
-* **Hybrid Grounding Strategy:** Use **vector RAG** (Mem0 + TechDocs/document embeddings) for unstructured runbooks, post-mortems, and semantic similarity search, and **deterministic Backstage Catalog graph queries** (`getEntityRelations`, `findConsumersOfApi`, `resolveSystemTopology`) for exact dependency topology, ownership, and API consumer resolution—avoiding approximate embedding guesses when exact relational truth exists in the Software Catalog.
+* **Hybrid Grounding Strategy:** Use direct Backstage Catalog graph queries (`getEntityRelations`, `findConsumersOfApi`, `resolveSystemTopology`) for exact dependency topology, ownership, and API consumer resolution—never approximate embedding guesses when exact relational truth exists. Semantic document retrieval uses `@vectorstores` only where an author-defined/document collection is in launch scope; semantic Catalog/TechDocs indexing is deferred by `DF-07`, and repository/AST/code-graph indexing by `DF-08`.
 
 ### Pinned Checklist State Slot in `SessionStore`
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 25: First-Class In-Context Todo List State (manage_todo_list)) -->
@@ -793,6 +789,8 @@ Rather than storing all facts in a single flat vector collection, the memory arc
 ### Content-Addressed RAG Indexing & Merkle/SHA Incremental Sync
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 31: Content-Addressed Workspace Indexing & Merkle Tree Sync) -->
 
+> **Deferred (`DF-07`):** This Catalog/TechDocs ingestion design is post-launch. RFC-500 preserves the content-addressed keys, chunk hashes, tenant scope, tombstone, metadata, and rebuild seams so the future pipeline need not replace `@vectorstores`, but no launch requirement may implement the Merkle synchronization below.
+
 Enterprise Backstage deployments track thousands of `catalog-info.yaml` descriptors, TechDocs Markdown trees, and OpenAPI specifications. Rather than re-chunking and re-embedding entire documentation repositories on every push or workflow run, the RAG ingestion pipeline uses **content-addressed Merkle/SHA-256 chunk indexing** (modeled on VS Code Copilot Chat's workspace Merkle index):
 
 * **Composite Content-Addressed Keying:**
@@ -810,7 +808,7 @@ Enterprise Backstage deployments track thousands of `catalog-info.yaml` descript
 ### Deterministic Pre-Loop Entity & TechDocs Hydration
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 39: Contextual Reference Expansion & Implicit Mention Resolution (# / @ Resolvers)) -->
 
-* **Single-Pass Grounding Before Turn 1:** When a prompt contains explicit `@entity` or `#techdocs` mentions—or inherits the active Backstage catalog page context (`entityRef`)—the context assembler resolves the entity descriptor, graph relations, and linked runbooks in a single batched lookup prior to Turn 1, populating `SessionStore` live state slots immediately.
+* **Single-Pass Grounding Before Turn 1:** When a prompt contains explicit `@entity` or `#techdocs` mentions—or inherits the active Backstage catalog page context (`entityRef`)—the context assembler resolves the entity descriptor, graph relations, and explicitly referenced bounded documents in a single batched lookup prior to Turn 1, populating `SessionStore` live state slots immediately. This launch behavior uses direct Catalog/document reads; semantic Catalog/TechDocs indexing and hybrid vector RAG are deferred by `DF-07`.
 
 ### Pinned Working Set Persistence in `SessionStore`
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 41: Multi-Turn Prompt Compression via "Working Set" Pinning) -->
