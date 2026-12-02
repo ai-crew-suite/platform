@@ -24,6 +24,8 @@ This staging file collects all raw research and design notes related to system-w
 ### Configurable Redaction Policy & Credential Value Scanning
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
 
+> **Governing decision (ADR-008 / RFC-004):** BD-09 / CF-02 / OWN-03 are resolved. The `RedactionPolicy` contract below is realized as the shared `RedactionEngine`: baseline patterns (re2 Gitleaks + `@redactpii/node` + entropy) are mandatory and non-overridable, operator rules widen-never-weaken, and `mode: 'redact' | 'reject'` maps to the destination actions `REDACT` / `REJECT_WRITE` / `BLOCK_EGRESS`. V1 masking is irreversible-only.
+
 * **v1 Shortcomings (Hardcoded & Key-Only):** In v1, `SENSITIVE_KEYS` is a hardcoded array (`authorization`, `token`, `apikey`, `api_key`, `secret`, `password`, `cookie`) checked via case-insensitive key-name substring matching. Neither `config.d.ts` nor the runtime store exposes configuration to customize patterns, and secrets embedded inside innocuous value fields (e.g., `notes: "ghp_abc123..."`) pass through unredacted.
 * **Hard Constraint — `RedactionPolicy` Contract:** Core must define a `RedactionPolicy` interface supporting:
   * `keyPatterns: RegExp[]` for key-name matching (covering all v1 baseline keys).
@@ -152,6 +154,8 @@ This staging file collects all raw research and design notes related to system-w
 ### FINRA / SOC-2 Non-Repudiation Audit Standard
 <!-- Source: incoming/CODING_STANDARDS.md (Section E.1) -->
 
+> **Governing decision (ADR-008 / RFC-004):** SD-14 is resolved. Launch posture is "Designed-For Regulated Deployments" — the non-nullable verified-attribution rule below is a launch control of the WORM `AuditLogSink` pipeline (intake → WORM archive → SQL operational view, with `durably_recorded` vs. `worm_protected` acknowledgment states), while formal certification claims remain deployment-specific and are not made.
+
 * **Non-Nullable Actor Attribution in All Audit Logs:** To satisfy FINRA and SOC-2 non-repudiation requirements, every workflow invocation, tool execution, memory mutation, and human approval event must record a non-nullable, cryptographically verified `UserRef` or Service Principal identifier—anonymous or unattributed audit entries are strictly prohibited.
 
 ### Separation of Duties & Anti-Self-Approval Compliance Control
@@ -192,12 +196,16 @@ This staging file collects all raw research and design notes related to system-w
 ### Immutable Append-Only Audit Logging Standard (`AuditLogSink`)
 <!-- Source: incoming/CODING_STANDARDS.md (Section H.1) -->
 
+> **Governing decision (ADR-008 / RFC-004):** SD-14 is resolved. The append-only interface boundary was fixed by ADR-006; WORM durability and acknowledgment modes are settled here: durable PostgreSQL intake with a transactional outbox feeding a WORM archive (e.g., S3 Object Lock, in provider modules) plus a queryable SQL operational view, with `durably_recorded` vs. `worm_protected` states never conflated.
+
 * **Append-Only Interface Contract (`AuditLogSink`):** Define an immutable, append-only `AuditLogSink` contract (exposing write/append operations only—no update or delete methods) to satisfy SOC-2, HIPAA, and FINRA non-repudiation requirements.
 * **Mandatory Principal Attribution:** Every audit ledger record must carry a cryptographically verified, non-nullable `UserRef` or Service Principal identifier; unattributed audit writes must be rejected at the interface boundary.
 * **WORM Storage Isolation:** Isolate compliance-grade immutable storage implementations (e.g., AWS S3 Object Lock, write-once partitions, WORM drives) inside external provider modules rather than core packages.
 
 ### Irreversible Egress Redaction & Ban on Re-Identification Vaults
 <!-- Source: incoming/CODING_STANDARDS.md (Section H.2) -->
+
+> **Governing decision (ADR-008 / RFC-004):** CF-02 is resolved in favor of this section. V1 redaction is irreversible-only (`STRICT_REDACT`) through the shared `RedactionEngine` with zero restoration vaults; the competing reversible tokenization proxy (03 §Reversible PII / PHI Tokenization Proxy) is deferred as DF-10 behind a preserved `mode` seam.
 
 * **Irreversible PII/PHI Masking Before Egress:** To comply with HIPAA and enterprise data-privacy mandates, all Protected Health Information (PHI) and Personally Identifiable Information (PII) must be stripped or irreversibly masked (using static placeholders such as `[REDACTED]` or one-way hashes) before any payload crosses the network perimeter to external LLM providers.
 * **Explicit Ban on Reversible Token Vaults:** Do **not** build reversible tokenization vaults, PII substitution tables, or re-identification storage systems. Keeping redaction strictly one-way eliminates re-identification breach risks and avoids maintaining an additional sensitive data store.
@@ -387,6 +395,8 @@ Every `agent-skill/*` Pull Request must pass three automated CI gates before mer
 ### Dual Static + Semantic "Tool-Poisoning" CI Audit & DSSE Attestation
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 27: Supply-Chain Risk in Third-Party Skills) -->
 
+> **Deferred (`DF-11`; SD-14 resolved by ADR-008 / RFC-004):** DSSE attestation beyond ADR-004's SHA-256 skill-pack pinning and SARIF/JSON CI admission gates is **post-launch**. The two-stage CI audit below remains launch scope per ADR-004; only the signed-attestation layer is deferred, with the `AuditRecord` envelope preserving a signature-field seam.
+
 Before any third-party skill bundle or MCP server image is admitted to the internal registry or indexed by Backstage Catalog, CI runs a two-stage security gate:
 
 1. **Static Code, Secret & Container Audit:** Executes Semgrep, Gitleaks, Trivy container/CVE scanning, and lockfile verification on all helper scripts and MCP Dockerfiles.
@@ -487,6 +497,8 @@ Every primary model tier upgrade follows a four-stage migration gate rather than
 
 ### Cross-Store Point-in-Time Recovery (PITR), WORM Backups & Monthly DR Restore Drills
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 48: Backup Verification and Restore Drills) -->
+
+> **Deferred (`DF-12`; SD-14 resolved by ADR-008 / RFC-004):** Automated PITR/DR drill orchestration (clean-room restore pipelines, synchronized recovery targets, RTO/RPO publication) is **post-launch**. The launch constraints below remain binding as architecture: drill-compatible archive layout and encryption key-version retention so restored histories and artifacts stay decryptable — but no drill automation ships at launch.
 
 Because platform state spans PostgreSQL (Backstage Catalog, `SessionStore`, `AuditLogSink`, `agent_memories_canonical`), Temporal Persistence, GitOps skill repos, KMS/Vault envelope keys, and S3/GCS artifact storage, backup integrity requires synchronized recovery and automated clean-room verification:
 
@@ -785,6 +797,8 @@ For local development, Langfuse runs via Docker Compose (`postgres:16`, `clickho
 
 ### Write-Segregated Compliance Ledger & WORM Retention Governance
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureCompliance(config)) -->
+
+> **Governing decision (ADR-008 / RFC-004):** SD-14 is resolved. The write-segregated ledger below maps to the WORM `AuditLogSink` pipeline: intake records flow through the transactional outbox into compliance-mode WORM storage with policy-driven retention classes (`30-days` / `1-year` / `7-years`) and legal-hold blocking, while the queryable SQL operational view serves day-to-day reads.
 
 * **Write-Segregated Audit Ledger (`ctx.compliance.attest`):** Compliance attestations bypass standard application log pipelines and write directly to an append-only, write-segregated audit store (`AuditLogSink`) recording cryptographic JSON envelopes (`tenant_id`, `instance_id`, `step_name`, `actor_user_ref`, `action`, `reasoning`, `evidence_refs`, `timestamp`, and SHA-256 signature).
 * **Regulatory Retention & Object Lock:** Retention policies (`30-days`, `1-year`, `7-years`) govern automated lifecycle transitions from operational `RunStore` tables into compliance-mode WORM storage (S3 Object Lock), preventing premature deletion or tampering during regulatory audit windows.
@@ -1144,6 +1158,8 @@ Testing agent prompt, skill, or model upgrades directly against live Kubernetes 
 
 ### Data-Sensitivity Model Routing & BYOK Enclave Enforcement
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 36: Custom LM Provider & Endpoint Abstraction (LanguageModelChatProvider)) -->
+
+> **Deferred in part (`DF-13`; SD-14 resolved by ADR-008 / RFC-004):** Compliance-tier endpoint routing with standard `tenantId`-scoped KMS envelope keys is launch scope (designed-for posture); **customer-managed BYOK key-rotation workflows** are post-launch, with key-version metadata on the `3.7.PL-13` seam preserving forward compatibility.
 
 * **Compliance-Tier Endpoint Isolation:** `ModelExecutor` enforces hard routing policies mapping workflow/tenant compliance classifications (`SOC2`, `HIPAA`, `FINRA`) exclusively to vetted endpoints covered by active BAAs/DPAs, regional data-residency locks, Zero Data Retention (ZDR), and tenant-scoped BYOK KMS keys.
 

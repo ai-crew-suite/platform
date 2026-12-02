@@ -1367,6 +1367,8 @@ Modeled on VS Code Copilot Chat's whitespace-tolerant file patching paired with 
 ### `CapabilityGateway` Post-Execution Output Redaction Gate
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 27: Multi-Pass Secret & Credential Redaction Pipeline) -->
 
+> **Governing decision (ADR-008 / RFC-004):** BD-09 / OWN-03 are resolved. This gate is the tool-output adapter of the shared `RedactionEngine`: driver `RedactionRuleManifest` `structuredPaths` + global rules run on raw tool responses before Temporal history or `ArtifactSink` offload, and outbound tool arguments are validated/scrubbed before dispatch. Subsystem 04 owns the adapter; subsystem 07 owns detection policy.
+
 * **Mandatory Egress Normalization:** Every `HttpIntent` and `NativeAdapter` result passes through `CapabilityGateway`'s output redactor before returning to Temporal workflow history or the LLM loop—ensuring Kubernetes Secrets metadata, CI environment dumps, and upstream error headers are scrubbed at the tool boundary.
 
 ### Canonical Resource-Key Metadata on Read Capabilities

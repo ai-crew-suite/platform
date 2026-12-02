@@ -108,6 +108,8 @@ This staging file collects all raw research and design notes related to single-n
 ### `ModelExecutor` Outbound Egress Redaction Gate
 <!-- Source: incoming/CODING_STANDARDS.md (Section H.2) -->
 
+> **Governing decision (ADR-008 / RFC-004):** BD-09 / CF-02 / OWN-03 are resolved. This gate is the model-egress adapter of the shared `RedactionEngine` (owned by subsystem 07), implemented as Vercel AI SDK `wrapLanguageModel` middleware (`transformParams` / `wrapStream`) scanning assembled `CoreMessage[]` before provider dispatch. V1 is irreversible-only (`STRICT_REDACT`); reversible tokenization is deferred by DF-10.
+
 * **Pre-Dispatch `RedactionPolicy` Enforcement:** `ModelExecutor` must pass every outbound prompt, message history array, and tool-output payload through the active `RedactionPolicy` (key and value regex sweep) *immediately before* invoking the underlying Vercel AI SDK provider adapter, guaranteeing raw secrets, PII, or PHI never reach external model APIs.
 
 ### Scoped Repair Dispatch Inputs (P2)
@@ -601,6 +603,8 @@ When `ModelExecutor` executes `ctx.ai.streamText` or `ctx.ai.streamObject`:
 ### Reversible PII / PHI Tokenization Proxy in `ModelExecutor`
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureCompliance(config)) -->
 
+> **Deferred (`DF-10`; CF-02 resolved by ADR-008 / RFC-004):** This reversible tokenization design is **post-launch**. V1 redaction is irreversible-only (`STRICT_REDACT`) with zero restoration vaults or mapping tables. The `RedactionEngine` `mode` seam and structured placeholder grammar are preserved so this design can be revisited post-launch without rewriting boundary adapters. Deferral rationale: Temporal retry/worker-restart map loss vs. persisting a sensitive re-identification vault, SSE chunk-split placeholders, and LLM alteration of placeholders.
+
 When `dataRedaction.enabled` is active on the workflow or tenant policy, `ModelExecutor` wraps every `generateText`, `streamText`, and `generateStructuredObject` call in a **local reversible tokenization proxy**:
 
 1. **Pre-Egress Tokenization:** High-precision regex and local NER detectors replace matched entities (names, SSNs, MRNs, account/card numbers) with deterministic session-scoped placeholders (`[REDACTED_PHI_01]`, `[REDACTED_SSN_02]`) *before* any payload leaves the corporate network perimeter.
@@ -853,6 +857,8 @@ Across long, multi-step IDP workflows (10+ tool calls such as cross-cluster serv
 
 ### Multi-Pass Secret, Credential & PII Egress Redaction Pipeline
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 27: Multi-Pass Secret & Credential Redaction Pipeline) -->
+
+> **Governing decision (ADR-008 / RFC-004):** BD-09 is resolved. The multi-pass stages below are adopted as detection *requirements* for the shared `RedactionEngine` baseline (envelope/canary, structured secrets, high-entropy signatures, regulated PII/PHI), executed by the model egress/ingress adapter — not as a separate subsystem-owned scanner.
 
 Modeled on VS Code Copilot Chat's pre-transmission secret-scanning pass, the runtime enforces a **mandatory, non-bypassable multi-pass redaction middleware** on every tool output, retrieved document, and assembled prompt immediately before LLM API egress (`after_tool_call` + `before_prompt_build`):
 

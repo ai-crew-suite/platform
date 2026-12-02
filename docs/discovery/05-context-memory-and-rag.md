@@ -779,6 +779,8 @@ Rather than storing all facts in a single flat vector collection, the memory arc
 ### Pre-Persistence Vector & Checkpoint Redaction Gate
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 27: Multi-Pass Secret & Credential Redaction Pipeline) -->
 
+> **Governing decision (ADR-008 / RFC-004):** BD-09 / OWN-03 are resolved. This is the pre-persistence adapter of the shared `RedactionEngine` — mandatory and non-overridable before `SessionStore`, Mem0 (`memory.add()`), `@vectorstores` embeddings, or `ArtifactSink` writes, with `REJECT_WRITE` blocking raw credentials. (Note: the standalone `CheckpointStore` referenced below was retired by ADR-006; the gate applies to `RunStore` milestone snapshots instead.)
+
 * **Zero Credential Pollution in Long-Term Memory:** All text chunks and extracted facts pass through the multi-pass secret and PII/PHI redaction pipeline **prior to embedding generation or insertion** into Mem0 (`Principal` or `Entity` tiers), `SessionStore`, or `CheckpointStore`, preventing leaked credentials from being indexed and later surfaced via semantic RAG retrieval.
 
 ### Content-Addressed Tool Output Handles in `SessionStore`
