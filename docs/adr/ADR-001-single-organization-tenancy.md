@@ -11,9 +11,9 @@
 
 ## Context
 
-Every subsystem already carries a tenant reference through execution, persistence, credential, routing, quota, and audit contracts, but SD-01 left the meaning of that reference unresolved. The alternatives had materially different isolation and product boundaries: one organization per Backstage installation with logical tenant IDs, multiple organizations per installation, or a SaaS-hosted multi-tenant control plane.
+Every subsystem carries a tenant reference through execution, persistence, credential, routing, quota, and audit contracts, but SD-01 left the meaning of that reference unresolved. The alternatives had materially different isolation and product boundaries: one organization per Backstage installation with logical tenant IDs or multiple organizations per installation.
 
-Backstage has no native tenant concept. Its core Catalog, TechDocs, and Search plugins do not provide the cross-organization isolation that hosting mutually untrusted organizations would require. Demultiplexing webhooks and tokens across separate organizational Identity Providers (IdPs) would add another fragile security boundary. A hosted SaaS model would additionally require organization onboarding, billing, and multi-tenant control-plane administration, turning an internal developer platform plugin suite into a standalone SaaS product and adding substantial first-release risk.
+Backstage has no native tenant concept. Its core Catalog, TechDocs, and Search plugins do not provide the cross-organization isolation that hosting mutually untrusted organizations would require. Demultiplexing webhooks and tokens across separate organizational Identity Providers (IdPs) would add another fragile security boundary.
 
 The decision must preserve the existing `tenantId` propagation and isolation seams without implying that a normal installation hosts multiple organizations. RFC-201 owns the identity-resolution and propagation mechanics that consume this tenancy definition.
 
@@ -32,7 +32,6 @@ A single Backstage installation represents a **single organization by default**.
 ## Alternatives Considered
 
 1. **Multiple organizations per installation** — Would reduce the number of installations and allow shared infrastructure across organizations. Rejected because core Backstage plugins such as Catalog, TechDocs, and Search lack the required cross-organization isolation, while webhook and token demultiplexing across separate IdPs would be brittle and security-sensitive.
-2. **SaaS-hosted multi-tenant platform** — Would provide a hosted control plane for many customer organizations. Rejected because organization onboarding, billing, and multi-tenant control-plane operations would change the product from an IDP plugin suite into a standalone SaaS product and add heavy first-release risk.
 3. **Remove `tenantId` from single-organization installations** — Would simplify the default configuration and some local examples. Rejected because optional or absent tenant fields would fragment persisted schemas, Temporal envelopes, credential keys, routing policy, and enforcement code, and would make enterprise administrative boundaries a later breaking change.
 
 ## Consequences
@@ -43,7 +42,7 @@ A single Backstage installation represents a **single organization by default**.
 - Token Broker adapters must bind encryption and connection custody to both tenant and principal. Per-tenant KMS keys or BYOK remain a separate compliance decision under SD-14; ADR-001 requires tenant-scoped encryption contexts and DEKs even when a shared KMS key is used.
 - Temporal visibility and interception configuration must support the indexed `tenantId` search attribute and derived context header. Search attributes are not authorization proof; admission, worker, gateway, and broker checks continue to verify the authoritative run binding.
 - Per-tenant quotas, rate limits, and provider/driver overrides apply to administrative boundaries. They do not imply organization onboarding, tenant self-service, billing, separate IdP support, or a hosted control plane.
-- Any future proposal to host multiple mutually untrusted organizations or offer SaaS multi-tenancy requires a new ADR and a fresh isolation assessment of Backstage core plugins, identity, ingress, storage, execution, and operations.
+- Any future proposal to host multiple mutually untrusted organizations requires a new ADR and a fresh isolation assessment of Backstage core plugins, identity, ingress, storage, execution, and operations.
 
 ## Sources
 

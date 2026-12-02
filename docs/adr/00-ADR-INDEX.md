@@ -80,3 +80,4 @@ Copy this structure for each accepted decision. Keep fields in this order.
 | ADR ID | Slug | Owner | Status | Source RFC | Resolves (`BD`/`OWN`/`CF`/`SD`) | Impacted Subsystems |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | [ADR-001](./ADR-001-single-organization-tenancy.md) | `single-organization-tenancy` | 02 Durable Execution Engine | Accepted | RFC-201 (tenancy dimension only) | SD-01 | 01, 02, 03, 04, 05, 06, 07 |
+| [ADR-002](./ADR-002-vector-storage-and-rag-architecture.md) | `vector-storage-and-rag-architecture` | 05 Context, Memory & RAG | Accepted | RFC-500 | CF-06; BD-02 (vector-backend dimension only); SD-17 (AST/code-graph indexing dimension only → DF-08) | 01, 02, 03, 04, 05, 06, 07 |

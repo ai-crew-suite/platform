@@ -2,17 +2,7 @@
 
 You should **generate structured requirements and architectural decision records (ADRs) first** before attempting an implementation plan.
 
-## Phase 1: Triage & Normalize Raw Notes
-
-Compress your hundreds of pages into clean, structured markdown files inside a temporary `docs/discovery/` folder in your repo.
-
-- **Group by Subsystem:** Split your raw notes into thematic files matching your rough architecture (e.g., `01-fluent-api-dx.md`, etc.).
-
-- **Run Extraction Passes:** The output of the extraction passes goes into `discovery`. Feed one thematic file at a time to Copilot Chat (`@workspace` or `#file`) and ask it to extract only:
-  - **Hard Constraints** (things the system *must* or *must not* do).
-  - **Failure Modes from v1** (specific bugs, race conditions, or DX friction you encountered).
-  - **Open Questions** (unresolved trade-offs in your notes).
-- **Verify No Drops:** Have Copilot output a traceability table mapping every paragraph or section of your raw note to a bullet point in the distilled file so you can quickly audit that nothing was skipped.
+## ~~Phase 1: Triage & Normalize Raw Notes~~
 
 ## Phase 2: Resolve Scope, RFCs, Requirements & ADRs (The "Contract" Layer)
 
@@ -68,23 +58,10 @@ docs/
 
 ## Copy / Paste Prompt
 
-For your first SDK pass, I’d let the agent write the requirements draft and propose ADRs in chat:
+For the first drafting chat, switch to `MODE: SUBSYSTEM` and set `PRIMARY` to `docs/discovery/01-workflow-authoring-sdk.md`.
 
 ```markdown
-WRITE FILES: YES
-
-Create or update only docs/requirements/01-workflow-authoring-sdk.md.
-
-If you find a decision that needs an ADR, check docs/adr/ for an existing
-record. If none covers it, propose a title and filename in chat. Explain
-what decision is needed, the main alternatives, and which requirements
-depend on it.
-```
-
-Start with `MODE: KICKOFF`. For the first drafting chat, switch to `MODE: SUBSYSTEM` and set `PRIMARY` to `docs/discovery/01-workflow-authoring-sdk.md`.
-
-```markdown
-MODE: KICKOFF | RFC | SUBSYSTEM | ADR_BATCH | AUDIT
+MODE: SUBSYSTEM | ADR_BATCH | AUDIT
 ```
 
 ```markdown
@@ -114,30 +91,6 @@ direction below, follow this prompt.
   specific ambiguity or recover a missing source.
 - Do not implement code or write the Layered Implementation Plan yet.
   If WRITE FILES is NO, return drafts and proposed paths in chat.
-
-## MODE: KICKOFF
-
-Create or update ONLY:
-
-- `docs/requirements/00-INDEX.md`
-- `docs/requirements/RELEASE-SCOPE.md`
-
-1. Survey all seven `docs/discovery/` files using headings and targeted
-   section reads (do not read all seven files end-to-end). Produce a launch
-   capability map grouped by subsystem distinguishing: Confirmed Direction,
-   Proposed Launch Scope, Explicit Deferrals, and Unresolved Scope Decisions.
-   State explicitly what you did and did not review.
-2. Draft `docs/requirements/RELEASE-SCOPE.md` and `docs/requirements/00-INDEX.md`
-   (mark both as `Status: Draft`). In `00-INDEX.md`, define:
-   - Scope labels (`Launch`, `Deferred`, `Undecided`).
-   - The exact Markdown requirement template.
-   - Pre-allocated non-overlapping `REQ-###` numeric blocks per subsystem
-     (e.g., `REQ-001`–`099` Cross-Cutting, `REQ-100`–`199` Subsystem 01, etc.)
-     so parallel passes never collide.
-   - The source coverage table format.
-3. Flag conflicting notes, unclear ownership, and decisions that block
-   drafting or alter architectural boundaries. Recommend the optimal order
-   for the 7 subsystem passes. Do not generate RFCs or full requirements yet.
 
 ## MODE: RFC
 
@@ -280,18 +233,11 @@ Do not edit files unless explicitly instructed after review.
 
 Your taxonomy (`CD`, `DF`, `SD`, `CF`, `BD`, `OWN`) is actually a very clean **triage pipeline** for turning messy discovery notes into frozen requirements—it only feels heavy right now because **states and views are blurred together**:
 
-### Fix A: Separate "Triage Codes" from "Subsystem Views"
-
-Right now, an issue gets tagged with `BD-04`, `OWN-02`, and `CF-07`, and then you copy-paste its growing investigation notes into Section 3's Capability Map.
-
-- **Keep Release Scope's Section 3 (the Capability Map) as a clean inventory table:** Every row should be a 1-line capability (`In Scope`, `Deferred`, or `Blocked by SD-03 / BD-02`). **The plain-English explanation ("What it means & dry-run preview")** → Flows directly into the **`Notes`** field of the resulting `REQ-4xx` requirement(s) in `docs/requirements/04-tool-and-capability-registry.md` (and later becomes the seed for your user-facing Backstage plugin docs in Phase 3).
-- **Move long investigative context out of `RELEASE-SCOPE`:** Put deep architectural comparisons (like our redaction engine or token allocator trade-offs) into `RFC-###` drafts, and have `BD-##` / `OWN-##` simply link to them.
-
-### Fix B: Treat `SD`, `CF`, `BD`, and `OWN` as Transient States, Not Permanent Labels
+### Treat `SD`, `CF`, `BD`, and `OWN` as Transient States, Not Permanent Labels
 
 Notice how your codes naturally fall into two buckets:
 
-- **Terminal States (Frozen):** `CD-##` (In Scope) and `DF-##` (Out of Scope). Once resolved, an item lives here.
+- **Terminal States (Frozen):** `CD-##` (In Scope) and `DF-##` (Out of Scope). Once an item lives here.
 - **Transient Triage Queues (Temporary):** `SD-##`, `CF-##`, `BD-##`, `OWN-##`. Their entire job is to be **burned down to zero** before you lock release scope:
   - Resolving an **`SD-##`** (Product Owner sign-off) promotes it to either **`CD-##`** or **`DF-##`**.
   - Resolving a **`CF-##`** (Conflicting discovery notes) reconciles the notes into a single **`CD-##`** (or escalates to an **`SD-##`** if it's a product call).
@@ -337,23 +283,15 @@ Only escalate to `docs/rfc/RFC-###` when the unresolved item crosses subsystem b
 
 ## Opus 5.5 Advice for Next Steps: RFC and REQ
 
-Short answers: (1) Yes, the approach is sound, with a few adjustments. (2) Write directly into one consolidated file. Don't rewrite the 8 files first. (3) Yes, the findings should go into discovery before the requirements passes. But review them before you resolve the RFCs.
-
-### 1. Is the overall approach sound?
-
-Yes. It matches the "Fix A" advice in `PLANNING.md`: the capability map becomes an inventory, the long investigations move into RFCs, and product calls like SD-03 get closed directly. Resolving the RFCs before the subsystem passes is also better than letting each pass open its own RFCs. You'll get far fewer `Undecided` requirements.
-
 **Some adjustments:**
 
 - **Group RFCs by decision, not by capability item.** `RELEASE-SCOPE.md` has about 167 capability items, and a per-item pass will produce too many RFCs. Have the generation pass propose groupings in chat first (open decision → capability items → BD/CF/OWN/SD codes) and approve the list before any files are written. Your own target of 8–15 RFCs is right.
-
-- **Snapshot the annotated file before pruning.** It's 8,582 lines, and most of the reasoning is in your notes. Git history technically keeps it, but a named, frozen copy (`_`-prefixed, like your other archived notes) is much easier for you and later LLM passes to find. This matters most for items you close without an RFC.
 
 - **Keep capability IDs stable during cleanup.** The analysis files already cite these IDs about 490 times. Renumbering would break all of those links.
 
 - **Resolve SD items in dependency order.** SD-01 (tenancy) blocks everything. Some resolutions also close other items:
 
-  - SD-03 → CF-06 and BD-02.
+  - SD-03 supplies the resolved Mem0 launch input to CF-06 and BD-02; CF-06 is separately resolved by ADR-002 / RFC-500, while BD-02 remains open for the rest of the state lifecycle.
   - SD-02 → CF-01 and BD-04.
 
   A quick PO batch of the scope decisions before deep RFC work will remove or shrink several RFCs.
@@ -442,129 +380,85 @@ In the previous mapping, these items appeared under more than one candidate. Gro
 
 These aren’t necessarily errors: several map items intentionally span boundaries. To keep RFCs from claiming the same contract twice, I’d name a **primary owner** and make other RFCs record dependencies. For example, let the stream RFC own event framing and replay, while the redaction RFC owns payload treatment; let the execution RFC own retry / idempotency semantics, while governance specifies when approval is required.
 
-The attached `ANALYSIS_ANYTHING_LLM.md` reinforces that distinction: durable run outcome is not the same contract as stream delivery, and spend estimates are not the same as authoritative budget accounting. It also suggests adding **`3.3.PL-02`** to the governance discussion for model eligibility and routing policy; identity and redaction should constrain that contract, not duplicate it.
-
-“Primary owner” means **the RFC that defines a particular shared contract**—not the RFC that owns the whole capability-map item. A capability can involve several contracts. It’s fine for its ID to appear in multiple RFCs as long as each RFC says which part it decides and which parts it relies on.
-
-### Example: the SSE run stream
-
-`3.6.PL-02` combines authentication, anti-IDOR checks, replay cursors, and structured errors. Those are related, but they are not one architectural decision:
-
-- **Stream protocol RFC:** decides event shapes, ordering, sequence IDs, reconnect/replay behavior, and what happens when replay has a gap.
-- **Identity RFC:** decides who may subscribe or reconnect, and how tenant/run authorization is checked.
-- **Redaction RFC:** decides how event payloads are screened or transformed before they are sent.
-- **Run-state RFC:** defines which durable run outcome the stream reports; the stream is not itself the source of truth.
-- **Error-contract RFC:** supplies the canonical error codes; the stream decides how to carry them.
-
-So each RFC can cite `3.6.PL-02`, while stating its scope. The stream RFC might say: *“This RFC owns framing and replay. It consumes authorization, redaction, run status, and error-code contracts from their respective RFCs; it does not redefine them.”*
-
-That matches the distinction in `ANALYSIS_ANYTHING_LLM.md`: partial text arriving over a stream does not prove a run completed, and reconnecting concerns replay—not execution authority.
-
-**Correction to my previous mapping:** I listed `3.6.PL-02` under stream and redaction, but because its text also explicitly includes authentication and anti-IDOR, it should reference the identity RFC too. That’s a legitimate cross-reference, not a reason to make the stream RFC decide authorization.
-
-### Example: approvals versus retrying writes
-
-`3.4.PL-05` covers approval policy; `3.4.PL-07` covers idempotency and uncertain write outcomes.
-
-- **Governance RFC:** decides *whether* an action needs approval, what the approver is approving, and whether a modified action needs fresh approval.
-- **Execution/failure RFC:** decides how retries use idempotency keys and how the system checks whether a write already happened before retrying.
-
-For example, if an approved action changes, governance requires approval for the changed action. If an Activity times out after sending the original write, execution checks its outcome before retrying. Neither RFC needs to redefine the other’s contract.
-
-### How to capture this in practice
-
-Keep the capability IDs unchanged. In each RFC, list the IDs it touches and briefly mark its responsibility—**owns**, **consumes**, or **constrains**. For a capability that spans contracts, multiple RFC links are appropriate; the key is to avoid two RFCs independently defining the same behavior.
-
-Your analysis also supports this separation: it calls out that metering estimates differ from an authoritative budget ledger (`usage and pricing`) and that approval, standing, and idempotency must work together without becoming the same contract (`prioritized decisions`).
-
 ### Core architectural candidates
 
-1. **Portable core and controlled middleware.** Define which contracts stay free of Backstage, Temporal, and AI SDK dependencies, and which lifecycle middleware/interceptors are allowed without creating custom tracing hooks. That boundary affects several subsystems and extension APIs, so it merits one RFC.
-   **Related:** BD-08, BD-11, CF-04; SD-12 is a separate Langfuse scope call. **Capability map:** 3.1.UR-06, 3.3.UR-07, 3.6.PL-12, 3.7.PL-17, 3.7.UR-02.
+1. **RFC-001: Portable core and controlled middleware.** Define which contracts stay free of Backstage, Temporal, and AI SDK dependencies, and which lifecycle middleware/interceptors are allowed without creating custom tracing hooks. That boundary affects several subsystems and extension APIs, so it merits one RFC.
+   **Related:** **BD-08** (Framework-agnostic core boundary), **BD-11** (Extension and middleware model), **CF-04** (Lifecycle hooks vs. tracing-hook ban); **SD-12** (Langfuse as required dependency) is a separate Langfuse scope call.
+   **Capability map:** 3.1.UR-06, 3.3.UR-07, 3.6.PL-12, 3.7.PL-17, 3.7.UR-02.
    **Subsystems / discovery:** 01, 02, 03, 06, 07; `01 §Three-Tier Monorepo Package Split`, `06 §No Custom APM/Tracing Extension Points`, `07 §Zero-Framework Core Package Boundary`.
    **Dependencies:** Respect confirmed CD-09; resolve whether Langfuse ships separately. Keep package-name cleanup (CF-12) out of this RFC.
 
-   
-
-2. **Determinism, retries, and resilience.** Coordinate replay-safe workflow code, Activity retry behavior, idempotency and uncertain external outcomes with model/tool cooldowns, circuit breakers, and error classification. These overlap in the failure contract; splitting them risks contradictory retry rules.
-   **Related:** BD-01, BD-10, CF-03, OWN-10. **Capability map:** 3.1.PL-01 / 02 / 07; 3.2.PL-01 / 08 / 09 / 10; 3.3.UR-02; 3.4.PL-07; 3.7.PL-15.
+2. **RFC-002: Determinism, retries, and resilience.** Coordinate replay-safe workflow code, Activity retry behavior, idempotency and uncertain external outcomes with model/tool cooldowns, circuit breakers, and error classification. These overlap in the failure contract; splitting them risks contradictory retry rules.
+   **Related:** **BD-01** (Determinism boundary and retry semantics), **BD-10** (Resilience model), **CF-03** (Circuit breakers), **OWN-10** (Error taxonomy).
+   **Capability map:** 3.1.PL-01 / 02 / 07; 3.2.PL-01 / 08 / 09 / 10; 3.3.UR-02; 3.4.PL-07; 3.7.PL-15.
    **Subsystems / discovery:** 01, 02, 03, 04, 07; `02 §Temporal Execution Authority and Production Safeguards`, `04 §Distributed Capability Circuit Breakers`, `07 §Lightweight Local Cooldowns`.
    **Dependencies:** Coordinate with worker topology and identity decisions; the budget ledger should consume the resulting retry/settlement contract rather than be folded into this RFC.
 
-   
-
-3. **Worker and control-plane topology.** Resolve embedded versus dedicated workers and how Graph IR, handler code, and worker context cross the process boundary. This changes deployment, scaling, and failure isolation across subsystems.
-   **Related:** BD-04, CF-01, SD-02. **Capability map:** 3.1.PL-01; 3.2.PL-01/13/16, 3.2.UR-01; 3.6.PL-01/09.1; 3.7.PL-11.
+3. **RFC-200: Worker and control-plane topology.** Resolve embedded versus dedicated workers and how Graph IR, handler code, and worker context cross the process boundary. This changes deployment, scaling, and failure isolation across subsystems.
+   **Related:** **BD-04** (Control-plane / worker deployment boundary), **CF-01** (Worker placement), **SD-02** (Temporal Worker Topology).
+   **Capability map:** 3.1.PL-01; 3.2.PL-01/13/16, 3.2.UR-01; 3.6.PL-01/09.1; 3.7.PL-11.
    **Subsystems / discovery:** 01, 02, 06, 07; `02 §Temporal Worker Deployment Topologies`, `06 §Control-Plane Isolation & Worker Mode Configuration`, `06 §Headless Control-Plane vs. Worker Pod Separation`.
    **Dependencies:** PO resolves SD-02 first; the chosen topology informs identity propagation and run-state design.
 
-   
-
-4. **Tenant / principal identity and credential delegation.** Define what identity context may cross Temporal, how fresh scoped credentials are obtained, and how revocation and KMS-backed credential storage fit the boundary. This is a security-sensitive contract used by several subsystems.
-   **Related:** BD-05, OWN-12, CF-05, SD-01, SD-08. **Capability map:** 3.1.PL-06; 3.2.PL-17; 3.4.PL-02/08; 3.5.PL-07; 3.6.PL-07/20 and UR-07; 3.7.PL-06/12.
+4. **RFC-201: Tenant / principal identity and credential delegation.** Define what identity context may cross Temporal, how fresh scoped credentials are obtained, and how revocation and KMS-backed credential storage fit the boundary. This is a security-sensitive contract used by several subsystems.
+   **Related:** **BD-05** (Identity and tenant context across Temporal), **OWN-12** (Tenant / principal propagation), **CF-05** (Secret storage / KMS), **SD-01** (Tenancy Model), **SD-08** (Token Broker day-one scope).
+   **Capability map:** 3.1.PL-06; 3.2.PL-17; 3.4.PL-02/08; 3.5.PL-07; 3.6.PL-07/20 and UR-07; 3.7.PL-06/12.
    **Subsystems / discovery:** 02, 04, 05, 06, 07; `04 §Open Architectural Decisions`, `02 §Decoupled Worker Interceptors: Context Propagation`, and 06’s Backstage auth-provider delegation section.
    **Dependencies:** SD-01 must be answered first; SD-08 narrows the day-one Token Broker/provider and storage requirements. Do not confuse this with the separate policy-authority decision.
 
-   
-
-5. **Execution state, resume, and memory lifecycle.** Define the authority for execution state versus projections, checkpoint/session stores, long-term memory, cache, and vector indexes. The existing conflicts describe one state-lifecycle boundary, not separate RFCs for checkpoints and vector storage.
-   **Related:** BD-02, OWN-01, CF-06, CF-11, SD-03; CF-07 is a likely direct reconciliation (see below). **Capability map:** 3.2.PL-12/UR-01; 3.5.PL-01/02/04/07/09/11/12 and UR-01/02/04; 3.6.PL-08/19.
+5. **Execution state, resume, and memory lifecycle.** Define the authority for execution state versus projections, checkpoint / session stores, **ArtifactStore / blob claim-check persistence**, long-term memory, cache, and retention of state-owned projections. The existing conflicts describe one remaining state-lifecycle boundary, not separate RFCs for checkpoints or blobs/artifacts. Vector storage is not reopened here: CF-06 is separately resolved by ADR-002 and RFC-500, whose `@vectorstores` contract this RFC consumes.
+   **Related:** **BD-02** (State and memory lifecycle), **OWN-01** (Checkpoints), **CF-06** (Vector backend — resolved via [ADR-002](./adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](./rfc/RFC-500-vector-stores-and-large-output-inspection.md)), **CF-11** (Checkpoint authority), **SD-03** (Mem0 dependency), and **CF-07** (Memory taxonomy reconciliation).
+   **Capability map:** 3.2.PL-12/UR-01; 3.5.PL-01/02/04/07/09/11/12 and UR-01/02/04; 3.6.PL-08/19.
    **Subsystems / discovery:** 02, 05, 06; `02 §Temporal Execution Authority`, `05 §Decoupled Runtime Persistence Contracts`, `05 §Converged Storage Substrate`, `05 §Mem0 Integration Architecture`.
-   **Dependencies:** Resolve tenancy and SD-03 first. SD-17’s advanced memory features are separate product calls, not implied by choosing a state architecture.
-
-   
+   **Dependencies:** Tenancy (`ADR-001` / `RFC-201`), `SD-03`, and the vector boundary (`ADR-002` / `RFC-500`) are resolved. This upcoming Proposed RFC #5 explicitly owns the `ArtifactStore` / blob-reference envelope consumed by large-output inspection and oversized checkpoints, including claim-check persistence, issue/resolution, TTL/retention, thresholds, and cleanup; no separate Blob/Artifact RFC is needed. `SD-17`’s remaining advanced memory features (promotion, consolidation workflows, learned defaults) are separate product calls, not implied by choosing a state architecture.
 
 6. **Capability governance, effects, and delegated authority.** Establish how side-effect classification, policy authority, approvals, and child-run authority fit together. A shared contract is warranted because these choices jointly govern whether an action may run, needs approval, or can be delegated.
-   **Related:** BD-07, CF-09, CF-13, SD-13, OWN-04, and the authority/security portion of OWN-06. **Capability map:** 3.1.PL-01/03/09; 3.2.PL-03/06/10; 3.4.PL-01/02/05/06/09 and UR-01; 3.6.PL-03/07; 3.7.PL-05/06/07.
+   **Related:** **BD-07** (Capability side-effect and autonomy taxonomy), **CF-09** (Side-effect / autonomy taxonomy), **CF-13** (Policy engine), **SD-13** (Approval-policy authority), **OWN-04** (HITL approvals), and the authority / security portion of **OWN-06** (Sub-agents / child runs).
+   **Capability map:** 3.1.PL-01/03/09; 3.2.PL-03/06/10; 3.4.PL-01/02/05/06/09 and UR-01; 3.6.PL-03/07; 3.7.PL-05/06/07.
    **Subsystems / discovery:** 01, 02, 03, 04, 06, 07; `04 §Three-Tier Capability Side-Effect Risk Classification`, `04 §Layered Capability Policy Resolution Cascade`, `06 §Dynamic Enterprise Policy`, `07 §Shift-Left Policy-as-Code`.
    **Dependencies:** Identity/tenant contract first; answer SD-13 as a PO decision about launch authority before settling implementation details. Keep child-run lifecycle and budget roll-up tied to OWN-06/FinOps rather than expanding this into a general orchestration rewrite.
 
-   
-
 7. **Shared redaction policy and boundary enforcement.** Decide reversibility, shared detection/policy, and destination-specific handling across model calls, capability results, storage, streams, and telemetry. This is one cross-system security contract, not one scanner per boundary.
-   **Related:** BD-09, CF-02, OWN-03; SD-14 constrains compliance claims but does not itself choose the design. **Capability map:** 3.3.PL-05; 3.4.PL-02; 3.5.PL-10; 3.6.PL-02/11; 3.7.PL-04/13.
+   **Related:** **BD-09** (Egress redaction model), **CF-02** (PII / PHI redaction reversibility), **OWN-03** (Redaction); **SD-14** (Compliance posture at launch) constrains compliance claims but does not itself choose the design.
+   **Capability map:** 3.3.PL-05; 3.4.PL-02; 3.5.PL-10; 3.6.PL-02/11; 3.7.PL-04/13.
    **Subsystems / discovery:** 02, 03, 04, 05, 06, 07; `03 §Reversible PII / PHI Tokenization Proxy`, `04 §CapabilityGateway Post-Execution Output Redaction Gate`, `05 §Pre-Persistence Vector & Checkpoint Redaction Gate`, `07 §Irreversible Egress Redaction`.
    **Dependencies:** Consider data-class/compliance choices under SD-14. The selected “Model response → runtime” item belongs here as an ingress/classification/routing stage—not a separate RFC or duplicate redaction engine.
 
-   
-
 8. **Budgets and FinOps accounting.** Define logical-run reservation, attribution, unknown usage, idempotent settlement, persistence, and API ownership across the SDK, Temporal, inference, stores, and control plane. OWN-02’s stated duplication risk is a real cross-subsystem accounting contract.
-   **Related:** OWN-02; dependencies include BD-01, BD-02, BD-05 and the budget portion of OWN-06. **Capability map:** 3.1.PL-07; 3.2.PL-14; 3.3.PL-03/04; 3.6.PL-10; 3.7.PL-08/09.
+   **Related:** **OWN-02** (Budgets and FinOps ledger); dependencies include **BD-01** (Determinism boundary and retry semantics), **BD-02** (State and memory lifecycle), **BD-05** (Identity and tenant context across Temporal) and the budget portion of **OWN-06** (Sub-agents / child runs).
+   **Capability map:** 3.1.PL-07; 3.2.PL-14; 3.3.PL-03/04; 3.6.PL-10; 3.7.PL-08/09.
    **Subsystems / discovery:** 01, 02, 03, 05, 06, 07; `01 §.configureFinOps(config)`, `02 §Idempotent FinOps Ledger Activity Execution`, `05 §FinOps Ledger Persistence`, `07 §Immutable Multi-Tenant FinOps Accounting Ledger`.
    **Dependencies:** Coordinate with retry semantics, tenant identity, and state/storage decisions. SD-20 (online evaluations) is a separate scope decision.
 
-   
-
-9. **Canonical run-event and stream protocol.** Choose the event schema, cursor/replay persistence, and frontend mapping. CF-08’s wire-format alternatives affect both durable event delivery and UI behavior, so this needs one cross-subsystem contract.
-   **Related:** BD-06, CF-08. **Capability map:** 3.3.PL-16, 3.6.PL-02.
+9. **Canonical run-event and stream protocol.** Choose the event schema, cursor/replay persistence, and frontend mapping. **CF-08**’s wire-format alternatives affect both durable event delivery and UI behavior, so this needs one cross-subsystem contract.
+   **Related:** **BD-06** (Run event / stream protocol), **CF-08** (Run stream wire protocol).
+   **Capability map:** 3.3.PL-16, 3.6.PL-02.
    **Subsystems / discovery:** 02, 03, 06; `02 §Monotonic Event Cursors for Gapless Replay-to-Live Streaming`, `06 §SSE Asynchronous Error Propagation`, `03 §Mapping AI SDK 7 Stream Events`, `06 §Typed Discriminated-Union SSE Protocol`.
    **Dependencies:** Run-state/event persistence and redaction contracts should be settled or explicitly stubbed first.
 
 ### Conditional candidates—only after scope decisions
 
 10. **Goal-reconciliation architecture, if SD-06 is Launch.** The contract, admission, independent verification, bounded repair loop, stop taxonomy, evidence, and separate publication path cross nearly every subsystem and merit a focused RFC if the feature is in scope.
-      **Related:** SD-06; related shared contracts include OWN-01/02/03/04/06/12. **Capability map:** 3.1.UR-02, 3.2.UR-04, 3.4.UR-08, 3.6.UR-08, 3.7.UR-06.
+      **Related:** **SD-06** (Goal-reconciliation mode); related shared contracts include **OWN-01** (Checkpoints), **OWN-02** (Budgets and FinOps ledger), **OWN-03** (Redaction), **OWN-04** (HITL approvals), **OWN-06** (Sub-agents / child runs), **OWN-12** Tenant / principal propagation().
+      **Capability map:** 3.1.UR-02, 3.2.UR-04, 3.4.UR-08, 3.6.UR-08, 3.7.UR-06.
       **Subsystems / discovery:** 01–07; see `RELEASE-SCOPE.md §5.1` for its detailed source-heading map.
       **Dependencies:** PO resolves SD-06 first; it relies on execution, state, identity, governance, and budget contracts. SD-11 (grader isolation) and SD-20 (evaluation gate) may constrain the first slice.
 
-    
-
 11. **Sandbox and verification isolation, if needed for SD-11 or SD-06.** Define the isolation guarantees and degraded-isolation handling for untrusted drivers and independent graders. It is a reusable security boundary, not just a goal-reconciliation implementation detail.
-      **Related:** SD-11 and SD-06 item 6. **Capability map:** 3.4.UR-07/08, 3.7.PL-15.
+      **Related:** **SD-11** (Sandbox tier at launch) and **SD-06** (Goal-reconciliation mode) item 6.
+      **Capability map:** 3.4.UR-07/08, 3.7.PL-15.
       **Subsystems / discovery:** 02, 04, 07; `04 §Open Architectural Decisions—Third-Party Driver Distribution`, `07 §Sandbox Isolation Threat Model & Degraded-Isolation Auditing`.
       **Dependencies:** Decide whether untrusted/third-party code is in scope. If isolation is needed only for reconciliation, cover the shared isolation contract once and keep the reconciliation RFC dependent on it.
 
-    
-
-12. **Hybrid cloud/local execution, if SD-10 is Launch.** A local companion, hybrid queues, browser execution, and a private model tier create a distinct process, credential, and data-routing boundary; do not bury it in the general worker-topology RFC.
-      **Related:** SD-10. **Capability map:** 3.2.UR-02, 3.3.UR-04.1, 3.4.UR-06.
+12. **Hybrid cloud / local execution, if SD-10 is Launch.** A local companion, hybrid queues, browser execution, and a private model tier create a distinct process, credential, and data-routing boundary; do not bury it in the general worker-topology RFC.
+      **Related:** **SD-10** (Local and browser execution).
+      **Capability map:** 3.2.UR-02, 3.3.UR-04.1, 3.4.UR-06.
       **Subsystems / discovery:** 02, 03, 04, 07.
       **Dependencies:** Resolve SD-10 first; build on identity, worker topology, and model-routing contracts.
 
-    
-
 13. **Skill and capability-pack trust lifecycle, if SD-18 includes external distribution.** Third-party bundles, agent-authored changes, and poisoning checks become a cross-system supply-chain boundary if included; otherwise settle internal bundle ownership and disclosure directly in subsystem requirements.
-      **Related:** SD-18, OWN-08. **Capability map:** 3.1.UR-03, 3.7.UR-05.
+      **Related:** **SD-18** (Skills supply chain), **OWN-08** (Skills bundles).
+      **Capability map:** 3.1.UR-03, 3.7.UR-05.
       **Subsystems / discovery:** 01, 03, 04, 05, 07; `04 §Zero-Trust MCP & Skill Supply Chain`, `07 §Agent Capability Pack Supply-Chain Governance`.
       **Dependencies:** Answer SD-18 first. This should not be assumed from the presence of skill-related proposals.
 
@@ -573,11 +467,10 @@ Your analysis also supports this separation: it calls out that metering estimate
 - **PO scope batch, not RFCs:** Keep the launch yes / no choices in SD-01 - SD-22 with the product owner, per `PLANNING.md’s RFC-mode guidance`. Particularly important before dependent RFC work: SD-01 tenancy; SD-02 topology; SD-03 memory; SD-08 Token Broker; SD-11 sandbox; SD-13 policy authority; SD-14 compliance posture; SD-19 stable surface. SD-17 depends on SD-03. Resolve SD-06 and SD-10 before considering their conditional RFCs. SD-04 / 05 / 07 / 09 / 12 / 15 / 16 / 18 / 20 / 21 / 22 are also launch-scope calls, not architectural decisions by themselves.
 - **Direct subsystem reconciliations:** CF-07 appears reconcilable as separate *scope* and *memory-type* axes; CF-10’s category IDs are already settled by CD-16, while category count/provider launch choices belong to SD-07 and subsystem 04; CF-14 is a naming duplicate to settle in subsystem 03. BD-03 (fluent type inference) is confined to subsystem 01 and is better settled with the compile-pass/compile-fail prototype described in planning than a prose RFC.
 - **Do not RFC package names or scope bundles:** CF-12 package naming is not the framework-independent contract in BD-08; CD-03 leaves package boundaries provisional. OWN-05 (audit), OWN-07 (`AgentContext` split), OWN-09 (evaluation ownership), and OWN-11 (schedule ownership) have proposed owner divisions suitable for direct requirements drafting. SD-17 periodic memory features should not be conflated with shared scheduling or turned into a central maintenance-workflow architecture.
-- **One ID reconciliation to flag:** the capability map lists **two different 3.4.UR-05 items** (approval-policy authority and `regulated` caching). Preserve both existing labels in this review, but resolve the collision before drafting/linking requirements; do not silently renumber either. Also, 3.3.UR-06 has a parent item alongside 3.3.UR-06.1/.2, so make its hierarchy explicit before relying on those links.
 
 ### Overlap and recommended order
 
-The clearest duplicate/overlap clusters are: BD-01 with BD-10 and OWN-10 (one failure contract); BD-02 with CF-06/CF-11 and OWN-01 (one state-lifecycle decision); BD-04 with CF-01/SD-02 (one topology decision); BD-07 with CF-09 (one effect taxonomy); BD-06 with CF-08 (one stream contract); BD-09 with CF-02/OWN-03 (one redaction contract); and BD-11 with CF-04 (one middleware/tracing boundary). **Redaction enforcement at several data boundaries is not itself duplication**: use shared policy/detection with destination-specific enforcement. The “Model response → runtime” treatment belongs in the BD-09 grouping above.
+The clearest duplicate/overlap clusters are: BD-01 with BD-10 and OWN-10 (one failure contract); BD-02 with CF-11 and OWN-01 (one remaining state-lifecycle decision; CF-06's vector-storage portion is resolved separately by ADR-002 / RFC-500); BD-04 with CF-01/SD-02 (one topology decision); BD-07 with CF-09 (one effect taxonomy); BD-06 with CF-08 (one stream contract); BD-09 with CF-02/OWN-03 (one redaction contract); and BD-11 with CF-04 (one middleware/tracing boundary). **Redaction enforcement at several data boundaries is not itself duplication**: use shared policy/detection with destination-specific enforcement. The “Model response → runtime” treatment belongs in the BD-09 grouping above.
 
 Recommended sequence:
 
@@ -594,18 +487,23 @@ Use **one chat per RFC**, working through them sequentially. That keeps each RFC
 MODE: RFC
 WRITE FILES: YES
 
+You are helping specify AI Crew Suite, a greenfield agentic workflow platform for Backstage. Where older planning notes conflict with the direction below, follow this prompt.
+
 Draft only the following approved RFC:
 
-**Execution state, resume, and memory lifecycle.** Define the authority for execution state versus projections, checkpoint/session stores, long-term memory, cache, and vector indexes. The existing conflicts describe one state-lifecycle boundary, not separate RFCs for checkpoints and vector storage.
-**Related:** BD-02, OWN-01, CF-06, CF-11, SD-03; CF-07 is a likely direct reconciliation (see below). **Capability map:** 3.2.PL-12/UR-01; 3.5.PL-01/02/04/07/09/11/12 and UR-01/02/04; 3.6.PL-08/19.
-**Subsystems / discovery:** 02, 05, 06; `02 §Temporal Execution Authority`, `05 §Decoupled Runtime Persistence Contracts`, `05 §Converged Storage Substrate`, `05 §Mem0 Integration Architecture`.
-**Dependencies:** Resolve tenancy and SD-03 first. SD-17’s advanced memory features are separate product calls, not implied by choosing a state architecture.
+**<RFC_TITLE>.** <1–3 sentence scope definition explaining the architectural boundary, contract, or trade-off to resolve, and what explicitly stays out of this RFC.>
+- **Related:** <BD-##, OWN-##, CF-##, SD-## IDs; note any items that are likely direct reconciliations rather than RFC scope>
+- **Capability map:** <Capability map IDs, e.g., 3.2.PL-12/UR-01>
+- **Subsystems / discovery:** <Subsystem numbers and specific discovery sections, e.g., 02, 05; `02 §Section Name`>
+- **Dependencies:** <Prerequisite decisions/ADRs/RFCs to resolve first, and adjacent product scope calls (`SD-##`) that are separate decisions>
+
 
 Follow docs/PLANNING.md and the template in docs/rfc/00-RFC-INDEX.md.
 
 Before writing, check the RFC Registry and accepted ADRs for overlap. Read the relevant RELEASE-SCOPE sections and only the discovery sections needed to ground this decision. Keep this RFC cohesive; do not pull in adjacent decisions unless they are necessary to define this contract.
 
 Update only the RFC file, its Registry entry, and the relevant RFC links in RELEASE-SCOPE.md. Do not edit discovery, requirements, ADRs, or unrelated RFCs. Do not treat proposals as approved decisions. Summarize the alternatives, trade-offs, open questions, and dependent requirements clearly; use TBD where requirements IDs have not yet been assigned.
+
 ```
 
 ## Item Resolution
@@ -637,29 +535,21 @@ Resolve open scope issue **[ISSUE-ID, e.g., SD-01]** across our active planning 
 ```
 
 ```markdown
-Read `docs/PLANNING.md` and `docs/requirements/RELEASE-SCOPE.md` to understand our current planning state, conventions, and index structure.
+### Resolved Item Example — CF-06
 
-### Scope Boundaries
-* **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`.
-* **Strictly ignore `docs/incoming/`:** Those are raw historical notes already extracted into `docs/discovery/`. Do not list, read, or grep inside `docs/incoming/`.
+CF-06 / `3.5.UR-02` is resolved by [ADR-002](./adr/ADR-002-vector-storage-and-rag-architecture.md)
+and [RFC-500](./rfc/RFC-500-vector-stores-and-large-output-inspection.md). The earlier
+Mem0-only resolution sketch is superseded.
 
-### Task
-Resolve open scope issue **SD-09** (MCP at Launch) across our active planning documentation. Do **not** create an ADR for this decision—record it directly in `docs/requirements/RELEASE-SCOPE.md` and propagate it to the affected discovery and index files.
-
-### Locked Decision
-**Model Context Protocol (MCP) support is excluded at launch** in both directions: the platform neither consumes external MCP servers as tool providers nor exposes its own workflows, agents, or capabilities as an MCP server.
-
-* **Canonical Tooling Scope:** At launch, all agent tools and external integrations are authored and executed through the platform's native tool/capability registry, driver abstractions, and Temporal activity model.
-* **Explicit Non-Goals:**
-  * Consuming external MCP servers (local/stdio or remote/SSE/HTTP) as tool providers.
-  * Exposing platform workflows, agents, or tool registries as an MCP server (read or write capability).
-
-### Execution Rules
-1. **Search active docs first:** Search `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/` for all occurrences of `SD-09`, `MCP`, and `Model Context Protocol` so no index or dependent file is left out of sync.
-2. **Preserve all IDs:** Do **not** renumber any existing `REQ-*`, `SD-*`, `ADR-*`, or `RFC-*` identifiers—they are cross-referenced across multiple files.
-3. **Update affected docs:**
-   - Mark `SD-09` as resolved in `docs/requirements/RELEASE-SCOPE.md` (and `docs/requirements/00-INDEX.md` if status is tracked there) with the locked decision and explicit non-goals.
-   - Update `docs/discovery/04-tool-and-capability-registry.md` (and any other referencing discovery/RFC files) to remove any "TBD / open scope question" markers around MCP at launch.
-4. **Report changes:** Summarize every file modified, confirm no IDs were renumbered, and list any upcoming RFCs in `docs/rfc/00-RFC-INDEX.md` (such as the Tool Registry RFC) that will reflect this native-only tooling boundary.
+- Mem0 remains the governed cross-run user/agent memory dependency under SD-03.
+- `@vectorstores` owns document RAG, fluent `.vectorSearch()` / `.vectorUpsert()` operations,
+  and large-output inspection, with `@vectorstores/postgres` (`pgvector`) as the default launch
+  driver and pluggable alternatives.
+- Vector operations execute in Temporal Activities and enforce verified `tenantId` isolation.
+- Large-output inspection accepts bounded inline text or an opaque `ArtifactRef` and returns
+  bounded top-k chunks only. Upcoming Proposed RFC #5 owns `ArtifactStore` / blob claim-check
+  persistence, thresholds, TTL/retention, and cleanup; no separate Blob/Artifact RFC is needed.
+- Catalog/TechDocs semantic retrieval is `DF-07`; repository/AST/code-graph indexing is `DF-08`;
+  semantic tool clustering is `OOS-04`.
 ```
 
