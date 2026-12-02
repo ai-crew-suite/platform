@@ -47,11 +47,11 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 **Proposed Launch**
 
-- **3.1.PL-01 Core builder primitives: `.addStep`, `.addChoice`, `.repeatUntil` (explicit exit predicates), `.addParallelForEach`, `.requireApproval`, `.waitForSignal`, `.checkpoint`, `.setTerminalOutcome`, `.compile` with static Depth-First Search topology validation.** Router and predicate placement: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md). `.compile` output split (manifest vs. handlers): see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md).
+- **3.1.PL-01 Core builder primitives: `.addStep`, `.addChoice`, `.repeatUntil` (explicit exit predicates), `.addParallelForEach`, `.requireApproval`, `.waitForSignal`, `.checkpoint`, `.setTerminalOutcome`, `.compile` with static Depth-First Search topology validation.** Router and predicate placement: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md). `.compile` output split (manifest vs. handlers): see [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md). `.requireApproval` HITL contract (digest-bound, single-responder settlement): see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.1.PL-02 Deterministic code nodes as first-class primitives.** Execution placement: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
-- **3.1.PL-03 Sub-agent / child-workflow delegation primitives.**
+- **3.1.PL-03 Sub-agent / child-workflow delegation primitives.** Monotonic child-run authority, depth, and budget narrowing (`ChildWorkflowDelegationSpec`): see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.1.PL-04 Zod input/state schemas with end-to-end type propagation (`z.any()` banned).**
 
@@ -63,7 +63,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.1.PL-08 Declarative schedules and triggers.**
 
-- **3.1.PL-09 `AgentContext` (`ctx.*`) facade.**
+- **3.1.PL-09 `AgentContext` (`ctx.*`) facade.** Governance primitives (`ctx.tools.invoke`, `ctx.permissions.authorize`, `ctx.notifications.requestAction`) as Temporal Activity stubs bridging to Backstage services: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.1.PL-10 Isolated test harness (`createTestHarness`) with trajectory record / replay.**
 
@@ -97,13 +97,13 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.2.PL-02 Single-turn LLM stepping (`maxSteps: 1`).**
 
-- **3.2.PL-03 Durable HITL suspension with TTL and approve / reject / modify signals.**
+- **3.2.PL-03 Durable HITL suspension with TTL and approve / reject / modify signals.** Approval state machine, payload-digest binding, queue routing, and atomic single-responder settlement: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.2.PL-04 Durable external wait (`awaitOperation`, callbacks).**
 
 - **3.2.PL-05 Steering, abort, and cancel signals with cooperative cancellation.**
 
-- **3.2.PL-06 Child workflows with depth caps and budget roll-up.**
+- **3.2.PL-06 Child workflows with depth caps and budget roll-up.** Monotonic authority narrowing contract (OWN-06 authority/security portion): see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md). Budget roll-up accounting remains with OWN-02 / upcoming Proposed RFC #8.
 
 - **3.2.PL-07 `continueAsNew` compaction and history-size protection.**
 
@@ -111,7 +111,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.2.PL-09 Error taxonomy split between retryable Activity failures and non-retryable tool errors (`AuthenticationRequiredError`, `context_length_exceeded`).** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
-- **3.2.PL-10 Idempotency keys and saga compensation.** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
+- **3.2.PL-10 Idempotency keys and saga compensation.** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md). Declarative idempotency strategies and stable logical keys for capability writes: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.2.PL-11 Payload codec encryption and claim-check payloads.** Large-output vector inspection consumes only bounded inline text or an opaque `ArtifactRef` and returns bounded top-k chunks under [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md); `ArtifactSink` issue/resolution, storage, thresholds, TTL/retention, and cleanup are owned by [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md) / [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md).
 
@@ -229,23 +229,23 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 **Proposed Launch**
 
-- **3.4.PL-01 Immutable capability catalog with single-source `CapabilityDescriptor` (effect, mode, slot provenance, standing, idempotency, cache, dataClass, approval, `trustTier`).**
+- **3.4.PL-01 Immutable capability catalog with single-source `CapabilityDescriptor` (effect, mode, slot provenance, standing, idempotency, cache, dataClass, approval, `trustTier`).** Orthogonal base classification fields (BD-07 / CF-09 resolved: `effect`, `reversibility`, `mode`, `riskFloor`, `standing`, `slotProvenance`, `dataClass`, `trustTier`): see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
-- **3.4.PL-02 `CapabilityGateway` as the uniform dispatch point (`ctx.tools.invoke`) with allow-lists, tenant / RBAC enforcement, rate-limit normalization, output projection and redaction, and `ArtifactSink` offload.** Tenant and run-binding checks before credential use: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
+- **3.4.PL-02 `CapabilityGateway` as the uniform dispatch point (`ctx.tools.invoke`) with allow-lists, tenant / RBAC enforcement, rate-limit normalization, output projection and redaction, and `ArtifactSink` offload.** Tenant and run-binding checks before credential use: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). Central-first policy cascade and `PolicyEvaluator` seam (SD-13 / CF-13 resolved): see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.4.PL-03 Drivers with zero network imports, plus a central `HttpConnector` with SSRF (Server-Side Request Forgery) guard and a `NativeAdapter` escape hatch.**
 
 - **3.4.PL-04 Requirement algebra and preflight matrix.**
 
-- **3.4.PL-05 Risk-tiered approval policies with dry-run previews.**
+- **3.4.PL-05 Risk-tiered approval policies with dry-run previews.** Dry-run fallback (mandatory `"No dry-run preview available"` badge; org-configurable hard block) and SHA-256 approval payload-digest binding: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
-- **3.4.PL-06 Two-phase `stage`/`commit`/`compensate` contracts.**
+- **3.4.PL-06 Two-phase `stage`/`commit`/`compensate` contracts.** Two-phase semantics and declarative idempotency strategies: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.4.PL-07 Write idempotency keys, with external-outcome reconciliation before retrying uncertain side effects (P4).** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
 - **3.4.PL-08 Token Broker (OBO, standing modes, no privilege-escalation fallback, post-pause re-minting, account-pinned reconnection).** Broker contract and custody options: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
-- **3.4.PL-09 Kill switches at the top of the policy cascade.**
+- **3.4.PL-09 Kill switches at the top of the policy cascade.** Non-overridable top-of-cascade evaluation, re-checked live before every `commit` / `invoke` and overriding cached permissions and prior approvals: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.4.PL-10 Backstage extension points for drivers.**
 
@@ -265,17 +265,19 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.4.UR-06 Browser automation, local companion capabilities, and workstation consent (resolved SD-10; see §9, `OOS-07` and `OOS-09`).** The ID is retained for traceability as a permanent non-goal, not a deferral: under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) the capability registry admits no workstation-scoped local capabilities (`local_git_status`, `local_docker_logs`, `local_ollama_generate`, or equivalents) and no headless/sandboxed browser automation surface (Playwright/Stagehand-style adapters, per-user browser profiles or persisted `storageState`, browser ingestion fallbacks). Integrations use typed API drivers, Backstage Catalog/TechDocs, and allowlisted HTTP fetch with in-process extraction; auth walls resolve through durable `AuthenticationRequiredError` suspension with user-driven re-consent or paste/upload content fallback.
 
-**Unresolved**
+**Resolved — retained for traceability**
 
-- **3.4.UR-01 Side-effect taxonomy (CF-09).**
+- **3.4.UR-01 Side-effect taxonomy (CF-09 resolved).** The competing single-dimension enums are reconciled into orthogonal `CapabilityDescriptor` base fields (`effect`, `reversibility`, `mode`, `riskFloor`, `standing`, `slotProvenance`, `dataClass`, `trustTier`) with policy-derived dispositions and safe governed extensibility: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md). This ID is retained for traceability.
+
+- **3.4.UR-05.1 Approval-policy authority (CF-13 / SD-13 — both resolved).** Central platform policy is the launch authority, evaluated through the `PolicyEvaluator` seam backed natively by `PermissionsService` + `app-config` rules; external engines (OPA / Cedar / OpenFGA) plug in post-launch: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md). This ID is retained for traceability.
+
+**Unresolved**
 
 - **3.4.UR-02 Canonical category list and which categories ship drivers (CF-10, SD-07).**
 
 - **3.4.UR-03 Token Broker day-one providers and refresh-token storage (SD-08, CF-05).** Custody options and CF-05 reconciliation: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
 
 - **3.4.UR-04 Multi-instance provider binding and per-user selection (04 §Open Architectural Decisions #2).**
-
-- **3.4.UR-05.1 Approval-policy authority (CF-13 / SD-13).**
 
 - **3.4.UR-05.2 `regulated` data-class caching rule (04 §Open Architectural Decisions #4).**
 
@@ -353,7 +355,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.6.PL-02 Authenticated SSE run stream with anti-IDOR checks, `Last-Event-ID` resume, and structured error events.**
 
-- **3.6.PL-03 HITL approval surfaces with separation of duties and idempotent single-responder resolution.**
+- **3.6.PL-03 HITL approval surfaces with separation of duties and idempotent single-responder resolution.** Shared eligible-queue routing, atomic compare-and-swap settlement, and digest-verified execution: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md). Multi-approver / multi-stage quorum chains are deferred by `DF-09` (§4).
 
 - **3.6.PL-04 Clarification card and resume endpoint.**
 
@@ -361,7 +363,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.6.PL-06 Schedule management UI / API bound to approved definitions, with run history, overlap and catch-up policy, skipped / recovered occurrences, and per-tenant schedule quotas (P11, P17).**
 
-- **3.6.PL-07 Capability preflight and connection-settings (OAuth consent / callback) UI with CSRF binding.** Callback binding and consent hand-off to the broker: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
+- **3.6.PL-07 Capability preflight and connection-settings (OAuth consent / callback) UI with CSRF binding.** Callback binding and consent hand-off to the broker: see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). `CapabilityGateway.preflight()` contract (standing and grant availability, non-executing): see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.6.PL-08 "Manage My Memory" UI / API for the launch Mem0 memory capability (SD-03 resolved).** Tiered provenance write-gates and Temporal-backed asynchronous erasure (`PENDING_DELETION` prompt exclusion plus `deleteUserMemoryWorkflow` with read-back verification): see [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) and [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md).
 
@@ -428,11 +430,11 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.7.PL-04 Configurable redaction policy and credential scanning.**
 
-- **3.7.PL-05 Append-only `AuditLogSink` standard covering HITL decisions, authorization decisions, credential usage, and capability invocations.**
+- **3.7.PL-05 Append-only `AuditLogSink` standard covering HITL decisions, authorization decisions, credential usage, and capability invocations.** Governance audit event schemas emitted by `CapabilityGateway` and the HITL state machine: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md). WORM durability and SD-14 posture remain with Proposed RFC #7.
 
-- **3.7.PL-06 Anti-IDOR resource-scoped access.** Tenant-first resource check (identity half): see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md).
+- **3.7.PL-06 Anti-IDOR resource-scoped access.** Tenant-first resource check (identity half): see [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). Gateway-side `(tenantId, principalId)` re-verification before capability execution: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
-- **3.7.PL-07 Separation of duties.**
+- **3.7.PL-07 Separation of duties.** `approverPrincipalId !== requesterPrincipalId` enforcement at decision time when required by policy: see [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md).
 
 - **3.7.PL-08 Token usage and query-time cost computation.**
 
@@ -481,6 +483,7 @@ Only items recorded here may carry `Scope: Deferred`. Each still constrains arch
 | DF-06 | Adopting Backstage's experimental Connections framework (`coreServices.connections` / `ConnectionsService`) as the unified static configuration and bootstrap-credential provider across tool drivers, LLM providers, and external vector database services | `docs/incoming/BACKSTAGE_CONNECTIONS.md` (§Registry Restriction; §LLMs and PostgreSQL; §Vector Databases) | **Blocker:** `ConnectionsService` supports only a hard-coded registry of 21 built-in connection types, and external/custom `ConnectionType` registration is not yet a public Backstage API; unregistered providers — including LLM providers, vector databases, and custom tools — cannot be configured under `connections` or looked up via `ConnectionsService`, even when using static tokens. **Launch baseline & seam:** Backstage's own PostgreSQL (`pgvector`) stays on `coreServices.database` (`backend.database`; 06 §Backstage `rootConfig` Secret Resolution & Router Factory DI Wiring), while all external tool drivers, LLM providers, and external vector stores resolve static configuration and bootstrap credentials through the unified, plugin-scoped `app-config.yaml` (`coreServices.rootConfig`) and a client/credential factory interface, alongside the Token Broker for dynamic/per-tenant credentials per [ADR-001](../adr/ADR-001-single-organization-tenancy.md) / [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). Drivers must keep credential lookup encapsulated behind this factory seam so `ConnectionsService` can be adopted cleanly across tool drivers, LLM providers, and vector stores once custom type registration becomes a public Backstage API. |
 | DF-07 | Catalog and TechDocs semantic indexing and RAG, including hybrid vector retrieval, Merkle/content-addressed synchronization, and Catalog-triggered re-index hooks (`3.5.PL-05`, `3.6.PL-17`) | 05 §Backstage Search Integration as Enterprise Document RAG Tier; 05 §Content-Addressed RAG Indexing & Merkle/SHA Incremental Sync; 05 §Deterministic Pre-Loop Entity & TechDocs Hydration; CF-06; [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md); [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) | `@vectorstores` must preserve tenant-scoped logical collections, versioned embedding/chunker metadata, source provenance, content hashes, metadata filters, and trusted deletion/tombstone/rebuild seams for a post-launch ingestion pipeline. Direct Catalog entity/relationship APIs and explicitly referenced bounded document reads remain launch capabilities; they are not a semantic Catalog/TechDocs index. |
 | DF-08 | Repository-wide source-code embeddings, asynchronous AST indexing, and code-graph/vector weaving (`3.5.UR-06`; AST/code-graph indexing dimension of SD-17 only) | 05 §Hybrid Catalog Graph Weaver, Asynchronous AST Indexing & Run-Scoped Workspace Store; SD-17; CF-06; [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md); [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md) | `@vectorstores` must preserve source, repository, path, blob/content hash, chunker/embedding version, collection, and metadata seams so source-code indexing can be introduced without replacing the core API. No launch requirement may build repository AST embeddings or a code graph. SD-17 remains open for organizational knowledge promotion, self-healing memory, consolidation workflows, and learned defaults. |
+| DF-09 | **Multi-approver / multi-stage quorum approval chains** (e.g., requiring both service owner AND security reviewer, staged sequential approvals, or n-of-m quorum settlement for a single gate) | 06 §Backstage Governance, Approval UI & Catalog Resolution; 07 §Regulated Change-Control & Non-Bypassable Approval Policies; [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md); [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md) | Launch HITL policy produces exactly one `ApprovalRequirement` per gate with atomic single-responder settlement (`3.6.PL-03`). The `ApprovalRequest.approvals: ApprovalRequirement[]` array and `minApprovals` field preserve the schema seam so quorum chains can be introduced post-launch without migrating approval records; no launch requirement may assume multi-stage evaluation semantics. |
 
 ## 5. Scope Decisions (`SD-xx`)
 
@@ -552,6 +555,13 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 - **Cross-repository follow-up:** the platform CLI lives in a separate repository; the exact commands, SARIF/JSON output contract, and CI gate checks it must implement are specified in [RFC-003 §8](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md) and are a launch-blocking deliverable.
 - **Traceability:** `3.1.UR-03` and `3.7.UR-05` are retained as stable capability IDs, resolved by ADR-004 / RFC-003.
 
+### Resolved — SD-13: Approval-Policy Authority
+
+- **Status:** **Resolved → [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)** (2026-12-02). The approval-policy authority question and **CF-13** (policy engine) are closed.
+- **Decision:** **Central platform policy** is the launch approval-policy authority, evaluated through a dedicated `PolicyEvaluator` interface backed natively by Backstage `PermissionsService` + validated `app-config` policy rules. Team and workflow definitions sit in a layered cascade where they may **only add stricter restrictions/approvals**, never weaken or bypass mandatory platform gates. Administrator kill switches sit at the absolute top of the cascade and override cached permissions and prior approvals.
+- **External engines (CF-13):** OPA / Cedar / OpenFGA are **not required at launch**; they plug into the same async `PolicyEvaluator` seam post-launch without rewriting `CapabilityGateway`. This resolves 07 §Pending Compliance Sign-Offs item (b) (external policy engine vs. Backstage Permission Framework ownership for write approvals) in favor of the Backstage Permission Framework at launch with the external-engine seam preserved.
+- **Traceability:** `3.4.UR-05.1` is retained as a stable capability ID, resolved by ADR-007 / RFC-400.
+
 ### Unresolved Scope Decisions
 
 | ID | Decision | Affects | Blocking? |
@@ -562,7 +572,6 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 | SD-07 | **Launch integrations and test fixtures.** Which of the default tool driver candidates and base intents in 04 §Default Driver Candidates & Base Intent Catalog ship, and what minimal non-production test-agent or workflow fixtures are needed to validate the Platform. Production Crew Suite agents belong to a separate project and are out of scope. Candidate defaults alone do not set launch scope. | 04, 06, release readiness | **Blocking** for release readiness; non-blocking for contract passes |
 | SD-08 | **Token Broker day-one scope.** Providers that need `user` standing, and approval of KMS-encrypted server-side refresh-token storage. Custody options: [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md). | 04, 07 | Blocking (04) |
 | SD-11 | **Sandbox tier at launch.** Ephemeral container / microVM sandbox for untrusted execution; whether third-party drivers are ever supported (triggers the WASM tier). | 02, 04, 07 | Blocking (04) |
-| SD-13 | **Approval-policy authority.** Backstage Permission Policy, `AgentDefinition` manifests, or an external engine (OPA / Cedar / OpenFGA). See CF-13. | 04, 06, 07 | Blocking (04) |
 | SD-14 | **Compliance posture at launch.** Which regimes (SOC-2, HIPAA, FINRA) are launch claims vs. designed-for. Also the scope of `regulated` data class, WORM archival, DSSE attestation, PITR/DR drills, and BYOK. | 05, 07, 04 | Blocking (07) |
 | SD-15 | **Advanced builder primitives:** `.addHypothesisFork`, `.addStreamingStep`, `.configureVersion` mid-flight migrations. | 01, 02, 06 | No |
 | SD-16 | **Visualizer depth.** Which run-inspector and DAG widgets ship (06 §Dynamic Branch Highlighting through §Emergency Triage Alert Banner). | 06 | No |
@@ -640,11 +649,11 @@ Each conflict must be resolved by a `RFC-###` / `ADR-###` (architectural) or an 
 | CF-06 | **Vector backend (resolved)** | Qdrant as primary production backend via `@vectorstores/*`: 05 §Database-Agnostic RAG Abstraction Layer | Converged PostgreSQL + `pgvector` substrate: 05 §Converged Storage Substrate; 05 §Mem0 Integration Architecture | **Resolved by [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md).** `@vectorstores` is separate from Mem0, `@vectorstores/postgres` (`pgvector`) is the default launch driver, Qdrant and other drivers remain pluggable, and every operation enforces verified `tenantId`. Fluent vector operations and large-output inspection execute in Temporal Activities. Catalog/TechDocs semantic retrieval is `DF-07`; source/AST/code-graph indexing is `DF-08`; semantic tool clustering is `OOS-04`. |
 | CF-07 | **Memory taxonomy (resolved)** | Three-tier hierarchy: 05 §Three-Tier Memory Hierarchy; 05 §Three-Tier Scoped Memory Hierarchy | Five-type / five-tier architecture: 05 §Five-Type Memory Architecture; 05 §Mem0 Integration Architecture | **Resolved by [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) and [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md):** scope axis and type axis are orthogonal — three axes (dataflow horizon, scope-hierarchy tuple, memory type with prompt eligibility); `Trace` is never prompt-injected. |
 | CF-08 | **Run stream wire protocol** | `AgentEvent` v2 frames: 06 §SSE Asynchronous Error Propagation; 03 §Node-Level Token Usage | AI SDK UI Message Stream Protocol over Redis Streams: 06 §Frontend/Backend AI SDK Package Split. Zod `AgentStreamPart` union: 06 §Typed Discriminated-Union SSE Protocol; 03 §Mapping AI SDK 7 Stream Events | BD-06 |
-| CF-09 | **Side-effect / autonomy taxonomy** | `effect: read | write | destructive` + `reversibility`: 04 §Recommended Tool Architecture; 04 §Provider-Independent Tool IDs & Effect Classification | `READ | REVERSIBLE_STAGE | DESTRUCTIVE_MUTATION`: 04 §Three-Tier Capability Side-Effect Risk Classification; 02 §Automatic Temporal Suspension on `DESTRUCTIVE_MUTATION`. Four-tier autonomy: 04 §Four-Tier Progressive Autonomy; 04 §Tiered Autonomy by Reversibility | BD-07 |
+| CF-09 | **Side-effect / autonomy taxonomy (resolved)** | `effect: read | write | destructive` + `reversibility`: 04 §Recommended Tool Architecture; 04 §Provider-Independent Tool IDs & Effect Classification | `READ | REVERSIBLE_STAGE | DESTRUCTIVE_MUTATION`: 04 §Three-Tier Capability Side-Effect Risk Classification; 02 §Automatic Temporal Suspension on `DESTRUCTIVE_MUTATION`. Four-tier autonomy: 04 §Four-Tier Progressive Autonomy; 04 §Tiered Autonomy by Reversibility | **Resolved by [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md):** orthogonal `CapabilityDescriptor` base fields (`effect`, `reversibility`, `mode`, `riskFloor`, `standing`, `slotProvenance`, `dataClass`, `trustTier`) with policy-derived dispositions; legacy enums become derived labels, not normative taxonomies. |
 | CF-10 | **Capability category count** | 20 → 22 → 24 → 26 → 28 categories across successive 04 headings | - | CD-16 fixes the three standardized category IDs; the 04 SUBSYSTEM pass + SD-07 still resolve the total count and launch set. |
 | CF-11 | **Checkpoint authority (resolved)** | Temporal is execution authority; SQL is a rebuildable projection: 02 §Temporal Execution Authority (P3) | `CheckpointStore` holds resumable orchestration state, optionally in Redis with sliding TTL: 05 §Decoupled Runtime Persistence Contracts; 05 §Short-Term Checkpoint Store Schema; 02 §Append-Only Checkpoints & Resume Version Validation; 02 §Two-Tier Mutations & Reversible Saga Checkpoints | **Resolved by [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) and [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md):** Temporal is the sole execution and resume authority; the standalone `CheckpointStore` contract is retired and `.checkpoint(name, data?)` survives as a `RunStore` + `ArtifactSink` milestone primitive with no rewind semantics. |
 | CF-12 | **Package naming** | `plugin-agent-orchestrator-common` / `agent-drivers` (01); `@ai-crew-suite/plugin-platform-node` / `plugin-kernel-backend` (01 §Stale `ONBOARDING.md`); `core-node` / `core-backend` (06); `@internal/agent-core` (03, 07); `@ai-crew-suite/temporal-worker` (02) | `.ai-rules/prompts/general-instructions.md` describes `plugins/backend/` and `plugins/frontend/`, but the repository currently has `plugins/platform-backend/`, `plugins/platform-node/`, etc. | CD-03: requirements name contracts only. Package boundaries are decided in BD-08 and the implementation plan. |
-| CF-13 | **Policy engine** | Backstage `PermissionsService` only (06, 07 §Anti-IDOR) | External OPA / Cedar / OpenFGA: 04 §Hybrid Auth Matrix; 07 §Shift-Left Policy-as-Code; 06 §Dynamic Enterprise Policy | SD-13 |
+| CF-13 | **Policy engine (resolved)** | Backstage `PermissionsService` only (06, 07 §Anti-IDOR) | External OPA / Cedar / OpenFGA: 04 §Hybrid Auth Matrix; 07 §Shift-Left Policy-as-Code; 06 §Dynamic Enterprise Policy | **Resolved by [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) and [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md) (with SD-13):** central platform policy via native `PermissionsService` + `app-config` rules at launch, behind a pluggable `PolicyEvaluator` seam; external engines plug in post-launch without gateway rewrites. |
 | CF-14 | **Clarification primitive naming** | `ask_clarification`: 02 §Zero-Compute Clarification Suspension; 03 §Ambiguity Containment | `ask_questions`: 02 §Mid-Turn Interactive Clarification Pause; 03 §Structured Clarification Tool | 03 SUBSYSTEM pass (treat as duplicate; choose one contract) |
 
 **Resolved during kickoff (not a conflict):** Backstage `coreServices.scheduler` handles internal housekeeping, and Temporal Schedules handle user / workflow runs (06 §Schedule Management & Static Control-Plane Housekeeping Split is consistent with 02 §Single-Scheduler Discipline).
@@ -654,7 +663,7 @@ Each conflict must be resolved by a `RFC-###` / `ADR-###` (architectural) or an 
 - **`CF-02`, redaction:** a reversible PII tokenization proxy is proposed, while another note explicitly bans reversible vaults.
 - **`CF-03`, failure handling:** distributed circuit breakers are proposed, while the coding standards ban them in favour of local cooldowns.
 - **`CF-08`, stream format:** three competing formats for the run event stream.
-- **`CF-09`, tool risk levels:** four competing ways to classify tool side effects and autonomy.
+- **`CF-09`, tool risk levels (resolved by ADR-007 / RFC-400):** four competing ways to classify tool side effects and autonomy were reconciled into orthogonal `CapabilityDescriptor` base fields with policy-derived dispositions rather than a single overloaded enum.
 - **`CF-11`, resume state (resolved by ADR-006 / RFC-501):** the notes said Temporal is the source of truth for execution, but `CheckpointStore` (optionally in Redis) also held resumable state. Temporal is now the sole execution and resume authority; `CheckpointStore` is retired and `.checkpoint()` is a milestone primitive, not a resume cursor.
 
 ### CF-07 (Resolved → ADR-006 / RFC-501)
@@ -700,7 +709,7 @@ These boundaries change subsystem contracts. The **first** SUBSYSTEM pass that d
 | BD-04 | **Control-plane / worker deployment boundary.** SD-02 fixes dedicated out-of-process workers against an external Temporal service; the remaining boundary covers the `graphIR` vs. `handlers` split, revision routing, context hydration, and lifecycle across processes. | `control-plane-worker-topology` | 02 | 02, 06 | CF-01 and SD-02 (resolved); [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md) |
 | BD-05 | **Identity and tenant context across Temporal.** Which principal and tenant identifiers may enter workflow args and history, how the tool boundary gets fresh, narrowly scoped authority (Token Broker / OBO), and behavior on mid-run revocation. No live Backstage credentials in history. | `identity-and-tenant-context` | 02 | 02, 04, 06, 07 | SD-08, CF-05; [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (resolved tenancy); [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) |
 | BD-06 | **Run event / stream protocol.** Canonical event schema, sequence cursors, persistence for replay-to-live, and the mapping to the frontend rendering protocol. | `run-event-stream-protocol` | 03 | 03, 06 | CF-08 |
-| BD-07 | **Capability side-effect and autonomy taxonomy.** One classification that drives approval, checkpointing, batching, and hypothesis-branch restrictions. | `capability-effect-taxonomy` | 04 | 02, 03, 04 | CF-09 |
+| BD-07 | **Capability side-effect and autonomy taxonomy (resolved).** One classification that drives approval, checkpointing, batching, and hypothesis-branch restrictions. | `capability-governance-effects-and-delegated-authority` | 04 | 02, 03, 04 | **Resolved by [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) / [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)** (registers planning "Proposed RFC #6"): orthogonal `CapabilityDescriptor` fields, central-first policy cascade with `PolicyEvaluator` seam, top-of-cascade kill switches, two-phase execution with digest-bound approvals, single-responder HITL settlement, monotonic child-run narrowing. Closes CF-09, CF-13, SD-13, OWN-04, the authority/security portion of OWN-06, and `3.4.UR-01`; adds DF-09. |
 | BD-08 | **Framework-agnostic core boundary.** Which contracts must be free of Backstage, Temporal, and AI SDK imports (authoring SDK, reasoning core), enforced by architecture lint. | `framework-agnostic-core` | 01 | 01, 03, 06 | CF-12; 07 §Zero-Framework Core Package Boundary; [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) |
 | BD-09 | **Egress redaction model.** Reversible vs. irreversible, and its placement across `ModelExecutor`, `CapabilityGateway` output, SSE egress, telemetry, and persistence. | `egress-redaction-model` | 03 | 03, 04, 06 | CF-02 |
 | BD-10 | **Resilience model.** Local cooldowns vs. distributed breakers vs. Temporal retry policy, for model calls and capabilities. | `resilience-and-backpressure` | 03 | 03, 04 | CF-03; [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) |
@@ -717,9 +726,9 @@ The SUBSYSTEM pass named under **Proposed Owner** holds the canonical requiremen
 | OWN-01 | Checkpoints (resume state, saga baselines) — **resolved** | 02, 05 | 01: `.checkpoint(name, data?)` DSL semantics (milestone, not restore point). 02: idempotent milestone Activity execution and reconciler column classification. 05: `RunStore` milestone events and `ArtifactSink` snapshot persistence. | Resolved by BD-02 → [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) / [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md): standalone `CheckpointStore` retired; Temporal is the sole resume authority |
 | OWN-02 | Budgets and FinOps ledger | 01 (`.configureFinOps`), 02 (spend ledger), 03 (metering), 05 (`FinOpsLedgerStore`), 06 (usage API), 07 (accounting) | 07: platform guarantee and accounting model. 03: metering at the call site. 02: run-level enforcement and settlement. 05: persistence. | Classic duplication risk |
 | OWN-03 | Redaction | 02, 03, 04, 05, 06, 07 | 07: policy and guarantees. Each subsystem: its own enforcement point. | BD-09 |
-| OWN-04 | HITL approvals | 01 (primitive), 02 (suspension), 04 (risk policy), 06 (UI/API), 07 (audit, SoD) | 02: approval state machine. 04: when approval is required. 06: surfaces. 07: audit and SoD. | - |
+| OWN-04 | HITL approvals — **resolved** | 01 (primitive), 02 (suspension), 04 (risk policy), 06 (UI/API), 07 (audit, SoD) | 02: approval state machine (suspension, TTL, signals). 04: when approval is required (cascade disposition, digest binding). 06: queues, surfaces, CAS settlement. 07: audit and SoD standard. | Resolved by [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) / [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md); multi-approver quorum chains deferred as DF-09 |
 | OWN-05 | Audit (`AuditLogSink`) | 05 (store), 06 (extension point), 07 (standard) | 07: record schema and guarantees. 06: extension point. 05: default store. | - |
-| OWN-06 | Sub-agents / child runs | 01, 02, 03, 04 (least-privilege cascade), 07 | 02: lifecycle and budget roll-up. 03: context isolation. 04: capability narrowing. | - |
+| OWN-06 | Sub-agents / child runs — **authority/security portion resolved** | 01, 02, 03, 04 (least-privilege cascade), 07 | 02: lifecycle and budget roll-up. 03: context isolation. 04: capability narrowing. | Authority/security portion (capability narrowing, monotonic delegation, zero-trust authorization) resolved by [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) / [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md); lifecycle orchestration and budget roll-up accounting remain with OWN-02 / upcoming Proposed RFC #8 |
 | OWN-07 | `AgentContext` (`ctx.*`) primitives | 01 (API), 02 (execution semantics per primitive), 04 (§Reconciling `AgentContext` Primitives into Governed Capabilities) | 01: author-facing surface. 04: execution via `CapabilityGateway`. | Decide whether `ctx.catalog`, `ctx.search`, `ctx.urlReader`, etc. are capabilities. |
 | OWN-08 | Skills (bundles, disclosure, `load_skill`, hydration, supply chain) — **resolved** | 01, 03, 04, 05, 07 | 01: authoring surface (GitOps conventions, branch-and-PR, inline escape hatch, plugin `skills/` layout). 03: disclosure in the prompt. 04: skill as a governed capability artifact (pinning, digests, `load_skill`). 05: no skill ownership (Git is the only authority). 07: supply-chain gates and SARIF/JSON report contract. | Resolved by SD-18 → [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) / [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md) |
 | OWN-09 | Evaluations | 03, 07 | 07 | Test and eval standards are cross-cutting. |
@@ -767,7 +776,7 @@ The first public release is ready when all of the following hold. Final evidence
 | 1 | **01 Workflow Authoring SDK** (pilot) | Defines the Graph IR and authoring contracts that every other subsystem consumes. It is the smallest file (74 sections), so it is a good test of the template. Raises BD-01, BD-03, BD-08, BD-11. | SD-01 resolved by [ADR-001](../adr/ADR-001-single-organization-tenancy.md); SD-06 answered (or explicitly left `Undecided`) |
 | 2 | **02 Durable Execution Engine** | Consumes the IR. Settles the determinism, state authority, dedicated-worker topology, and identity-across-Temporal boundaries before any runtime subsystem builds on them. Raises BD-02, BD-04, BD-05. | 01 drafted; SD-02 resolved (dedicated out-of-process workers and external Temporal only) |
 | 3 | **07 Cross-Cutting** | Establishes canonical platform-wide guarantees (errors, audit, redaction policy, identity, secrets, telemetry, budgets, test standards) so later passes link rather than duplicate. 01 and 02 will have raised cross-cutting stubs by then for this pass to absorb. | SD-14 answered |
-| 4 | **04 Tool & Capability Registry** | Defines `CapabilityGateway`, the effect taxonomy, and the Token Broker. 03 and 05 depend on these. Raises BD-07. | SD-08, SD-11, SD-13 answered |
+| 4 | **04 Tool & Capability Registry** | Defines `CapabilityGateway`, the effect taxonomy, and the Token Broker. 03 and 05 depend on these. | SD-13 and BD-07 resolved by [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) / [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md); SD-08, SD-11 answered |
 | 5 | **03 Agent Reasoning Runtime** | Builds on the determinism boundary, capability contracts, and redaction policy. Raises BD-06, BD-09, BD-10. | 04 drafted |
 | 6 | **05 Context, Memory & RAG** | Depends on the state-lifecycle boundary, prompt assembly (03), and store ownership. | SD-03 resolved (Mem0 required at launch); CF-06 resolved by [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) / [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md); BD-02 resolved by [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) / [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md) |
 | 7 | **06 Backstage Control Plane** | Surfaces every other subsystem's contracts (run APIs, streams, approvals, memory UI, settings). Doing it last resolves the most `[CONTRACT-STUB]`s against already-drafted contracts. | SD-04 answered; BD-06 proposed |

@@ -157,6 +157,8 @@ This staging file collects all raw research and design notes related to system-w
 ### Separation of Duties & Anti-Self-Approval Compliance Control
 <!-- Source: incoming/CODING_STANDARDS.md (Section E.2) -->
 
+> **Governing decision (ADR-007 / RFC-400):** OWN-04 is resolved. The anti-self-approval invariant is enforced as `approverPrincipalId !== requesterPrincipalId` at decision time when policy requires separation of duties, verified against the settled `ApprovalRequest` record and audited.
+
 * **Mandatory Dual-Control / Non-Self-Approval Invariant:** For deployment and high-impact approval gates, the principal approving an execution step must not match the principal who initiated or authored the candidate change, enforced deterministically in code at the authorization boundary.
 
 ### Anti-IDOR Resource-Scoped Access Control Standard
@@ -301,6 +303,8 @@ This staging file collects all raw research and design notes related to system-w
 
 ### Pending Compliance Sign-Offs (Token Vault, Approval Policy & Regulated Cache)
 <!-- Source: incoming/TOOLS_INTERFACE_OPTIONS.md (Open Questions) -->
+
+> **Governing decision (ADR-007 / RFC-400):** Item (b) is resolved by SD-13: the Backstage Permission Framework (native `PermissionsService` + `app-config`) owns write-approval policy at launch behind the `PolicyEvaluator` seam, with OPA/Cedar pluggable post-launch. Items (a) (Token Broker custody) and (c) (`regulated` cache rule) remain open with SD-08 and `3.4.UR-05.2` respectively.
 
 * **Compliance Sign-Off Items:** Before finalizing production security controls, obtain explicit architectural decisions on: (a) KMS-backed server-side refresh token persistence in the Token Broker, (b) external policy engine (OPA/Cedar) vs. Backstage Permission Framework ownership for write approvals, and (c) L2 Redis cache prohibition vs. short-TTL policy for `dataClass: 'regulated'` payloads.
 
@@ -1061,6 +1065,8 @@ Adapted from VS Code Copilot Chat's telemetry schema (which tracks edit acceptan
 
 ### Shift-Left Policy-as-Code (`OPA` / `Conftest`) Gate on Generated Artifacts
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 21: Fuzzy Patch Matching & Diagnostic Self-Correction Loops (get_errors)) -->
+
+> **Governing decision (ADR-007 / RFC-400):** CF-13 is resolved. External policy engines are post-launch plug-ins behind the `PolicyEvaluator` seam, not launch requirements; shift-left policy gates on generated artifacts may still run in CI independently of the runtime evaluator.
 
 * **Pre-PR Compliance Verification:** Declarative infrastructure and Backstage entity files mutated by agents must pass deterministic schema and OPA/Conftest policy checks inline before any Git commit or PR capability can be invoked, ensuring SOC-2/HIPAA/FINRA guardrails (e.g., mandatory owner annotations, encryption-at-rest flags, no public ingress) are enforced prior to external SCM egress.
 
