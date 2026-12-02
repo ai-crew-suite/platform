@@ -6,6 +6,8 @@ This staging file collects all raw research and design notes related to workflow
 
 > **Governing MCP scope decision:** [SD-09](../requirements/RELEASE-SCOPE.md#resolved--sd-09-mcp-at-launch) excludes Model Context Protocol (MCP) support in both directions as a permanent non-goal ([§9 `OOS-03`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), not a deferral. At launch, agent tools and external integrations are authored and executed through the platform-native tool/capability registry, driver abstractions, and Temporal Activity model. MCP references below are historical design exploration only and create no launch or post-launch requirements: the platform neither consumes external MCP servers nor exposes its workflows, agents, or capability registries as an MCP server.
 
+> **Governing execution-boundary decision:** [SD-10](../requirements/RELEASE-SCOPE.md#resolved--sd-10-local-and-browser-execution) is resolved by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md): the platform is strictly a server-side / cloud-executed orchestration platform running on dedicated out-of-process Temporal worker pools (SD-02 / RFC-200). Hybrid cloud/local Temporal task queues (`local-node:*`), workstation companion daemons, workstation presence/heartbeat registries and consent prompts, local-to-cloud task failover, and platform-executed browser automation are permanent non-goals ([§9 `OOS-07`, `OOS-09`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), never planned and not deferred. Notes below describing local companion routing, lid-close/heartbeat failover, or Playwright browser activities are historical design exploration only; workstation-local tasks are served by local IDE coding agents, not remote IDP workflows.
+
 ### Checkpoint & State-Patch Secret Rejection Guard
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
 
@@ -501,7 +503,7 @@ To allow engineers to pivot or halt multi-step workflows safely without orphaned
 Temporal workflows can remain suspended for days without holding worker RAM, open sockets, or active sandboxes, provided pre-suspend cleanup and wake-up re-validation are enforced:
 
 1. **Zero-Resource Pre-Suspend Teardown:**
-   - Before entering `Workflow.condition(...)` for an HITL approval, clarification, or SSO wall, destroy any active sandbox container and close any Playwright instance (persisting KMS-encrypted `storageState` to `ArtifactSink` if required).
+   - Before entering `Workflow.condition(...)` for an HITL approval, clarification, or SSO wall, destroy any active sandbox container and close any Playwright instance (persisting KMS-encrypted `storageState` to `ArtifactSink` if required). *(The Playwright reference is historical: browser automation is a permanent non-goal under `OOS-09` / [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md), so no browser instances or `storageState` exist; the teardown discipline still applies to sandbox containers and other suspend-time resources.)*
 2. **Idempotent `checkpointId` Deduplication & Stepped Escalation Timers:**
    - Tag every suspension point with a unique `checkpointId` (UUID) in workflow state and ignore duplicate signals referencing an already-settled `checkpointId`.
    - Structure long waits as stepped `Workflow.condition` intervals (`24h` reminder nudge -> `72h` owner-group escalation -> `7d` terminal auto-expiration) so forgotten approvals do not hang indefinitely.
@@ -519,6 +521,8 @@ To prevent split-brain state across horizontally scaled Kubernetes pods and conc
 ### Hybrid Cloud/Local Routing via User-Scoped Temporal Task Queues
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 38: Local vs. Cloud Capability Routing) -->
 
+> **Permanently out of scope (`OOS-07`):** The following hybrid cloud/local routing design is retained only as historical exploration. It creates no launch or post-launch requirement; [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10) prohibits workstation companion daemons, user-scoped `local-node:*` task queues, workstation presence/heartbeat registries, and local-to-cloud task failover in every environment.
+
 Rather than building custom inbound WebSocket tunnels through corporate firewalls, hybrid workstation execution uses outbound-polling Temporal workers:
 
 - **Tenant- & User-Scoped Local Task Queues (`local-node:${tenantId}:${userEntityRef}`):** When permitted by tenant security policy (`allowLocalCompanionNodes`), an authenticated Local Companion CLI (`@internal/backstage-agent-node`) polls a dedicated user-scoped Temporal Task Queue outbound over mTLS/HTTPS.
@@ -531,6 +535,8 @@ Rather than building custom inbound WebSocket tunnels through corporate firewall
 
 ### Connectivity-Degraded Holds & Local-Node `15s` Heartbeat Failover
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 40: Network Offline and Captive Portal Handling) -->
+
+> **Partially out of scope (`OOS-07`):** The general two-tier network-loss handling below remains valid for server-side workers. The workstation lid-close / `local-node:*` heartbeat-failover material is historical only under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10): no activities are ever routed to workstation-local queues.
 
 - **Two-Tier Network-Loss Handling:**
   - Brief socket drops (`ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `ConnectivityDegradedError`) retry with capped exponential backoff (`maximumInterval: '5m'`) without burning terminal failure budgets.

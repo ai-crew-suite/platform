@@ -12,6 +12,8 @@ This staging file collects all raw research and design notes related to the unif
 
 > **Governing skills supply-chain decision:** [SD-18](../requirements/RELEASE-SCOPE.md#resolved--sd-18-skills-supply-chain) and [OWN-08](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) are resolved by [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) and [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md). This subsystem canonically owns the skill as a governed capability artifact: Entity Provider immutable pinning (Git commit SHA / OCI digest only — floating branches and tags are rejected), SHA-256 content-hash annotations at discovery, runtime hash verification before mounting (`load_skill`, fail-closed on mismatch), and deterministic `allowed-tools` envelope enforcement. CI admission gates are scanner-neutral policy checks emitting SARIF/JSON blocking reports; no specific third-party scanner product is mandated. Where notes below conflict, the ADR governs.
 
+> **Governing execution-boundary decision:** [SD-10](../requirements/RELEASE-SCOPE.md#resolved--sd-10-local-and-browser-execution) is resolved by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md): workstation companion capabilities (`local_git_status`, `local_docker_logs`, `local_ollama_generate`, or equivalents), workstation consent machinery, and headless/sandboxed browser automation (Playwright/Stagehand adapters, ARIA-snapshot browser tooling, per-user browser profiles or persisted `storageState`, browser ingestion fallbacks) are permanent non-goals ([§9 `OOS-07`, `OOS-09`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), never planned and not deferred. Integrations use typed API drivers, Backstage Catalog/TechDocs, and allowlisted HTTP fetch with in-process extraction; auth walls resolve through durable `AuthenticationRequiredError` suspension with user-driven re-consent or paste/upload content fallback. Notes below describing Local Companion CLIs, browser ingestion waterfalls, browser guardrails, or browser execution equivalents are historical design exploration only. The server-side sandboxed container/microVM execution tier (SD-11) is a separate, unaffected scope decision.
+
 ### Provider-Independent Tool IDs & Effect Classification
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Section 4) -->
 
@@ -338,6 +340,8 @@ To prevent approval fatigue without exposing enterprise infrastructure to unrevi
 ### API-First Ingestion Waterfall, Accessibility Snapshots & User-Isolated Browser Contexts
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 16: Bot Detection and Authentication Walls) -->
 
+> **Partially out of scope (`OOS-09`):** The API-first hierarchy (typed API drivers before any scraping), internal index lookup, in-process clean HTTP fetch with local Readability/HTML-to-Markdown extraction, and deterministic auth-wall detection on HTTP responses remain valid. The sandboxed Playwright fallback, ARIA browser snapshots, and per-user encrypted `storageState` browser contexts are historical only under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10): the platform has no browser execution surface.
+
 Headless browser automation is treated as a strictly governed last resort behind typed enterprise APIs and MCP servers:
 
 1. **API & MCP First Capability Hierarchy:**
@@ -355,6 +359,8 @@ Headless browser automation is treated as a strictly governed last resort behind
 
 ### Resilient Browser Abstraction: Pruned ARIA Snapshots, Action Caching & Token Ceilings
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 17: UI Drift and DOM Bloat) -->
+
+> **Permanently out of scope (`OOS-09`):** The following browser capability adapter design is retained only as historical exploration. It creates no launch or post-launch requirement; [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10) prohibits any headless/sandboxed browser execution surface for scraping or driving web UIs.
 
 When sandboxed browser automation is invoked as a last-resort fallback (`sandbox-execution-queue`), the browser capability adapter enforces strict DOM compression and drift resilience:
 
@@ -426,6 +432,8 @@ To prevent the reasoning loop from misinterpreting empty CLI outputs, `202 Accep
 ### Local Companion Capabilities & Two-Sided Zero-Trust Workstation Consent
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 38: Local vs. Cloud Capability Routing) -->
 
+> **Permanently out of scope (`OOS-07`):** The following workstation companion capability design is retained only as historical exploration. It creates no launch or post-launch requirement; [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10) prohibits workstation companion daemons, `local-node:*` queues, and workstation-scoped capabilities. Workstation-local tasks are served by local IDE coding agents, not remote IDP workflows.
+
 When a developer's Local Companion CLI is online (and enabled by tenant compliance policy), `CapabilityGateway` dynamically exposes workstation-scoped capabilities (`local_git_status`, `local_docker_logs`, `local_ollama_generate`) under two-sided zero-trust controls:
 
 1. **Dynamic Presence-Aware Registration:** Omit local workstation tools from the active tool map whenever the user's `local-node` queue has zero active pollers, automatically falling back to cloud GitHub/CI/Kubernetes equivalents.
@@ -434,6 +442,8 @@ When a developer's Local Companion CLI is online (and enabled by tenant complian
 
 ### Subprocess & Sandbox Resource Quotas, Zombie Reaping & Streaming Ring Buffers
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 39: Runaway Processes and Resource Leaks) -->
+
+> **Partially out of scope (`OOS-09`):** The cgroup quota, zombie-reaping, and ring-buffer discipline below remains valid for server-side shell/repository sandbox workloads (subject to SD-11). The headless-browser workload references are historical only under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10): no browser workloads run in any queue.
 
 To prevent runaway `git clone` operations, hung headless browsers, or verbose test logs from causing `OOMKilled` pod evictions over months of continuous uptime:
 
@@ -447,6 +457,8 @@ To prevent runaway `git clone` operations, hung headless browsers, or verbose te
 
 ### HTTP Captive-Portal / Corporate-Proxy Guard & Local Companion Reachability Probe
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 40: Network Offline and Captive Portal Handling) -->
+
+> **Partially out of scope (`OOS-07`):** The pre-parse `Content-Type` / interstitial sniffing guard below remains valid for server-side HTTP capabilities. The Local Companion pre-poll probe is historical only under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10): no companion CLI or `local-node:*` queue exists.
 
 To prevent corporate VPN drops, Zscaler/Netskope TLS interstitials, and captive portals from being misclassified as permanent JSON parsing errors or burning retry budgets:
 
@@ -463,6 +475,8 @@ To prevent corporate VPN drops, Zscaler/Netskope TLS interstitials, and captive 
 
 ### Official-API Enforcement, ToS Domain Allowlists & Human-Paced Browser Guardrails
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 42: Third-Party Terms of Service and Bot Bans) -->
+
+> **Partially out of scope (`OOS-09`):** The official-API-first principle, the ban on credential stuffing / automated SSO-MFA form fills, and the official `[Bot]` messaging identity rules below remain valid. The browser-specific guardrails (browser navigation allowlists, pacing decorators, per-run navigation budgets) are historical only under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10): with no browser capability surface they have no object to govern.
 
 To prevent corporate Okta/Entra ID account lockouts, SaaS tenant API revocations, and Terms-of-Service violations, `CapabilityGateway` enforces strict transport and pacing policies:
 
@@ -982,6 +996,8 @@ To support multi-destination orchestration (such as broadcasting incident alerts
 
 ### Sandboxed Execution Equivalents for Host, Browser & Secret Tools
 <!-- Source: incoming/PI_AGENT.md (Section: Step 4 (Execute Tools): The 20+ Tools OpenClaw Injects) -->
+
+> **Partially out of scope (`OOS-07`, `OOS-09`):** The sandboxed code/shell and secret-handle mappings below remain directional (subject to SD-11 for the sandbox tier). The browser automation equivalent and any workstation-local `exec` / `process` / `terminal` companion surface are historical only under [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) (resolved SD-10).
 
 - **Zero Host Shell / Raw Secret Exposure:** OpenClaw's local `exec`, `process`, `terminal`, `browser`, and `secrets` tools map strictly to hardened enterprise capabilities:
   - Code and shell diagnostics execute inside ephemeral rootless containers (`sandbox-execution-queue`, `--network none`, cgroup CPU/memory/PID quotas).

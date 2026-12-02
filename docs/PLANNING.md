@@ -450,13 +450,13 @@ These aren’t necessarily errors: several map items intentionally span boundari
       **Subsystems / discovery:** 02, 04, 07; `04 §Open Architectural Decisions—Third-Party Driver Distribution`, `07 §Sandbox Isolation Threat Model & Degraded-Isolation Auditing`.
       **Dependencies:** Decide whether untrusted/third-party code is in scope. If isolation is needed only for reconciliation, cover the shared isolation contract once and keep the reconciliation RFC dependent on it.
 
-12. **Hybrid cloud / local execution, if SD-10 (Local and browser execution) is Launch.** A local companion, hybrid queues, browser execution, and a private model tier create a distinct process, credential, and data-routing boundary; do not bury it in the general worker-topology RFC.
-      **Related:** **SD-10** (Local and browser execution).
-      **Capability map:** 3.2.UR-02, 3.3.UR-04.1, 3.4.UR-06.
+12. **~~Hybrid cloud / local execution~~ — Dropped (SD-10 resolved as Out of Scope).** SD-10 is resolved by [ADR-005](./adr/ADR-005-idp-server-side-execution-boundary.md): the platform is strictly a server-side / cloud-executed orchestration platform, and workstation companion processes, hybrid cloud/local task queues, `local-private` workstation model tiers, and browser automation are permanent non-goals (`RELEASE-SCOPE.md` §9 `OOS-07`–`OOS-09`). No RFC is drafted for this excluded scope; the grouping number 12 is retained without reassignment.
+      **Related:** **SD-10** (resolved → [ADR-005](./adr/ADR-005-idp-server-side-execution-boundary.md)).
+      **Capability map:** 3.2.UR-02, 3.3.UR-04.1, 3.4.UR-06 (all permanently out of scope).
       **Subsystems / discovery:** 02, 03, 04, 07.
-      **Dependencies:** Resolve SD-10 first; build on identity, worker topology, and model-routing contracts.
+      **Dependencies:** None; closed by ADR-005 on top of resolved SD-02 / RFC-200 worker topology.
 
-13. **Skill and capability-pack trust lifecycle.** Define the canonical GitOps skill bundle layout (`SKILL.md`, `scripts/`, `references/`, `assets/`), backend plugin directory convention, immutable Git commit SHA / OCI digest pinning, SHA-256 content-hash discovery and runtime verification, mandatory `SKILL.md` frontmatter metadata, fluent inline one-line prompt fallback, and external org CLI linting/SARIF CI gates. Promoted from conditional to active following resolution of `SD-18` (`ADR-004`).
+13. **RFC-003: Skill and capability-pack trust lifecycle.** Define the canonical GitOps skill bundle layout (`SKILL.md`, `scripts/`, `references/`, `assets/`), backend plugin directory convention, immutable Git commit SHA / OCI digest pinning, SHA-256 content-hash discovery and runtime verification, mandatory `SKILL.md` frontmatter metadata, fluent inline one-line prompt fallback, and external org CLI linting/SARIF CI gates. Promoted from conditional to active following resolution of `SD-18` (`ADR-004`).
    **Related:** **SD-18** (Skills supply chain — resolved via `ADR-004`), **OWN-08** (Skills bundles — resolved), **SD-12** / **ADR-003** (OTel `gen_ai.prompt.version` & `langfuse.trace.metadata.skillBundleVersion` stamping).
    **Capability map:** 3.1.UR-03, 3.7.UR-05.
    **Subsystems / discovery:** 01, 03, 04, 05, 07; `04 §Zero-Trust MCP & Skill Supply Chain`, `07 §Agent Capability Pack Supply-Chain Governance`.
@@ -464,7 +464,7 @@ These aren’t necessarily errors: several map items intentionally span boundari
 
 ### Direct product-scope decisions and local reconciliations
 
-- **PO scope batch, not RFCs:** Keep the launch yes / no choices in SD-01 - SD-22 with the product owner, per `PLANNING.md’s RFC-mode guidance`. Particularly important before dependent RFC work: SD-01 tenancy; SD-02 topology; SD-03 memory; SD-08 Token Broker; SD-11 sandbox; SD-13 policy authority; SD-14 compliance posture; SD-19 stable surface. SD-17 depends on SD-03. Resolve SD-06 and SD-10 before considering their conditional RFCs. SD-04 / 05 / 07 / 09 / 12 / 15 / 16 / 18 / 20 / 21 / 22 are also launch-scope calls, not architectural decisions by themselves.
+- **PO scope batch, not RFCs:** Keep the launch yes / no choices in SD-01 - SD-22 with the product owner, per `PLANNING.md’s RFC-mode guidance`. Particularly important before dependent RFC work: SD-01 tenancy; SD-02 topology; SD-03 memory; SD-08 Token Broker; SD-11 sandbox; SD-13 policy authority; SD-14 compliance posture; SD-19 stable surface. SD-17 depends on SD-03. Resolve SD-06 before considering its conditional RFC; SD-10 is resolved as out of scope ([ADR-005](./adr/ADR-005-idp-server-side-execution-boundary.md)) and its conditional RFC #12 is dropped. SD-04 / 05 / 07 / 09 / 12 / 15 / 16 / 18 / 20 / 21 / 22 are also launch-scope calls, not architectural decisions by themselves.
 - **Direct subsystem reconciliations:** CF-07 appears reconcilable as separate *scope* and *memory-type* axes; CF-10’s category IDs are already settled by CD-16, while category count/provider launch choices belong to SD-07 and subsystem 04; CF-14 is a naming duplicate to settle in subsystem 03. BD-03 (fluent type inference) is confined to subsystem 01 and is better settled with the compile-pass/compile-fail prototype described in planning than a prose RFC.
 - **Do not RFC package names or scope bundles:** CF-12 package naming is not the framework-independent contract in BD-08; CD-03 leaves package boundaries provisional. OWN-05 (audit), OWN-07 (`AgentContext` split), OWN-09 (evaluation ownership), and OWN-11 (schedule ownership) have proposed owner divisions suitable for direct requirements drafting. SD-17 periodic memory features should not be conflated with shared scheduling or turned into a central maintenance-workflow architecture.
 
@@ -477,7 +477,7 @@ Recommended sequence:
 1. Batch the PO scope choices first. Start with **SD-01**, then settle the scope inputs that shrink architecture work (SD-02/03/08/11/13/14/19 and any conditional feature choices).
 2. Work through **portable core / middleware**, **execution / failure semantics**, **worker topology**, then **tenant/credential identity**; these establish foundational contracts.
 3. Resolve **state / memory**, then **capability governance** and **redaction**. Decide FinOps accounting against those contracts, followed by the **event-stream protocol**.
-4. Only then take up the conditional RFCs for reconciliation, isolation, local execution, or supply-chain distribution if their scope decisions warrant them.
+4. Only then take up the conditional RFCs for reconciliation, isolation, or supply-chain distribution if their scope decisions warrant them. The conditional local-execution RFC (#12) is dropped with resolved SD-10 / [ADR-005](./adr/ADR-005-idp-server-side-execution-boundary.md).
 
 ### Generating Individual RFCs
 
