@@ -77,6 +77,8 @@ This staging file collects all raw research and design notes related to single-n
 ### Two-Tier Drafting vs. Repair Execution & Anti-Gaming Guardrails
 <!-- Source: incoming/AGENT_RECONCILIATION_CONTROLLER_KAZI.md -->
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the anti-gaming guardrails below are normative launch scope — model output is never the verdict, repair turns receive only actionable failure evidence, and agent-drafted criteria remain unapproved proposals until ratified through the control plane (RFC-007 §2.2, §2.6).
+
 * **Model Output Is Never the Verdict:** An agent's self-reported "done" message is treated strictly as diagnostic input, never as proof of completion. Live or deployment predicates must never pass based on an agent assertion alone.
 * **Focused Failure Context on Repair Turns:** When dispatching an inner repair agent, supply only the approved goal contract and actionable failure evidence from the latest observation—not the entire historical conversation transcript.
 * **Two-Tier Criterion Drafting (Proposal Only):** Support using a stronger frontier model to draft structured acceptance predicate proposals from user intent, while treating generated criteria strictly as **proposals** requiring schema validation and human/policy approval before execution.
@@ -118,6 +120,8 @@ This staging file collects all raw research and design notes related to single-n
 
 ### Scoped Repair Dispatch Inputs (P2)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P2 - Bounded outer loop and honest stop reasons) -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): scoped repair dispatch (actionable failure diagnostics only, never full transcripts) and zero self-declared convergence are normative launch scope per RFC-007 §2.6.
 
 * **Actionable Failure Context Only:** On repair iterations, the inner agent workflow must receive only the goal contract and actionable failure diagnostics from the latest predicate observation—preventing context bloat from prior failed turns.
 * **Zero Self-Declared Convergence:** The reasoning runtime must return candidate artifacts and diagnostic notes to the outer controller, never a self-certified `converged` status.

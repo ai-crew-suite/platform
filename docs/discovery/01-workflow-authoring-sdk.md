@@ -44,6 +44,8 @@ This staging file collects all raw research and design notes related to the deve
 ### Goal Reconciliation Contracts & Predicate Vectors
 <!-- Source: incoming/AGENT_RECONCILIATION_CONTROLLER_KAZI.md -->
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md). The Kazi reconciliation notes below are launch scope as the narrow opt-in first slice: a `GoalRevision` is instantiated from a `defineGoalContract` proposal, canonicalized and SHA-256 digested, and approved through the Backstage control plane before execution; the strict convergence semantics and the verification/publication decoupling below are normative per RFC-007 §2.5 and §2.7.
+
 * **Bounded Goal Reconciliation Capability:** Support a first-class "goal reconciliation" workflow pattern (`plan -> approve -> apply -> observe -> decide -> repeat`) where an outer controller evaluates declared acceptance predicates and dispatches bounded inner repair steps until convergence or a stop limit.
 * **Immutable Goal Revision Contract (`GoalRevision`):** A goal definition must be versioned and frozen upon approval with a cryptographic contract digest, specifying:
   * `goalId`, `revision`, `tenantId`, `entityRef`, and pinned `baseCommit`.
@@ -55,11 +57,14 @@ This staging file collects all raw research and design notes related to the deve
 ### Opt-In Goal Reconciliation Mode Over Fluent Workflows
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (Executive Assessment) -->
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the opt-in model below ships as `.withGoalReconciliation({ contract, repairEntry })` over ordinary fluent workflows with one serial repair entry — never a separate engine or mandatory loop — and `converged` certifies only that declared checks passed (RFC-007 §2.1).
+
 * **Single Unified Authoring Model:** Goal reconciliation must be modeled as an **opt-in execution mode** wrapping standard fluent workflow definitions—never as a separate workflow engine or a mandatory loop forced onto simple one-shot workflows.
 * **Bounded Semantics of Verified Outcomes:** Passing a goal reconciliation contract certifies only that the declared predicates passed against the observed candidate and environment; it must never be represented as an automatic publication or blanket correctness guarantee.
 
 ### Runtime-Validated Goal Contract & Canonical Revision Digests (P0)
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the P0 contract requirements below (runtime validation, canonical digest and immutability, empty-vector rejection, and the non-authorization boundary) are normative launch scope per RFC-007 §2.2.
 
 * **Runtime Schema Validation (Never Trust TypeScript Types Alone):** Every goal reconciliation contract must pass strict runtime validation (e.g., Zod) declaring: desired outcome, target Backstage `entityRef`/repository and edit scope, acceptance predicates and regression guards, verifier/provider configurations, and explicit execution budgets/limits.
 * **Canonical Contract Digest & Immutability:** Compute a deterministic canonical digest over each goal revision. Any material change to predicates, guards, or scope must generate a new revision and digest rather than mutating an approved contract in place.
@@ -68,6 +73,8 @@ This staging file collects all raw research and design notes related to the deve
 
 ### Explicit Environment Profile & Multi-Repo Scope Declaration (P9)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P9 - Reproducible execution environment profiles) -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the environment-profile requirements below are launch scope per RFC-007 §2.4, realized through [ADR-011](../adr/ADR-011-trusted-plugin-distribution-and-execution-boundary.md)'s delegated hardened-runner model (no platform sandbox tier); multi-repository and parallel goal targets are post-launch under `DF-15`.
 
 * **Declarative Environment Profile Selection:** Allow workflow and goal definitions to specify an explicit `ExecutionEnvironmentProfile` reference (or select from approved repository-level profiles).
 * **Explicit Multi-Repository Scope:** Multi-repository workflows must explicitly enumerate every target repository in their declared scope; implicit cross-repo traversal outside declared boundaries must be rejected at validation and runtime.
