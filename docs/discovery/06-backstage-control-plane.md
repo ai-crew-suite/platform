@@ -248,11 +248,12 @@ This staging file collects all raw research and design notes related to the Back
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P11 - User-managed schedules and automation history) -->
 
 * **v1 Gap — Incomplete Schedule Lifecycle:** While earlier notes cover inbound event/webhook triggers, the control plane lacks a user-manageable schedule resource with editable job definitions, delivery policies, and execution history.
-* **First-Class Automation / Schedule Resource API:** Expose authenticated Backstage REST endpoints and UI management views for one-shot and recurring automations supporting:
+* **First-Class Automation / Schedule Resource API (OWN-11 resolved — Subsystem 06 control-plane surface, `P11`):** Expose authenticated Backstage REST endpoints and UI management views for one-shot and recurring automations supporting:
   * Per-job instructions, target `entityRef`/context, and explicit delivery/notification policies (e.g., Backstage notification, Slack channel, or silent audit-only).
   * Binding each schedule strictly to a pre-approved `AgentDefinition` or immutable `GoalRevision` digest.
   * Inspecting `lastRunAt`, `nextRunAt`, schedule state (`active` / `paused`), and linked historical `runId` executions.
   * Full lifecycle mutations: `create`, `edit`, `pause`, `resume`, and `delete`.
+  * **Authorization gates (OWN-11 resolved):** Every create/update/resume enforces `(tenantId, principalId)` anti-IDOR ([RFC-201](../../rfc/RFC-201-identity-and-tenant-context.md), `3.7.PL-06`) and verifies caller/standing authorization ([RFC-400](../../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)). **Ownership split:** Subsystem 06 owns this REST/UI surface bound to approved workflow revisions; Subsystem 02 owns Temporal Schedule lifecycle semantics (overlap, timezone/jitter, catch-up, pause-on-failure, skipped/recovered occurrences in `RunStore`); Subsystem 01 owns declarative templates/defaults only (compiling never activates a live schedule); Subsystem 07 owns per-tenant/per-principal quotas, recurrence floors, and `AuditLogSink` records (`P11`/`P17`).
 
 ### Staged Agent Release Rollouts, Rollbacks & Operator Feedback API (P12)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P12 - Continuous evaluation and safe agent releases) -->

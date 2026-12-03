@@ -313,6 +313,8 @@ export interface PlatformError {
 ### Autonomous Schedule Governance & Anti-Proliferation Guardrails (P11)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P11 - User-managed schedules and automation history) -->
 
+> **Governing resolution (OWN-11 — resolved; see `RELEASE-SCOPE §8`):** Subsystem 07 owns per-tenant/per-principal **active-schedule quotas**, **minimum-recurrence-interval floors**, and **`AuditLogSink` records** for every schedule lifecycle mutation (create/update/pause/resume/delete) ([RFC-004](../../rfc/RFC-004-shared-redaction-policy-and-boundary-enforcement.md)). Subsystem 06 enforces these quotas/floors at the REST boundary (with `(tenantId, principalId)` anti-IDOR per [RFC-201](../../rfc/RFC-201-identity-and-tenant-context.md) / `3.7.PL-06` and standing authorization per [RFC-400](../../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)); Subsystem 02 owns Temporal Schedule lifecycle semantics; Subsystem 01 owns declarative templates/defaults only. All user-managed workflow schedules execute via **Temporal Schedules** (no custom cron daemon).
+
 * **No Unbounded Self-Scheduled Background Jobs:** Agents must **never** be allowed to autonomously register arbitrary recurring background schedules without explicit human RBAC authorization and tenant quota checks.
 * **Approved Contract Binding & Per-Tenant Schedule Quotas:** Every scheduled automation must bind to an approved agent or immutable goal revision, run under a verified `UserRef` or Service Principal, and respect tenant-level limits on active schedules, minimum recurrence intervals, and per-run budgets.
 
