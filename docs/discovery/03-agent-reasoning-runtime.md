@@ -87,6 +87,8 @@ This staging file collects all raw research and design notes related to single-n
 ### Synchronous Guardrails vs. Asynchronous Evals & AI SDK Telemetry
 <!-- Source: incoming/AGENT_EVALS.md -->
 
+> **Governing decision (SD-20 / OWN-09 resolved):** Resolved by [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md): subsystem 03 owns trajectory capture, scrubbed replay fixtures, and redaction-compliant payload extraction; sampled online LLM-as-a-judge scoring of live traffic is deferred as `DF-17` (platform-owned, post-redaction, emitting via the ADR-003 `EvalScore`/`Score` adapter — never Langfuse-hosted, per `OOS-06`).
+
 * **Strict Hot-Path vs. Off-Path Separation:** Execute only fast, synchronous safety guardrails (PII/secret redaction, prompt-injection detection, schema validation) inline on the active inference path. Offload heavy LLM-as-a-judge faithfulness and completion scoring to asynchronous background workers so user response latency is unaffected.
 * **Mandatory Vercel AI SDK Telemetry Hook:** Enable `experimental_telemetry` with OpenTelemetry GenAI semantic conventions on all `generateText` and `streamText` calls so inputs, tool-call trajectories, and token metrics emit structured spans for both offline replay and online sampling.
 
