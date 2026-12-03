@@ -67,6 +67,8 @@ This staging file collects all raw research and design notes related to the Back
 ### Backstage Governance, Approval UI & Catalog Resolution
 <!-- Source: incoming/AGENT_RECONCILIATION_CONTROLLER_KAZI.md -->
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the approval UI, digest-stamped approval recording, iteration inspection, and separate publication authorization below are normative launch scope per RFC-007 §2.8; Catalog context is never an authorization grant.
+
 * **Catalog Context Without Implicit Authorization:** Use the Backstage Software Catalog to resolve repository URLs, entity metadata, and team ownership for a goal, but never treat catalog metadata alone as an authorization grant.
 * **Human-in-the-Loop Contract Approval & Audit UI:** Expose Backstage backend APIs and frontend views for:
   * Reviewing drafted `GoalRevision` proposals, unresolved specification gaps, estimated cost budgets, and dangerous commands.
@@ -180,12 +182,15 @@ This staging file collects all raw research and design notes related to the Back
 
 ### Goal Revision Approval Provenance & Mid-Run Change Governance (P0)
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): persisted approval provenance (`approvedBy`, `approvedAt`, `approvalPolicy`, `contractDigest`) and mandatory re-approval on material change are normative launch scope per RFC-007 §2.2; policy auto-approval of revisions is deferred by `DF-16`.
 
 * **Persist Approval Provenance:** When a goal revision is approved, the control plane must persist the canonical contract digest alongside non-repudiable approval metadata: `approvedBy` (`UserRef` or policy principal), `approvedAt` timestamp, and the governing `approvalPolicy`.
 * **Require Re-Approval on Material Changes:** Enforce that any mid-run or post-approval modification to acceptance predicates, regression guards, or repository scope requires creating and approving a new goal revision rather than silently redefining "done" during execution.
 
 ### Post-`202 Accepted` Run Lifecycle Control Plane & Notifications (P3)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P3 - Durable lifecycle controls and status) -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the full-lifecycle control surface, anti-IDOR scoping, and auditable `stuck`/escalation notifications below are normative launch scope per RFC-007 §2.8.
 
 * **Complete Authenticated Run Control Surface:** Extend the HTTP router and Temporal dispatcher beyond `POST /execute` to expose authenticated, run-scoped operations for:
   * Querying live run status, phase/iteration progress, stop reason, candidate identity, evidence references, and event history.
@@ -198,6 +203,8 @@ This staging file collects all raw research and design notes related to the Back
 ### Operator-Visible Iteration Timeline & Evidence Inspection Surface (P5)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P5 - Operator-visible run history and outcome quality) -->
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the ordered iteration timeline and the strict `converged`-vs-landed-work distinction below are normative launch scope per RFC-007 §2.8.
+
 * **Ordered Iteration Timeline API & UI:** Expose a chronological, operator-inspectable timeline for every reconciliation run containing:
   * Approved `GoalRevision` and contract digest.
   * Initial baseline and subsequent per-iteration predicate vectors (`pass`, `fail`, `error`, `unknown`).
@@ -209,6 +216,8 @@ This staging file collects all raw research and design notes related to the Back
 
 ### Governed Reactive Event & Webhook Triggers (P6)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P6 - Reactive triggers and capacity policy) -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): reactive triggers bind only to pre-approved `GoalRevision`s under scoped service principals with signature verification and delivery deduplication (RFC-007 §2.8); unattended recurring autonomous goals are deferred by `DF-16`.
 
 * **Separate Trigger Entry Path:** Model reactive triggers (from CI pipelines, deployment events, or incident alerts) as an explicit, governed ingress adapter separate from the core reconciliation loop.
 * **Trusted Source Verification & Goal Binding:** Validate webhook signatures/authenticity, bind incoming events strictly to pre-approved agent definitions or approved `GoalRevision` contracts, and execute under an explicitly scoped Service Principal.

@@ -32,6 +32,8 @@ This staging file collects all raw research and design notes related to short-te
 ### Strict Mem0 Scoping & Non-Authoritative Context Guardrails
 <!-- Source: incoming/AGENT_RECONCILIATION_CONTROLLER_KAZI.md -->
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the guardrails below are normative launch scope — Mem0 memories are advisory only and never constitute goal state, authorization, approved criteria, budgets, or verification evidence (RFC-007 §2.2 admission gate).
+
 * **Mem0 Is Advisory Only (Never Authoritative):** Retrieved memories from Mem0 must **never** act as the source of truth for goal state, RBAC permissions, approved acceptance criteria, budgets, or verification evidence.
 * **Pre- and Post-Retrieval Tenant/Project Isolation:** Enforce Backstage tenant and project authorization **before** querying Mem0 (via strict `user_id` / `agent_id` / `app_id` / `run_id` identifier scoping and metadata filters) and re-verify authorization before presenting retrieved memories to the model—never rely on LLM-chosen filter parameters.
 * **Provenance, Freshness & Untrusted Input Treatment:** Treat all retrieved memories (and repository text) as untrusted, potentially stale advice carrying explicit provenance and `expirationDate` / retention rules. Never allow a retrieved memory to silently alter an approved goal revision or authorize tool execution.
@@ -59,6 +61,8 @@ This staging file collects all raw research and design notes related to short-te
 
 ### External Evidence Artifact Storage for Verification Runs (P1)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P1 - Predicate evaluation and evidence) -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): verifier evidence persists in the redacted `ArtifactSink` behind `evidenceRef` claim-checks per [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) / RFC-501, keeping Temporal history compact (RFC-007 §2.3).
 
 * **Reference-Only History Footprint:** Store verbose verifier outputs (test reports, probe logs, diff summaries) in the redacted artifact store keyed by `evidenceRef` so Temporal workflow state remains compact and immune to history size limits.
 

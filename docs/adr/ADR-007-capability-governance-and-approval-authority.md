@@ -54,7 +54,7 @@ The normative interfaces, cascade semantics, failure modes, and verification req
 - The legacy taxonomies (`READ | REVERSIBLE_STAGE | DESTRUCTIVE_MUTATION`, `READ | WRITE_LOW | WRITE_HIGH`, four-tier autonomy) become derived dispositions, not normative enums; discovery sections using them are annotated accordingly.
 - Every new provider or category registers descriptors against the orthogonal fields with zero core changes (CD-12); policy attributes extend only through the closed-world registry.
 - `DF-09` defers multi-approver quorum chains; the `approvals: ApprovalRequirement[]` seam keeps the schema forward-compatible without launch implementation.
-- OWN-06 is closed for its authority/security portion; lifecycle orchestration and budget roll-up accounting are resolved by [ADR-009](./ADR-009-finops-accounting-currency-and-budget-invariants.md) / RFC-005. SD-08 (Token Broker providers/custody), SD-11 (sandbox tier), and SD-14 (compliance posture, WORM) remain open with their own owners.
+- OWN-06 is closed for its authority/security portion; lifecycle orchestration and budget roll-up accounting are resolved by [ADR-009](./ADR-009-finops-accounting-currency-and-budget-invariants.md) / RFC-005. SD-08 (Token Broker providers/custody), SD-11 (sandbox tier — since resolved by [ADR-011](./ADR-011-trusted-plugin-distribution-and-execution-boundary.md)), and SD-14 (compliance posture, WORM) remain open with their own owners.
 
 ## Sources
 

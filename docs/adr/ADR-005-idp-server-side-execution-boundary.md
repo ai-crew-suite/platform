@@ -40,7 +40,7 @@ The platform provides no headless or sandboxed browser execution surface for scr
 
 ### 6. Unaffected Scope
 
-This ADR excludes workstation-attached execution and browser automation only. The general server-side sandboxed container/microVM execution tier for untrusted code (SD-11), sandboxed code/shell execution environments, and E2E test tooling remain separate, unaffected scope decisions.
+This ADR excludes workstation-attached execution and browser automation only. The general server-side sandboxed container/microVM execution tier for untrusted code (SD-11 — since resolved by [ADR-011](./ADR-011-trusted-plugin-distribution-and-execution-boundary.md): WASM driver sandboxing and platform-managed microVM orchestration are permanent non-goals `OOS-10` / `OOS-11`, with command/build execution delegated to hardened containers or organization-approved isolated CI/execution runners), sandboxed code/shell execution environments, and E2E test tooling remain separate scope decisions governed by ADR-011.
 
 ## Alternatives Considered
 

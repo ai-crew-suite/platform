@@ -8,6 +8,8 @@ This staging file collects all raw research and design notes related to workflow
 
 > **Governing execution-boundary decision:** [SD-10](../requirements/RELEASE-SCOPE.md#resolved--sd-10-local-and-browser-execution) is resolved by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md): the platform is strictly a server-side / cloud-executed orchestration platform running on dedicated out-of-process Temporal worker pools (SD-02 / RFC-200). Hybrid cloud/local Temporal task queues (`local-node:*`), workstation companion daemons, workstation presence/heartbeat registries and consent prompts, local-to-cloud task failover, and platform-executed browser automation are permanent non-goals ([§9 `OOS-07`, `OOS-09`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), never planned and not deferred. Notes below describing local companion routing, lid-close/heartbeat failover, or Playwright browser activities are historical design exploration only; workstation-local tasks are served by local IDE coding agents, not remote IDP workflows.
 
+> **Governing trusted-plugin execution-boundary decision:** [SD-11](../requirements/RELEASE-SCOPE.md#resolved--sd-11-sandbox-tier-at-launch) is resolved by [ADR-011](../adr/ADR-011-trusted-plugin-distribution-and-execution-boundary.md): a WASM driver sandbox tier and platform-managed microVM orchestration (Firecracker/gVisor/custom hypervisors as a platform component) are permanent non-goals ([§9 `OOS-10`, `OOS-11`](../requirements/RELEASE-SCOPE.md#9-out-of-scope--explicit-non-goals)), never planned and not deferred. Installed workflow/driver plugins are trusted, organization-vetted Backstage packages running in the organization's dedicated worker pools; repository builds, tests, and scripts never execute inside the Backstage control-plane process and never rely on a bare Git worktree as a security boundary — deployments delegate them to standard hardened containers or organization-approved isolated CI/execution runners with no ambient credentials and an immutable `EnvironmentProfile`. Notes below describing platform-provisioned sandbox fleets or microVM lifecycle management are historical design exploration only; the untrusted-compute / trusted-mutation split, zero-ambient-credential, and deterministic-teardown disciplines survive as deployment guidance for the delegated runners.
+
 > **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). Durable spend tracking uses the two-phase `reserve` / `settle` protocol keyed deterministically by `(tenantId, workflowId, runId, stepId, logicalAttemptId)`, idempotent across Temporal Activity retries and `continueAsNew` rollovers; budget exhaustion (`FINOPS_BUDGET_EXCEEDED`) is non-retryable. Parent workflows carve bounded sub-allocations (`reservedFromParent`) for child runs with ledger roll-up to `rootRunId` and return of unspent budget on child completion. Notes below using USD-specific field names (`stepCostUsd`, `totalSpendUsd`) or `number`-typed amounts are superseded by the decimal-safe `Money` contract.
 
 > **Governing stream-protocol decision:** [BD-06](../requirements/RELEASE-SCOPE.md#7-architectural-boundary-decisions-bd-xx) and CF-08 are resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md). Durable run milestone events persist in PostgreSQL `run_events` with a strictly monotonic per-`runId` integer `seq`; ephemeral token deltas carry composite `<baseSeq>.<deltaIndex>` cursors over best-effort Redis/in-memory fan-out (never a durable authority, per ADR-006). Replay-to-live follows the subscribe-first, replay, dedupe, gapless-verify handover with `Last-Event-ID` resume.
@@ -43,6 +45,8 @@ This staging file collects all raw research and design notes related to workflow
 
 ### Durable Reconciliation Loop, Temporal Isolation & Recovery
 <!-- Source: incoming/AGENT_RECONCILIATION_CONTROLLER_KAZI.md -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md). The durable-loop, full-vector re-observation, stuck-detection, and artifact-bound evidence notes below are normative launch scope per RFC-007 §2.5–§2.6, with one amendment: the resource-lease / fencing-token bullet is deferred to `DF-15` — launch runs one serial `repairEntry` per loop without distributed lease contention.
 
 * **One Durable Workflow per Logical Goal:** Execute each goal reconciliation loop as a durable Temporal workflow owning state transitions, timers, human-approval signals, cancellation, and `Continue-As-New` history compaction. Keep all repository I/O, model calls, predicate verifiers, Mem0 queries, and publication steps inside Temporal Activities.
 * **Full-Vector Re-Observation & Stuck Detection:** After every repair dispatch, re-evaluate the **entire** predicate vector (including previously passing `guard` predicates) to catch regressions. Implement stuck detection over a sliding window of failing predicate IDs and eligible score deltas, terminating honestly with explicit terminal statuses (`converged`, `stuck`, `over_budget`, `error`, `cancelled`).
@@ -95,11 +99,14 @@ This staging file collects all raw research and design notes related to workflow
 
 ### Reconciliation Admission Gate on Approved Contract Digest (P0)
 
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the P0 admission gate below (verify the approved digest at startup and on resume, fail closed on unapproved or tampered revisions) is normative launch scope per RFC-007 §2.2.
 
 * **Verify Approved Digest Before Execution:** The reconciliation workflow must validate at startup (and on resume) that the referenced goal revision has a recorded approval matching its canonical digest and a non-empty predicate vector, failing admission immediately if unapproved or tampered with.
 
 ### Predicate Convergence Semantics, Full-Vector Re-Runs & Staleness Rules (P1)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P1 - Predicate evaluation and evidence) -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the strict convergence definition, the never-`error`/`unknown`-as-success rule, full-vector re-evaluation, staleness invalidation, and compact-history rules below are normative launch scope per RFC-007 §2.5.
 
 * **Strict Convergence Definition:** A reconciliation workflow converges **only** when the observation vector is non-empty, every required `acceptance` predicate evaluates to `'pass'`, and every `guard` predicate evaluates to `'pass'` against the **exact same `candidateDigest` and environment**.
 * **Never Treat `error` or `unknown` as Success:** Distinguish actionable code/product failures (`'fail'`) from checker/infrastructure failures (`'error'` or `'unknown'`). Retry transient observation failures within configured retry/backoff limits, and halt or escalate for human intervention on permanent checker or configuration errors.
@@ -108,6 +115,8 @@ This staging file collects all raw research and design notes related to workflow
 
 ### Bounded Outer Reconciliation Loop & Honest Stop Taxonomy (P2)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P2 - Bounded outer loop and honest stop reasons) -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the four-phase loop, five-state stop taxonomy, no-progress stuck heuristic, three-way failure classification, and crash-proof logical-run budget enforcement below are normative launch scope per RFC-007 §2.6 — with the Temporal outer loop as the sole loop owner (inner step-level stop-hook repair loops disabled under `.withGoalReconciliation()`).
 
 * **Four-Phase Reconciliation Loop:** Implement the missing durable outer loop in the Temporal workflow:
   1. Provision initial candidate and capture baseline predicate observations.
@@ -124,6 +133,8 @@ This staging file collects all raw research and design notes related to workflow
 
 ### Temporal Execution Authority, Projection Reconciliation & Cascading Cancellation (P3)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P3 - Durable lifecycle controls and status) -->
+
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the run projection metadata below (approved `goalRevision`, phase/iteration, stop reason, `candidateDigest`, `evidenceRef` pointers) and cascading cancellation are launch scope per RFC-007 §2.8; Temporal remains the sole execution authority per [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md).
 
 * **Temporal as Execution Authority (SQL as Reconcilable Projection):** Temporal workflow state is the authoritative source of truth for execution lifecycle. SQL run/event tables (`SqlAgentRuntimeStore`) act as queryable read projections that must synchronize with workflow transitions and remain rebuildable/reconcilable from durable Temporal history.
 * **Complete Temporal Query/Signal/Cancel Contract:** Expose typed Temporal workflow query and signal handlers alongside `temporal-dispatcher.ts` client methods covering status inspection, approval resolution, cancellation, and state-validated resumption.
@@ -338,6 +349,8 @@ Long-running interactive agent sessions must neither exceed Temporal's event his
 
 ### Isolated Sandbox Worker Fleet & Split Untrusted/Trusted Execution
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 11: System-Level Blast Radius) -->
+
+> **Governing decision (SD-11 resolved):** Under [ADR-011](../adr/ADR-011-trusted-plugin-distribution-and-execution-boundary.md), the platform builds no microVM/hypervisor sandbox fleet (`OOS-11`). The worker-pool separation, two-phase untrusted-compute / trusted-mutation split, and zero-ambient-credential disciplines below survive as a **deployment topology**: the `sandbox-execution-queue` activities run in delegated standard hardened containers or organization-approved isolated CI/execution runners with an immutable `EnvironmentProfile`.
 
 To prevent code generation, linters, Terraform plans, or third-party skill scripts from compromising Backstage control-plane pods or stealing shared credentials, execution is partitioned across isolated worker fleets:
 
