@@ -121,7 +121,57 @@ This staging file collects all raw research and design notes related to system-w
 ### Canonical `ErrorCode` Taxonomy Standard
 <!-- Source: incoming/CODING_STANDARDS.md (Section A.1) -->
 
-* **Typed Domain Error Taxonomy:** All subsystems (`01`–`06`) must classify failures using a single shared, strongly typed `ErrorCode` taxonomy (e.g., `invalid_input`, `not_found`, `conflict`, `not_allowed`, `tool_denied`, `budget_exceeded`) so downstream transport layers (HTTP controllers, SSE event streams, Temporal activity retries) can deterministically map status codes, retryability, and sanitized client payloads.
+> **Governing resolution (OWN-10 — resolved; see `RELEASE-SCOPE 3.7.PL-01` and the normative subsection below):** The legacy `ErrorCode` taxonomy (`invalid_input`, `not_found`, `conflict`, `not_allowed`, `tool_denied`, `budget_exceeded`, …) is superseded by the canonical `PlatformError` envelope. Legacy names survive only as `code` registry entries where equivalent; all new mappings use `PlatformError` fields.
+>
+> * **Typed Domain Error Taxonomy:** All subsystems (`01`–`06`) must classify failures using a single shared, strongly typed `ErrorCode` taxonomy (e.g., `invalid_input`, `not_found`, `conflict`, `not_allowed`, `tool_denied`, `budget_exceeded`) so downstream transport layers (HTTP controllers, SSE event streams, Temporal activity retries) can deterministically map status codes, retryability, and sanitized client payloads.
+
+### Canonical `PlatformError` Envelope & Quota-vs-Throttling Contract (OWN-10 resolved)
+<!-- OWN-10 resolution — normative. No new ADR/RFC: built on RFC-002, RFC-005, RFC-400, ADR-009, ADR-010. -->
+
+> **Subsystem 07 is the canonical taxonomy owner.** It owns the shared `PlatformError` contract and the `PlatformErrorCode` registry across all subsystems. `code` is a stable machine & i18next translation key per [ADR-009](../../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md); `disposition` governs Temporal retry & workflow control flow per [RFC-002](../../rfc/RFC-002-determinism-retries-and-resilience.md).
+
+```typescript
+export type PlatformErrorDisposition =
+  | 'retryable_backoff'   // transient; retry with backoff
+  | 'non_retryable'       // terminal; no retry
+  | 'reauth_required'     // pause; resume only after verified re-consent
+  | 'approval_required'   // pause; resume only after HITL approval
+  | 'budget_exhausted';   // hard budget/quota stop; honest failure
+
+export interface PlatformError {
+  /** Stable machine + i18next translation key, e.g. 'RATE_LIMITED', 'QUOTA_EXCEEDED',
+   *  'FINOPS_BUDGET_EXCEEDED', 'POLICY_DENIED', 'APPROVAL_REQUIRED', 'REAUTH_REQUIRED',
+   *  'UPSTREAM_UNAVAILABLE', 'VALIDATION_FAILED'. Per ADR-009. */
+  code: PlatformErrorCode;
+  /** Governs Temporal retry & workflow control flow (RFC-002). */
+  disposition: PlatformErrorDisposition;
+  /** Canonical HTTP status for Subsystem 06 REST/SSE surfaces. */
+  httpStatus: number;
+  /** Optional provider backoff hint (honour `Retry-After` when present). */
+  retryAfterMs?: number;
+  /** Localized UI rendering key; never couple logic to English strings. */
+  messageKey: string;
+  params?: Record<string, unknown>;
+}
+```
+
+#### Ownership split (normative)
+
+| Subsystem | Responsibility |
+| :-- | :-- |
+| **07 (canonical)** | Owns the `PlatformError` envelope fields, the `PlatformErrorCode` registry, and every code↔disposition↔httpStatus mapping. No subsystem may mint a new code without registering it here. |
+| **03 (`ModelExecutor`) & 04 (`CapabilityGateway`)** | Normalize upstream LLM/tool provider HTTP/SDK errors into `PlatformError` **at the boundary** — raw provider errors never cross into workflow state, Temporal history, or telemetry. |
+| **02 (Temporal)** | Maps `disposition` onto `RFC-002` `ApplicationFailure` retry policies: `non_retryable` ⇒ `nonRetryable: true`; `retryable_backoff` ⇒ retryable with backoff timer (`retryAfterMs` when present); `reauth_required` / `approval_required` ⇒ durable pause (signal-gated resume, never a blind retry). |
+| **06 (Backstage control plane)** | Maps `PlatformError` directly to REST HTTP status codes (`httpStatus`) and to typed `AgentStreamPart` `run.error` SSE frames ([ADR-010](../../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md)); `messageKey` drives localized UI. |
+
+#### Quota vs. Throttling — disposition rules (normative)
+
+* **Throttling (transient rate limit — e.g. HTTP `429`, RPM/TPM burst limit).**
+  * *Meaning:* temporary capacity backpressure that clears after a short delay.
+  * *Disposition:* `retryable_backoff` with `code: 'RATE_LIMITED'` and `httpStatus: 429`, honouring `Retry-After` / `retryAfterMs` via Temporal Activity retry backoff ([RFC-002](../../rfc/RFC-002-determinism-retries-and-resilience.md)). Throttling retries **must not** count against a workflow's logical failure budget and **must not** trigger saga compensation ([RFC-400](../../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)).
+* **Quota / budget exhaustion (hard allocation, spend, or entitlement cap — provider monthly/account quota depleted, tenant admission quota exceeded, run FinOps budget exhausted).**
+  * *Meaning:* sustained capacity or financial limit that will not clear on immediate retry.
+  * *Disposition:* `non_retryable` or `budget_exhausted` with `code: 'QUOTA_EXCEEDED'` or `'FINOPS_BUDGET_EXCEEDED'` and `httpStatus: 429` or `402`/`403` per endpoint. Retries halt **immediately** and route to honest failure, escalation, or budget exhaustion ([RFC-005](../../rfc/RFC-005-budgets-and-finops-accounting.md), [ADR-012](../../adr/ADR-012-opt-in-goal-reconciliation-architecture.md)). Transport surfaces match these codes exactly (no `QUOTA_EXHAUSTED` synonyms — see `06 §Normalized ErrorCode Mapping for Quota vs. Throttling Failures`); `run.error` frames carry the same `code` + `messageKey` ([ADR-010](../../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md)).
 
 ### Client-Facing Error Sanitization Standard
 <!-- Source: incoming/CODING_STANDARDS.md (Section A.2) -->
