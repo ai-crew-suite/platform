@@ -85,7 +85,7 @@ This staging file collects all raw research and design notes related to system-w
 ### Reconciliation Platform Invariants, Budgets & Comparative Evals
 <!-- Source: incoming/AGENT_RECONCILIATION_CONTROLLER_KAZI.md -->
 
-> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the ten-point acceptance-test matrix below is a launch test obligation, and the preregistered comparative evaluation is the normative pre-scale gate (RFC-007 §2.9); SD-20 (online production evaluations) remains a separate, open scope decision.
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the ten-point acceptance-test matrix below is a launch test obligation, and the preregistered comparative evaluation is the normative pre-scale gate (RFC-007 §2.9). SD-20 is resolved by [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md) (continuous production eval; `DF-17`); the pre-scale gate remains distinct.
 
 * **Cross-Boundary Budget & Unknown-Cost Accounting:** Enforce aggregate limits across iterations, dispatches, wall-clock time, and dollar/token spend (`maxCostMicros`) spanning all retries and escalations. Treat unknown provider usage as `unknown` (never silently `0`) in admission and settlement ledgers.
 * **Mandatory Platform Acceptance Test Matrix:** The platform test suite must verify ten core invariants:
@@ -103,6 +103,8 @@ This staging file collects all raw research and design notes related to system-w
 
 ### Continuous Agent Evaluation Loop (Offline CI/CD & Online Production Evals)
 <!-- Source: incoming/AGENT_EVALS.md -->
+
+> **Governing decision (SD-20 / OWN-09 resolved):** Resolved by [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md): offline CI evals (`3.7.PL-16`) and explicit/deterministic trust KPIs (`3.7.UR-03` V1 baseline) ship at launch; platform-owned sampled online production LLM-as-a-judge evals and downstream outcome polling are deferred as `DF-17`, emitting through the ADR-003 `EvalScore`/`Score` adapter with OTel `traceId`/`skillBundleVersion` seams (never Langfuse-hosted, per `OOS-06`).
 
 * **Two-Loop Evaluation Architecture:** Maintain a continuous feedback loop pairing **offline evals** (pre-merge/pre-deploy CI/CD gates) with **online evals** (asynchronous background scoring on live traffic) to catch regressions from prompt edits, model swaps, or tool schema updates.
 * **Offline Eval Tooling & CI/CD Gating:** Standardize offline evaluation harnesses on **Promptfoo** and **DeepEval** integrated into Vitest/CI pipelines:
@@ -236,7 +238,7 @@ This staging file collects all raw research and design notes related to system-w
 ### Projection-to-Telemetry Correlation & Pre-Scale Comparative Benchmarking (P5)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P5 - Operator-visible run history and outcome quality) -->
 
-> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the preregistered pre-scale evaluation gate below is normative launch scope (RFC-007 §2.9) and is required before scaling reconciliation or enabling automated publication; it is distinct from SD-20 online production evaluations, which remain a separate, open scope decision.
+> **Governing decision (SD-06 resolved):** Resolved as Launch by [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) and [RFC-007](../rfc/RFC-007-goal-reconciliation-architecture.md): the preregistered pre-scale evaluation gate below is normative launch scope (RFC-007 §2.9) and is required before scaling reconciliation or enabling automated publication; it is distinct from continuous production evaluation, resolved under SD-20 by [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md).
 
 * **Correlate Run Projections with Traces & Metrics:** Link persistent run projection records (`runId`, `workflowId`, iteration counts, stop reasons) directly to OpenTelemetry traces and metrics so operators can measure end-to-end duration, activity retry rates, checker vs. agent failures, unknown provider usage, and human supervision time.
 * **Preregistered Pre-Scale Evaluation Gate:** Do not assume the reconciliation controller is cheaper or more accurate than a single direct-agent run. Before scaling reconciliation to broad workloads or automated publication, run a controlled comparative evaluation against the direct-agent path using identical models, tools, isolation, verifiers, and review standards—measuring:
@@ -266,6 +268,8 @@ This staging file collects all raw research and design notes related to system-w
 
 ### Continuous Versioned Evaluation Suites & Revision Telemetry (P12)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P12 - Continuous evaluation and safe agent releases) -->
+
+> **Governing decision (SD-20 resolved; SD-21 separate):** Offline regression replay and revision/trigger-segmented metrics ship at launch per [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md); sampled online production evals are deferred as `DF-17`. SD-21 staged rollout/rollback (four-stage migration protocol) remains a separate open scope decision.
 
 * **Separate Platform Eval Suites from Online Reconciliation Verifiers:** Maintain a dedicated, versioned offline evaluation suite for testing agent and workflow revisions—kept strictly distinct from the runtime predicate verifiers used inside individual goal reconciliation runs.
 * **Mandatory Pre-Promotion Regression Replay:** Replay representative multi-turn scenarios and historical failure datasets whenever changes are proposed to:
@@ -538,7 +542,7 @@ Because platform state spans PostgreSQL (Backstage Catalog, `SessionStore`, `Aud
 ### Outcome-Based Developer Trust KPIs & Feedback Calibration Loop
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 53: Developer Feedback Loops, Calibration & Trust Metrics (Beyond Technical Telemetry)) -->
 
-Technical telemetry (latency, token usage, HTTP error rates) alone does not measure whether engineers trust agent outputs or accept generated changes. The observability layer tracks three outcome-based trust KPIs across OTel, Langfuse, and Backstage Analytics:
+Technical telemetry (latency, token usage, HTTP error rates) alone does not measure whether engineers trust agent outputs or accept generated changes. The observability layer tracks three outcome-based trust KPIs across OTel, Langfuse (optional sink, ADR-003), and Backstage Analytics. Governing decision (SD-20 resolved): the V1 baseline per [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md) counts explicit thumbs up/down (`(tenantId, runId, traceId)`) and deterministic ratios (HITL approval/rejection, stop-reason distributions); PR merge/revert polling is deferred as `DF-17`:
 
 1. **Agent PR Merge vs. Close-Without-Merge Rate:**
    - Correlate GitHub/GitLab `pull_request.closed` webhook outcomes (`merged` vs. `closed_unmerged` and post-merge diff churn) back to the originating `runId`, `skillId`, and `modelGenerationProfile` via deterministic branch prefixes and PR metadata trailers.
