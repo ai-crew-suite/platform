@@ -95,7 +95,7 @@ This staging file collects all raw research and design notes related to the deve
 ### Typed Schedule Policy Schema & Safe Defaults (P17)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P17 - Schedule overlap and missed-run semantics) -->
 
-* **Strict Schedule Policy Contract:** Define a runtime-validated schema for recurring automation policies requiring explicit `overlapPolicy`, `timezone`, and bounded catch-up behavior—defaulting to non-overlapping (`skip`) execution so authors cannot accidentally create self-stacking background loops.
+* **Strict Schedule Policy Contract (OWN-11 resolved — Subsystem 01 authoring surface, `P17`):** Define a runtime-validated schema for recurring automation policies requiring explicit `overlapPolicy`, `timezone`, and bounded catch-up behavior—defaulting to non-overlapping (`skip`) execution so authors cannot accidentally create self-stacking background loops. **Ownership split (OWN-11 — resolved):** Subsystem 01 owns **optional declarative schedule templates/defaults** on workflow definitions (P11); compiling a workflow definition **never** activates a live schedule — activation requires explicit control-plane creation/update by Subsystem 06. The policy fields declared here are templates only; lifecycle enforcement (overlap `SKIP`/`BUFFER_ONE`/`CANCEL_OTHER`, IANA timezone + deterministic jitter, bounded catch-up, pause-on-failure, skipped/recovered occurrences in `RunStore`) is owned by **Subsystem 02** ([RFC-501](../../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md)) (`P17`); anti-proliferation quotas/floors/`AuditLogSink` records are owned by **Subsystem 07** (`P11`).
 
 ### Category-Level Multi-Destination Fan-Out in Workflows
 <!-- Source: incoming/TOOLS.md -->
