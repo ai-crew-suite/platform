@@ -334,6 +334,8 @@ addChoice(
 ): this;
 ```
 
+* **Scoped branch exit types (BD-03 / 3.1.UR-04 — resolved):** Structured branch builders (`addBranch(...)` / named branch callbacks) accept a scoped branch builder and **return** the updated builder, so TypeScript captures each branch's exit `TCurrentState`. At an exclusive-choice join, downstream state is the **discriminated union** of branch exit states (`BranchAExit | BranchBExit`) — never an intersection. Fields guaranteed across all branches are directly accessible; branch-specific fields require discriminant narrowing. See `§Structured Path-Aware Type Inference (BD-03 / 3.1.UR-04 — resolved)` below.
+
 * **Pure Non-Mutating Guardrail:** The `router` function receives a deeply frozen `Readonly<TState>` snapshot. It must never mutate state, return state deltas, or perform write side effects—its sole responsibility is returning a target node identifier string.
 * **Compile-Time & Runtime Target Verification:** `.compile()` validates returned target identifiers against declared steps, loops, signal gates, and terminal outcomes (and flags unguarded backward cycles lacking a termination path). At runtime, if a dynamic branch resolves to an unregistered node name, the engine fails closed with a `TopologyRoutingError`.
 * **IDE Type Inference:** Full Zod `stateSchema` type inference propagates into `router(state, ctx)` for compile-time property checking and autocomplete.
@@ -388,7 +390,7 @@ addParallelForEach<TItem, TBranchOutput = Record<string, unknown>>(
 
 * **Branch Handler Signature (`(item, state, ctx)`):** Unlike top-level steps, steps inside `pipeline` receive the isolated collection element `item: Readonly<TItem>` as their first argument, followed by a deeply frozen `state: Readonly<TState>` snapshot and `ctx: AgentContext<TInput, THelpers>`.
 * **Global State Read-Only Isolation:** Parallel branches can read shared configuration from parent `state` (never raw credentials, which resolve via `CapabilityGateway` + Token Broker) but cannot mutate parent `TState` directly during concurrent execution—preventing race conditions.
-* **Atomic Fan-In Reduction:** Once all branches settle, `reduce(results, state)` maps the ordered collection of branch outputs into a `Partial<TState>` delta that is merged and validated against `stateSchema`.
+* **Atomic Fan-In Reduction:** Once all branches settle, `reduce(results, state)` maps the ordered collection of branch outputs into a `Partial<TState>` delta that is merged and validated against `stateSchema`. **Path-aware type inference (BD-03 / 3.1.UR-04 — resolved):** the reducer receives `readonly TBranchOutput[]` (or a keyed object for named parallel branches, preserving failure union types when `collect-errors` is configured) and its inferred delta flows downstream without assuming a non-empty array guarantees element `0`. See `§Structured Path-Aware Type Inference (BD-03 / 3.1.UR-04 — resolved)` below.
 
 ### `.addHypothesisFork(name, config)` — Multi-Hypothesis Simulation Branching
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .addHypothesisFork(name, config)) -->
@@ -414,6 +416,54 @@ addHypothesisFork<TBranches extends Record<string, (subBuilder: WorkflowBuilder<
 * **Deep-Cloned State Isolation:** Each branch starts from a deeply frozen, isolated snapshot of `currentState`. Step deltas inside `branches.strategyA` mutate only that branch's local state trajectory and are completely invisible to `branches.strategyB`, eliminating concurrent race conditions.
 * **Strongly-Typed Convergence (`merge`):** Parameterizing `TBranches` preserves exact branch key autocomplete (`results.scaleUpReplicas`, `results.upgradeInstanceSize`) on `branchResults`. `merge` must be a pure, deterministic evaluation function returning a `Partial<TState>` delta that is merged and validated against `stateSchema`.
 * **Compile-Time Validation:** `.compile()` verifies that `branches` defines at least two distinct non-empty sub-pipelines and validates all nested node names under scoped identifiers (`${forkName}.${branchKey}.${stepName}`).
+
+### Structured Path-Aware Type Inference (BD-03 / 3.1.UR-04 — resolved)
+<!-- BD-03 / 3.1.UR-04 resolution — normative. No new ADR/RFC: resolved directly in Subsystem 01 discovery. -->
+
+> **Governing resolution:** Resolved in Subsystem 01 discovery. No new ADR/RFC was created; the prose + compile-pass/compile-fail standard below is the contract a requirements pass will quote. `3.1.UR-04` (type guarantees at branch joins) is closed by this subsection.
+
+#### 1. Dual state type parameters
+
+The builder separates the full declared Zod state schema (what the schema permits) from the state guaranteed present on the current path (what prior steps have proven):
+
+```typescript
+export interface WorkflowBuilder<
+  TDeclaredState,      // full declared Zod state schema
+  TCurrentState,       // state guaranteed present on this path
+  TInput,
+  THelpers,
+> { /* ... */ }
+
+type MergeDelta<TCurrentState, TDelta> =
+  Omit<TCurrentState, keyof TDelta> & TDelta;
+```
+
+#### 2. `.addStep()` — field-overwrite merge
+
+`.addStep()` infers the step's output delta type `TDelta` and computes the next guaranteed state as `Omit<TCurrentState, keyof TDelta> & TDelta` (a field-overwrite merge) — never erasing to `Partial<TState>` and never blindly intersecting types. Optional properties are never treated as guaranteed: a field remains in `TCurrentState` only if it is required with a proven value on this path; writing an optional value does not promote it.
+
+#### 3. Scoped branch builders returning exit types (`.addChoice`)
+
+Branch callbacks receive a scoped branch builder and **return** the updated builder, so TypeScript captures each branch's exit `TCurrentState`. At an exclusive-choice join, downstream state is the **discriminated union** of branch exit states (`BranchAExit | BranchBExit`) — never an intersection. Fields guaranteed across all branches are directly accessible; branch-specific fields require discriminant narrowing (e.g., `if (state.branch === 'A') …`).
+
+#### 4. Parallel fan-out / fan-in reducers (`.addParallelForEach`)
+
+The reducer receives `readonly TBranchOutput[]` — or a keyed object for named parallel branches, preserving failure union types when `collect-errors` is configured — and its inferred delta is applied downstream. The type system must not assume a non-empty array guarantees element `0` (`results[0]` stays `TBranchOutput | undefined`).
+
+#### 5. Conservative fallback & runtime Zod validation
+
+Arbitrary named jumps (`goto`/forward references), skipped steps, recovery handlers (`onRollback`, `onMaxRetriesExceeded`), and conditional loops fall back conservatively to `TDeclaredState` (or to an explicit validated entry schema when the definition declares one). Runtime Zod validation stays active at every step boundary regardless of static guarantees; compile-time types narrow authoring errors, never bypass the runtime checks.
+
+#### 6. Compile-pass / compile-fail proof standard
+
+Subsystem 01 SDK test suites must include static TypeScript type tests proving the guarantees above, using `@ts-expect-error` compile-fail cases alongside compile-pass cases:
+
+* branch-only fields are inaccessible without discriminant narrowing (compile-fail), and accessible after narrowing (compile-pass);
+* shared guaranteed fields are directly accessible after a join (compile-pass);
+* discriminant narrowing selects the correct union arm (compile-pass);
+* optional-property updates do not promote the field to guaranteed (compile-fail);
+* skipped steps and recovery handlers reset downstream guarantees to `TDeclaredState` (compile-fail for path-specific fields, compile-pass for declared fields);
+* empty/partial parallel collections never yield a guaranteed element `0` (compile-fail for `results[0].field` without an undefined check; compile-pass with it).
 
 ### `.requireApproval(name, config)` — Durable Human-in-the-Loop (HITL) Gate
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .requireApproval(name, config)) -->
