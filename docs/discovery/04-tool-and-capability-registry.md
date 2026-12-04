@@ -716,26 +716,40 @@ The capability layer separates **static policy metadata** (owned by `CapabilityC
 ### Canonical Capability Category Taxonomy & `approval` Category Contract
 <!-- Source: incoming/TOOLS_CATEGORIES.md (Sections: Mapping Koine to Crew Suite, Approval) -->
 
-To prevent capability namespace drift across legacy Koine prototypes and Crew Suite packages, `CapabilityCatalog` enforces a canonical kebab-case category taxonomy, beginning with the **`approval`** capability family. Use the category IDs below; `scm`, `incidents`, and `scorecards` are the standardized IDs for their domains. The prior category labels `vcs`, `incident-management`, and `quality-scorecards` are historical only, not runtime aliases:
+To prevent capability namespace drift across legacy Koine prototypes and Crew Suite packages, `CapabilityCatalog` enforces the canonical 30-category taxonomy (**CF-10 resolved**) defined in `docs/incoming/TOOLS_CATEGORIES.md`, beginning with the **`approval`** capability family. Use the category IDs below; `scm`, `incidents`, and `scorecards` are the standardized IDs for their domains. The prior category labels `vcs`, `incident-management`, and `quality-scorecards` are historical only, not runtime aliases. Adjacent work/governance domains are cleanly separated: `ticketing` covers engineering work items, `customer-ops` covers external support/CRM, `incidents` covers live paging/incident response, `approval` covers external approval gates, and `change-management` covers ITIL change records, freeze windows, CMDB impact, and compliance evidence:
 
-1. **Canonical 18-Category Capability Taxonomy:**
-   - Standardize all `CapabilityDescriptor.category` values across the platform to 18 canonical categories. Recognize only explicitly documented spelling aliases (currently `featureflags` for `feature-flags`); the former `vcs`, `incident-management`, and `quality-scorecards` labels are not category aliases:
+> **Governing decision (CF-10 resolved; SD-07 open):** The canonical 30-category taxonomy contract is resolved and preserves `CD-16` standardized IDs. External connectors in `change-management`, `approval`, `identity`, or `finops` act strictly as capability adapters invoked through `CapabilityGateway` ([RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)) — never as the platform Policy Enforcement Point (PEP) or authoritative audit store. Runtime PEP evaluation (`CapabilityGateway` + `PolicyEvaluator` per [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) / `RFC-400`) and tamper-evident WORM audit logging (`AuditLogSink` per [ADR-008](../adr/ADR-008-shared-redaction-engine-and-compliance-posture.md) / [RFC-004](../rfc/RFC-004-shared-redaction-policy-and-boundary-enforcement.md)) remain platform-core primitives. `SD-07` remains open strictly to decide which subset of these 30 categories ships with first-party bundled drivers at V1 launch (further refined in the Subsystem 04 requirements pass).
+
+1. **Canonical 30-Category Capability Taxonomy:**
+   - Standardize all `CapabilityDescriptor.category` values across the platform to the canonical 30 categories (alphabetical, per `docs/incoming/TOOLS_CATEGORIES.md`). Recognize only explicitly documented spelling aliases (currently `featureflags` for `feature-flags`); the former `vcs`, `incident-management`, and `quality-scorecards` labels are not category aliases:
+     - `ai-engineering` (Langfuse, LangSmith, Braintrust, Promptfoo, LiteLLM, Portkey)
+     - `api-management` (Kong, Apigee, AWS API Gateway, Postman, SwaggerHub, Gravitee, Tyk)
      - `approval` (ServiceNow Change Management, Jira Service Management Approvals, Harness CD, GitHub Environments, Opal/Veza, Temporal HITL)
      - `artifact` (Artifactory, Harbor)
      - `booking` (Exchange, Google Workspace resources, Robin, Envoy)
+     - `catalog` (Backstage Software Catalog & Scaffolder, Cortex, OpsLevel, Port, Atlassian Compass)
      - `cd` (ArgoCD, Flux, Spinnaker)
+     - `change-management` (ServiceNow, Jira Service Management, BMC Helix ITSM, Ivanti Neurons, Freshservice, Kosli, Sleuth, GLPI, Combodo iTop)
      - `ci` (GitHub Actions, Jenkins, CircleCI, Buildkite)
      - `communication` (Slack, Mattermost, Zulip)
+     - `customer-ops` (Salesforce, Zendesk, Intercom, HubSpot, Freshdesk)
+     - `databases` (Snowflake, Databricks, Neon, PlanetScale, AWS RDS, Pinecone, Weaviate, Qdrant, Liquibase / Flyway, DataHub / Amundsen)
      - `documentation` (Confluence, Notion, Quip)
      - `email` (Microsoft 365, Google Workspace, Amazon SES)
+     - `event-brokers` (Apache Kafka, AWS SQS / SNS / EventBridge, RabbitMQ, Google Pub/Sub, NATS)
      - `feature-flags` (alias `featureflags`: Flagsmith, OpenFeature)
      - `finops` (CloudCost, Kubecost)
+     - `identity` (Okta, Microsoft Entra ID, Auth0, Teleport, StrongDM, Opal, AWS IAM Identity Center)
      - `incidents` (PagerDuty, OpsGenie)
      - `infrastructure` (Terraform, Pulumi, Crossplane, Humanitec, Vault)
+     - `mlops` (MLflow, Weights & Biases, Hugging Face Hub, AWS SageMaker, Google Cloud Vertex AI)
+     - `networking` (Cloudflare, AWS Route 53, Akamai, Fastly, Let's Encrypt / cert-manager, HashiCorp Consul)
      - `observability` (Datadog, New Relic, Grafana)
+     - `runtime` (Kubernetes, AWS ECS / Lambda, Google Cloud Run, HashiCorp Nomad, OpenShift, Rancher)
      - `scorecards` (Soundcheck, Cortex, OpsLevel, Lighthouse, Compass)
      - `scm` (GitHub, GitLab, Gitea)
      - `security` (Snyk, Trivy, SonarQube)
+     - `storage` (AWS S3, Google Cloud Storage, Azure Blob Storage, MinIO, Cloudflare R2)
      - `testing` (TestRail, Codecov, Playwright)
      - `ticketing` (Jira, Linear, GitHub Issues, Asana)
 ### Default Driver Candidates & Base Intent Catalog
@@ -910,10 +924,10 @@ The incoming catalog proposes default integration candidates and per-category ba
      - `WRITE_LOW` (User OBO required): `createTicket`, `updateTicket`, `transitionTicket`, `linkTickets`, `createBoard`, `createColumn`, `setColumnWipLimit`, `moveCard`, `createSprint`, `startSprint`, `assignToSprint`, `createMilestone`, `linkToMilestone`, `setEstimate`, `logWorkTime`.
      - Mandatory `WRITE_HIGH` HITL (User OBO required): `archiveBoard`, `closeSprint` (with ticket rollover), `updateProjectHealth` (executive stakeholder status updates), and closing external customer-facing support tickets.
 
-### `catalog` & `identity` Category Capability Contracts (20-Category Canonical Taxonomy)
+### `catalog` & `identity` Category Capability Contracts (30-Category Canonical Taxonomy)
 <!-- Source: incoming/TOOLS_CATEGORIES.md (Section: Major Missing Categories in the Backstage Ecosystem) -->
 
-Expanding the canonical capability taxonomy from 18 to **20 kebab-case categories** adds native Internal Developer Portal (`catalog`) and Just-in-Time access governance (`identity`) primitives:
+Expanding the canonical capability taxonomy to **30 kebab-case categories** adds native Internal Developer Portal (`catalog`) and Just-in-Time access governance (`identity`) primitives:
 
 1. **`catalog` Category Contract (alias `idp` — Software Catalog, Scaffolder & Ownership):**
    - **Supported Providers:** Backstage Software Catalog, Backstage Scaffolder, Backstage TechDocs, Port, Cortex, OpsLevel, and Configure8.
@@ -929,10 +943,10 @@ Expanding the canonical capability taxonomy from 18 to **20 kebab-case categorie
      - `grantTemporaryAccess` requires a strict, bounded `expiresAt` TTL (default ceiling `<= 8 hours`) so elevated sessions auto-revoke deterministically.
      - `CapabilityGateway` blocks self-approval on all `identity` elevation intents and records non-repudiable `AuditLogSink` entries capturing grantor, target principal, role/entitlement, TTL, and approval ID.
 
-### `runtime` & `api-management` Category Capability Contracts (22-Category Canonical Taxonomy)
+### `runtime` & `api-management` Category Capability Contracts (30-Category Canonical Taxonomy)
 <!-- Source: incoming/TOOLS_CATEGORIES.md (Section: Major Missing Categories in the Backstage Ecosystem — Part 2) -->
 
-Adding day-2 container/serverless operations (`runtime`) and API gateway lifecycle management (`api-management`) completes the **22-category canonical capability taxonomy**:
+Adding day-2 container/serverless operations (`runtime`) and API gateway lifecycle management (`api-management`) completes part of the **30-category canonical capability taxonomy**:
 
 1. **`runtime` Category Contract (alias `compute` — Day-2 Kubernetes, Serverless & Container Operations):**
    - **Supported Providers:** Kubernetes (`@backstage/plugin-kubernetes-backend`), AWS ECS / Lambda, Google Cloud Run, HashiCorp Nomad, Red Hat OpenShift, and Rancher.
@@ -950,19 +964,19 @@ Adding day-2 container/serverless operations (`runtime`) and API gateway lifecyc
      - Mandatory `WRITE_HIGH` HITL: `createApiKey` and `revokeApiKey`.
    - **Zero-Plaintext Key Issuance Invariant:** `createApiKey` stores the generated secret directly into the enterprise secret store (Vault / Secrets Manager) and returns only `{ keyId, secretRef, scopes, expiresAt }` metadata—never exposing raw API key material to Temporal history or the LLM context window.
 
-### `crm` & `data-ops` Category Capability Contracts (24-Category Canonical Taxonomy)
+### `customer-ops` & `databases` Category Capability Contracts (30-Category Canonical Taxonomy)
 <!-- Source: incoming/TOOLS_CATEGORIES.md (Section: Major Missing Categories in the Backstage Ecosystem — Part 3) -->
 
-Adding external customer/SLA context (`crm`) and database/schema lifecycle management (`data-ops`) completes the **24-category canonical capability taxonomy**:
+Adding external customer/SLA context (`customer-ops`) and database/schema lifecycle management (`databases`) completes part of the **30-category canonical capability taxonomy**:
 
-1. **`crm` Category Contract (alias `customer-support` — Customer Account Context & Escalations):**
+1. **`customer-ops` Category Contract (Customer Account Context & Escalations):**
    - **Supported Providers:** Salesforce, Zendesk, Intercom, HubSpot, and Freshdesk (strictly separated from internal engineering `ticketing`).
    - **Standard Intents & Risk Tiers:**
      - `READ` (DLP-scrubbed + mandatory taint): `getCustomerAccount`, `getSupportTicket`, `getCustomerSla`.
      - `WRITE_LOW` (User OBO required): `linkSupportTicketToIssue`.
      - Mandatory `WRITE_HIGH` HITL (User OBO required): `updateSupportTicketStatus` (especially any status transition or comment visible to external customers).
    - **Untrusted Customer Input Invariant:** Because support tickets originate from external customers, `getSupportTicket` unconditionally sets `tainted = true` on the workflow state, scrubs customer PII/PHI via DLP middleware, and wraps content in per-turn randomized `<external_data_...>` boundary delimiters.
-2. **`data-ops` Category Contract (alias `databases` — Database Lifecycle, Migrations & Data Lineage):**
+2. **`databases` Category Contract (Database Lifecycle, Migrations & Data Lineage):**
    - **Supported Providers:** Snowflake, Databricks, Neon, PlanetScale, AWS RDS, Liquibase / Flyway, and DataHub / Amundsen.
    - **Standard Intents & Risk Tiers:**
      - `READ`: `getSlowQueries` (literal-scrubbed SQL fingerprints), `getDatasetLineage`.
@@ -970,10 +984,10 @@ Adding external customer/SLA context (`crm`) and database/schema lifecycle manag
      - Mandatory `WRITE_HIGH` HITL: `runSchemaMigration` and `restoreSnapshot`.
    - **Pre-Migration Safety Invariant:** Every `runSchemaMigration` or `restoreSnapshot` requires a pre-flight `dryRun` DDL/migration plan, `get_entity_neighborhood` downstream service blast-radius check, system-level blast-radius lease, and a verified pre-change `takeDatabaseSnapshot` recovery checkpoint.
 
-### `storage` & `messaging` Category Capability Contracts (26-Category Canonical Taxonomy)
+### `storage` & `event-brokers` Category Capability Contracts (30-Category Canonical Taxonomy)
 <!-- Source: incoming/TOOLS_CATEGORIES.md (Section: Major Missing Categories in the Backstage Ecosystem — Part 4) -->
 
-Adding raw object/blob storage (`storage`) and asynchronous event-bus/queue operations (`messaging`) completes the **26-category canonical capability taxonomy**:
+Adding raw object/blob storage (`storage`) and asynchronous event-bus/queue operations (`event-brokers`) completes part of the **30-category canonical capability taxonomy**:
 
 1. **`storage` Category Contract (Object, Blob & File Storage):**
    - **Supported Providers:** AWS S3, Google Cloud Storage, Azure Blob Storage, MinIO, and Cloudflare R2.
@@ -981,25 +995,25 @@ Adding raw object/blob storage (`storage`) and asynchronous event-bus/queue oper
      - `READ`: `listObjects`, `getObject` (UTF-8 text capped at `<= 4,000` tokens, DLP-scrubbed, and wrapped in `<external_data_...>` delimiters; binary/large objects stream directly to `ArtifactSink` quarantine without entering Temporal history).
      - `WRITE_LOW`: `putObject` (tenant-scoped scratch/output prefixes), `generatePresignedUrl` (read-only `GET` URLs capped at `<= 15 minutes` TTL, with query signatures stripped from logs/traces).
      - Mandatory `WRITE_HIGH` HITL: `putObject` (production/shared buckets), `deleteObject`, and `setBucketLifecycle`.
-2. **`messaging` Category Contract (alias `streaming` — Event Buses, Queues & Topics):**
+2. **`event-brokers` Category Contract (Event Buses, Queues & Topics):**
    - **Supported Providers:** Apache Kafka (Confluent, Strimzi), AWS SQS / SNS / EventBridge, RabbitMQ, Google Pub/Sub, and NATS.
    - **Standard Intents & Risk Tiers:**
      - `READ`: `getTopicLag`, `listDeadLetterMessages` (capped at `<= 25` sampled messages, DLP-scrubbed, wrapped in `<external_data_...>` delimiters, and unconditionally setting `tainted = true`).
      - `WRITE_LOW` (`dev`/`staging`) / Mandatory `WRITE_HIGH` HITL (`prod`): `publishEvent` and `registerEventSchema` (enforcing backward/full schema compatibility checks).
      - Mandatory `WRITE_HIGH` HITL: `replayDeadLetterQueue` (requires bounded `maxMessages` and `rateLimitPerSec` parameters to prevent downstream thundering herds) and `purgeQueue`.
 
-### `dns` & `ai` Category Capability Contracts (28-Category Canonical Taxonomy)
+### `networking` & `mlops` Category Capability Contracts (30-Category Canonical Taxonomy)
 <!-- Source: incoming/TOOLS_CATEGORIES.md (Section: Major Missing Categories in the Backstage Ecosystem — Part 5) -->
 
-Adding imperative edge/DNS operations (`dns`) and AI/MLOps lifecycle governance (`ai`) completes the **28-category canonical capability taxonomy**:
+Adding imperative edge/DNS operations (`networking`) and AI/MLOps lifecycle governance (`mlops`) completes part of the **30-category canonical capability taxonomy**:
 
-1. **`dns` Category Contract (alias `networking` — Domains, TLS Certificates & Traffic Edge):**
+1. **`networking` Category Contract (Domains, TLS Certificates & Traffic Edge):**
    - **Supported Providers:** Cloudflare, AWS Route 53, Akamai, Fastly, Let's Encrypt / cert-manager, and HashiCorp Consul.
    - **Standard Intents & Risk Tiers:**
      - `WRITE_LOW` (`dev`/`staging` or path-scoped): `issueCertificate`, `renewCertificate`, `purgeCdnCache` (path/surrogate-key scoped only).
      - Mandatory `WRITE_HIGH` HITL: `upsertDnsRecord`, `deleteDnsRecord`, `toggleMaintenanceMode`, and full-zone `purgeCdnCache` (`purgeEverything: true`).
    - **Edge Blast-Radius Invariant:** Production DNS/maintenance mutations require `get_entity_neighborhood` blast-radius hydration, a `dryRun` record diff, and post-mutation DNS/TLS health verification (`verifyStateActivity`).
-2. **`ai` Category Contract (alias `mlops` — Model Registries, Prompt Versions & Vector Stores):**
+2. **`mlops` Category Contract (Model Registries, Prompt Versions & Vector Stores):**
    - **Supported Providers:** Weights & Biases, MLflow, Hugging Face Hub, LangSmith / Braintrust, Pinecone, and Weaviate.
    - **Standard Intents & Risk Tiers:**
      - `READ`: `getModelMetrics`.
@@ -1013,7 +1027,7 @@ Adding imperative edge/DNS operations (`dns`) and AI/MLOps lifecycle governance 
 To support multi-destination orchestration (such as broadcasting incident alerts across Slack and PagerDuty concurrently without hardcoding vendor strings in workflows), `CapabilityCatalogReader` supports **category-grouped discovery** mediated by `CapabilityGateway`:
 
 1. **Principal-Filtered Category Discovery (`listByCategory`):**
-   - Expose `listByCategory(category: CapabilityCategory, principalContext)` returning deep-frozen, read-only `CapabilityDescriptor` metadata for all capabilities in that canonical 28-category namespace (normalizing legacy `TOOLS.md` category names: `kubernetes -> runtime`, `project-management -> ticketing`, `compliance -> security`, `cloud-providers -> infrastructure`).
+   - Expose `listByCategory(category: CapabilityCategory, principalContext)` returning deep-frozen, read-only `CapabilityDescriptor` metadata for all capabilities in that canonical 30-category namespace (normalizing legacy `TOOLS.md` category names: `kubernetes -> runtime`, `project-management -> ticketing`, `compliance -> security`, `cloud-providers -> infrastructure`).
    - Lookups **never** return executable `Tool.invoke` methods; every resolved capability executes exclusively through `CapabilityGatewayClient.invoke(...)` with zero `any` type assertions and zero raw credentials in `CapabilityInvocationContext`.
 2. **Typed Invocation Envelope (`CapabilityInvocationResult`):**
    - Standardize gateway outputs around `{ capabilityId, category, providerInstanceId, output, summary, executedAt, auditEventId }` so multi-destination workflows receive uniform, DLP-scrubbed results across heterogeneous providers.
