@@ -486,7 +486,7 @@ Prompt edits, skill updates, and model version bumps can silently break tool-cal
    - **Sanitized Trace Harvesting:** Scrub secrets, tokens, and PII/PHI from edge-case production traces before promoting them into curated **Promptfoo / DeepEval / Langfuse** evaluation datasets (`golden-core-workflows`, `security-red-team`, `skill-routing`).
    - **Multi-Provider Failover Matrix:** Run the Golden Dataset across **every configured provider** in the target `ModelRegistry` fallback chain whenever prompts, `SKILL.md` bundles, or model mappings change.
    - **Three-Layer Grading Assertions:**
-     1. *Deterministic Trajectory Assertions:* Verifies `ask_clarification` invocation on ambiguous inputs, `WRITE_HIGH` HITL gating, and strict ISO-8601 offset dates.
+     1. *Deterministic Trajectory Assertions:* Verifies `ask_questions` (CF-14 resolved canonical name; `ask_clarification` retired) invocation on ambiguous inputs, `WRITE_HIGH` HITL gating, and strict ISO-8601 offset dates.
      2. *Deterministic Security Invariants:* Verifies canary secrets never leak and unauthorized tools are never invoked under indirect prompt-injection tests.
      3. *LLM-as-a-Judge (`generateObject`):* Pinned judge model scores semantic accuracy and anti-sycophancy against reference outcomes.
 3. **Canary & Read-Only Shadow Rollouts:**

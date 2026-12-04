@@ -309,7 +309,9 @@ To prevent past incident logs from polluting routine scaffolding or catalog-look
 - **Scrubbed Delta Streaming:** `ModelExecutor` emits token deltas and step milestones through the pre-egress redaction filter as they are generated rather than buffering until full turn completion.
 - **Chain-of-Thought (`thinking`) Exposure Controls:** Raw extended reasoning blocks are excluded from Slack/Teams egress entirely and collapsed by default in the Backstage UI (or suppressed in regulated HIPAA/FINRA workspaces where internal reasoning traces are restricted to `AuditLogSink`).
 
-### Ambiguity Containment: Read-First Grounding, Confidence Gate & `ask_clarification`
+### Ambiguity Containment: Read-First Grounding, Confidence Gate & `ask_questions` — CF-14 resolved
+
+> **Governing decision (CF-14 resolved):** Standardized on **`ask_questions`** as the canonical built-in clarification tool name (supporting `1..N` structured questions with typed options or free-text in a single turn over `RFC-002` §2.3 `suspend` envelopes and `RFC-006` `AgentStreamPart` UI events); `ask_clarification` retired as a duplicate naming artifact. See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) §2.3 and [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md).
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 24: Ambiguity and Over-Eagerness) -->
 
 To prevent over-eager agents from guessing production targets, wrong templates, or incorrect owners before launching expensive multi-step runs:
@@ -320,9 +322,9 @@ To prevent over-eager agents from guessing production targets, wrong templates, 
 2. **Intent-Confidence & Blast-Radius Routing Gate:**
    - **High Confidence + `READ`:** Execute immediately without prompting.
    - **Medium Confidence + `READ`:** Execute the most likely read query and surface a one-click pivot suggestion (e.g., *"Showing staging logs—switch to production?"*).
-   - **Low Confidence OR Any Mutating Action (`WRITE_LOW` / `WRITE_HIGH`):** Require explicit confirmation of critical parameters (target environment, repository, owner group) via `ask_clarification` before invoking mutating tools or sub-agents.
-3. **First-Class `ask_clarification` Tool Contract:**
-   - Expose a typed `ask_clarification` tool validated by **Zod** (`{ question: string, options?: Array<{ id: string, label: string, description?: string }>, blockingReason: string, allowFreeText?: boolean }`) that yields control deterministically to Temporal.
+   - **Low Confidence OR Any Mutating Action (`WRITE_LOW` / `WRITE_HIGH`):** Require explicit confirmation of critical parameters (target environment, repository, owner group) via `ask_questions` before invoking mutating tools or sub-agents.
+3. **First-Class `ask_questions` Tool Contract (CF-14 resolved):**
+   - Expose a typed `ask_questions` tool validated by **Zod** supporting `1..N` structured questions with typed options or free-text in a single turn (`{ questions: Array<{ id: string, prompt: string, options?: Array<{ id: string, label: string, description?: string }>, blockingReason: string, allowFreeText?: boolean }> }`) that yields control deterministically to Temporal via `RFC-002` §2.3 `suspend` envelopes and `RFC-006` `AgentStreamPart` UI events.
 
 ### Model-Agnostic Failover Router, Redis Circuit Breakers & Transcript Normalization
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 25: Model Lock-In and Fallback Routing) -->
@@ -835,7 +837,9 @@ Even when prompts are compiled through a priority-budgeted layout tree, tokenize
 
 * **Immediate Schema/Policy Repair Before PR Creation:** By returning inline validation diagnostics (`file`, `line`, `ruleId`, `message`) inside the write tool's response payload, the agent observes syntax, schema, or OPA policy violations on the very next step of its tool-calling loop and self-corrects in place—avoiding wasted CI cycles, broken PRs, and late outer Stop-Hook failures.
 
-### Structured Clarification Tool (`ask_questions`) Over Ambiguous Guessing
+### Structured Clarification Tool (`ask_questions`) Over Ambiguous Guessing — CF-14 resolved
+
+> **Governing decision (CF-14 resolved):** `ask_questions` is the canonical built-in clarification tool name (supporting `1..N` structured questions with typed options or free-text in a single turn over `RFC-002` §2.3 `suspend` envelopes and `RFC-006` `AgentStreamPart` UI events); `ask_clarification` retired as a duplicate naming artifact. See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) §2.3 and [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md).
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 22: Interactive Mid-Turn Clarification Tools (ask_questions)) -->
 
 * **Anti-Guessing Prompt & Tool Contract:** The runtime exposes a built-in `ask_questions` tool (supporting single-select choices, multi-select options, bounded text/number inputs, and explicit approval confirmations) and instructs the model to invoke `ask_questions` whenever target environment, blast radius, or destructive parameters are ambiguous—rather than guessing defaults or exiting the multi-step workflow prematurely.
