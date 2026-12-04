@@ -396,6 +396,7 @@ LLMs must never compute relative dates, Daylight Saving Time (DST) transitions, 
 
 ### Voice-Optimized Concise Output Mode
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 46: Voice, Audio, and Real-Time Interruption) -->
+<!-- Resolved SD-05 (2026-12-04): see docs/requirements/RELEASE-SCOPE.md `3.3.UR-03`, ADR-016, and RFC-008. With `voiceMode: true`, the model emits a concise `spokenSummary` in `AgentStreamPart` (RFC-006) alongside full visual/structured output; `useVoiceSession()` bridges it client-side. -->
 
 - **Spoken vs. Visual Dual-Channel Formatting:** When `channelSurface === 'voice'`, `ModelExecutor` constrains spoken text responses to **1–3 concise, natural sentences** (omitting Markdown tables, raw stack traces, and 40-character commit hashes) while emitting structured visual cards out-of-band to the Backstage UI / Slack stream.
 
@@ -636,6 +637,7 @@ When `dataRedaction.enabled` is active on the workflow or tenant policy, `ModelE
 
 ### Voice Input Pipeline: Two-Step Transcription Before RAG & LLM Execution
 <!-- Source: incoming/AUDIO_PROMPTS_AND_TRANSCRIPTION.md (Sections: Transcription with Models — The Standard Two-Step Pipeline, The Real-Time Alternative: Streaming Transcription, Summary of Architectural Trade-offs) -->
+<!-- Resolved SD-05 (2026-12-04): see docs/requirements/RELEASE-SCOPE.md `3.3.UR-03`, ADR-016, and RFC-008. Voice input follows the two-step transcription-then-generation pipeline; transcription runs in the out-of-process Voice Worker, and finalized text enters the standard agent pipeline. -->
 
 To allow engineers to speak to the platform without sacrificing prompt interception, RAG grounding, egress redaction, or auditability, voice inputs must use a **two-step transcription-then-generation pipeline** rather than single-step audio-to-text multimodal calls:
 

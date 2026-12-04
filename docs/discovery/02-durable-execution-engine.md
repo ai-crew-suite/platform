@@ -592,6 +592,7 @@ Platform SREs can freeze or restrict the entire agent fleet in `< 50ms` without 
 
 ### Voice-to-Temporal Boundary & Barge-In Signal Bridging
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 46: Voice, Audio, and Real-Time Interruption) -->
+<!-- Resolved SD-05 (2026-12-04): see docs/requirements/RELEASE-SCOPE.md `3.2.UR-03`, ADR-016, and RFC-008. Audio stays in the out-of-process Voice Worker; Temporal receives only finalized, redacted text and idempotent `steer`/`abort` signals dispatched by the control plane. -->
 
 - **Zero Raw Audio Frames in Temporal History:** Real-time PCM/Opus audio streams and word-by-word TTS packets never traverse Temporal Workflows or Activities; Temporal receives only finalized, DLP-scrubbed text intents and emits structured action milestones.
 - **Voice Barge-In Signal Mapping:** Spoken mid-execution redirections (*"Wait—check `auth-service` instead"*) translate directly into `steerSignal` or `abortSignal` invocations on the active session's Temporal Workflow.
