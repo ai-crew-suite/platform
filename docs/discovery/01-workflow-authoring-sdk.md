@@ -804,6 +804,8 @@ addInterceptor(interceptor: WorkflowInterceptor<TState, TInput, THelpers>): this
 ### `.configureResilience(config)` — Declarative Retry Policies & Circuit Breakers
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureResilience(config)) -->
 
+> **Governing decision (ADR-014 / RFC-002):** CF-03 / BD-10 are resolved. The author-facing sketch below is superseded: the `circuitBreakers` field is **removed** from `WorkflowResilienceConfig` (Q12) — cooldown thresholds govern shared dependencies across all workflows on a worker and live in operator `app-config.yaml` / typed `config.d.ts` (`3.6.PL-11`), validated at boot. `CircuitBreakerOpenError` is **removed** from the mandatory non-retryables (Q4) because a cooling dependency is `retry_after`, never terminal. Retry fields compile into the clamped `StepRetryPolicy` / `WorkflowResilienceConfig` shapes of RFC-002 §2.4, with platform clamping ceilings `[TBD: threshold]`. Dependency health uses per-worker local cooldowns behind the `CooldownRegistry` port (Option E1), and Temporal's L1 retry policy owns all same-target retries (Option B1).
+
 `.configureResilience()` registers workflow-wide exponential backoff policies, non-retryable terminal error classifications, and per-capability circuit breakers (`WorkflowResilienceConfig`), eliminating manual `try/catch` retry boilerplate inside step handlers.
 
 #### 1. Typed Method Signature & `WorkflowResilienceConfig` Contract

@@ -952,6 +952,8 @@ To evolve Graph IR topologies and `TState` shapes safely across rolling worker d
 ### Temporal `RetryPolicy` Compilation & Fast-Fail Circuit Breaking
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureResilience(config)) -->
 
+> **Governing decision (ADR-014 / RFC-002):** CF-03 / BD-10 are resolved. The Temporal `RetryPolicy` mapping below is correct (Option B1 — Temporal L1 owns all same-target retries), but `CircuitBreakerOpenError` is retired from platform contracts (Q4): a cooling dependency is `retry_after` with `nextRetryDelay`, never a terminal fast-fail, so only exhausting L1 (`maximumAttempts` / finite `scheduleToCloseTimeout`) routes to `onMaxRetriesExceeded` / saga compensation. Author `retryPolicy` values are clamped to platform ceilings, and cooldown thresholds are operator config (`3.6.PL-11`), not author `circuitBreakers` config (Q12).
+
 * **Native Temporal `RetryPolicy` Mapping:** `.compile()` maps `WorkflowResilienceConfig` (and step-level `retryPolicy` overrides) directly onto Temporal activity `retry` options (`initialInterval`, `backoffCoefficient`, `maximumAttempts`, `maximumInterval`, `nonRetryableErrorTypes`), ensuring attempt counters and backoff timers survive worker pod restarts.
 * **Fast-Fail Routing to Recovery Handlers:** When a non-retryable error or `CircuitBreakerOpenError` occurs—or when `maximumAttempts` is exhausted—Temporal immediately stops retrying the activity and routes control to the step's `onMaxRetriesExceeded` escape hatch or triggers the LIFO `onRollback` Saga compensation stack.
 
