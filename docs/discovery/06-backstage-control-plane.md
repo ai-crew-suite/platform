@@ -12,6 +12,8 @@ This staging file collects all raw research and design notes related to the Back
 
 > **Governing FinOps decision:** [OWN-02](../requirements/RELEASE-SCOPE.md#8-unclear-ownership-own-xx) is resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). The Usage/Cost Read API (`3.6.PL-10`) is anti-IDOR (server-verified `tenantId` + `PermissionsService`), returns recorded `estimatedCost` by default with an optional read-only simulated `repriceWithCurrentRates` mode, and surfaces `UNKNOWN` usage honestly (never summed as zero). Rate-card/budget configuration lives in typed `config.d.ts` (`3.6.PL-11`) with same-currency V1 validation and stable i18next-ready error codes (`FINOPS_BUDGET_EXCEEDED`, `FINOPS_CURRENCY_MISMATCH`, `FINOPS_UNKNOWN_USAGE_LIMIT`); UI strings translate from codes, and user locale/language never implicitly overrides budget currency.
 
+> **Governing interaction-channels decision:** [SD-04](../requirements/RELEASE-SCOPE.md#resolved--sd-04-interaction-channels-at-launch) is resolved (2026-12-04): Backstage UI (control-plane REST + `AgentStreamPart` SSE, [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md); Backstage identity, [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md)), the headless control-plane REST/SSE API (`/v1/runs`, `/v1/sessions`, `/v1/approvals` via `httpAuth` user/service tokens bound to `(tenantId, principalId)`, no proprietary CLI wire protocol), and the generic `AgentWebhookExtensionPoint` (`POST /api/agent/webhooks/:sourceId`, pluggable `WebhookVerifierAdapter`s with constant-time signature/OIDC verification, `<= 5m` skew window, PostgreSQL `deliveryId` deduplication, explicit `(tenantId, principalId)` attribution and `PolicyEvaluator` authorization per [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md), Temporal dispatch per [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md)) are in scope at launch; organizations may build/install third-party Slack/Teams Backstage plugins against the same API/extension point ([ADR-011](../adr/ADR-011-trusted-plugin-distribution-and-execution-boundary.md)). First-party bundled Slack/Teams bot UI is deferred as `DF-19`; email ingress / reply-by-email workflow interaction is permanently out of scope as `OOS-15`. Notes below describing first-party Slack/Teams bot endpoints, email ingress, or a proprietary CLI protocol are historical design exploration only.
+
 > **Governing stream-protocol decision:** [BD-06](../requirements/RELEASE-SCOPE.md#7-architectural-boundary-decisions-bd-xx), CF-08, and `3.6.UR-01` are resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md). The public wire format is the versioned, Zod-validated `AgentStreamPart` discriminated union over standard SSE (`id`/`event`/`data` frames) — never the raw Vercel AI SDK UI Message Stream Protocol. The stream endpoint authorizes anti-IDOR before any emission, replays durable PostgreSQL `run_events` by monotonic `seq` with race-free `Last-Event-ID` resume, emits typed `run.error` frames for mid-stream failures, and passes every part through the ADR-008 redaction gate before serialization.
 
 ### Observability Plugin Surface & Usage Read API
@@ -371,7 +373,9 @@ To eliminate perceived latency during multi-step agent runs, the Backstage contr
 ### Unified Multi-Channel Ingress Gateway, Identity Resolution & Egress Renderers
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 6: Gateway and Channel Routing) -->
 
-To avoid duplicating agent logic across the Backstage Web UI, Slack/Microsoft Teams, GitHub/GitLab webhooks, and CLI clients, the Backstage control plane implements a channel-agnostic ingress and egress gateway:
+> **SD-04-resolved scope:** the first-party Slack/Teams bot ingress/egress renderers and proprietary CLI RPC described in this section are deferred as `DF-19` — launch ships Backstage UI, headless REST/SSE, and `AgentWebhookExtensionPoint` only; third-party org plugins may implement chat renderers against the same envelope.
+
+To avoid duplicating agent logic across the Backstage Web UI, Slack/Microsoft Teams, GitHub/GitLab webhooks, and CLI clients, the Backstage control plane implements a channel-agnostic ingress and egress gateway (historical design exploration; see `DF-19`):
 
 1. **Canonical `NormalizedEventEnvelope`:**
    - Thin ingress routers (Backstage React UI HTTP/SSE, Slack/Teams bot endpoints, GitHub/PagerDuty webhook receivers, CLI RPC) validate transport signatures and translate platform-specific payloads into a single internal envelope:
@@ -1057,10 +1061,10 @@ Modeled on VS Code's Agent Host architecture, the Backstage React frontend is co
   * Owns the canonical session lifecycle (`SessionStore`, `RunStore`, `CheckpointStore`), capability execution, and reasoning loop independently of any connected UI tab or chat thread.
   * Closing a browser tab or restarting a frontend pod never interrupts or orphans an active workflow run.
 * **Thin, Attachable Multi-Channel Clients:**
-  * Multiple clients—the **Backstage React UI**, **Slack bots**, **developer CLIs**, and **CI/CD webhooks**—attach to an active `runId` via standardized, transport-agnostic control-plane endpoints:
+  * Multiple clients—the **Backstage React UI**, **developer CLIs** (headless REST/SSE), **CI/CD webhooks** (via `AgentWebhookExtensionPoint`), and org-installed third-party chat plugins—attach to an active `runId` via standardized, transport-agnostic control-plane endpoints (first-party Slack bots deferred as `DF-19`):
     * **Read / Observe Stream (`GET /runs/:runId/events`):** Subscribes to live SSE telemetry (`HardenedEventBroker`) with `Last-Event-ID` catch-up replay.
     * **Mid-Run Steering & Signals (`POST /runs/:runId/steer`, `POST /runs/:runId/signals/:signalName`):** Injects user steering instructions, approval decisions, or cancellation requests into the running Temporal workflow.
-* **Hardening Note:** Every attachable client channel (Web UI, Slack bot, CLI, CI webhook) must authenticate via Backstage `httpAuth` (or verified service/bot identity mapped to a canonical Backstage `principalRef` + `tenantId`) and pass `PermissionsService` authorization before reading stream events or injecting steering commands.
+* **Hardening Note:** Every attachable client channel (Web UI, CLI, CI webhook, third-party chat plugin; first-party Slack bot deferred as `DF-19`) must authenticate via Backstage `httpAuth` (or verified service/bot identity mapped to a canonical Backstage `principalRef` + `tenantId`) and pass `PermissionsService` authorization before reading stream events or injecting steering commands.
 
 ### Built-In Workflow Self-Troubleshooting (`Diagnose Workflow` / `/troubleshoot`)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 16: Built-In Self-Troubleshooting (/troubleshoot Over Session Logs)) -->
@@ -1117,10 +1121,10 @@ Modeled on VS Code's self-contained, versioned **Agent Plugins** and aligned dir
 
 * **Real-Time UI Progress Synchronization:** Whenever `manage_todo_list` updates task states, `HardenedEventBroker` emits a sanitized `agent:todo_updated` SSE event (`tenantId`, `runId`, `items`) so the Backstage Frontend Tier (Reactive Progress Stepper) displays live step-by-step checklist progress to engineers in real time.
 
-### Multi-Channel Approval Gates (Backstage UI & Slack) with Owner RBAC
+### Multi-Channel Approval Gates (Backstage UI & third-party chat plugins) with Owner RBAC
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 29: Interactive vs. Autonomous Terminal & Tool Risk Classification) -->
 
-* **Consistent Approval Cards Across Channels:** Both the Backstage Frontend Tier (Reactive Progress Stepper) and connected Slack bot clients render the staged diff, target Catalog entity owner, blast radius, and Approve/Reject actions for `DESTRUCTIVE_MUTATION` requests.
+* **Consistent Approval Cards Across Channels:** Both the Backstage Frontend Tier (Reactive Progress Stepper) and org-installed third-party chat plugin clients (first-party Slack bot deferred as `DF-19`) render the staged diff, target Catalog entity owner, blast radius, and Approve/Reject actions for `DESTRUCTIVE_MUTATION` requests.
 * **Authorized Approver Verification:** The `POST /runs/:runId/approvals/:approvalId` endpoint verifies via `PermissionsService` and Backstage Catalog ownership (`spec.owner`) that the approving `principalRef` is authorized to approve mutations on the target resource (enforcing four-eyes / non-self-approval when required by tenant policy) before signaling Temporal.
 
 ### Catalog & TechDocs Incremental Re-Index Event Hooks
