@@ -42,12 +42,12 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | Approval surfaces, queues, and settlement API | 06 Backstage control plane |
 | Approval audit, separation-of-duties standard, compliance verification | 07 cross-cutting |
 | Child-run capability narrowing contract | 04 (narrowing evaluation) with 02 (delegation mechanics) and 01 (authoring surface) |
-| Credential standing / Token Broker mechanics | 04 Token Broker (RFC-201; day-one providers remain SD-08) |
+| Credential standing / Token Broker mechanics | 04 Token Broker (RFC-201; day-one providers resolved by [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md): GitHub and Atlassian `user`-standing adapters) |
 | Budget roll-up and child-run spend aggregation | Resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md) (consumed, not defined here) |
 
 ### 1.4 Scope limits
 
-This RFC does not choose Token Broker day-one providers or refresh-token custody (SD-08 / RFC-201), OAuth consent callback and CSRF mechanics (RFC-201), redaction-policy internals (Proposed RFC #7), WORM archival or launch compliance posture (SD-14 → Proposed RFC #7), budget ledger internals (OWN-02 → resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md)), sandbox isolation tiers (SD-11 — since resolved by [ADR-011](../adr/ADR-011-trusted-plugin-distribution-and-execution-boundary.md)), or the run-event stream protocol (BD-06). Multi-approver / multi-stage quorum chains are explicitly deferred as **DF-09** with a preserved schema seam (§2.7). It resolves SD-13 as a launch-authority decision (central platform policy) without mandating an external policy engine at launch (CF-13).
+This RFC does not choose Token Broker day-one providers or refresh-token custody (resolved by [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md) for SD-08 / RFC-201), OAuth consent callback and CSRF mechanics (RFC-201), redaction-policy internals (Proposed RFC #7), WORM archival or launch compliance posture (SD-14 → Proposed RFC #7), budget ledger internals (OWN-02 → resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md)), sandbox isolation tiers (SD-11 — since resolved by [ADR-011](../adr/ADR-011-trusted-plugin-distribution-and-execution-boundary.md)), or the run-event stream protocol (BD-06). Multi-approver / multi-stage quorum chains are explicitly deferred as **DF-09** with a preserved schema seam (§2.7). It resolves SD-13 as a launch-authority decision (central platform policy) without mandating an external policy engine at launch (CF-13).
 
 ## 2. Proposed Architecture & Shared Contracts
 
@@ -540,7 +540,7 @@ All REQ IDs are `TBD` until their SUBSYSTEM passes assign IDs from the blocks in
 | `3.4.PL-09` | **Owns** top-of-cascade kill switches | 06 admin API |
 | `3.4.UR-01` | **Owns and resolves** side-effect taxonomy (CF-09) | ADR-007 |
 | `3.6.PL-03` | **Owns** queue routing + CAS settlement contract | 06 surfaces; quorum chains → DF-09 |
-| `3.6.PL-07` | **Owns** `preflight()` contract | 06 UI; OAuth/CSRF → RFC-201 / SD-08 |
+| `3.6.PL-07` | **Owns** `preflight()` contract | 06 UI; OAuth/CSRF → RFC-201 (SD-08 resolved by ADR-015) |
 | `3.7.PL-05` | **Owns** governance audit event schema + emission points | Proposed RFC #7 (WORM, SD-14) |
 | `3.7.PL-06` | **Owns** gateway-side anti-IDOR re-check | 06 ingress (RFC-201) |
 | `3.7.PL-07` | **Owns** SoD enforcement point and verification | 07 standard |
