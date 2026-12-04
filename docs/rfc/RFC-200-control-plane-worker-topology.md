@@ -496,7 +496,7 @@ export interface HandlerActivityInput {
 
 - [x] **Q1 — SD-02 wording (PO):** Resolved. Worker placement and Temporal service bundling are both fixed: dedicated out-of-process workers and an external Temporal service only; no server is bundled inside or alongside Backstage.
 - [x] **Q2 — SD-02 answer (PO):** Resolved as A2, dedicated only everywhere. A1 and A3 are rejected.
-- [x] **Q3 — Single-node evaluation installs:** Resolved by A2. Evaluation installs use separate dedicated worker processes and an external Temporal service; co-location is not permitted. SD-07 still owns the required fixtures.
+- [x] **Q3 — Single-node evaluation installs:** Resolved by A2. Evaluation installs use separate dedicated worker processes and an external Temporal service; co-location is not permitted. SD-07 (resolved — zero bundled vendor drivers; §9 `OOS-14`) owns the required fixtures via synthetic/in-memory fake drivers + the `3.7.PL-15` contract test suite, with concrete vendor fixtures in the separate `foundry` repository.
 - [ ] **Q4 — Extension point fate:** Under B1, retire `agentWorkflowExtensionPointRef`, or keep it as a manifest-only registration path for Backstage-hosted catalogs? Coordinate with RFC-001 §2.6 and CD-13.
 - [ ] **Q5 — Revision identity (with `3.1.PL-05`, SD-19):** Is `handlersDigest` part of the revision identity, or a separate code identity recorded on the run? How is it computed reproducibly (bundle digest vs. source digest)?
 - [ ] **Q6 — Catalog feed:** Worker registration at boot (proposed), CI publication, or both? Where is the catalog stored (BD-02)?
