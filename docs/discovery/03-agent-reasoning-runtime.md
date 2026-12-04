@@ -101,6 +101,8 @@ This staging file collects all raw research and design notes related to single-n
 ### Local Per-Model Cooldowns in `ModelExecutor`
 <!-- Source: incoming/CODING_STANDARDS.md (Section B.1) -->
 
+> **Governing decision (ADR-014 / RFC-002):** CF-03 / BD-10 are resolved. Local cooldowns are ratified (Option E1), but `hardening.maxRetries` / `hardening.retryBackoffMs` are **reinterpreted** as operator defaults for the Temporal L1 retry policy and cooldown thresholds (Q3) — in-process same-target sleep-retry loops are banned (Option B1); L0 may only redirect across compliance-eligible candidates. Cooldowns live behind the `CooldownRegistry` port, keyed by provider endpoint and credential profile (never per-tenant), and a cooling dependency is `retry_after`, not terminal (Q4).
+
 * **Per-`modelRef` Failure Throttling:** Implement retry classification, exponential backoff, and local failure-count-throttled cooldown windows per `modelRef` directly inside `ModelExecutor` (driven by `hardening.maxRetries` and `hardening.retryBackoffMs`) to prevent cascading retries when an upstream LLM provider degrades.
 
 ### `ModelExecutor` Fault-Injection Seams
@@ -324,6 +326,8 @@ To prevent over-eager agents from guessing production targets, wrong templates, 
 
 ### Model-Agnostic Failover Router, Redis Circuit Breakers & Transcript Normalization
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 25: Model Lock-In and Fallback Routing) -->
+
+> **Governing decision (ADR-014 / RFC-002):** CF-03 is resolved **against** distributed three-state breakers (Option E2 rejected): the "Fast Redis Circuit Breaker" below is superseded by per-worker local cooldowns behind the `CooldownRegistry` port (Option E1). L0 in-call failover may redirect across compliance-eligible candidates but must never sleep-retry the same target in-process (Option B1); a cooling dependency is `retry_after`, not terminal (Q4). The term "circuit breaker" is dropped from platform contracts for dependency health (budget/loop guards are unaffected).
 
 To keep workflows resilient during single-vendor outages without corrupting multi-step conversation state or violating compliance boundaries, `ModelExecutor` wraps Vercel AI SDK's provider registry (`createProviderRegistry`) with a policy-aware failover router:
 

@@ -388,8 +388,8 @@ These aren’t necessarily errors: several map items intentionally span boundari
    **Subsystems / discovery:** 01, 02, 03, 06, 07; `01 §Three-Tier Monorepo Package Split`, `06 §No Custom APM/Tracing Extension Points`, `07 §Zero-Framework Core Package Boundary`.
    **Dependencies:** Respect confirmed CD-09; resolve whether Langfuse ships separately. Keep package-name cleanup (CF-12) out of this RFC.
 
-2. **RFC-002: Determinism, retries, and resilience.** Coordinate replay-safe workflow code, Activity retry behavior, idempotency and uncertain external outcomes with model/tool cooldowns, circuit breakers, and error classification. These overlap in the failure contract; splitting them risks contradictory retry rules.
-   **Related:** **BD-01** (Determinism boundary and retry semantics), **BD-10** (Resilience model), **CF-03** (Circuit breakers), **OWN-10** (Error taxonomy).
+2. **RFC-002 (Resolved via ADR-014): Determinism, retries, and resilience.** Coordinate replay-safe workflow code, Activity retry behavior, idempotency and uncertain external outcomes with model/tool cooldowns, circuit breakers, and error classification. These overlap in the failure contract; splitting them risks contradictory retry rules.
+   **Related:** **BD-01** (resolved), **BD-10** (resolved), **CF-03** (resolved), **OWN-10** (resolved).
    **Capability map:** 3.1.PL-01 / 02 / 07; 3.2.PL-01 / 08 / 09 / 10; 3.3.UR-02; 3.4.PL-07; 3.7.PL-15.
    **Subsystems / discovery:** 01, 02, 03, 04, 07; `02 §Temporal Execution Authority and Production Safeguards`, `04 §Distributed Capability Circuit Breakers`, `07 §Lightweight Local Cooldowns`.
    **Dependencies:** Coordinate with worker topology and identity decisions; the budget ledger should consume the resulting retry/settlement contract rather than be folded into this RFC.

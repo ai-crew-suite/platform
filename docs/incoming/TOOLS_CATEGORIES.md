@@ -1,54 +1,99 @@
 # Tool Categories and Seats / Intents
 
+## Categories with Example Tools
+
 | Category | Example Tools |
 | --- | --- |
-| approval | Harness CD Approval Gates |
-| artifact | Artifactory, Harbor |
-| booking | Exchange room mailboxes, Google Workspace calendar resources, Robin, Envoy |
-| cd | ArgoCD, Flux, Spinnaker |
-| ci | GitHub Actions, Jenkins, CircleCI, Buildkite |
-| communication | Zulip, Mattermost, Slack |
-| documentation | Confluence, Quip, Notion |
-| email | Amazon SES, Microsoft 365, Google Workspaces |
-| featureflags | Flagsmith, OpenFeature |
-| finops | CloudCost, Kubecost |
-| incidents | PagerDuty, OpsGenie |
-| infrastructure | Terraform, Pulumi, Crossplane, Humanitec, Vault |
-| observability | DataDog, New Relic, Grafana |
-| scorecards | Soundcheck, Cortex, OpsLevel, Lighthouse, Compass |
-| scm | GitHub, GitLab, Gitea |
-| security | Snyk, Trivy, SonarQube |
-| testing | TestRail, CodeCov, Playwright |
-| ticketing | Jira, Linear, GitHub Issues, Asana |
+| **ai-engineering** | Langfuse, LangSmith, Braintrust, Promptfoo, LiteLLM, Portkey |
+| **api-management** | Kong, Apigee, AWS API Gateway, Postman, SwaggerHub, Gravitee, Tyk |
+| **approval** | Harness CD Approval Gates |
+| **artifact** | Artifactory, Harbor |
+| **booking** | Exchange room mailboxes, Google Workspace calendar resources, Robin, Envoy |
+| **catalog** | Backstage (Software Catalog & Scaffolder), Cortex, OpsLevel, Port, Atlassian Compass |
+| **cd** | ArgoCD, Flux, Spinnaker |
+| **change-management** | ServiceNow, Jira Service Management, BMC Helix ITSM, Ivanti Neurons, Freshservice, Kosli, Sleuth, GLPI, Combodo iTop |
+| **ci** | GitHub Actions, Jenkins, CircleCI, Buildkite |
+| **communication** | Zulip, Mattermost, Slack |
+| **customer-ops** | Salesforce, Zendesk, Intercom, HubSpot, Freshdesk |
+| **databases** | Snowflake, Databricks, Neon, PlanetScale, AWS RDS, Pinecone, Weaviate, Qdrant, Liquibase / Flyway, DataHub / Amundsen |
+| **documentation** | Confluence, Quip, Notion, Backstage TechDocs |
+| **email** | Amazon SES, Microsoft 365, Google Workspaces |
+| **event-brokers** | Apache Kafka (Confluent, Strimzi), AWS SQS / SNS / EventBridge, RabbitMQ, Google Pub/Sub, NATS |
+| **feature-flags** | Flagsmith, OpenFeature |
+| **finops** | CloudCost, Kubecost |
+| **identity** | Okta, Microsoft Entra ID (Azure AD), Auth0, Teleport, StrongDM, Opal, AWS IAM Identity Center |
+| **incidents** | PagerDuty, OpsGenie |
+| **infrastructure** | Terraform, Pulumi, Crossplane, Humanitec, Vault |
+| **mlops** | MLflow, Weights & Biases, Hugging Face Hub, AWS SageMaker, Google Cloud Vertex AI |
+| **networking** | Cloudflare, AWS Route 53, Akamai, Fastly, Let's Encrypt / cert-manager, HashiCorp Consul |
+| **observability** | DataDog, New Relic, Grafana |
+| **runtime** | Kubernetes, AWS ECS / Lambda, Google Cloud Run, HashiCorp Nomad, OpenShift, Rancher |
+| **scorecards** | Soundcheck, Cortex, OpsLevel, Lighthouse, Compass |
+| **scm** | GitHub, GitLab, Gitea |
+| **security** | Snyk, Trivy, SonarQube |
+| **storage** | AWS S3, Google Cloud Storage, Azure Blob Storage, MinIO, Cloudflare R2 |
+| **testing** | TestRail, CodeCov, Playwright |
+| **ticketing** | Jira, Linear, GitHub Issues, Asana |
 
-### Default Open-Source Containers by Tool Category
+## Default Open-Source Containers by Tool Category
 
-| Koine / Crew Suite | Recommended OSS Default | License | Why it fits Docker Compose & Token Broker testing |
+| Category | Recommended OSS Default | License | Why it fits Docker Compose & Token Broker testing |
 | --- | --- | --- | --- |
+| **ai-engineering** | **Langfuse** (or **LiteLLM Proxy**) | MIT / Apache-2.0 | Langfuse provides a full self-hosted REST API and UI in Docker Compose for versioned prompt templates, labels, and evaluation scores; pair with LiteLLM Proxy when testing model routing and fallback policies. |
+| **api-management** | **Kong Gateway (OSS)** (or **Apache APISIX**) | Apache-2.0 | Runs cleanly in Docker Compose with a full REST Admin API for declarative OpenAPI route sync, consumer creation, API key provisioning/revocation, and rate-limit plugin configuration without external cloud dependencies. |
 | **approval** | **Temporal** (Native Signals/Updates)** or **Gotify** | MIT | For human-in-the-loop gates, Temporal’s native workflow signals/updates handle approvals without external state. If you need an external REST target, **Gotify** or **n8n** provides a lightweight webhook/approval endpoint. |
 | **artifact** | **Harbor** or **Zot** | Apache 2.0 | **Zot** is a single, tiny Go binary/container implementing the OCI Distribution spec with Bearer/OAuth2 auth. Use **Harbor** if you also need Helm charts, vulnerability scanning webhooks, and RBAC UI. |
 | **booking** | **Cal.com** or **Radicale** | AGPL-3.0 / GPL-3.0 | **Cal.com** exposes a modern REST API and OAuth2 flows for room/resource scheduling. **Radicale** is an ultra-lightweight CalDAV server if you want zero-overhead calendar/resource testing. |
+| **catalog** | **Backstage** (Standalone Catalog & Scaffolder) | Apache-2.0 | Runs in Docker Compose backed by SQLite or Postgres, exposing the native Catalog and Scaffolder REST APIs for entity registration, owner/dependency resolution, and template execution without external SaaS accounts. |
 | **cd** | **Argo CD** | Apache 2.0 | Industry standard for Kubernetes CD, ships with a clean REST/gRPC API, native OIDC/OAuth2 token support, and runs well in a single-node Kind/K3d or Compose setup. |
+| **change-management** | **GLPI** (or **FreeITSM** / **Combodo iTop**) | GPL-3.0 / MIT / AGPL-3.0 | Self-hosted open-source ITIL suite for Docker Compose with native Change Request records, approval states, asset/CMDB links, and a REST API for testing change creation, freeze/status checks, and PEP verification gates locally. |
 | **ci** | **Woodpecker CI** or **Drone CI** | Apache 2.0 | Lightweight, container-native CI with a clean REST API and native OAuth2 integration with Gitea. (Alternatively, **Gitea Actions** reuses your Gitea container). |
 | **communication** | **Mattermost** or **Zulip** | MIT / Apache 2.0 | **Mattermost** (Team Edition) runs in a single container + Postgres, acts as a drop-in Slack API equivalent, and natively supports OAuth2 apps and personal access tokens. |
-| **documentation** | **Outline** or **Wiki.js** | BSL / AGPL-3.0 | **Outline** provides a Notion-like REST/RPC API and native OAuth2 provider support (great for testing user-delegated token scopes). **Wiki.js** offers a clean GraphQL API with MIT/AGPL licensing. |
+| **customer-ops** | **Zammad** (or **Chatwoot**) | AGPL-3.0 / MIT | Self-hosted helpdesk and customer database with a full REST API for organizations/accounts, SLA policies, ticket status transitions, and custom issue-linking fields in Docker Compose. |
+| **databases** | **PostgreSQL (`pgvector`)** + **Flyway** (or **Qdrant**) | PostgreSQL / Apache-2.0 | Lightweight official containers for Docker Compose; Postgres with `pgvector` and `pg_stat_statements` + Flyway covers relational migrations, vector indexes, snapshot dumps/restores, and slow-query telemetry (add Qdrant for dedicated vector DB testing). |
+| **documentation** | **Outline** or **Wiki.js** (plus **Backstage TechDocs** / **MkDocs**) | BSL / AGPL-3.0 / Apache-2.0 | **Outline** provides a Notion-like REST/RPC API and native OAuth2 provider support (great for testing user-delegated token scopes), while **Wiki.js** offers a clean GraphQL API. Pair with **Backstage TechDocs** (`@techdocs/cli` / MkDocs) when testing Git-backed docs-as-code rendering and search indexing. |
 | **email** | **Mailpit** | MIT | Single-binary SMTP + REST API server built specifically for local Docker testing—captures outbound emails and lets your test suite query/assert sent messages via HTTP API. |
-| **featureflags** | **Flagsmith** or **Flipt** | BSD-3 / GPL-3.0 | **Flipt** is a single, fast Go container with native OpenFeature SDK support and clean REST/gRPC management APIs. **Flagsmith** is great if you want a full admin UI alongside OpenFeature. |
+| **event-brokers** | **Redpanda** or **RabbitMQ** | BSL-1.1 / MPL-2.0 | Single lightweight binary/container in Docker Compose with full Kafka protocol compatibility, a built-in Schema Registry, REST proxy, and web console for testing topic lag, DLQ inspection, and schema registration without Zookeeper. |
+| **feature-flags** | **Flagsmith** or **Flipt** | BSD-3 / GPL-3.0 | **Flipt** is a single, fast Go container with native OpenFeature SDK support and clean REST/gRPC management APIs. **Flagsmith** is great if you want a full admin UI alongside OpenFeature. |
 | **finops** | **OpenCost** | Apache 2.0 | CNCF incubating standard (the open-source core behind Kubecost) with a lightweight container and clean REST API for querying cluster/namespace cost allocations. |
+| **identity** | **Keycloak (or Authentik)** | Apache-2.0 | Runs cleanly in Docker Compose with full OIDC/OAuth2 token issuance for the Token Broker, plus a comprehensive REST Admin API for user/group lookups, role assignments, and simulated JIT access grants/revocations. |
 | **incidents** | **GoAlert** or **Grafana OnCall** | Apache 2.0 / AGPL-3.0 | **GoAlert** (built by Target) is an open-source PagerDuty alternative with on-call schedules, escalation policies, and GraphQL/REST APIs in a lightweight Go container. |
 | **infrastructure** | **OpenTofu** (via **Atlantis**) or **OpenBao** | MPL-2.0 / Apache 2.0  | **Atlantis** gives you a stateful GitOps REST/webhook runner for OpenTofu/Terraform plans and applies. Pair with **OpenBao** (Linux Foundation fork of Vault) for secrets/KMS simulation. |
+| **mlops** | **MLflow** | Apache-2.0 | Single lightweight container in Docker Compose with a full REST API for registering models, transitioning aliases/stages (`Staging` to `Production`), and querying training/evaluation metrics without external dependencies. |
+| **networking** | **PowerDNS** + **Pebble** (or **Caddy**) | GPL-2.0 / MPL-2.0 | PowerDNS provides a full REST API for DNS record upserts/deletes in Docker Compose, while Pebble (Let's Encrypt's official ACME test server) or Caddy handles local TLS certificate issuance and renewal flows without public domains. |
 | **observability** | **Grafana)** + **VictoriaMetrics** / **Prometheus** | AGPL-3.0 / Apache 2.0 | **Grafana** provides rich HTTP APIs for dashboards, annotations, and alerts plus OAuth2 auth, while **VictoriaMetrics** is a single-binary, low-RAM Prometheus-compatible backend. |
-| **quality-scorecards** | **Backstage Soundcheck / Tech Insights** or **OpenSSF Scorecard** | Apache 2.0 | Since your platform targets Backstage, `@backstage-community/plugin-tech-insights` runs directly inside Backstage for service scorecards, paired with **OpenSSF Scorecard** CLI/container for repo checks. |
-| **scm / vcs** | **Gitea** or **Forgejo** | MIT                   | Fast, single-container Git forge with a GitHub-compatible REST API, built-in OAuth2 provider (ideal for testing your token broker's OAuth handshake and refresh flows locally), and webhooks. |
+| **runtime** | **k3s** (or **HashiCorp Nomad**) | Apache-2.0 / BSL-1.1 | Lightweight single-container Kubernetes distribution for Docker Compose that exposes the full K8s API server for testing pod status, replica scaling, rolling restarts, `exec` commands, and cluster events locally. |
+| **scm** | **Gitea** or **Forgejo** | MIT                   | Fast, single-container Git forge with a GitHub-compatible REST API, built-in OAuth2 provider (ideal for testing your token broker's OAuth handshake and refresh flows locally), and webhooks. |
+| **scorecards** | **Backstage Soundcheck / Tech Insights** or **OpenSSF Scorecard** | Apache 2.0 | Since your platform targets Backstage, `@backstage-community/plugin-tech-insights` runs directly inside Backstage for service scorecards, paired with **OpenSSF Scorecard** CLI/container for repo checks. |
 | **security** | **Trivy** + **Dependency-Track** | Apache 2.0 | **Trivy** runs in client/server mode via Docker for container/IaC scanning, while **OWASP Dependency-Track** gives you a persistent REST API for SBOMs, vulnerability findings, and policy triage. |
-| **testing** | ***\*Allure Docker Service\**** or **Kiwi TCMS** | Apache 2.0 / GPL-2.0  | **Allure Docker Service** provides a lightweight REST API for uploading and querying test execution results (Playwright, Jest, JUnit) without needing a heavy database. |
+| **storage** | **MinIO** or **LocalStack** | AGPL-3.0 / Apache-2.0 | Runs as a single lightweight container in Docker Compose with full S3-compatible REST APIs, native presigned URL generation, and bucket lifecycle rule support so standard AWS S3 SDKs test identically to production. |
+| **testing** | **Allure Docker Service** or **Kiwi TCMS** | Apache 2.0 / GPL-2.0  | **Allure Docker Service** provides a lightweight REST API for uploading and querying test execution results (Playwright, Jest, JUnit) without needing a heavy database. |
 | **ticketing** | **Plane)** or **Vikunja** | AGPL-3.0 | **Plane** is an open-source Jira/Linear alternative with workspaces, issues, cycles, webhooks, and API tokens. (Alternatively, **Gitea Issues** can double as your ticketing target to save RAM). |
 
-### Key Architectural Tips for Local Docker Compose
-
 1. **Reuse Gitea as your local OAuth2 Identity & Provider mock:** Gitea acts as a full RFC-compliant OAuth2 authorization server out of the box (supporting authorization code, PKCE, and rotating refresh tokens). You can test your broker's entire OAuth consent, callback binding, and token refresh concurrency against Gitea before touching external SaaS sandboxes.
-2. **Watch memory footprints in Compose:** Running 15+ containers locally can easily exhaust developer laptop RAM. Favor single-binary Go services (**Gitea, Zot, Flipt, OpenCost, GoAlert, Mailpit, VictoriaMetrics, OpenBao**) over JVM-based stacks (**SonarQube, Keycloak, Jenkins**) where possible—that entire Go stack consumes under ~1.5 GB of RAM combined.
 3. **Separate "User-Delegated OAuth" vs. "Service/API Token" adapters:** Notice that tools like **Mailpit**, **Trivy**, and **OpenCost** use service-level credentials or unauthenticated internal endpoints rather than per-user OAuth2 grants. Make sure your provider adapter matrix explicitly distinguishes **User OAuth2 / OBO providers** (Gitea, Mattermost, Outline, Cal.com, Argo CD) from **Service-Scoped / Policy-Gated providers** (OpenCost, Trivy, Mailpit) as noted in Section A and Alternative #3 of your Scope of Work.
+
+## AI Engineering
+
+These Seats fit **LLM prompt registries, automated evaluation harnesses, and AI model gateways**—specifically tools that manage generative AI application primitives (`promptId`, `promptVersion`, `datasetId`, `evalRunId`) across versioned prompt updates (`updatePromptTemplate`), golden-dataset evaluation runs (`runEvaluationSuite`, `getEvalMetrics`), and runtime model routing or fallback policies (`updateModelRouting`).
+
+- **Langfuse.** Open-source LLM engineering platform providing REST/SDK APIs for versioned prompt management, prompt label promotion (`production`), dataset management, and evaluation score tracking.
+- **LangSmith.** Supports programmatic prompt hub versioning, dataset-backed evaluation suite execution, and regression metric comparisons via REST API and SDKs.
+- **Braintrust.** Purpose-built for AI product engineering, supporting versioned prompt deployments, automated scoring/evaluation runs, and experiment metric diffs via API.
+- **Promptfoo.** Declarative LLM evaluation and red-teaming harness supporting automated prompt/model matrix evaluations and regression assertions in CI/CD or local workflows.
+- **LiteLLM / Portkey.** AI gateways providing unified control planes for model routing, fallback chains, virtual API keys, and prompt/token budget policies across LLM providers.
+
+## API Management
+
+These Seats fit **API gateways, specification registries, and developer portals**—specifically tools that support publishing OpenAPI/AsyncAPI definitions (`publishApiSpec`), validating contract compliance (`validateApiContract`), querying subscribed consumers (`getApiConsumers`), managing consumer credentials (`createApiKey`, `revokeApiKey`), and configuring traffic policies (`updateRateLimit`).
+
+- **Kong (Konnect & Gateway).** Supports declarative and REST Admin APIs for publishing OpenAPI specs, managing consumers, provisioning/revoking API keys, and updating rate-limiting plugins.
+- **Apigee (Google Cloud).** Provides full lifecycle API management including spec uploads, API product subscriptions, developer app key creation/revocation, and quota policy updates.
+- **AWS API Gateway.** Supports importing OpenAPI definitions, managing usage plans and throttling rate limits, and creating or revoking client API keys via AWS SDKs.
+- **Postman.** Maps cleanly to schema publishing, contract validation against collections, and workspace/API lifecycle governance via the Postman API.
+- **SwaggerHub.** Purpose-built for OpenAPI/AsyncAPI specification hosting, versioning, standardization linting, and contract validation via REST API.
+- **Gravitee.** Offers an API management control plane with APIs for publishing specs, managing consumer subscriptions, issuing API keys, and configuring rate-limit policies.
+- **Tyk.** Supports OpenAPI spec imports, key creation and revocation, consumer policy lookups, and granular rate-limit management via the Tyk Gateway/Dashboard REST API.
 
 ## Approval
 
@@ -122,6 +167,29 @@ Notice how Seats like `findAvailable` (filtering by `kind`, `capacity`, and `loc
 - **25Live (CollegeNET) & EMS (Accruent).** The standard for university campuses and large conference centers; heavily relies on `location` (campus/building), room `capacity`, `kind` (classroom, lab, auditorium), and `requestService` for AV/setup/catering orders.
 - **LibCal (Springshare).** Widely used by libraries and universities to search rooms/equipment by capacity and zone, enforce check-ins, and release unclaimed bookings.
 
+## Catalog
+
+These Seats fit **software catalogs, service registries, and self-service scaffolding engines**—specifically tools that act as the system of record for engineering assets and golden-path templates by resolving service metadata (`getServiceMetadata`), team ownership (`getServiceOwner`), upstream/downstream dependency graphs (`listServiceDependencies`), entity registration (`registerEntity`), and template-driven repository or component creation (`scaffoldTemplate`). *(Component maturity checks and health rubrics live in `scorecards`.)*
+
+- **Backstage (Software Catalog & Scaffolder).** Maps one-to-one with every Seat here via the Catalog REST API (`entities`, `locations`, `relations`) for metadata, ownership, and dependency graphs, alongside the Scaffolder v2 Tasks API (`scaffoldTemplate`).
+- **Cortex.** Provides REST APIs for catalog entity metadata, team ownership resolution, service dependency graphs, YAML/API entity registration, and template-driven Scaffolder workflows.
+- **OpsLevel.** Supports service metadata and team ownership queries, dependency graph lookups, entity registration, and self-service creation actions via GraphQL and REST APIs.
+- **Port.** Provides flexible blueprint/entity REST APIs for service metadata, team ownership relations, dependency traversal, entity upserts, and self-service scaffolding actions.
+- **Atlassian Compass.** Supports component catalog metadata, owner team lookups, upstream/downstream dependency mapping, and template-based component creation via GraphQL API.
+
+## Change Management
+
+These Seats fit **enterprise ITSM change-enablement platforms and continuous compliance/change-tracking ledgers**—specifically tools that govern production modifications through structured Change Requests (`createChangeRequest`, `getChangeRequest`, `closeChangeRecord`), maintenance and freeze-window validation (`checkFreezeWindow`), automated risk evaluation (`calculateChangeRisk`), and immutable deployment evidence attachment (`attachChangeEvidence`—commit SHAs, SBOMs, scan summaries, and rollback plans).
+
+External ITSM/change-management connectors act strictly as capability adapters invoked through `CapabilityGateway` (RFC-400); runtime Policy Enforcement Point (PEP) evaluation remains with `CapabilityGateway` / `PolicyEvaluator` (ADR-007 / RFC-400) and immutable WORM audit logging remains with `AuditLogSink` (ADR-008 / RFC-004). *(Simple human sign-off gates live in `approval`; day-to-day engineering work items live in `ticketing`.)*
+
+- **ServiceNow (Change Management / DevOps Change Velocity).** Maps one-to-one with every Seat here via REST APIs for creating/closing Normal, Standard, and Emergency Change Requests, evaluating risk scores, checking blackout/maintenance schedules, and attaching build/test/SBOM evidence.
+- **Jira Service Management (Change Management).** Supports programmatic Change Request creation, deployment gating status checks, risk assessment fields, change calendar conflict lookups, and CI/CD metadata attachment via REST API.
+- **BMC Helix ITSM / Ivanti Neurons.** Enterprise ITIL change-management suites providing APIs for change record lifecycle transitions, CMDB Configuration Item impact mapping, freeze-window checks, and CAB approval state verification.
+- **Freshservice / ManageEngine ServiceDesk Plus.** Mid-market ITSM platforms supporting REST APIs for change ticket creation, automated risk-based routing, maintenance window checks, and post-deployment closure.
+- **Kosli / Sleuth.** Continuous compliance and change-tracking platforms that automatically record artifact provenance, test/security attestations, environment diffs, and deployment change trails via API/CLI without manual ticket overhead.
+- **GLPI / Combodo iTop / OTOBO / FreeITSM.** Open-source ITIL suites supporting structured Change records linked to CMDB assets, risk/impact fields, approval states, and REST APIs for pipeline or `PolicyEvaluator` verification.
+
 ## Communication
 
 This `communication` group maps directly to **team messaging and enterprise collaboration chat platforms**—specifically tools built around persistent channels, direct messages, threaded replies, message editing, emoji reactions, channel topics, and interactive approval cards (`sendApprovalRequest`).
@@ -184,9 +252,33 @@ This `ci` (Continuous Integration) group maps directly to **hosted CI/CD pipelin
 - **Azure Pipelines.** Supports YAML pipeline runs with runtime parameters, run status/cancel/rerun APIs, pipeline artifacts, task-level logs (`step`), and environment approvals/promotions.
 - **Drone CI / Woodpecker CI / Concourse CI.** Container-native CI engines that explicitly feature build promotion (`drone build promote` → `promoteBuild`), parameterized pipeline triggers, step logs, and build status/restart controls.
 
+## Customer Ops
+
+These Seats fit **customer support platforms and CRM account systems**—specifically tools that surface customer context into engineering workflows by resolving account tiers and SLAs (`getCustomerAccount`, `getCustomerSla`), fetching escalated support cases (`getSupportTicket`), linking external cases to internal engineering issues (`linkSupportTicketToIssue`), and updating customer-facing ticket states (`updateSupportTicketStatus`).
+
+- **Salesforce (Service Cloud & CRM).** Provides REST and SOQL APIs for querying customer account tiers, entitlement/SLA milestones, and escalated support cases, as well as updating case statuses and linking external engineering issue IDs.
+- **Zendesk.** Maps cleanly to support ticket lookups, status/comment updates, custom field links to Jira/GitHub issues, and organization-level SLA policy and tier metadata via REST API.
+- **Intercom.** Supports querying customer company/account attributes, reading escalated support conversations, tagging/linking engineering issue references, and updating conversation states.
+- **HubSpot (Service Hub & CRM).** Provides CRM APIs for company tier properties, support ticket lookups, SLA status tracking, and ticket pipeline stage updates.
+- **Freshdesk.** Supports ticket retrieval, status updates, external issue tracker linking, and company SLA/tier lookups via REST API.
+
+## Databases
+
+These Seats fit managed relational/analytical databases, vector databases, schema migration engines, and enterprise data catalogs—specifically tools that support copy-on-write branching (createDatabaseBranch), point-in-time backups and recovery (takeDatabaseSnapshot, restoreSnapshot), schema evolution (runSchemaMigration), query performance diagnostics (getSlowQueries), vector collection/index maintenance (reindexVectorStore), and dataset lineage tracking (getDatasetLineage).
+
+- **Snowflake.** Supports zero-copy database cloning, time-travel/snapshot restoration, query history inspection for slow queries, and object-level data lineage via SQL and REST APIs.
+- **Databricks.** Provides Unity Catalog APIs for table lineage, SQL warehouse query profiling, catalog branching workflows, and Delta Lake time-travel restores.
+- **Neon.** Purpose-built serverless Postgres supporting instant copy-on-write database branching, point-in-time restore snapshots, pgvector indexing, and query performance metrics via REST API.
+- **PlanetScale.** Supports non-blocking schema migrations (deploy requests), database branching, automated backups/restores, and slow-query insights via API and CLI.
+- **AWS RDS.** Provides APIs for automated and manual DB snapshots, point-in-time snapshot restoration, and Performance Insights metrics for identifying slow queries.
+- **Pinecone / Weaviate / Qdrant.** Purpose-built vector databases providing REST/gRPC APIs for collection snapshots, backup restoration, index/HNSW rebuilds (reindexVectorStore), and slow-query latency inspection.
+- **Liquibase / Flyway.** Standard database schema migration engines supporting programmatic migration execution, rollback checkpoints, and schema drift verification.
+- **DataHub / Amundsen.** Open metadata and data catalog platforms providing GraphQL/REST APIs for upstream/downstream dataset lineage, schema inspection, and ownership lookups.
+
+
 ## Documentation
 
-In addition to **Confluence**, **Quip**, and **Notion** (noted in your code comments), this `documentation` category maps to **collaborative wikis, structured document editors, and engineering knowledge bases**.
+In addition to **Confluence**, **Quip**, **Notion**, and **Backstage TechDocs**, this `documentation` category maps to **collaborative wikis, structured document editors, and docs-as-code knowledge bases**.
 
 Notice the distinctive capabilities in this Seat list: Markdown translation, template instantiation (`createDocumentFromTemplate`), heading/section-targeted edits (`replaceDocumentSection`), file attachments (`attachToDocument`), inline comments (`addDocumentComment`), and key-based row upserts inside embedded tables (`setTableRow`—a hallmark of Notion databases, Confluence tables, and Coda/Quip live tables).
 
@@ -197,8 +289,9 @@ Notice the distinctive capabilities in this Seat list: Markdown translation, tem
 - **Microsoft Loop / SharePoint Pages.** Organizes pages inside workspaces/folders (`location`), supports page templates, embedded tables/components, file attachments, and page comments.
 - **Dropbox Paper.** Built directly around Markdown-friendly collaborative documents, templates, folder destinations, tables, attachments, and inline comments.
 
-### Engineering Knowledge Bases & Team Wikis
+### Engineering Knowledge Bases, Team Wikis & Docs-as-Code
 
+- **Backstage TechDocs.** Backstage's native docs-as-code engine—builds Markdown files (`docs/`) from component repositories using MkDocs into static HTML and indexes them for entity-scoped search (`findDocument`, `getDocument`), with Markdown section edits (`replaceDocumentSection`, `appendToDocument`) fulfilled via underlying Git commits.
 - **Outline.** A fast, Markdown-native team knowledge base organized by collections (`location`), supporting nested parent pages, templates, full-text search (`findDocument`), attachments, and comments.
 - **BookStack.** Organizes documentation into Shelves, Books, and Chapters (`location`), with native Markdown support, page templates, attachments, and comments.
 - **Slite.** AI-powered team wiki with channels/collections (`location`), doc templates, Markdown import/editing, tables, and inline comments.
@@ -229,6 +322,16 @@ This `email` group maps to **enterprise email suites, transactional email APIs, 
 
 - **Nylas.** An abstraction API that sits directly over Gmail, Microsoft Exchange/365, and IMAP/CalDAV—explicitly exposing unified endpoints for sending mail, replying in threads, and creating/canceling calendar invites.
 - [Cronofy](https://www.cronofy.com/)**.** Calendar-focused integration API that pairs with outbound email systems to dispatch and cancel cross-platform calendar invitations (`startsAt`, `endsAt`).
+
+## Event Brokers
+
+These Seats fit **distributed streaming logs, message queues, and cloud event buses**—specifically tools that support publishing events (`publishEvent`), inspecting consumer lag (`getTopicLag`), managing dead-letter queues (`listDeadLetterMessages`, `replayDeadLetterQueue`), registering payload contracts (`registerEventSchema`), and draining queues (`purgeQueue`).
+
+- **Apache Kafka (Confluent, Strimzi).** Supports event publishing, consumer group offset lag inspection, dead-letter topic consumption/replay, topic purging, and Confluent/Apicurio Schema Registry integration.
+- **AWS SQS / SNS / EventBridge.** Provides SDK APIs for publishing events to buses/topics, inspecting queue depth and DLQ messages, redriving DLQs, purging SQS queues, and managing EventBridge schemas.
+- **RabbitMQ.** Supports message publishing, queue depth and consumer metrics via the Management HTTP API, dead-letter exchange (DLX) inspection/requeuing, and queue purging.
+- **Google Cloud Pub/Sub.** Supports topic publishing, subscription backlog/lag metrics, dead-letter topic inspection and replay, message seeking/purging, and Pub/Sub Schema Registry management.
+- **NATS (JetStream).** Provides APIs and CLI tooling for publishing messages, inspecting stream consumer lag, handling advisory/dead-letter subjects, and purging stream messages.
 
 ## Feature Flags
 
@@ -283,6 +386,18 @@ Following the exact naming and slot conventions of your Go codebase (`account` o
   - `listSavingsRecommendations` (`scope`, `kind`) — retrieves rightsizing, idle-resource cleanup, or Reserved Instance / Savings Plan recommendations.
   - `applySavingsRecommendation` (`recommendationId`) — executes an automated rightsizing or commitment purchase (often paired with your `approval` category as a gate).
 
+## Identity & Access Management
+
+These Seats fit **enterprise identity providers (IdPs), RBAC directories, and just-in-time (JIT) privileged access platforms**—specifically tools that support user and group lookups (`getUser`, `getTeamMembers`), role assignments (`assignRole`), and time-bound access grants or revocations (`grantTemporaryAccess`, `revokeAccess`) paired with approval gates.
+
+- **Okta.** Supports user and group directory lookups, group membership modifications, application assignments, and automated access lifecycle workflows via REST API.
+- **Microsoft Entra ID (Azure AD).** Provides Microsoft Graph APIs for querying users and security groups, assigning directory or app roles, and managing Privileged Identity Management (PIM) JIT activations.
+- **Auth0.** Maps cleanly to user profile lookups, role and permission assignments, and organization membership management via the Management API.
+- **Teleport.** Purpose-built for infrastructure JIT access, supporting programmatic access requests, temporary role grants, session approvals, and access revocations across SSH, Kubernetes, and databases.
+- **StrongDM.** Supports automated user provisioning, role assignments, and temporary, auditable access grants to infrastructure resources via API and SDKs.
+- **Opal.** Specializes in automated JIT access workflows, supporting time-bound resource and group access requests, reviewer approvals, and automatic expiration revocations.
+- **AWS IAM Identity Center.** Provides APIs for user and group resolution, account permission set assignments, and temporary federated access management.
+
 ## Infrastructure
 
 This `infrastructure` group maps to **Infrastructure-as-Code (IaC) orchestration engines, internal developer platforms (IDPs), and secrets managers**—specifically tools that spin up, modify, and tear down ephemeral or persistent environments (`spec` → `environmentId`) while managing sensitive credentials (`secretPath`).
@@ -332,6 +447,27 @@ Along with **PagerDuty** and **Opsgenie** (which your code comments already call
 - **PagerTree.** Straightforward on-call scheduling and alert routing tool with acknowledge, escalate, and resolve actions per service.
 - **GoAlert.** Open-source on-call scheduling and automated escalation platform built around services and escalation policies.
 
+## MLOps
+
+These Seats fit **machine learning model registries, experiment trackers, and model serving platforms**—specifically tools that manage model lifecycle primitives (`modelId`, `modelVersion`, `stage`) across artifact promotion (`promoteModel`, `rollbackModel`), training and drift metrics (`getModelMetrics`), and inference endpoint inspection (`getModelEndpoints`).
+
+- **MLflow.** Maps one-to-one with every Seat here, providing REST APIs for model registry alias/stage promotion (`Staging` to `Production`), rollback transitions, experiment run metrics, and registered model metadata.
+- **Weights & Biases.** Supports model registry stage promotion, artifact version linking, and training/validation metric queries via Python SDK and REST APIs.
+- **Hugging Face Hub.** Provides Hub APIs for model repository tagging, release branch/revision promotion, model card metadata lookups, and Inference Endpoint status management.
+- **AWS SageMaker (Model Registry).** Supports model package group approvals, stage transitions, baseline drift/quality metrics retrieval, and endpoint configuration rollbacks via AWS SDKs.
+- **Google Cloud Vertex AI.** Provides APIs for Model Registry version aliasing, evaluation metric lookups, and managed endpoint traffic splitting or rollback.
+
+## Networking
+
+These seats fit **DNS providers, CDNs, TLS certificate managers, and edge traffic control planes**—specifically tools that support imperative operational actions such as managing DNS records (`upsertDnsRecord`, `deleteDnsRecord`), invalidating edge caches (`purgeCdnCache`), automating TLS certificate lifecycles (`issueCertificate`, `renewCertificate`), and toggling maintenance or failover routing (`toggleMaintenanceMode`).
+
+- **Cloudflare.** Maps one-to-one with every Seat here, providing REST APIs for DNS record management, instant CDN cache purges, edge TLS certificates, and maintenance/failover routing rules.
+- **AWS Route 53.** Supports programmatic DNS record upserts and deletions, health-check-driven DNS failover, and weighted traffic routing policies via AWS SDKs.
+- **Akamai.** Provides EdgeGrid APIs for authoritative DNS updates, Fast Purge CDN cache invalidation, edge certificate provisioning, and traffic management failover.
+- **Fastly.** Supports instant surrogate-key and URL CDN cache purges, TLS certificate management, and edge VCL/Compute dictionary toggles for maintenance mode via REST API.
+- **Let's Encrypt / cert-manager.** Automates ACME domain validation, TLS certificate issuance, and scheduled or on-demand certificate renewals across Kubernetes and edge ingress controllers.
+- **HashiCorp Consul.** Provides service discovery, dynamic DNS interfaces, KV-driven maintenance toggles, and L7 traffic-splitting/failover intentions via HTTP API.
+
 ## Observability
 
 This `observability` group maps directly to **Application Performance Monitoring (APM), full-stack observability, and telemetry platforms**—tools that unify the "three pillars" of observability (**metrics, logs, and traces**) alongside deployment markers, SLO tracking, and alert rules.
@@ -356,7 +492,16 @@ This `observability` group maps directly to **Application Performance Monitoring
 - **Google Cloud Observability (Cloud Monitoring, Logging & Trace).** Includes metric querying, log explorer, distributed tracing, alerting policies/snoozes, and native Service Monitoring SLOs.
 - **Azure Monitor (with Application Insights).** Combines Log Analytics/Metrics, end-to-end transaction traces, release annotations (`markDeployment`), alert rules/action groups, and suppression rules.
 
-## Quality Scorecards
+## Runtime
+
+These Seats fit **container orchestrators, serverless execution engines, and live workload control planes**—specifically tools that handle day-2 operational actions on running services, including scaling replicas (`scaleService`), restarting pods or tasks (`restartPodOrService`), inspecting live workload health (`getPodStatus`), executing diagnostic commands (`execDiagnosticCommand`), streaming cluster events (`getClusterEvents`), and invoking serverless functions (`invokeFunction`). *(Declarative resource provisioning lives in `infrastructure`, while version rollouts live in `cd`.)*
+
+- **Kubernetes (and OpenShift / Rancher).** Maps directly to Backstage's core Kubernetes plugin and cluster APIs for scaling Deployments/StatefulSets, rolling restarts, pod status inspection, container `exec` diagnostics, and cluster event queries.
+- **AWS ECS / AWS Lambda.** Supports ECS service desired-count scaling, task restarts, container health checks, ECS Exec diagnostics, and direct Lambda function invocations via AWS SDKs.
+- **Google Cloud Run.** Provides APIs for revision instance scaling, service/revision restarts, container instance status inspection, and HTTP/event-driven function execution.
+- **HashiCorp Nomad.** Supports job task-group scaling, allocation restarts, live allocation status and event streams, and remote allocation `exec` diagnostics via HTTP API.
+
+## Scorecards
 
 This maps directly to Soundcheck (Spotify's Backstage plugin), **Cortex**, **OpsLevel**, **Lighthouse**, and **Compass**—with intents like `evaluateScorecard`, `getServiceScore`, `listFailingChecks`, and `recordCheckResult`.
 
@@ -380,6 +525,18 @@ Along with **GitHub** (referenced directly in your code comment), these Seats fi
 - **Azure Repos (Azure DevOps).** Provides Git repository APIs for branches, pull requests, PR status checks, tags, and programmatic file commits.
 - **Gitea / Forgejo.** Lightweight, self-hosted Git forges with GitHub-compatible APIs for branches, PRs, commit statuses, releases, and file contents.
 - **AWS CodeCommit.** Supports repository branches, pull requests, approvals, comments, and direct file reads/commits via API.
+
+## Storage
+
+These Seats fit **cloud object stores, blob storage services, and S3-compatible file systems**—specifically tools that support raw object read/write operations (`putObject`, `getObject`, `listObjects`, `deleteObject`), temporary delegated access links (`generatePresignedUrl`
+
+), and automated retention or tiering rules (`setBucketLifecycle`).
+
+- **AWS S3.** Maps one-to-one with every Seat here, providing APIs for bucket object CRUD, prefix listing, time-bound presigned URLs, and XML/JSON bucket lifecycle policies.
+- **Google Cloud Storage.** Supports object uploads, downloads, prefix listings, deletions, V4 signed URL generation, and automated object lifecycle management rules via JSON/XML APIs.
+- **Azure Blob Storage.** Provides REST and SDK APIs for container blob read/write operations, listing, Shared Access Signature (SAS) presigned URLs, and blob lifecycle management policies.
+- **MinIO.** High-performance, self-hosted S3-compatible object store supporting full bucket/object CRUD, presigned URL generation, and ILM bucket lifecycle rules via standard S3 APIs.
+- **Cloudflare R2.** S3-compatible zero-egress object storage supporting object uploads/downloads, listing, presigned URLs, and automated bucket object lifecycle policies.
 
 ## Testing
 
@@ -406,384 +563,30 @@ Because `getCodeCoverage` takes a `buildId` (`FillSpecific`), drivers either pai
 - Coveralls**.** Tracks build-by-build code coverage (`getCodeCoverage`) and exposes REST APIs to query coverage percentages for any `buildId`.
 - [SonarQube](https://www.sonarsource.com/products/sonarqube/) **/** [SonarCloud](https://getsonarcloud.com/)**.** Combines automated test execution metrics with build-level code coverage (`getCodeCoverage`) and quality reports.
 
-## Ticketing Platforms
+## Ticketing
 
-In addition to [Jira](https://www.atlassian.com/software/jira.5), [Linear](https://linear.app/), [GitHub Issues](https://docs.github.com/articles/about-issues), and [Asana](https://asana.com/), several other platforms fit the exact `ticketing` Seats defined in your codebase (project-scoped tickets, workflow state transitions, resolutions, labels, and ticket-to-ticket links):
+These Seats fit **issue trackers, agile backlog tools, and project-management platforms**—specifically tools that manage project-scoped engineering work across core issue lifecycles (tickets, workflow state transitions, resolutions, labels, and issue-to-issue links) as well as merged **project-management** workflows:
 
-### Merging Project Management into Ticketing Category
+- **Kanban & Board Ordering.** Board/column management, WIP limits, and card prioritization (`createBoard`, `archiveBoard`, `createColumn`, `setColumnWipLimit`, `moveCard`).
+- **Sprints & Agile Cycles.** Time-boxed iteration planning, active sprint lifecycle, and burndown metrics (`createSprint`, `startSprint`, `closeSprint`, `assignToSprint`, `getSprintStatus`).
+- **Milestones, Epics & Roadmaps.** Release checkpoints, parent-child deliverable linking, and portfolio health updates (`createMilestone`, `linkToMilestone`, `updateProjectHealth`, `getRoadmapProgress`).
+- **Estimates & Capacity.** Story points, work-log tracking, and team bandwidth queries (`setEstimate`, `logWorkTime`, `getTeamWorkload`).
 
-To match the exact style and conventions of your Go codebase (`project` as the routing `Destination`, `FillSpecific` for object IDs, and `FillAny` for payloads), an expanded `project-management` category would include these intents:
-
-#### 1. Boards, Lists & Card Ordering (Kanban)
-
-- **`createBoard` / `archiveBoard` (`project`, `name`, `template`).** Creates or retires a project board inside a workspace.
-- **`createColumn` / `setColumnWipLimit` (`boardId`, `name`, `limit`).** Adds workflow stages or enforces Work-In-Progress limits.
-- **`moveCard` (`cardId`, `columnId`, `position`).** Moves a card across columns or re-ranks its priority within a list.
-
-#### 2. Sprints & Iterative Cycles (Agile)
-
-- **`createSprint` (`boardId`, `name`, `startsAt`, `endsAt`).** Defines a time-boxed iteration or cycle.
-- **`startSprint` / `closeSprint` (`sprintId`, `rolloverTarget`).** Opens an active sprint or closes it and moves unfinished work.
-- **`assignToSprint` (`ticketId`, `sprintId`).** Plans sprint scope by moving backlog items into an active or upcoming cycle.
-- **`getSprintStatus` (`sprintId`).** Retrieves burndown metrics, remaining points, and completion counts.
-
-#### 3. Milestones, Epics & Roadmaps (Portfolio)
-
-- **`createMilestone` (`project`, `title`, `dueDate`).** Establishes a target delivery date or release checkpoint.
-- **`linkToMilestone` (`ticketId`, `milestoneId`).** Connects individual tasks or stories to a higher-level deliverable or epic.
-- **`updateProjectHealth` (`project`, `status`, `summary`).** Posts executive status updates (e.g., *On Track*, *At Risk*, *Off Track*) for stakeholders.
-- **`getRoadmapProgress` (`project`, `window`).** Queries completion percentages across epics or milestones over a given timeframe.
-
-#### 4. Time, Estimates & Capacity (Resource Planning)
-
-- **`setEstimate` (`ticketId`, `pointsOrHours`).** Assigns story points or effort estimates for sprint planning.
-- **`logWorkTime` (`ticketId`, `userId`, `duration`, `note`).** Records actual hours spent on a task.
-- **`getTeamWorkload` (`project`, `window`).** Checks assigned capacity and bandwidth across team members.
+*(External customer support escalations live in `customer-ops`; formal ITIL Change Requests and CAB/freeze-window governance live in `change-management`.)*
 
 ### Engineering & Agile Issue Trackers
 
-- [GitLab Issues](https://docs.gitlab.com/user/project/issues/)**.** Uses projects as top-level containers and supports labels, assignees, milestones, issue linking, and closing/reopening workflows.
-- [Azure DevOps Boards](https://azure.microsoft.com/en-us/products/devops/boards)**.** Organizes work items (bugs, tasks, user stories) inside projects with customizable workflow states, resolution reasons, parent/child or related links, and build/commit artifact links.
-- [YouTrack](https://en.wikipedia.org/wiki/YouTrack) **(JetBrains).** Provides project-based issue tracking with custom state transitions, resolutions, tags, and rich issue-linking relations (*depends on*, *duplicates*, *relates to*).
-- [Shortcut](https://www.shortcut.com/blog/clubhouses-name-is-now-shortcut/) **(formerly Clubhouse).** Built around projects/epics, story workflow states, labels, and cross-story relationships.
-
-### IT Service Management (ITSM) & Enterprise Ticketing
-
-- [ServiceNow](https://www.servicenow.com/)**.** Heavily relies on ticket states, resolution codes, assignment groups/users, and incident/problem linking.
-- [Zendesk](https://www.zendesk.com/)**.** Uses ticket statuses (*New, Open, Pending, Solved, Closed*), tags, assignees, and ticket attachments/comments, though it leans more toward customer support than project-scoped engineering work.
-- [Freshservice / Freshdesk](https://www.freshworks.com/freshdesk/)**.** Tracks incidents and service requests with status transitions, resolution notes, tags, and linked tickets.
-
-### General Work & Project Management
-
-- [ClickUp](https://clickup.com/)**.** Maps spaces/lists to projects and supports custom task statuses, tags, assignees, attachments, and task dependencies/links.
-- [Trello](https://www.trello.com/platforms)**.** Fits simpler implementations where boards act as `project` destinations, lists act as workflow `state` transitions, and cards represent tickets.
-- [Monday.com](http://monday.com/)**.** Supports project boards, status columns (workflow states), assignees, tags, and item-to-item links.
-
-### Tools That Fit `project-management`
-
-While overlap exists with `ticketing`, a full `project-management` driver group spans four main types of tools:
-
-- **Kanban & Visual Board Tools.** Trello, Miro (Cards/Boards), Microsoft Planner, Kanbanize (Businessmap), and WeKan.
-- **Agile & Product Development Suites.** Jira Software (Boards/Sprints/Roadmaps), Linear (Cycles/Projects/Initiatives), Shortcut, Azure Boards, and Pivotal Tracker.
-- **Work Management & Collaborative Platforms.** Asana, [Monday.com](http://monday.com/), ClickUp, Wrike, Smartsheet, and Basecamp.
-- **Structured Database & Spreadsheet Planners.** Notion (Projects & Sprints templates), Airtable, and Coda.
-
-## Major Missing Categories in the Backstage Ecosystem
-
-### `catalog` / `idp` (Internal Developer Portal & Service Ownership)
-
-Backstage's own core Software Catalog, Scaffolder, and TechDocs—along with competing/complementary IDPs like **Port**, **Cortex**, **OpsLevel**, and **Configure8**—are foundational to Backstage plugins. Agents constantly need to look up who owns a service or scaffold new repositories.
-
-- **Example Tools.** Backstage Software Catalog, Backstage Scaffolder, Cortex, OpsLevel, Port.
-- **Key Intents.** `getServiceMetadata`, `getServiceOwner`, `listServiceDependencies`, `scaffoldTemplate`, `registerEntity`, `getComponentHealth`.
-
-### `identity` / `access-management` (IAM, RBAC & Just-in-Time Access)
-
-One of the most popular enterprise Backstage plugin categories (and a primary use case for agentic workflows paired with your `approval` gate) is **user / group lookup, permissions, and JIT access requests**.
-
-- **Example Tools.** Okta, Entra ID (Azure AD), Auth0, Teleport, StrongDM, Opal, AWS IAM Identity Center.
-- **Key Intents.** `getUser`, `getTeamMembers`, `grantTemporaryAccess`, `revokeAccess`, `assignRole`, `listUserPermissions`.
-
-### `runtime` / `compute` (Kubernetes, Serverless & Container Orchestration)
-
-As noted in your `cd` comments, `cd` deploys a version, while `infrastructure` provisions declarative specs—neither handles **day-2 live runtime operations**. The [Kubernetes plugin](https://github.com/backstage/backstage/blob/master/plugins/kubernetes/README.md) is one of Backstage's most widely installed built-in plugins.
-
-- **Example Tools.** Kubernetes, AWS ECS / Lambda, Google Cloud Run, Nomad, OpenShift, Rancher.
-- **Key Intents.** `scaleService` (replicas), `restartPodOrService`, `getPodStatus`, `execDiagnosticCommand`, `getClusterEvents`, `invokeFunction`.
-
-### `api-management` (API Gateways, Specs & Developer Portals)
-
-Backstage natively treats `API` entities as first-class citizens alongside `Component`s, and has a huge ecosystem of API gateway and contract-testing plugins.
-
-- **Example Tools.** Kong, Apigee, AWS API Gateway, Postman, SwaggerHub, Gravitee, Tyk.
-- **Key Intents.** `publishApiSpec`, `getApiConsumers`, `createApiKey`, `revokeApiKey`, `updateRateLimit`, `validateApiContract`.
-
-### `crm` / `customer-support` (Customer Context & Escalations)
-
-Many engineering/support Backstage plugins pull customer account tier, SLA status, or escalated support tickets into the developer workflow (distinct from internal engineering `ticketing`).
-
-- **Example Tools.** Salesforce, Zendesk, Intercom, HubSpot, Freshdesk.
-- **Key Intents.** `getCustomerAccount`, `getSupportTicket`, `linkSupportTicketToIssue`, `updateSupportTicketStatus`, `getCustomerSla`.
-
-### `data-ops` / `databases` (Database Lifecycle, Migrations & Analytics)
-
-Backstage features numerous plugins for database provisioning, schema migrations, query execution, and data catalog lineage.
-
-- **Example Tools.** Snowflake, Databricks, Neon, PlanetScale, AWS RDS, Liquibase / Flyway, DataHub / Amundsen.
-- **Key Intents.** `createDatabaseBranch`, `takeDatabaseSnapshot`, `restoreSnapshot`, `runSchemaMigration`, `getSlowQueries`, `getDatasetLineage`.
-
-### `storage` (Object, Blob & File Storage)
-
-- **Why it's distinct.** `artifact` manages versioned packages/containers, `documentation` manages human-readable wikis, and `databases` manages structured queryable tables. None of those cover raw bucket/object operations that cloud plugins expose.
-- **Example Tools.** AWS S3, Google Cloud Storage, Azure Blob Storage, MinIO, Cloudflare R2.
-- **Key Intents.** `putObject`, `getObject`, `listObjects`, `deleteObject`, `generatePresignedUrl`, `setBucketLifecycle`.
-
-### `messaging` / `streaming` (Event Buses, Queues & Topics)
-
-- **Why it's distinct.** Many Backstage plugins exist specifically to inspect Kafka topics, consumer group lag, dead-letter queues (DLQs), and message schemas—actions that do not fit into `compute`, `databases`, or `observability`.
-- **Example Tools.** Apache Kafka (Confluent, Strimzi), AWS SQS / SNS / EventBridge, RabbitMQ, Google Pub/Sub, NATS.
-- **Key Intents.** `publishEvent`, `getTopicLag`, `listDeadLetterMessages`, `replayDeadLetterQueue`, `registerEventSchema`, `purgeQueue`.
-
-### `dns` / `networking` (Domains, Certificates & Traffic Edge)
-
-- **Why it's distinct.** While `infrastructure` provisions resources from a spec, operational runbooks frequently need imperative edge actions—such as failing over DNS records, purging CDN caches after a deploy, or renewing TLS certificates.
-- **Example Tools.** Cloudflare, AWS Route 53, Akamai, Fastly, Let's Encrypt / cert-manager, HashiCorp Consul.
-- **Key Intents.** `upsertDnsRecord`, `deleteDnsRecord`, `purgeCdnCache`, `issueCertificate`, `renewCertificate`, `toggleMaintenanceMode`.
-
-### `ai` / `mlops` (Model Registries, Prompts & Vector Stores)
-
-- **Why it's distinct.** Modern Backstage ecosystems increasingly include plugins for managing LLM prompt versions, model deployments, evaluation runs, and RAG knowledge indexes—which carry unique primitives (`modelId`, `promptVersion`, `indexId`) that don't fit cleanly into `artifact` or `databases`.
-- **Example Tools.** Weights & Biases, MLflow, Hugging Face Hub, LangSmith / Braintrust, Pinecone / Weaviate.
-- **Key Intents.** `promoteModel`, `getModelMetrics`, `updatePromptTemplate`, `runEvaluationSuite`, `reindexVectorStore`.
-
-### `change management`
-
-*During investigation of a change management category, I had the thought that deeper integration with this category of tool than just access via context in agentic workflows might make sense. It seems like some of the machinery would need built into our platform (immutable audit logs, etc.), and some of the things these platforms do are things we're contemplating building ourselves (like risk severity scoring for model calls).**
-
-The question would be whether something like a PEP makes sense:
-
-***Centralized Policy Enforcement Point (PEP) / Wrapper:** When an agentic workflow or Backstage plugin triggers an action across GitHub, PagerDuty, or Cloud APIs, an intermediary policy wrapper (e.g., backed by OPA) intercepts the request, verifies that a valid, approved Change Request ID exists in the ITSM system for that `Component`, and attaches the audit metadata before letting the external API call execute.*
-
-In DevOps and platform engineering workflows, "external" change-management systems are typically enterprise IT Service Management (ITSM) platforms that sit outside your CI/CD pipeline (like GitHub Actions or GitLab CI). Pipelines integrate with them via APIs or webhooks to automatically create, evaluate, and close Change Requests (CRs) before deploying to production.
-
-**What ITSM Handles**
-
-- **SDLC, Build Artifacts & Production Deployments:** Automates release gating by tying CI/CD pipelines directly to Change Requests—capturing immutable build metadata (commit SHAs, container image digests, SBOMs, test coverage, and vulnerability scan results) as compliance evidence, enforcing automated policy checks or CAB approvals before promoting artifacts to production, and recording deployment outcomes and rollback plans for end-to-end auditability.
-- **Configuration Management Database (CMDB) & Service Mapping:** Tracks all infrastructure assets (cloud accounts, Kubernetes clusters, databases, network gear, SSL certificates) and maps their dependencies—overlapping heavily with Backstage’s Software Catalog.
-- **Infrastructure & Network Changes:** Firewall rule updates, DNS changes, database schema migrations, OS patching, and load balancer reconfigurations that happen outside standard app CI/CD pipelines.
-- **Identity, Access & Entitlement Requests (Service Catalog):** Self-service workflows for granting temporary production access (JIT), provisioning cloud sandboxes, software license requests, and employee onboarding/offboarding.
-- **Incident & Problem Management:** Tracking live outages (Incidents), linking them to recent changes ("what changed right before the outage?"), and running root-cause investigations (Problems) that generate follow-up remediation changes.
-- **Governance, Risk, and Compliance (GRC):** Enforcing maintenance windows (freeze periods), segregation of duties (ensuring the code author cannot approve their own production change), and immutable audit trails for SOC2, HIPAA, or PCI-DSS auditors.
-
-**Touchpoints with External Tools in a Backstage IDP**
-
-In a Backstage deployment, the IDP serves as the **developer-facing frontend and catalog**, while the ITSM platform acts as the **compliance and governance ledger**. Here is how ITSM/CM interacts with surrounding tool categories:
-
-| External Tool Category     | Examples                         | How ITSM / Change Management Interacts with It               |
-| -------------------------- | -------------------------------- | ------------------------------------------------------------ |
-| **Source Control & CI/CD** | GitHub, GitLab, Jenkins, ArgoCD  | CI pipelines open a Change Request (CR) via API upon build/PR merge, attach commit SHAs, test results, and SBOMs, and pause deployment until the CR transitions to `Approved`. Post-deploy webhooks close the CR. |
-| **Incident Management**    | PagerDuty, Opsgenie, Incident.io | **Bidirectional sync:** High-severity PagerDuty alerts auto-create ITSM Incident tickets; Emergency Changes page on-call responders; post-incident reviews link the PagerDuty incident to the triggering Change Request. |
-| **Observability & APM**    | Datadog, New Relic, Grafana      | Observability platforms send **Deployment Markers** tied to the CR number. During automated canary/progressive rollouts, CI/CD queries Datadog SLOs/monitors to auto-approve or auto-rollback the ITSM change. |
-| **Cloud & Infrastructure** | AWS, Azure, Terraform Cloud      | Terraform runs trigger risk-scored CRs based on blast radius (e.g., modifying IAM or VPCs requires CAB approval; updating tags auto-approves as a Standard Change). Cloud discovery syncs live resources back into the CMDB. |
-| **Security & Attestation** | Snyk, Wiz, Sigstore              | Vulnerability scan gates feed risk scores into the ITSM ticket. Critical CVEs block auto-approval and escalate the change to Security/CAB reviewers, or require a formal Security Exception waiver ticket. |
-| **Backstage IDP**          | Backstage Catalog & Scaffolder   | **Catalog Sync:** Backstage `Component` and `Resource` entities sync with ITSM CMDB Configuration Items so CRs automatically route to the right owning team. **Scaffolder:** Templates embed automated CR creation steps for production provisioning. |
-
-**Enterprise ITSM platforms**
-
-These are the standard systems of record for regulated industries (like finance and healthcare) requiring strict audit trails, CAB (Change Advisory Board) approvals, and compliance checks.
-
-- **ServiceNow Change Management:** The most widely used enterprise system. It uses risk scoring, automated conflict detection, and REST APIs (such as the DevOps Change Velocity plugin) to gate deployments based on ticket approval states.
-- **Jira Service Management (JSM):** Popular with software-centric organizations already using Jira. It connects directly to CI/CD tools (Bitbucket, GitHub, Jenkins) to pull deployment metadata into change tickets and automate low-risk approvals.
-- **BMC Helix ITSM (formerly Remedy):** A heavy-duty, legacy-friendly enterprise platform commonly used in large telecommunications, banking, and government environments for complex change orchestration.
-- **Ivanti Neurons for ITSM:** Often used by mid-to-large enterprises needing structured change calendars, risk assessments, and automated approval workflows.
-
-**Mid-market and agile ITSM tools**
-
-These platforms offer lighter-weight setup and faster API integration for teams that need compliance guardrails without heavy administrative overhead.
-
-- **Freshservice:** A cloud-native ITSM tool with straightforward change-control workflows, automated approval rules, and built-in integrations for modern DevOps tools.
-- **ManageEngine ServiceDesk Plus:** Provides standard ITIL change-management workflows, role-based approvals, and API hooks at a lower cost than large enterprise suites.
-- **Zendesk (with change workflows):** While primarily a customer support tool, some smaller engineering orgs configure custom ticket types and webhooks in Zendesk to act as a lightweight change ledger.
-
-**GitOps and policy-as-code alternatives**
-
-In modern platform engineering, some organizations replace or supplement traditional ticket-based systems with automated, declarative governance tools that act as external gates:
-
-- **GitHub Environments / GitLab Protected Environments:** Built-in deployment protection rules that require manual reviewer sign-off or external webhook checks before a pipeline job can proceed.
-- **Kosli / Sleuth:** Continuous compliance and change-tracking platforms that automatically record every deployment, artifact provenance, and approval without requiring engineers to manually fill out ITSM tickets.
-
-**Open-Source ITSM & Change Management Variants**
-
-While many open-source helpdesk tools (like Zammad or osTicket) stop at basic ticketing, several platforms implement full **ITIL Change Enablement** (Standard, Normal, and Emergency changes, CAB approvals, risk assessments, and rollback plans):
-
-- **[GLPI](https://www.glpi-project.org/en/):** One of the most widely deployed open-source ITSM and IT Asset Management (ITAM) suites. It links change requests directly to hardware/software assets, problem records, and approval workflows, and exposes a REST API for CI/CD gating.
-- **Combodo iTop:** A heavily CMDB-centric open-source ITSM platform. It models Configuration Items (CIs) and their upstream/downstream dependencies, splitting changes into Routine, Normal, and Emergency workflows with automated impact analysis.
-- **OTOBO[Znuny](https://www.znuny.org/en):** Actively maintained open-source forks of OTRS that include full ITIL change management, service catalogs, and SLA tracking.
-- **[CMDBuild](https://www.cmdbuild.org/en/homepage) (READY2USE):** An open-source web environment designed for building custom CMDBs and ITIL governance workflows, featuring built-in REST webservices for external automation.
-- **Open-Source Policy/Attestation Gates (GitOps Layer):** If you only need the automated deployment-gating half without a full ITIL desk, tools like **Open Policy Agent (OPA)**, **Sigstore (Cosign / in-toto)**, and **Keptn** act as open-source equivalents to Kosli/Sleuth by verifying artifact provenance and SLO health before promotion.
-
-Note: Community comparisons on [OpenMSP](https://www.openmsp.ai/blog/open-source-itsm) and [GitHub CMDB directories](https://github.com/ishandutta2007/Awesome-Configuration-Management-Database) highlight GLPI and iTop as the closest self-hostable equivalents to ServiceNow for change control, though they require more upfront workflow configuration.
-
-**Where Enforcement Actually Lives (The 3 Patterns)**
-
-**External developer platforms are rarely designed with ITSM/ITIL compliance as a first-class enforcement engine; instead, enforcement happens through a split model of native external webhooks/gates and an orchestration layer (CI/CD, Policy Engines, or IDP plugins) acting as the Policy Enforcement Point (PEP).**
-
-In practice, tools like PagerDuty, Datadog, and GitHub treat ITSM integration as a **data-sync and notification problem**, not a strict governance problem. Hard compliance enforcement almost always lives in your **delivery pipelines, cloud IAM, or IDP orchestration layer**.
-
-Depending on the tool category, touchpoints are enforced in one of three places:
-
-- **Execution-Layer Gates (Hard Enforcement):** The CI / CD runner (GitHub Actions, Jenkins, ArgoCD) or IaC engine (Terraform Cloud) enforces the rule. The pipeline literally pauses execution and polls the ITSM API until a `ChangeRequest` hits `Approved` - or fails the job if the ticket is rejected or inside a change freeze window.
-- **Webhook & Event-Driven Sync (Soft Enforcement / Audit):** Tools like PagerDuty and Datadog use outbound webhooks and native bi-directional connectors configured on their platforms to keep records aligned (e.g., syncing incident state or logging deployment markers). They record *what* happened rather than blocking *whether* it can happen.
-- **Platform-Native Guardrails (First-Class Primitives):** A few developer platforms provide built-in primitives that map closely to change control, such as **GitHub Deployment Protection Rules** (which allow an external app like ServiceNow to approve / reject a deployment environment) or **AWS Systems Manager Change Manager** (which natively blocks cloud mutations without an approved change).
-
-**Are External Tools Built for ITSM as a First-Class Concern?**
-
-Most modern developer tools are built around **DevOps / SRE speed and observability**, not ITIL bureaucracy. Their native ITSM support usually stops at basic bidirectional webhooks or pre-built ServiceNow / Jira apps:
-
-| Platform              | First-Class ITSM Support?      | How Integration & Enforcement Actually Work                  |
-| --------------------- | ------------------------------ | ------------------------------------------------------------ |
-| **GitHub / GitLab**   | **Partial (via Environments)** | GitHub does not natively understand ITIL CABs or risk scores. However, **GitHub Environments** and **Custom Deployment Protection Rules** are first-class gating primitives: an external webhook (from ServiceNow, JSM, or your own Backstage/PEP wrapper) must send a callback approving the deployment before GitHub releases the secrets and runs the job. |
-| **PagerDuty**         | **Strong Sync, No Gating**     | PagerDuty has mature, native bi-directional integrations (configured inside PagerDuty's Extensions/Integrations UI) for ServiceNow and JSM. It syncs incident statuses, escalation policies, and "Change Events" (showing recent deploys on an incident timeline), **but it does not block deployments**—it only correlates and notifies. |
-| **Datadog**           | **Observability Only**         | Datadog has zero native change-gating enforcement. Its ITSM integrations simply fire webhooks to auto-create Incident tickets when a monitor alerts, or accept incoming CI/CD events to display deployment markers on dashboards. Enforcement only happens if your **CD controller** (e.g., Argo Rollouts) queries Datadog metrics and triggers a rollback. |
-| **Terraform / Cloud** | **Via Policy-as-Code**         | AWS / GCP / Azure IAM does not natively check ServiceNow tickets on every API call unless wrapped by **Terraform Cloud Run Tasks**, **OPA / Conftest**, or AWS Service Catalog/Change Manager, which evaluate the plan's blast radius before allowing `apply`. |
-
-**Architectural Takeaway for a Backstage IDP**
-
-Because external tools only expose **raw primitives** (webhooks, environment locks, APIs, and event streams) rather than unified ITIL governance, organizations using Backstage typically avoid configuring point-to-point rules across 10 different vendor UIs.
-
-Instead, they centralize enforcement in two places:
-
-1. **Declarative CI / CD & GitOps Templates (Scaffolder):** Backstage Software Templates bake the ITSM API calls and Environment protection rules directly into every repo's pipeline by default, preventing developers from bypassing change control.
-2. **Centralized Policy Enforcement Point (PEP) / Wrapper:** When an agentic workflow or Backstage plugin triggers an action across GitHub, PagerDuty, or Cloud APIs, an intermediary policy wrapper (e.g., backed by OPA) intercepts the request, verifies that a valid, approved Change Request ID exists in the ITSM system for that `Component`, and attaches the audit metadata before letting the external API call execute.
-
-**Automated Risk Scoring Criteria (Standard vs. Normal Changes)**
-
-To bypass manual Change Advisory Board (CAB) approvals while satisfying SOC-2, HIPAA, and FINRA auditors, your CI / CD pipeline must automatically calculate a **change risk score** and emit an **immutable, cryptographically verifiable audit trail** for every deployment.
-
-In ITIL and regulated DevOps workflows, a **Standard Change** is pre-authorized because it is low-risk, repeatable, and follows a proven, automated path. Your pipeline can compute a risk score dynamically at build / deploy time using metadata from Git, security scanners, and observability tools.
-
-| Risk Signal                    | Low Risk (Auto-Approve / Standard)                  | High Risk (Escalate to Manual CAB)                   |
-| ------------------------------ | --------------------------------------------------- | ---------------------------------------------------- |
-| **Deployment Window**          | Business hours; no active freeze or holiday         | Friday afternoon, weekend, or active freeze window   |
-| **System Health / SLOs**       | Error budget > 50%; zero active P1/P2 incidents     | Error budget exhausted or active service degradation |
-| **Blast Radius / Tier**        | Tier-3/Tier-2 service; canary or blue/green rollout | Tier-0/Tier-1 core ledger, auth, or PHI database     |
-| **Code & Artifact Provenance** | Signed artifact (SLSA L2+); verified PR approvals   | Unsigned artifact, hotfix bypass, or direct push     |
-| **Security & Policy Gates**    | Zero critical/high CVEs; IaC policy checks pass     | New critical/high CVEs or bypassed policy checks     |
-| **Change Scope & History**     | Small diff; service has >98% deploy success rate    | Large schema migration; recent rollback on service   |
-
-**How the gating logic works:**
-
-1. The CI / CD runner gathers these signals and sends them to your ITSM API (e.g., ServiceNow DevOps Change Velocity or Jira Service Management) or an internal policy engine (like OPA).
-2. If the composite score stays below your threshold (e.g., `risk_score < 20`), the ITSM system automatically transitions the Change Request to `Approved` and returns a token to the pipeline.
-3. If any hard-stop trigger fires (such as a failed security scan or a Tier-0 database schema change), the ticket routes to a human approver queue and pauses the pipeline.
-
-**Compliance Mapping for Audit Trails**
-
-Auditors for SOC-2, HIPAA, and FINRA do not require manual CAB meetings; they require proof of **segregation of duties**, **authorization**, **testing**, and **non-repudiation** (tamper-evident logs).
-
-| Control Area                        | SOC-2 (Trust Services Criteria)                              | HIPAA (Security Rule)                                        | FINRA / SEC (17a-4 & Supervision)                            | Automated Pipeline Evidence                                  |
-| ----------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| **Segregation of Duties**           | **CC6.1 / CC8.1:** Author cannot approve their own production change. | **§ 164.308(a)(3):** Workforce access and authorization controls. | **FINRA Rule 3110:** Supervisory review of system changes.   | Git PR review logs proving approver ≠ commit author, enforced via branch protection. |
-| **Change Authorization**            | **CC8.1:** Changes are authorized prior to implementation.   | **§ 164.308(a)(8):** Evaluation of technical changes affecting ePHI. | **SEC Reg SCI / 17a-4:** Documented approval prior to release. | Auto-generated ITSM Change Request ID linked to the Git commit SHA and risk score payload. |
-| **Testing & Security Verification** | **CC7.1 / CC8.1:** Changes are tested to prevent vulnerabilities. | **§ 164.308(a)(1)(ii)(A):** Risk analysis and vulnerability management. | **FINRA Rule 4370:** Business continuity and system integrity testing. | Immutable test reports, SAST/SCA scan summaries, and signed SBOMs attached to the CR. |
-| **Tamper-Evident Audit Log**        | **CC7.2:** System monitoring and anomaly/change logging.     | **§ 164.312(b):** Audit controls recording activity on ePHI systems. | **SEC Rule 17a-4(f):** WORM (Write-Once-Read-Many) retention. | Deployment events streamed to append-only storage (e.g., S3 Object Lock) with SHA-256 hashes. |
-
-**Where ITSM/CM Systems Use Risk & Severity Scores**
-
-ITSM platforms compute two distinct types of scores—**Change Risk Scores** and **Incident / Vulnerability Severity Scores**—to drive automated routing, SLA timers, and approval gates far beyond SDLC deployments:
-
-- **Infrastructure & Network Changes:** Scoring models evaluate CMDB dependency depth, blast radius, and time-of-day (e.g., maintenance window vs. peak hours). A DNS update or firewall rule change affecting a Tier-0 database receives a high risk score and automatically triggers CAB approval, while patching a non-production VM scores low and auto-approves.
-- **Incident Management (Priority Matrix):** ITSM tools calculate incident priority (\(Priority = Impact \times Urgency\)) based on affected user counts and CMDB service criticality. High severity scores immediately trigger PagerDuty escalations, spin up major incident war rooms, and enforce strict SLA response clocks.
-- **Identity, Access & Entitlement Requests:** Self-service requests for production SSH/database access or elevated cloud IAM roles are scored by privilege level and data sensitivity (e.g., PII/PCI scope), routing high-risk requests to Security or Data Owners instead of auto-provisioning.
-- **Problem & Vulnerability Remediation:** When scanners (Wiz, Snyk) ingest CVEs into the ITSM CMDB, severity scores (CVSS combined with asset exposure) prioritize problem tickets and dictate whether an Emergency Change workflow is required.
-
-**Do Backstage ITSM Plugins Act as a Centralized PEP?**
-
-**No.** Off-the-shelf Backstage plugins for ServiceNow, Jira Service Management, or Freshservice are primarily **UI cards and Scaffolder actions**—they display open tickets on entity pages or create/poll a Change Request during a template run.
-
-- **No Global Interception:** Installing a ServiceNow plugin does not automatically intercept or block calls made by *other* Backstage plugins (such as the Kubernetes, GitHub Actions, or Terraform plugins) or direct API calls from developer laptops.
-- **Decentralized Enforcement by Design:** Under the [Backstage Permission Framework](https://backstage.io/docs/permissions/concepts/), policy evaluation is centralized, **but enforcement is decentralized**. Every individual plugin backend must explicitly ask the permission framework *"is this action allowed?"* before executing. If a community plugin doesn't implement permission checks, a centralized policy will not stop it.
-
-**Does the Backstage OPA Plugin Provide a Centralized PEP?**
-
-**Not by itself—it provides a centralized Policy Decision Point (PDP), not a universal PEP.**
-
-The community [Backstage OPA Plugins](https://github.com/Parsifal-M/backstage-opa-plugins) (specifically `permission-backend-module-opa-wrapper`) hook into Backstage's Permission Framework:
-
-- **What it does well:** Whenever a Backstage plugin *does* call `permissions.authorize()`, the wrapper forwards the user identity, permission action, and resource metadata to your external OPA server. You can write Rego rules that query external data (like verifying an approved ITSM Change Request) and return `ALLOW` or `DENY` without redeploying Backstage.
-- **Where it falls short as a PEP:**
-  1. **Plugin Opt-In:** It only governs actions in plugins that actually invoke the Backstage Permission Framework.
-  2. **Proxy & Outbound API Calls:** Backstage's built-in `proxy` backend (often used to forward REST calls to PagerDuty, Datadog, or Jenkins) only checks coarse-grained route permissions unless you build custom middleware.
-  3. **Out-of-Band Actions:** It has zero visibility or enforcement power if a developer or CI runner calls GitHub, AWS, or PagerDuty directly outside Backstage.
-
-**Other Plugins & Patterns for Centralized Enforcement in Backstage**
-
-If you want true centralized PEP enforcement across Backstage plugins and external tool APIs, teams typically combine Backstage plugins with infrastructure-level gateways:
-
-| Approach / Plugin                                            | Role in Architecture          | How It Enforces Policy                                       |
-| ------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------ |
-| ***\*Backstage OPA Wrapper\****                              | **In-App PDP Bridge**         | Delegates all native Backstage permission checks and Scaffolder template validations to Rego policies. Best paired with custom Scaffolder actions that require a valid ITSM `changeRequestId` input. |
-| **Spotify RBAC Plugin (`@janus-idp/backstage-plugin-rbac` / Spotify RBAC)** | **In-App Role Management**    | Provides a UI and REST API for managing RBAC/conditional rules on top of the Backstage Permission Framework, though it still relies on individual plugins to enforce decisions. |
-| **Custom Backend `HttpRouter` / Proxy Middleware**           | **Backstage API Gateway PEP** | A custom Express/Node middleware mounted in the Backstage backend (`coreServices.httpRouter`) that intercepts all `/api/proxy/*` or custom plugin routes, evaluates OPA/ITSM state, and injects audit headers before forwarding requests. |
-| **API Gateway / Sidecar PEP (Envoy, Kong, Dapr + OPA)**      | **True Out-of-Band PEP**      | Places an Envoy proxy or Dapr sidecar in front of internal service endpoints and external tool integrations. Every API call (whether from Backstage, a CLI, or an AI agent) must pass an OPA external-authorization (`ext_authz`) check verifying ITSM approval before traffic is routed. |
-
-**Implementation Architecture**
-
-To make this audit-ready without slowing down engineering velocity:
-
-1. **Enforce Provenance at Build Time:** Generate SLSA provenance attestations and sign container images (e.g., via Cosign / Sigstore) inside isolated, hardened CI runners where developers cannot alter environment variables or runner configs.
-2. **Automate the Change Payload:** Have the deployment workflow POST a structured JSON payload to your ITSM or compliance ledger containing:
-   - `git_commit_sha` and `pr_url`
-   - `author_id` and `reviewer_ids`
-   - `artifact_digest` (SHA-256)
-   - `scan_results` (Trivy/SonarQube pass/fail)
-   - `calculated_risk_score`
-3. **Immutable Evidence Retention:** Because ITSM tickets can sometimes be edited by admins, mirror the final approval state and deployment metadata into an append-only, WORM-compliant log store (such as AWS S3 with Object Lock in Compliance mode) to satisfy FINRA 17a-4 and SOC-2 auditor sampling.
-
-**Reference architecture for streaming CI/CD audit events to WORM-compliant storage**
-
-A reference architecture for streaming CI/CD audit events to WORM-compliant storage centers on **cryptographically signing events at emission, decoupling ingestion via a durable event bus, and enforcing Write-Once-Read-Many (WORM) retention at the storage layer** so neither engineers nor cloud administrators can alter or delete records.
-
-**High-Level Architecture Flow**
-
-![image-20261125182930628](/home/kevin/.config/Typora/typora-user-images/image-20261125182930628.png)
-
-**Core Architectural Layers**
-
-**Event Emission & Non-Repudiation (CI/CD Layer)**
-
-Audit logs are only trustworthy if the build runner cannot spoof them.
-
-- **Ephemeral OIDC Identity:** Configure the CI runner (e.g., GitHub Actions, GitLab CI, Buildkite) to authenticate to the ingestion endpoint using short-lived OIDC tokens rather than static secrets. The OIDC claims (`repository`, `workflow_ref`, `sha`, `actor`) are verified by the gateway and injected into the event envelope so the pipeline script cannot forge its own identity.
-
-- **Cryptographic Signing:** Sign the audit payload and attached artifacts (SBOMs, test results, risk score JSON) using **Sigstore Cosign** or **AWS KMS** asymmetric keys before transmission.
-
-- **Canonical Envelope:** Wrap every lifecycle milestone (`build.completed`, `policy.evaluated`, `itsm.approved`, `deploy.succeeded`) in a standardized schema (such as CloudEvents) containing a unique `event_id`, `correlation_id` (matching the ITSM Change Request ID), and `previous_event_hash` for hash-chaining.
-
-**Ingestion & Enrichment Gateway**
-
-Never give CI/CD runners direct `PutObject` permissions to the audit bucket; route traffic through a controlled ingestion service.
-
-- **Authentication & Schema Validation:** An API Gateway + lightweight compute layer (e.g., AWS Lambda or a dedicated Go/Rust microservice) validates the OIDC JWT signature, verifies the payload against a strict JSON Schema, and appends a trusted server-side UTC timestamp.
-- **Hash-Chaining / Merkle Batching:** Before buffering, the service computes a SHA-256 digest of the record. For high-assurance environments (such as FINRA 17a-4), batch records into a Merkle tree and store the root hash in a separate ledger or transparency log (like Sigstore Rekor or AWS QLDB / managed ledger) to detect any missing files.
-
-**Durable Buffering & Streaming**
-
-- **Event Streaming:** Push validated events to **Amazon Kinesis Data Firehose** or **Apache Kafka**. Firehose natively buffers events (e.g., every 60 seconds or 5 MB), converts JSON into columnar **Apache Parquet** (for fast auditor queries), and writes directly to object storage.
-- **Dead-Letter Queue (DLQ):** Route any malformed or failed deliveries to an encrypted DLQ with automated paging so silent audit gaps never occur.
-
-**WORM-Compliant Storage Layer**
-
-To meet SEC Rule 17a-4(f), HIPAA § 164.312(b), and SOC-2 CC7.2, configure storage-level immutability that blocks even root / admin deletion.
-
-| Cloud Provider | Service & Feature             | Recommended Configuration                                    |
-| -------------- | ----------------------------- | ------------------------------------------------------------ |
-| **AWS**        | **S3 Object Lock**            | Enable Versioning + Object Lock at bucket creation. Use **Compliance Mode** (cannot be overridden even by the AWS account root user) with a default retention period (e.g., 7 years for FINRA, 6 years for HIPAA). |
-| **Azure**      | **Immutable Blob Storage**    | Configure a **Time-Based Retention Policy** on the storage container and **lock the policy** so retention intervals cannot be shortened or removed. |
-| **GCP**        | **Cloud Storage Bucket Lock** | Set a **Retention Policy** on the bucket and **lock** it permanently; combine with Object Versioning and uniform bucket-level access. |
-
-**Security & Isolation Controls:**
-
-- **Dedicated Audit Account:** Host the WORM storage in a completely separate cloud account / subscription from your production workloads and CI/CD infrastructure.
-- **Customer-Managed Keys (CMK):** Encrypt all objects at rest using KMS keys with strict key policies denying `kms:ScheduleKeyDeletion` or decryption by unauthorized roles.
-- **Partitioning Strategy:** Write objects using Hive-style partitioning (`s3://audit-worm-bucket/year=2026/month=11/day=25/service=payments/`) so auditors can query specific date ranges efficiently without full bucket scans.
-
-**Auditor Query & Verification Workflow**
-
-1. **Read-Only Query Layer:** Point **Amazon Athena**, **Snowflake**, or **BigQuery** directly at the partitioned WORM bucket using read-only IAM roles. Auditors can run standard SQL queries to pull all deployments, risk scores, and PR approvers for a specific release window.
-2. **Integrity Verification Script:** Provide auditors with an automated verification CLI that pulls a target Parquet/JSONL file, recomputes its SHA-256 digest, and validates it against the KMS signature or transparency log entry to prove zero tampering since the moment of deployment.
-
-**Full change management appears to be a gap.** The current taxonomy lists ServiceNow Change Management and Jira Service Management under `approval`, but that section focuses on *approval requests*, not the complete change lifecycle.
-
-| Function                                                     | Current best fit                |
-| ------------------------------------------------------------ | ------------------------------- |
-| Change approval or deployment gate                           | `approval`                      |
-| Generic ticket creation and updates                          | `ticketing`                     |
-| Pipeline execution                                           | `ci`                            |
-| Deployment and rollout                                       | `cd`                            |
-| Change calendar, risk assessment, conflict detection, change lifecycle | **No clearly defined category** |
-| Deployment evidence and change tracking, such as Kosli/Sleuth | **No clearly defined category** |
-
-So ServiceNow, JSM, BMC, Ivanti, Freshservice, and ManageEngine could span multiple categories; Zendesk depends on the configured workflow. GitHub/GitLab environment gates fit `approval`, with their pipeline operations under `ci` or `cd`.
-
-If we want a provider-neutral interface for **change records, calendars, and conflict checks**, I’d consider a distinct **`change-management`** category rather than stretching **`approval`** or **`ticketing`**. That would be a **proposal**, not an existing category or a commitment to implement every provider.
+- **Jira.** Maps one-to-one with every Seat here across issue CRUD, custom workflow transitions, resolutions, issue links, Scrum/Kanban boards, sprints, epics/releases, and time tracking.
+- **Linear.** Built for high-velocity engineering teams, supporting project-scoped issues, workflow states, labels, blocking/related issue links, cycles (sprints), milestones, and project health updates.
+- **GitHub Issues (and GitHub Projects).** Supports repository/org-scoped issues, sub-issues, blocking dependencies, labels, milestones, and custom project boards, views, and iteration fields.
+- **GitLab Issues.** Uses projects and groups as top-level containers with support for labels, assignees, milestones, epics/iterations, issue linking, and closing/reopening workflows.
+- **Azure DevOps Boards.** Organizes work items (bugs, tasks, user stories) inside projects with customizable workflow states, resolution reasons, parent/child links, sprints, and build/commit artifact links.
+- **YouTrack (JetBrains).** Provides project-based issue tracking with custom state transitions, resolutions, tags, agile boards/sprints, time tracking, and typed issue links (*depends on*, *duplicates*, *relates to*).
+- **Shortcut (formerly Clubhouse).** Built around projects, epics, story workflow states, iterations (sprints), labels, and cross-story relationships.
+
+### Work Management & Kanban Platforms
+
+- **Asana.** Supports project-scoped tasks, custom sections/statuses, tags, dependencies, milestones, portfolio status updates, and workload/capacity tracking.
+- **ClickUp.** Maps spaces, folders, and lists to projects with support for custom task statuses, tags, assignees, task dependencies, sprints, and time estimates/logging.
+- **Monday.com.** Supports project boards, status columns (workflow states), assignees, tags, item dependencies, timelines/milestones, and workload views.
+- **Trello (and WeKan / Microsoft Planner).** Lightweight Kanban tools where boards act as `project` destinations, lists represent workflow stages, and cards map directly to tickets.

@@ -107,6 +107,8 @@ This staging file collects all raw research and design notes related to the unif
 ### Local Failure-Count Cooldowns in `ToolExecutor`
 <!-- Source: incoming/CODING_STANDARDS.md (Section B.1) -->
 
+> **Governing decision (ADR-014 / RFC-002):** CF-03 / BD-10 are resolved. Local failure-count cooldowns are ratified (Option E1 — behind the `CooldownRegistry` port, keyed by provider endpoint and credential profile, never per-tenant), but `hardening.*` values are **reinterpreted** as operator defaults for the Temporal L1 retry policy and cooldown thresholds (Q3); in-process same-target sleep-retry loops are banned (Option B1), and a cooling dependency is `retry_after`, not terminal (Q4).
+
 * **Per-Tool & Category Cooldown Windows:** Implement retry classification, exponential backoff, and local failure-count-throttled cooldown windows directly inside `ToolExecutor` (configured via `hardening.maxRetries` and `hardening.retryBackoffMs`) so repeatedly failing tools or capability categories shed load locally without distributed state coordination.
 
 ### `ToolExecutor` Fault-Injection Seams
@@ -1200,6 +1202,8 @@ Step handlers invoke external capabilities through a uniform `ctx.tools.invoke(c
 
 ### Distributed Capability Circuit Breakers in `CapabilityGateway`
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureResilience(config)) -->
+
+> **Governing decision (ADR-014 / RFC-002):** CF-03 is resolved **against** this section: distributed three-state breakers in Redis/PostgreSQL scoped to `(tenantId, capabilityNamespace)` (Option E2) are **rejected**. Dependency health uses per-worker local cooldowns behind the `CooldownRegistry` port (Option E1), keyed by provider endpoint and credential profile — never per-tenant shared state; a cooling capability namespace is `retry_after`, not a terminal `CircuitBreakerOpenError` (Q4 — that error type is retired from platform contracts). The namespace failure-tracking logic below survives only as E1 local-cooldown classification input; rate-limit smoothing remains a separate `.configureThrottling` concern.
 
 * **Three-State Distributed Breaker (`CLOSED` / `OPEN` / `HALF_OPEN`):** `CapabilityGateway` tracks consecutive downstream failures per capability namespace (`backstage:kubernetes`, `github`) in shared distributed state (Redis/PostgreSQL) scoped to `(tenantId, capabilityNamespace)`.
 * **Fast-Fail Protection & Half-Open Probes:** Once failures reach `maxFailures`, the breaker transitions to `OPEN` for `resetTimeoutMinutes`, immediately rejecting outbound calls with `CircuitBreakerOpenError` (preventing cascading HTTP timeout stalls) before allowing controlled `HALF_OPEN` recovery probes after cooldown.

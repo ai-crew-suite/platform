@@ -187,6 +187,8 @@ export interface PlatformError {
 ### Lightweight Local Cooldowns Over Distributed Circuit Breakers
 <!-- Source: incoming/CODING_STANDARDS.md (Section B.1) -->
 
+> **Governing decision (ADR-014 / RFC-002):** CF-03 / BD-10 are resolved. This section's ban on distributed breaker state is **ratified** (Option E1), but its `hardening.*` contract is **reinterpreted** (Q3): `hardening.maxRetries` / `hardening.retryBackoffMs` are operator defaults for the Temporal L1 retry policy and cooldown thresholds — **not** in-process same-target sleep-retry loops, which are banned (Option B1). Upstream `429` / `Retry-After` becomes `retry_after` via Temporal server-side timers (`nextRetryDelay`), releasing the worker slot (Q4 — cooldown is never terminal). Cooldowns live behind the `CooldownRegistry` port, keyed by provider endpoint and credential profile (never per-tenant); the advisory shared health hint is deferred as DF-18.
+
 * **No Complex Stateful or Distributed Circuit Breakers:** Do **not** build complex open/half-open/closed circuit-breaker state machines or introduce external distributed coordination state (e.g., Redis-backed breaker state) for provider throttling.
 * **Standardized `hardening.*` Throttling Contract:** Protect against cascading downstream failures using local, in-process retry classification, exponential backoff, and failure-count-throttled cooldown windows driven by `hardening.maxRetries` and `hardening.retryBackoffMs`.
 

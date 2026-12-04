@@ -1,6 +1,6 @@
 # RFC-002: Determinism Boundary, Retry Ownership, and Dependency Resilience
 
-- **Status:** Draft
+- **Status:** Accepted → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md)
 - **RFC ID:** `RFC-002`
 - **Originating Subsystem:** 07 Cross-Cutting (NFRs, Security, Observability & Testing). BD-01 lists 01 and BD-10 lists 03 as their expected first passes. This RFC uses the cross-cutting block because a single failure contract spans five subsystems, and splitting it would risk contradictory retry rules.
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 07 NFRs/Security/Observability. 05 (store persistence) and 06 (error surfacing) consume the contracts but don't define them.
@@ -17,7 +17,7 @@
   - `3.4.PL-07 `Write idempotency keys, with external-outcome reconciliation before retrying uncertain side effects (P4)
   - `3.7.PL-15` Deterministic test fixtures, byte-identical replay, boundary fault-injection standard, secret-leak assertions in harnesses, and driver contract tests (replay and fault-injection portions only)
 - **Dependent REQ IDs:** `TBD`
-- **Target ADR(s):** `TBD`
+- **Target ADR(s):** [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md)
 
 ## 1. Problem Statement & Constraints
 
@@ -86,7 +86,7 @@ Each subsystem pass will write retry and error requirements. Without one contrac
 
 ## 2. Proposed Architecture & Shared Contracts
 
-> Everything in this section is a **proposal** for review, not an approved decision.
+> Everything in this section was a **proposal** at drafting time; it is now **accepted** into [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md) (2026-12-03), with all Q1–Q15 resolutions recorded in §5.
 
 ### 2.1 Determinism boundary: what runs where (BD-01, `3.1.PL-01/02`, `3.2.PL-01`)
 
@@ -107,7 +107,7 @@ Consequences:
 
 - **The workflow bundle contains no author code.** This matches the `graphIR` vs. `handlers` split (02 §Blueprint Split) and removes the need for author code to be replay-compatible across deployments. Which handler *revision* executes a new attempt is a routing question for BD-04 and `3.1.PL-05`. This RFC requires only that **all attempts of one Activity execute the same pinned handler revision** (§4).
 - **The Graph IR is pinned at run start** (by value or by digest fetched through an Activity) and never re-read live during replay.
-- **Cost:** Each router or predicate adds Activity round-trips and history events. Local Activities record a single marker and avoid a task-queue hop. Q1 decides whether they're the default for code nodes, routers, and predicates.
+- **Cost:** Each router or predicate adds Activity round-trips and history events. Local Activities record a single marker and avoid a task-queue hop. Q1 (resolved, §5) makes Local Activities the default for code nodes, routers, and predicates up to a configurable `5s` ceiling.
 
 ### 2.2 Retry ownership layers
 
@@ -266,7 +266,7 @@ export interface OperationLedgerEntry {
   readonly state: OperationState;
   readonly result?: CompactResult | ArtifactRef; // secret-free, redacted (CD-08, BD-09)
   readonly lastAttempt: number;
-  readonly expiresAt: string; // ≥ the run's maximum resume horizon (resolves C7), [TBD: threshold]
+  readonly expiresAt: string; // ≥ the run's maximum resume horizon (resolves C7): max suspension TTL + resume window, `7d` default per Q6 / ADR-014
 }
 ```
 
@@ -376,6 +376,7 @@ The budget ledger (`3.2.PL-14`, `3.7.PL-09`) **consumes** one record per Activit
 export interface AttemptSettlement {
   readonly operationKey: string;            // logical identity (§2.5); dedupes ledger writes per attempt
   readonly attempt: number;
+  readonly subAttemptOrdinal: number;       // per dispatched upstream call (Q10); meters L0 in-call failover
   readonly dependency?: DependencyRef;      // which endpoint/model actually served the attempt (after failover)
   readonly usage: UsageReport | { readonly status: 'unknown'; readonly reason: string }; // never coerced to 0
   readonly effectOutcome: EffectOutcome | 'failed';
@@ -383,7 +384,7 @@ export interface AttemptSettlement {
 ```
 
 - **One record per attempt, keyed by `(operationKey, attempt)`.** Retries of the ledger write are idempotent, and each billed retry is counted exactly once. This is the property that 02 §Idempotent FinOps Ledger Activity Execution was after, now keyed on logical identity rather than Temporal `activityId`.
-- In-call failover within one attempt produces one record per upstream call served (`[TBD: whether sub-attempt ordinal is required]`, Q10).
+- In-call failover within one attempt produces one record per dispatched upstream call, keyed by `(operationKey, attempt, subAttemptOrdinal)` (resolved Q10 / [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md)), so L0 in-call failovers are metered accurately.
 
 ### 2.10 Verification bar (`3.7.PL-15`, replay and fault-injection portions)
 
@@ -604,21 +605,21 @@ Time-skipping test environments (02 §Virtual Time Advancement) cover backoff, c
 
 ## 5. Open Questions & Resolution Checklist
 
-- [ ] **Q1 — Local Activities:** Are local Activities the default for code nodes, routers, predicates, and upcasters, with a duration ceiling `[TBD: threshold]` above which a regular Activity is required? Or are regular Activities always used?
-- [ ] **Q2 — Declarative IR expressions (A3):** Explicitly deferred, or wanted at launch for simple routers?
-- [ ] **Q3 — `hardening.*` reinterpretation (C5):** Approve redefining `hardening.maxRetries` / `retryBackoffMs` as operator defaults for the L1 policy and cooldown thresholds, banning in-process same-target sleep-retry. Needs 07 sign-off because it amends a coding standard.
-- [ ] **Q4 — Cooldown disposition (C3):** Approve "dependency cooling down" as `retry_after`, removing `CircuitBreakerOpenError` from the mandatory non-retryable list in 01's `.configureResilience`.
-- [ ] **Q5 — CF-03 resolution:** Approve E1 (local cooldowns behind a port) for launch, with E3 as a measured follow-up. Define the evidence that would trigger E3 (wasted-call rate `[TBD: threshold]`). Dependent on the BD-04 per-provider queue decision.
-- [ ] **Q6 — Ledger store and retention:** Placement (PostgreSQL alongside run projections vs. a dedicated store) and retention floor (≥ maximum suspension TTL plus resume window). Owned jointly with BD-02 / OWN-01.
-- [ ] **Q7 — Uncertain-outcome policy:** Always suspend to `AWAITING_RECONCILIATION` (proposed), or allow policy by effect class (BD-07), for example letting the model decide for reversible writes?
-- [ ] **Q8 — Operator "Resume from Failed Step":** Reuse the original `operationKey` (proposed when the prior state is `uncertain`, `dispatching`, or `not_applied`), or mint a successor key when the prior state is `failed`? Should a `retryGeneration` component exist?
-- [ ] **Q9 — Suspension signalling:** Return a typed suspension envelope (proposed; keeps Temporal failure metrics clean), or throw a non-retryable typed failure that the interpreter catches (closer to 02 §`AuthenticationRequiredError`)?
-- [ ] **Q10 — Settlement granularity:** One settlement record per Activity attempt, or per upstream call including in-call failover (sub-attempt ordinal)? Coordinate with OWN-02.
-- [ ] **Q11 — OWN-10 shape:** Confirm that dispositions are a static default per `ErrorCode`, with only the post-dispatch `reconcile` override. Confirm that 07 owns the published table.
-- [ ] **Q12 — `.configureResilience` surface:** Approve removing `circuitBreakers` from author config, along with the clamping ceilings for author retry values `[TBD: threshold]`.
-- [ ] **Q13 — Plain (non-agentic) steps:** When a code step calls a capability that returns a domain `tool_error`, does the handler receive it as a typed result (proposed), or does it surface as step failure by default?
-- [ ] **Q14 — Child workflows (OWN-06):** Confirm that `stepPath` includes the parent path, so child-run keys never collide with parent or sibling keys, and that child cancellation follows the same reconcile rules.
-- [ ] **Q15 — Revision pinning per attempt:** BD-04 must confirm a mechanism that guarantees all attempts of an Activity run the same handler revision.
+- [x] **Q1 — Local Activities (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Local Activities are the default for short, pure author closures (code nodes, `.addChoice` routers, `.repeatUntil` predicates, state upcasters) up to a configurable duration ceiling (**`5s` default**); longer operations promote to standard Activities.
+- [x] **Q2 — Declarative IR expressions (A3) (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Explicitly **deferred** as **DF-18** (Option A3); launch uses author TypeScript closures running as Activities (Option A1). A declarative expression DSL can be added later as an optimization over A1 without changing this contract.
+- [x] **Q3 — `hardening.*` reinterpretation (C5) (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Approved — `hardening.maxRetries` / `retryBackoffMs` are redefined as operator defaults for the Temporal L1 retry policy and local cooldown thresholds (Option B1); in-process same-target sleep-retry loops are banned. 07's coding standard is amended accordingly (07 §Lightweight Local Cooldowns).
+- [x] **Q4 — Cooldown disposition (C3) (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Approved — a cooling-down dependency maps to `retry_after` (not `terminal`); `CircuitBreakerOpenError` is removed from the mandatory non-retryables in 01's `.configureResilience`.
+- [x] **Q5 — CF-03 resolution (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Approved **Option E1** for launch — per-worker local cooldowns behind the `CooldownRegistry` port (`cooldown = retry_after`, keyed by provider endpoint & credential profile, never per-tenant). **Option E3** (best-effort advisory shared health hint) is deferred as a measured post-launch follow-up under **DF-18** (trigger: wasted-call-rate evidence `[TBD: threshold]`). Effectiveness evaluated against the BD-04 per-provider-queue outcome ([RFC-200](./RFC-200-control-plane-worker-topology.md)).
+- [x] **Q6 — Ledger store and retention (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Resolved via [RFC-501](./RFC-501-execution-state-resume-and-memory-lifecycle.md) / [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) — `OperationLedgerEntry` persists in **PostgreSQL** alongside `RunStore` / `ArtifactSink` claim-checks (no dedicated store), with retention `>=` maximum suspension TTL + resume horizon (**`7d` default**, enforced by `3.5.PL-09` retention sweepers).
+- [x] **Q7 — Uncertain-outcome policy (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Approved — uncertain writes **always** suspend in `AWAITING_RECONCILIATION` for operator/workflow reconciliation (never assumed successful, never blindly retried), with reconciliation results audited per [RFC-400](./RFC-400-capability-governance-effects-and-delegated-authority.md) and [RFC-004](./RFC-004-shared-redaction-policy-and-boundary-enforcement.md). No per-effect-class model discretion at launch.
+- [x] **Q8 — Operator "Resume from Failed Step" (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Approved — resume reuses the original `operationKey` when the prior ledger state is `uncertain`, `dispatching`, or `not_applied`; a successor `retryGeneration` key is minted only when explicitly retrying a definitively `failed` / `not_applied` step with modified inputs.
+- [x] **Q9 — Suspension signalling (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Approved — Activities **complete** with a typed suspension envelope (keeping Temporal failure metrics clean) while workflows wait on signals with TTL ([RFC-400](./RFC-400-capability-governance-effects-and-delegated-authority.md)).
+- [x] **Q10 — Settlement granularity (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Aligned with [RFC-005](./RFC-005-budgets-and-finops-accounting.md) / [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) — emit one `AttemptSettlement` / `FinOpsLedgerEntry` per **dispatched upstream call**, keyed `(operationKey, attempt, subAttemptOrdinal)`, so L0 in-call failovers are metered accurately.
+- [x] **Q11 — OWN-10 shape (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Aligned with **OWN-10** — Subsystem 07 owns the canonical `PlatformError` / `ErrorCode` taxonomy and the static default disposition table (`07 §Canonical PlatformError Envelope & Quota-vs-Throttling Contract (OWN-10 resolved)`), with the single post-dispatch `reconcile` override.
+- [x] **Q12 — `.configureResilience` surface (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Approved — `circuitBreakers` is removed from author-facing `.configureResilience` (cooldown thresholds live in operator `app-config.yaml` / typed `config.d.ts` `3.6.PL-11`), with platform clamping ceilings `[TBD: threshold]` on author `StepRetryPolicy` values.
+- [x] **Q13 — Plain (non-agentic) steps (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Approved — non-agentic code steps receive a domain `tool_error` (`isError: true`) as a typed discriminated **result object** rather than a thrown Activity failure.
+- [x] **Q14 — Child workflows (OWN-06) (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Aligned with [RFC-400](./RFC-400-capability-governance-effects-and-delegated-authority.md) / [RFC-005](./RFC-005-budgets-and-finops-accounting.md) — `stepPath` embeds the full parent delegation path so child-run `operationKey`s never collide with parent or sibling keys, and child cancellation enforces the same non-cancellable ledger commit & reconcile rules.
+- [x] **Q15 — Revision pinning per attempt (resolved → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md), 2026-12-03):** Aligned with [RFC-200](./RFC-200-control-plane-worker-topology.md) (BD-04) — version-pinned task queues / worker build-ID routing guarantees all attempts of an Activity run the same pinned handler revision.
 
 ## 6. Subsystem Responsibility & Target REQ Mapping
 
@@ -695,7 +696,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 
 **Contract handed to the budget ledger:** an `AttemptSettlement` record keyed by `(operationKey, attempt)`, with missing usage recorded as `unknown`. The ledger design itself stays with OWN-02.
 
-**Decisions that need your sign-off (full list is Q1–Q15 in §5):**
+**Decisions that needed sign-off (full list Q1–Q15 in §5 — all resolved 2026-12-03 → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md)):**
 
 - **Q3 / Q4:** amending the 07 `hardening.*` standard, and removing the breaker-open error from 01's mandatory non-retryables.
 - **Q5:** resolving CF-03 with local cooldowns for launch.
