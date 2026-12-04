@@ -796,6 +796,10 @@ To protect core Backstage IDP responsiveness (Software Catalog, Scaffolder, Tech
 ### Dynamic Branch Highlighting in the Backstage DAG Visualizer
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .addChoice(name, router)) -->
 
+> **Governing visualizer-depth decision (SD-16 resolved):** Resolved as a strictly read-only execution inspector (React Flow, `nodesDraggable={false}`, `nodesConnectable={false}`); see RELEASE-SCOPE §5 `### Resolved — SD-16`. Where notes below conflict, the release scope governs.
+
+* **Deferred dedicated simulation lanes (`DF-22`):** Dedicated side-by-side Comparative Simulation Lanes for `.addHypothesisFork` are deferred post-launch by `DF-22`; at V1, hypothesis branches render as standard parallel DAG nodes with the winning branch highlighted at `merge()` (ADR-017).
+
 * **Multi-Directional Split Rendering:** The Backstage frontend DAG visualizer renders `.addChoice()` nodes as multi-directional decision diamonds.
 * **Live Path Telemetry:** As `evaluateChoiceActivity` records the chosen target edge in run history, the UI dynamically highlights the active execution path while dimming bypassed branches for immediate auditability.
 
@@ -813,6 +817,8 @@ To protect core Backstage IDP responsiveness (Software Catalog, Scaffolder, Tech
 
 ### Comparative Simulation Lanes in the Backstage DAG Visualizer
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .addHypothesisFork(name, config)) -->
+
+> **Governing visualizer-depth decision (SD-16 resolved):** Dedicated side-by-side Comparative Simulation Lanes are deferred post-launch by `DF-22`; at V1, hypothesis branches render as standard parallel DAG nodes with the winning branch highlighted at `merge()` (ADR-017). Where notes below conflict, the release scope governs.
 
 * **Side-by-Side Hypothesis Lanes:** When execution enters an `.addHypothesisFork()` node, the Backstage run inspector splits into parallel **Comparative Simulation Lanes** showing real-time step progress and intermediate metrics per hypothesis.
 * **Winner Highlighting:** Once `merge` resolves, the UI highlights the selected winning branch with a confirmation badge while dimming discarded hypothesis tracks for clear operator auditability.
