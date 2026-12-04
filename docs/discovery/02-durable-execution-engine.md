@@ -442,10 +442,12 @@ When chaining mutations across GitHub, Backstage Catalog, cloud resources, and A
 ### Scheduled Temporal "Memory Janitor" & Event-Driven Invalidation Workflows
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 19: Stale and Conflicting Facts) -->
 
+> **Governing decision (SD-17 resolved, 2026-12-04):** Resolved as deferred by `DF-24` in [RELEASE-SCOPE §4](../requirements/RELEASE-SCOPE.md#4-explicit-deferrals-df-xx). The autonomous scheduled Memory Janitor consolidation below (clustering, merging, contradiction resolution via LLM) is a post-launch design sketch, not a V1 requirement. Event-driven Catalog invalidation (below) is unaffected. In V1, memory quality is governed only by human feedback plus immediate platform-enforced read-time suppression for `inaccurate` memories (`3.5.PL-08` / `3.5.UR-05.2`).
+
 Background memory maintenance runs as durable, rate-limited Temporal workflows on the `agent-background` task queue:
 
 - **Catalog Mutation Invalidation Activity:** Triggered on `catalog.entity.updated` / `deleted` events to archive or re-tag affected `entityRef` memories in Mem0 with automatic retry handling.
-- **Weekly "Memory Janitor" Temporal Schedule:** Managed via Temporal `ScheduleClient` per active `(tenantId, scopeKey)` to cluster high-similarity memories, merge duplicates and resolve contradictions via a Zod-constrained `generateObject` consolidation step (preferring newer timestamps and higher `sourceType` authority), and soft-archive expired records.
+- **Weekly "Memory Janitor" Temporal Schedule (deferred design sketch — DF-24):** Managed via Temporal `ScheduleClient` per active `(tenantId, scopeKey)` to cluster high-similarity memories, merge duplicates and resolve contradictions via a Zod-constrained `generateObject` consolidation step (preferring newer timestamps and higher `sourceType` authority), and soft-archive expired records.
 
 ### Background Failure Interceptors, Consecutive-Error Tracking & Dead-Man's Switch
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 21: Silent Failures in Background Tasks) -->
@@ -617,7 +619,9 @@ Platform SREs can freeze or restrict the entire agent fleet in `< 50ms` without 
 ### Monthly Knowledge-Promotion Consolidation Workflow
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 52: Organizational Memory vs. Personal Memory Governance (Who Owns Learned Knowledge?)) -->
 
-- **Scheduled TechDocs / Skill PR Proposal:** A monthly Temporal Schedule (`agent-background` queue) queries `agent_memories_canonical` for active, high-retrieval-count `entityRef` memories lacking a `promotedPrUrl`, runs DLP secret/PII scrubbing plus `generateObject` synthesis, and opens a Branch-and-PR update against the target component's TechDocs repository for team owner review.
+> **Governing decision (SD-17 resolved, 2026-12-04):** Resolved as deferred by `DF-23` in [RELEASE-SCOPE §4](../requirements/RELEASE-SCOPE.md#4-explicit-deferrals-df-xx); this is the `SD-17` monthly knowledge-promotion portion of `3.2.UR-05` (the `SD-22` / collision-detection portions of `3.2.UR-05` remain open for the next pass). No monthly Temporal consolidation schedule (`OWN-11`) or automated TechDocs/skill PR authoring ships at V1; V1 supports direct scoped writes (`private`/`team`/`org` via `RFC-501` write-gates) and explicit PR authoring (`scm` driver). Under DF-23's Architectural Constraint, `RFC-501` memory records and `3.5.PL-08` management APIs MUST preserve `scope`, `sourceRunId`, `createdBy`, and suppression/audit metadata (`RFC-004`) so scheduled consolidation can layer on post-launch without schema migration.
+
+- **Scheduled TechDocs / Skill PR Proposal (deferred design sketch — DF-23):** A monthly Temporal Schedule (`agent-background` queue) queries `agent_memories_canonical` for active, high-retrieval-count `entityRef` memories lacking a `promotedPrUrl`, runs DLP secret/PII scrubbing plus `generateObject` synthesis, and opens a Branch-and-PR update against the target component's TechDocs repository for team owner review.
 
 ### Paused-Run Connection Recovery (`reconnect_required`)
 <!-- Source: incoming/TOOLS_TOKEN_BROKER.md (Section B: Connection and consent UX) -->

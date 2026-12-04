@@ -59,7 +59,7 @@ The normative contracts, failure modes, and verification requirements are define
 - Resume endpoints and run-state UIs must treat SQL state as projection/product data only; any "resume from SQL" behavior is a contract violation.
 - Memory write paths must compute provenance in trusted Activity code (never from model output) and pass redaction before any Mem0 or embedding call; prompt assembly must exclude `Trace` records and `PENDING_DELETION` rows by construction.
 - Deployments provision an object-storage bucket for artifact bytes, optional Redis, and sweeper schedules; boot validates connectivity, RLS, and upcaster-chain completeness (CD-14).
-- SD-14 (WORM archival, audit acknowledgement modes, compliance posture) remains open and is owned by Proposed RFC #7; no requirement may claim WORM or named-regime compliance from this ADR. SD-17's advanced memory features remain separate product decisions.
+- SD-14 (WORM archival, audit acknowledgement modes, compliance posture) remains open and is owned by Proposed RFC #7; no requirement may claim WORM or named-regime compliance from this ADR. SD-17 was open at ADR drafting; it was resolved 2026-12-04 as a V1 governed feedback/suppression baseline plus DF-23 / DF-24 / DF-25.
 
 ## Sources
 

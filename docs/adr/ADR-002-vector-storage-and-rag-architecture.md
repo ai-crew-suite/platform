@@ -5,7 +5,7 @@
 - **Originating Subsystem:** 05 Context, Memory & RAG
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md)
-- **Related Candidates:** **CF-06** (resolves); **BD-02** (vector-backend dimension only; the remaining state and memory lifecycle boundary stays open); **SD-03** (consumed as resolved Mem0 launch scope); **SD-17** (source-code / AST / code-graph indexing dimension only, deferred by **DF-08**; all other dimensions stay open)
+- **Related Candidates:** **CF-06** (resolves); **BD-02** (vector-backend dimension only; the remaining state and memory lifecycle boundary stays open); **SD-03** (consumed as resolved Mem0 launch scope); **SD-17** (source-code / AST / code-graph indexing dimension only, deferred by **DF-08**; SD-17 itself resolved 2026-12-04 via DF-23 / DF-24 / DF-25)
 - **Dependent REQ IDs:** None yet
 - **Supersedes:** None
 
@@ -55,7 +55,7 @@ The normative API, PostgreSQL schema, Activity behavior, inspection envelope, fa
 - PostgreSQL migrations, RLS/partition provisioning, HNSW query behavior, index rebuilds, embedding-model changes, and tenant-partition lifecycle become launch operational concerns. Vector indexes are derived retrieval data and never replace authoritative source content or Catalog truth.
 - Large-output inspection returns selected evidence, not a durable memory write and not the whole source artifact. Derived inspection indexes are tenant/run-scoped and cannot be promoted into Mem0 implicitly.
 - Requirements for DF-07 and DF-08 must not be drafted as launch work, but the metadata and collection hooks in RFC-500 are launch constraints. OOS-04 must not be reintroduced as an optimization in another subsystem.
-- BD-02 remains open for execution-state authority, checkpoint/session stores, Mem0 lifecycle, and ArtifactStore. CF-07 remains open. SD-17 remains open for organizational knowledge promotion, self-healing memory, consolidation workflows, and learned defaults; only AST/code-graph indexing is settled by DF-08.
+- BD-02 remains open for execution-state authority, checkpoint/session stores, Mem0 lifecycle, and ArtifactStore. CF-07 remains open. SD-17 was open at ADR drafting (organizational knowledge promotion, self-healing memory, consolidation workflows, learned defaults); it was resolved 2026-12-04 via the V1 governed feedback/suppression baseline plus DF-23 / DF-24 / DF-25 — only AST/code-graph indexing is settled by DF-08 here.
 
 ## Sources
 
