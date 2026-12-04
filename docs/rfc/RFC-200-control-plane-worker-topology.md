@@ -194,8 +194,8 @@ Temporal documents that a Pinned workflow completes on the Deployment Version wh
 **Upgrade path for long runs (CD-15):** Runs can suspend for days on approval or re-consent (`3.2.PL-03`, `3.2.PL-17`). Pinning means the old version must stay deployed until its pinned runs finish. Proposal:
 
 1. **Default:** Keep each deployment version polling until Temporal reports it drained. Old versions may scale down to a minimal poller set `[TBD: threshold]`.
-2. **Upgrade on `continueAsNew`:** At safe points (for example, history-size rollovers already required by 02 §Temporal Production Safeguards), the interpreter may continue-as-new onto the Current version. It may do so only if the Current version serves the **same** `(revision, handlersDigest)`. Moving a run to a *different* revision is a mid-flight migration (`.configureVersion`, SD-15), not a deployment concern.
-3. **Retention ceiling:** If a version must be retired before it drains, an operator action lists its open runs and chooses, per run, between waiting, terminating with an audited reason, or (if SD-15 ships) migrating. Nothing is silently re-routed (Q7).
+2. **Upgrade on `continueAsNew`:** At safe points (for example, history-size rollovers already required by 02 §Temporal Production Safeguards), the interpreter may continue-as-new onto the Current version. It may do so only if the Current version serves the **same** `(revision, handlersDigest)`. Moving a run to a *different* revision is a mid-flight migration (`.configureVersion`, resolved SD-15 / ADR-017), not a deployment concern.
+3. **Retention ceiling:** If a version must be retired before it drains, an operator action lists its open runs and chooses, per run, between waiting, terminating with an audited reason, or migrating (resolved SD-15 / ADR-017 ships). Nothing is silently re-routed (Q7).
 4. **Interpreter fixes:** Platform interpreter changes still use `patched` / `getVersion` (RFC-002 §2.7), so that an upgrade-on-continue-as-new and any future Auto-Upgrade adoption stay replay-safe.
 
 **Maturity check:** Worker Versioning requires recent SDK and server versions (TypeScript SDK 1.12+ per the Temporal docs). The launch Temporal server, Temporal Cloud, and TypeScript SDK must support the APIs used here. A spike must confirm this before acceptance (Q8). If it can't, use Option C2 (version-suffixed queues) with the same V1/V2 invariants.
@@ -544,7 +544,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - BD-06: cross-process event transport
 - ADR-001: single-organization tenancy, administrative-boundary propagation, and admission/routing scope
 - SD-10 / SD-11: local and sandbox queue classes
-- SD-15: mid-flight migration between revisions
+- SD-15 (resolved / ADR-017): mid-flight migration between revisions
 - SD-19: whether `DefinitionManifest` and `RunEnvelope` are public stable surfaces
 - `3.1.PL-05`: revision identity algorithm
 
@@ -555,7 +555,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - `docs/discovery/06-backstage-control-plane.md` — §Operator Fleet Health & Administrative Recovery Controls (P16); §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture; §Lightweight Backstage `@temporalio/client` Gateway Configuration; §Backstage Extension Point Packaging (`-node` + `createBackendModule`) & Hardened `/execute` Flow; §Control-Plane Isolation & Dedicated Worker Configuration; §Internal Backstage Policy Evaluation Bridge for Remote Workers; §Ingress Principal Extraction & Internal Identity Resolution Endpoint; §Real-Time SSE Event Broker & Pre-Wire Egress Pipeline (reconciliation note 2); §Headless Control-Plane vs. Worker Pod Separation
 - `docs/discovery/07-nfrs-security-observability.md` — §Worker-Fleet Telemetry, Saturation Alerts & Recovery Runbooks (P16); §Environment-Driven Credentials Policy & Pluggable Envelope Encryption; §Boot-First Worker OTel Instrumentation & Container Hardening; §Outbound-Only Worker Perimeter Isolation
 - `docs/incoming/ANALYSIS_ANYTHING_LLM.md` — §11 Deployment and coordination (corroborating: a shared SQL database doesn't coordinate in-process work; test mixed-version rollout and worker failure)
-- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15); `3.1.PL-01`, `3.1.PL-05`, `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01`, `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`; §5 resolved SD-01 and SD-02, plus open SD-10, SD-11, SD-15, SD-19; §6 resolved CF-01; §7 BD-02, BD-04, BD-05, BD-06
+- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15); `3.1.PL-01`, `3.1.PL-05`, `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01`, `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`; §5 resolved SD-01, SD-02, and SD-15 (ADR-017), plus open SD-10, SD-11, SD-19; §6 resolved CF-01; §7 BD-02, BD-04, BD-05, BD-06
 - `docs/adr/ADR-001-single-organization-tenancy.md` — accepted tenant meaning, propagation, and administrative-boundary isolation
 - `docs/rfc/RFC-001-portable-core-and-middleware.md` — §2.2 zones; §2.5 composition roots and OTel; §2.6 workers bind the same ports
 - `docs/rfc/RFC-002-determinism-retries-and-resilience.md` — §2.1 determinism boundary and pinned IR; Q5 (per-provider queues); Q15 (revision pinning per attempt)

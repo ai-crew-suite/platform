@@ -643,7 +643,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 | `3.1.PL-02` | **Owns**: code-node execution placement | — |
 | `3.1.PL-07` | **Owns** `.configureResilience` semantics only | FinOps (OWN-02), throttling, storage, compliance configs owned elsewhere |
 | `3.2.PL-01` | **Owns** the determinism boundary of the interpreter | Worker topology (BD-04) |
-| `3.2.PL-08` | **Constrains**: interpreter-only version markers; upcasting runs in Activities | `.configureVersion` scope (SD-15) |
+| `3.2.PL-08` | **Constrains**: interpreter-only version markers; upcasting runs in Activities | `.configureVersion` scope (SD-15 resolved / ADR-017) |
 | `3.2.PL-09` | **Owns** the disposition contract and Temporal mapping | `ErrorCode` names (OWN-10) |
 | `3.2.PL-10` | **Owns** key derivation and compensation gating | Compensation descriptor shape (`3.4.PL-06`) |
 | `3.3.UR-02` | **Owns** the CF-03 resolution proposal | Topology (BD-04) for effectiveness |
