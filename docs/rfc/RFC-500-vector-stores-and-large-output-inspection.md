@@ -39,7 +39,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | Exact entity, ownership, and relationship lookup | **Direct Backstage Catalog APIs**. Vector similarity is not a substitute for structured truth. |
 | Artifact bytes, metadata, encryption, claim-check issue/resolution, offload thresholds, TTL, retention, and garbage collection | **Upcoming Proposed RFC #5: Execution state, resume, and memory lifecycle**, through its `ArtifactStore` contract. This RFC defines only the inspection consumer boundary. |
 | Catalog/TechDocs semantic indexing and RAG | **DF-07**, deferred post-launch; only collection/metadata seams are required now. |
-| Repository/AST/code-graph semantic indexing | **DF-08**, deferred post-launch; this narrows but does not close SD-17. |
+| Repository/AST/code-graph semantic indexing | **DF-08**, deferred post-launch; this settles that dimension of SD-17 (SD-17 itself resolved 2026-12-04; see DF-23 / DF-24 / DF-25). |
 | Semantic tool clustering or vector pre-filtering of tool registries | **OOS-04**, permanently out of scope. |
 
 ### 1.4 Scope limits
@@ -343,7 +343,7 @@ The launch schema and driver SPI preserve the following ingestion hooks without 
 
 **DF-07:** Catalog/TechDocs semantic indexing, hybrid vector RAG, Merkle synchronization, and Catalog-triggered re-index workers are post-launch. Direct Catalog API entity/relation queries and explicitly referenced bounded TechDocs/document reads remain available; they do not create a semantic Catalog/TechDocs index. `3.6.PL-17` re-index hooks are deferred with the ingestion pipeline.
 
-**DF-08:** Repository-wide source-code embedding, asynchronous AST indexing, and code-graph/vector weaving are post-launch. Bounded file reads and deterministic compiler/parser/symbol capabilities are not vector indexes and are not decided by this RFC. DF-08 resolves only the AST/code-graph indexing portion of SD-17; promotion, self-healing, consolidation, and learned-default decisions remain open.
+**DF-08:** Repository-wide source-code embedding, asynchronous AST indexing, and code-graph/vector weaving are post-launch. Bounded file reads and deterministic compiler/parser/symbol capabilities are not vector indexes and are not decided by this RFC. DF-08 resolves only the AST/code-graph indexing portion of SD-17 (SD-17 itself resolved 2026-12-04 via the V1 governed feedback/suppression baseline plus DF-23 / DF-24 / DF-25); promotion, self-healing, consolidation, and learned-default decisions were resolved there, not by this RFC.
 
 **OOS-04:** `@vectorstores` MUST NOT be used to embed `CapabilityDescriptor` registries, form semantic tool clusters, pre-activate virtual tool groups, or vector-pre-filter tools for model selection. Deterministic capability requirements, policy, allow-lists, and registry negotiation remain in force. This is a permanent non-goal, not a deferred ingestion pipeline.
 
@@ -423,7 +423,7 @@ No architectural question remains open for CF-06. Numeric size, retention, capac
 - [x] Delegate ArtifactStore bytes, claim-check persistence, offload thresholds, TTL/retention, and garbage collection to upcoming Proposed RFC #5; do not create a separate Blob/Artifact RFC.
 - [x] Record Catalog/TechDocs retrieval as DF-07 and source-code/AST/code-graph indexing as DF-08 while preserving ingestion seams.
 - [x] Record semantic tool clustering/vector registry pre-filtering as permanent non-goal OOS-04.
-- [x] Leave BD-02's other boundaries, CF-07, and the remaining SD-17 and SD-22 scope decisions open.
+- [x] Leave BD-02's other boundaries, CF-07, and the SD-22 scope decision open. (SD-17 was open at RFC drafting; it was resolved 2026-12-04 via DF-23 / DF-24 / DF-25.)
 
 ## 6. Subsystem Responsibility & Target REQ Mapping
 
