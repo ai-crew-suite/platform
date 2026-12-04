@@ -295,6 +295,8 @@ addStep(
 * **Post-Step Zod Validation:** Every returned `Partial<TState>` delta is merged into current state and validated against the workflow's `stateSchema`; undeclared keys or invalid types halt execution immediately.
 * **Static UI DAG Decorators:** Because `authorize`, `timeout`, and `onUnauthorized` are declared statically on the node rather than buried inside imperative code, the Backstage frontend DAG visualizer renders RBAC lock badges, SLA timers, and conditional skip edges prior to execution.
 
+> **Governing advanced-builder-primitives decision:** [SD-15](../requirements/RELEASE-SCOPE.md#resolved--sd-15-advanced-builder-primitives-addhypothesisfork-addstreamingstep-configureversion) is resolved as Launch by [ADR-017](../adr/ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md) (2026-12-04). `.addStreamingStep()` streams `AgentStreamPart` deltas (RFC-006) live over SSE with hybrid buffered replay (`Last-Event-ID`, RFC-006), `partialOnFailure: 'discard'` by default, and disconnect-≠-cancellation; `.addHypothesisFork()` branches are read-only over isolated state clones with a BD-03 / RFC-002 §2.1 type-safe merge; `.configureVersion()` migrations run as Activity-hosted linear upcasters with `safeParse` validation and an `AgentStreamPart` migration notice. Where notes below conflict, the ADR governs.
+
 ### `.addStreamingStep(name, handler, options?)` — Real-Time Generative Streaming Node
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .addStreamingStep(name, handler, options?)) -->
 
@@ -394,6 +396,8 @@ addParallelForEach<TItem, TBranchOutput = Record<string, unknown>>(
 
 ### `.addHypothesisFork(name, config)` — Multi-Hypothesis Simulation Branching
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .addHypothesisFork(name, config)) -->
+
+> **Governing decision (SD-15 resolved):** Resolved as Launch by [ADR-017](../adr/ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md): branches are read-only over isolated state clones (`read`-effect only; irreversible mutating capabilities forbidden before `merge()` per RFC-400 / ADR-007), and `merge()` executes as an Activity/Local Activity (RFC-002 §2.1) committing only the winning delta.
 
 `.addHypothesisFork()` implements concurrent **Tree-of-Thoughts / simulation branching** inside a workflow, cloning `TState` into isolated named hypothesis pipelines and converging them through a deterministic, type-safe `merge` reducer.
 
@@ -736,6 +740,8 @@ configureStorage(config: WorkflowStorageConfig): this;
 
 ### `.configureVersion(config)` — Schema Evolution & Mid-Flight State Migrations
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureVersion(config)) -->
+
+> **Governing decision (SD-15 resolved):** Resolved as Launch by [ADR-017](../adr/ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md): declared migrations run as Activity-hosted linear upcasters (RFC-002 §2.1 & §2.7, never in the workflow isolate) with `safeParse` validation against the current Zod `stateSchema`; historical records stay immutable (RFC-004) and operators see a diagnostic `AgentStreamPart` migration notice (RFC-006).
 
 `.configureVersion()` registers declarative schema version metadata and deterministic state migration transformers (`WorkflowVersionConfig`), allowing long-running workflows (sleeping for days or weeks on HITL approvals or external signals) to resume safely after backend deployments without triggering Temporal `NondeterminismError` crashes.
 

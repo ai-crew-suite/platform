@@ -75,7 +75,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 **Unresolved**
 
-- **3.1.UR-01 `.addHypothesisFork`, `.addStreamingStep`, `.configureVersion` mid-flight state migrations (SD-15).**
+- **3.1.UR-01 `.addHypothesisFork`, `.addStreamingStep`, `.configureVersion` mid-flight state migrations (SD-15 — resolved, 2026-12-04).** Resolved as Launch — all three primitives In Scope at Launch: isolated read-only exploration with deterministic merge (`.addHypothesisFork`), hybrid streaming delivery (`.addStreamingStep`), and Activity-hosted linear mid-flight upcasters (`.configureVersion`) — see [ADR-017](../adr/ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md); detailed scope map in §5. This ID is retained for traceability although SD-15 no longer blocks the capability.
 
 - **3.1.UR-04 Type guarantees at branch joins (BD-03 — resolved).** Resolved by structured path-aware type inference in Subsystem 01: dual state type parameters (`TDeclaredState` vs. guaranteed `TCurrentState`), `.addStep()` field-overwrite merge (optional properties never treated as guaranteed), scoped branch builders returning exit types with downstream state as the discriminated union of branch exits (never an intersection), `.addParallelForEach` fan-in reducers over `readonly TBranchOutput[]` (or keyed objects preserving failure unions under `collect-errors`; no assumption that element `0` exists), conservative fallback to `TDeclaredState`/explicit validated entry schemas for arbitrary jumps, skipped steps, recovery handlers, and conditional loops, runtime Zod validation at every step boundary, and a compile-pass / compile-fail (`@ts-expect-error`) proof standard. Normative spec: `01 §Structured Path-Aware Type Inference (BD-03 / 3.1.UR-04 — resolved)`; see `BD-03` (§7). This ID is retained for traceability although BD-03 no longer blocks the capability.
 
@@ -107,7 +107,7 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.2.PL-07 `continueAsNew` compaction and history-size protection.**
 
-- **3.2.PL-08 Replay-safe versioning (`patched` / `getVersion`) and state upcasting.** Version-marker and upcaster placement: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
+- **3.2.PL-08 Replay-safe versioning (`patched` / `getVersion`) and state upcasting.** Version-marker and upcaster placement: see [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md). Activity-hosted mid-flight state migrations (`.configureVersion`, resolved SD-15): see [ADR-017](../adr/ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md).
 
 - **3.2.PL-09 Error taxonomy split between retryable Activity failures and non-retryable tool errors (`AuthenticationRequiredError`, `context_length_exceeded`).** See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md).
 
@@ -640,11 +640,18 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 - **Deferred scope (`DF-17`):** Sampled online production LLM-as-a-judge evaluations and downstream PR-merge polling are **not required at launch** and are deferred to `DF-17` under ADR-013.
 - **Traceability:** Affects sections `03`, `06`, and `07`; retains `3.7.PL-16` and `3.7.UR-03` as launch capabilities with post-launch items tracked under `DF-17`, resolved by ADR-013.
 
+### Resolved — SD-15: Advanced Builder Primitives (.addHypothesisFork, .addStreamingStep, .configureVersion)
+
+- **Status:** **Resolved → [ADR-017](../adr/ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md)** (2026-12-04). The advanced-builder-primitives scope question is closed as **Launch**: all three primitives are In Scope at Launch (formerly non-blocking).
+- **Decision (.addHypothesisFork):** Executes named simulation branches concurrently over isolated state clones (`read`-effect capabilities only; irreversible mutating capabilities are forbidden inside hypothesis branches before `merge()` selects a winner per RFC-400 / ADR-007), with a type-safe merge gate: each branch builder returns its exit state type (BD-03) and `merge()` executes as an Activity/Local Activity (RFC-002 §2.1), committing only the winning delta to workflow state.
+- **Decision (.addStreamingStep — Hybrid delivery):** Streams `AgentStreamPart` deltas (RFC-006) live over SSE while buffering `RedactionEngine`-scrubbed (ADR-008), monotonic-sequenced deltas in a bounded, cursorable event log (`Last-Event-ID` replay-to-live per RFC-006), committing only the completed final result to durable Temporal workflow state (CD-04); authors may opt into `delivery: 'live-only'`. Guardrails: `partialOnFailure: 'discard'` by default, distinct `(attempt, seq)` retry identifiers, disconnect ≠ cancellation, and operator `app-config.yaml` policy authority (`3.6.PL-11`) over retention ceilings, redaction, and persistence permissions.
+- **Decision (.configureVersion):** Activity-hosted linear upcasters execute sequentially inside a Local Activity / Activity (never inside the Temporal workflow isolate), followed by `safeParse` validation against the current Zod `stateSchema` (failing `terminal` with `StateMigrationValidationError`); historical step records remain immutable for regulatory audit (RFC-004) while the control plane emits a diagnostic `AgentStreamPart` migration notice (RFC-006).
+- **Traceability:** Affects sections `01`, `02`, `06`, and `07`; resolves `3.1.UR-01`; `3.2.PL-08` cross-references RFC-002 §2.7 version markers and ADR-017 upcaster placement; BD-03 consumed as resolved.
+
 ### Unresolved Scope Decisions
 
 | ID | Decision | Affects | Blocking? |
 | :-- | :-- | :-- | :-- |
-| SD-15 | **Advanced builder primitives:** `.addHypothesisFork`, `.addStreamingStep`, `.configureVersion` mid-flight migrations. | 01, 02, 06 | No |
 | SD-16 | **Visualizer depth.** Which run-inspector and DAG widgets ship (06 §Dynamic Branch Highlighting through §Emergency Triage Alert Banner). | 06 | No |
 | SD-17 | **Advanced memory.** Organizational knowledge promotion, self-healing memory, consolidation workflows, and learned user defaults. Repository/AST/code-graph indexing is no longer part of this decision: it is deferred by `DF-08` through [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) and [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md). | 05, 02 | No (SD-03 is resolved; the remaining advanced features are separate scope decisions) |
 | SD-19 | **Public stable surface.** Which SDK / IR (workflow intermediate representation) / API surfaces are semver-stable at first release, and the upgrade-evidence bar (CD-15). | 01, 02, 06 | Blocking for release readiness |

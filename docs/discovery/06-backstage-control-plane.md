@@ -16,6 +16,8 @@ This staging file collects all raw research and design notes related to the Back
 
 > **Governing stream-protocol decision:** [BD-06](../requirements/RELEASE-SCOPE.md#7-architectural-boundary-decisions-bd-xx), CF-08, and `3.6.UR-01` are resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md). The public wire format is the versioned, Zod-validated `AgentStreamPart` discriminated union over standard SSE (`id`/`event`/`data` frames) — never the raw Vercel AI SDK UI Message Stream Protocol. The stream endpoint authorizes anti-IDOR before any emission, replays durable PostgreSQL `run_events` by monotonic `seq` with race-free `Last-Event-ID` resume, emits typed `run.error` frames for mid-stream failures, and passes every part through the ADR-008 redaction gate before serialization.
 
+> **Governing decision (SD-15 resolved):** Resolved as Launch by [ADR-017](../adr/ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md): hypothesis lanes are isolated read-only branches whose `merge()` runs as an Activity (RFC-002 §2.1) committing only the winning delta; streaming cards render hybrid-delivered `AgentStreamPart` deltas (RFC-006) with failed partial output discarded by default.
+
 ### Observability Plugin Surface & Usage Read API
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
