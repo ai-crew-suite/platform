@@ -469,10 +469,12 @@ Heavy exploration, parallel diagnostics, and long-running background audits are 
    - Child Workflows inherit a narrowed capability allowlist (stripping `delegate_subagent` by default to enforce `maxSpawnDepth = 1` and blocking control-plane/session tools), an opaque downscoped `oboGrantRef` (never a raw token), and hard execution ceilings (e.g., `maxSteps: 8`, `maxTokens: 30_000`) deducted from the parent run's budget.
    - Propagate `tainted = true` from parent to child automatically whenever the parent workflow has ingested untrusted data.
 
-### Zero-Compute Clarification Suspension (`ask_clarification`)
+### Zero-Compute Clarification Suspension (`ask_questions`) — CF-14 resolved
+
+> **Governing decision (CF-14 resolved):** Standardized on **`ask_questions`** as the canonical built-in clarification tool name (supporting `1..N` structured questions with typed options or free-text in a single turn over `RFC-002` §2.3 `suspend` envelopes and `RFC-006` `AgentStreamPart` UI events); `ask_clarification` retired as a duplicate naming artifact. See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) §2.3 and [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md).
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 24: Ambiguity and Over-Eagerness) -->
 
-- **Signal-Driven Clarification Pause:** When `ModelExecutor` emits an `ask_clarification` tool call, the Temporal Workflow persists the question and options in checkpoint state (`status: 'AWAITING_CLARIFICATION'`), emits an SSE/channel prompt event, and suspends via `await Workflow.condition(() => clarificationReply !== undefined, clarificationTtl)`—consuming zero worker compute or LLM tokens while awaiting human input.
+- **Signal-Driven Clarification Pause:** When `ModelExecutor` emits an `ask_questions` tool call, the Temporal Workflow persists the question and options in checkpoint state (`status: 'AWAITING_CLARIFICATION'`), emits an SSE/channel prompt event, and suspends via `await Workflow.condition(() => clarificationReply !== undefined, clarificationTtl)`—consuming zero worker compute or LLM tokens while awaiting human input.
 - **Deterministic Resumption:** Upon receiving a verified `clarificationReply` signal from the session owner, the workflow appends the structured answer to transcript state and resumes the ReAct loop at the next step.
 
 ### Consecutive-Failure Auto-Rollback for Newly Edited Schedules & Skills
@@ -1231,7 +1233,9 @@ Adapted from VS Code Copilot Chat's rate-limit taxonomy, Temporal activities (`l
 
 * **No Blind Activity Retries on Oversized Prompts:** Because retrying a Temporal LLM activity with an identical oversized payload deterministically fails every attempt, `llm-call.activity.ts` performs emergency head/tail tool-output truncation in-process before retrying; if the irreducible base prompt still exceeds model limits, the activity throws `ApplicationFailure.nonRetryable('CONTEXT_LIMIT_IRREDUCIBLE')` so Temporal never wastes worker retries on a poison-pill payload.
 
-### Mid-Turn Interactive Clarification Pause & Temporal Signal Resumption (`ask_questions`)
+### Mid-Turn Interactive Clarification Pause & Temporal Signal Resumption (`ask_questions`) — CF-14 resolved
+
+> **Governing decision (CF-14 resolved):** `ask_questions` is the canonical built-in clarification tool name (supporting `1..N` structured questions with typed options or free-text in a single turn over `RFC-002` §2.3 `suspend` envelopes and `RFC-006` `AgentStreamPart` UI events); `ask_clarification` retired as a duplicate naming artifact. See [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) §2.3 and [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md).
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 22: Interactive Mid-Turn Clarification Tools (ask_questions)) -->
 
 Modeled on VS Code Copilot Chat's `ask_questions` mid-turn clarification tool, the execution engine supports pausing an active reasoning loop to collect structured human choices or parameter inputs without aborting the workflow or holding a worker thread idle:

@@ -454,7 +454,7 @@ To keep multi-step Temporal executions responsive across the Backstage Web UI an
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 24: Ambiguity and Over-Eagerness) -->
 
 - **UI View Context in Ingress Envelope:** The Backstage React drawer attaches the user's current route context (`currentEntityRef`, `kind`, `namespace`, active plugin tab) to the `NormalizedEventEnvelope` so agents resolve implicit targets automatically.
-- **Quick-Reply Option Rendering:** When a workflow enters `AWAITING_CLARIFICATION`, render `ask_clarification.options` as clickable quick-reply chips in the Backstage drawer and interactive buttons in Slack Block Kit, routing selections through the authenticated `/runs/:runId/clarify` endpoint.
+- **Quick-Reply Option Rendering (CF-14 resolved):** When a workflow enters `AWAITING_CLARIFICATION`, render `ask_questions.options` (`ask_clarification.options` retired in favor of canonical `ask_questions`) as clickable quick-reply chips in the Backstage drawer and interactive buttons in Slack Block Kit, routing selections through the authenticated `/runs/:runId/clarify` endpoint.
 
 ### Notification Triage Engine, Alert Deduplication & Quiet-Hours Governance
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 28: Notification Fatigue and False Alarms) -->
