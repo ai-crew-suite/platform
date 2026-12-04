@@ -75,7 +75,7 @@ The normative interfaces, failure classifications, and verification requirements
 - No requirement may add a vendor KMS SDK, OAuth provider SDK, or provider switch to a core package; KMS and exchange implementations live in driver / infrastructure modules registered through fixed extension points (CD-13).
 - `CredentialStore` and `ArtifactSink` encryption must never share keys, purposes, or decrypt permissions; a shared-key implementation fails the contract tests.
 - Enabling `kms-envelope-custody` in production requires B2 broker isolation, and `allowLocalMasterKeyInProduction` if the local provider is used; otherwise boot fails.
-- SD-08, CF-05, and `3.4.UR-03` are closed; `3.4.UR-05.2` (`regulated` cache rule) and SD-04/SD-10 remain separately open.
+- SD-08, CF-05, and `3.4.UR-03` are closed; `3.4.UR-05.2` (`regulated` cache rule) and SD-10 remains separately open (SD-04 resolved 2026-12-04).
 
 ## Sources
 
