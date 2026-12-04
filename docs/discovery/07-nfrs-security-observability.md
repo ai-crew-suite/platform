@@ -966,6 +966,7 @@ For local development, Langfuse runs via Docker Compose (`postgres:16`, `clickho
 
 ### Voice Ingress Security, Compliance & Observability Standards
 <!-- Source: incoming/AUDIO_PROMPTS_AND_TRANSCRIPTION.md (Sections: Transcription with Models, Processing Audio, Terminating Audio Stream) -->
+<!-- Resolved SD-05 (2026-12-04): see docs/requirements/RELEASE-SCOPE.md `3.2.UR-03`, `3.3.UR-03`, and `3.6.UR-03`, ADR-016, and RFC-008. Voice transcripts pass mandatory `RedactionEngine` scrubbing (ADR-008 / RFC-004) and secret-free `AuditLogSink` records; raw audio is never persisted. -->
 
 * **Regulated Data Handling on Audio & Transcripts (SOC-2 / HIPAA / FINRA):**
   * Any third-party voice gateway or STT provider (e.g., OpenAI Whisper, Deepgram, AssemblyAI, LiveKit Cloud) used in production must be covered by an executed **BAA / DPA**, enforce **Zero Data Retention (ZDR)** with prompt/audio training disabled, and sit on the approved provider allowlist.

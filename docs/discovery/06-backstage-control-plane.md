@@ -539,6 +539,7 @@ Shared collaboration surfaces (Slack `#team-*` / `#incident-*` channels, GitHub 
 
 ### Two-Plane Voice Architecture, Sub-Second Barge-In & Visual Offloading
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 46: Voice, Audio, and Real-Time Interruption) -->
+<!-- Resolved SD-05 (2026-12-04): see docs/requirements/RELEASE-SCOPE.md `3.6.UR-03` and `3.2.UR-03`, ADR-016, and RFC-008. The media edge is the out-of-process Voice Worker; barge-in flushes client playback instantly and forwards redacted `steer`/`abort` signals through the control plane. -->
 
 Real-time voice interactions (on-call hands-free triage, incident war rooms, pair-debugging) split the **Sub-Second Media Edge** from the **Durable Temporal Control Plane**:
 
@@ -955,6 +956,7 @@ To protect core Backstage IDP responsiveness (Software Catalog, Scaffolder, Tech
 
 ### Voice Ingress & Turn-Detection Architecture (Backstage Frontend to Control Plane)
 <!-- Source: incoming/AUDIO_PROMPTS_AND_TRANSCRIPTION.md (Sections: Detecting When a User is Done Speaking, Processing Audio, Terminating Audio Stream, Cloud Infrastructure Topology) -->
+<!-- Resolved SD-05 (2026-12-04): see docs/requirements/RELEASE-SCOPE.md `3.6.UR-03`, ADR-016, and RFC-008. Voice ingress ships at launch as `VoiceProviderExtensionPoint` session handshake plus redacted signal dispatch; concrete Micdrop/LiveKit adapters are deferred (`DF-20` / `DF-21`), and audio never terminates in the stateless control plane. -->
 
 To keep the Backstage control plane stateless and horizontally scalable while supporting hands-free engineer voice prompts, audio capture and endpointing are split across a three-layer client/edge pipeline before invoking the standard authenticated Backstage workflow run API:
 
