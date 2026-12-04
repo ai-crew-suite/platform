@@ -459,11 +459,15 @@ To keep multi-step Temporal executions responsive across the Backstage Web UI an
 ### Active View Context Forwarding & Interactive Clarification Chips
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 24: Ambiguity and Over-Eagerness) -->
 
+> **Governing decision (SD-22 resolved, 2026-12-04):** Explicit entity-page launch handoff In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22: launches pass `{ agentId, input: { entityRef } }` explicitly with visible target confirmation (never silent navigation inference or ambient credentials); author-declared step hydration per `3.5.PL-06`; global ambient `UIContextCollector` excluded by §9 `OOS-16`.
+
 - **UI View Context in Ingress Envelope:** The Backstage React drawer attaches the user's current route context (`currentEntityRef`, `kind`, `namespace`, active plugin tab) to the `NormalizedEventEnvelope` so agents resolve implicit targets automatically.
 - **Quick-Reply Option Rendering (CF-14 resolved):** When a workflow enters `AWAITING_CLARIFICATION`, render `ask_questions.options` (`ask_clarification.options` retired in favor of canonical `ask_questions`) as clickable quick-reply chips in the Backstage drawer and interactive buttons in Slack Block Kit, routing selections through the authenticated `/runs/:runId/clarify` endpoint.
 
 ### Notification Triage Engine, Alert Deduplication & Quiet-Hours Governance
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 28: Notification Fatigue and False Alarms) -->
+
+> **Governing decision (SD-22 resolved, 2026-12-04):** Platform-side Temporal alert aggregation & quiet-hours workflows permanently excluded by §9 `OOS-18` (RELEASE-SCOPE §5 Resolved — SD-22). Duplicates authoritative `incidents`, `observability`, `communication`, and Backstage `notifications` systems while lacking visibility into external alerts and risking delayed escalations. Workflows emit notifications directly to configured `incidents` / `observability` / `communication` / `notifications` capabilities (CF-10, OWN-07). The Temporal aggregator / `sleepUntil` holding design below is historical exploration only; per-user quiet-hours delivery preferences, if any, are owned by the downstream `notifications` / `communication` drivers, not by Temporal workflows.
 
 To prevent proactive workflows from spamming engineers and causing alert blindness, all outbound notifications route through a deterministic triage and suppression layer atop `@backstage/plugin-notifications`:
 
@@ -1048,6 +1052,8 @@ The prototype `EventBroker.ts` contains five architectural and security flaws th
 ### Control-Plane Pre-Dispatch Intent & Entity Routing
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 10: Context-Aware Intent Routing (IIntentService) Before Loop Entry) -->
 
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. Strategy (`'explicit' | 'rule' | 'model-classifier' | 'general-loop'`), root default + per-step override (RFC-001), default `'explicit'`; fast paths never bypass `(tenantId, principalId)` anti-IDOR, `CapabilityGateway` policy, or HITL (RFC-201 / RFC-400), RBAC denial surfaces immediately with zero silent fallback; at-launch auto paths restricted to `read`-effect handlers; rule `exact` full-request match falling through to agent loop or `ask_questions` (`CF-14`) on ambiguity; model classification inside an Activity (RFC-002 §2.1), scrubbed (ADR-008), metered (RFC-005). Entity context is the explicit `entityRef` launch handoff (see `Active View Context Forwarding` note) — never silent navigation inference.
+
 * **Synchronous Fast-Path vs. Durable Temporal Dispatch:** At HTTP run submission, the control-plane router evaluates explicit `@participant` / `/command` prefixes and active Backstage Catalog entity context (`entityRef`) before enqueuing a heavy multi-step Temporal workflow:
   * Single-turn read-only `@catalog` queries can execute via a lightweight bounded activity/fast-path while still emitting standard SSE stream frames (`agent:step_enter`, `agent:state_delta`, `agent:completed`) so the Backstage frontend UX remains uniform.
   * Multi-step `@ops` / `@scaffolder` workflows dispatch directly to Temporal's version-isolated task queue with the resolved intent's narrowed capability profile.
@@ -1078,6 +1084,8 @@ Modeled on VS Code's Agent Host architecture, the Backstage React frontend is co
 
 ### Built-In Workflow Self-Troubleshooting (`Diagnose Workflow` / `/troubleshoot`)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 16: Built-In Self-Troubleshooting (/troubleshoot Over Session Logs)) -->
+
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. Read-only diagnostic helper (RFC-400 / ADR-007; mutating effects banned), `(tenantId, principalId)` anti-IDOR (RFC-201), reads only via `RedactionEngine` (ADR-008 / RFC-004) over `RunStore`, `PlatformError` records (OWN-10), `3.4.PL-04` diagnostics, and `ArtifactSink` pointers (RFC-501), metered under a separate diagnostic run ID (RFC-005), no recursive `/troubleshoot`; layered on deterministic preflight (`3.4.PL-04`).
 
 Modeled on VS Code Copilot Chat's structured Agent Debug Logs and `/troubleshoot` slash command, the Backstage control plane exposes a one-click **"Diagnose Workflow"** action (and `/troubleshoot` chat command) for failed, timed-out, or Stop-Hook-blocked runs:
 
@@ -1174,10 +1182,14 @@ Modeled on VS Code Copilot Chat's typed `ChatResponsePart` discriminated union, 
 ### Backstage Mention Autocomplete & RBAC-Checked Reference Expansion
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 39: Contextual Reference Expansion & Implicit Mention Resolution (# / @ Resolvers)) -->
 
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. V1 targets: Catalog entities (`@<kind>:<namespace>/<name>`) and workflow runs (`#run:<runId>`); external live-system references not fetched eagerly, on-demand via `CapabilityGateway` (RFC-400). Resolved once at ingress / deterministic ingress Activity (RFC-002); `(tenantId, principalId)` + `PermissionsService` anti-IDOR (RFC-201 / OWN-07), uniform non-leaking errors; compact metadata summaries (RFC-500 / RFC-501) scrubbed via `RedactionEngine` (ADR-008 / RFC-004).
+
 * **Frontend Mention Picker & Server-Side Verification:** The Backstage React chat input provides typeahead autocomplete for `@` and `#techdocs:` references via the Catalog Search API, while the backend run-submission pipeline re-verifies `PermissionsService` (`catalog.entity.read`) for the submitting `principalRef` on every parsed mention before hydrating entity metadata (preventing reference-injection probing of restricted entities).
 
 ### Interactive Follow-Up Action Chips in Backstage UI (`followup_suggestions` SSE Part)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 40: Speculative Next-Step Suggestions (ChatFollowupProvider)) -->
+
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. Declarative UI prompt chips only (zero speculative background execution): `RedactionEngine`-scrubbed (RFC-004) `AgentStreamPart` chips (RFC-006), configurable via `app-config.yaml` (`3.6.PL-11`), omitted when FinOps budget is exhausted (RFC-005). Click submits a normal user turn under `(tenantId, principalId)` identity, `CapabilityGateway` RBAC/allow-lists, and HITL (RFC-201 / RFC-400) — never pre-authorized tokens.
 
 * **One-Click Workflow Chaining:** `HardenedEventBroker` emits a typed `followup_suggestions` `AgentStreamPart` at turn completion containing the RBAC-filtered next-action chips. Clicking a chip in the Backstage React frontend either dispatches a follow-up turn in the active session or deep-links directly to the relevant Backstage plugin view (e.g., Scaffolder template, PR review, or Kubernetes/observability tab).
 

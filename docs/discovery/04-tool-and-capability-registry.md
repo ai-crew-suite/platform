@@ -197,6 +197,8 @@ This staging file collects all raw research and design notes related to the unif
 ### Argument Slot Provenance, Capability Preflight Reports & Capped Driver Handshakes
 <!-- Source: incoming/TOOLS_EXPLANATIONS.md (Section 1.5) -->
 
+> **Governing decision (SD-22 resolved, 2026-12-04):** Basic requirement-algebra / preflight checks (`3.4.PL-04`) remain deterministic and LLM-free at launch; the `/troubleshoot` diagnostic meta-agent (`3.3.UR-05`) is an explicit operator-invoked helper (`"Diagnose Workflow"` button in Run Inspector `3.6.PL-05` or `/troubleshoot <runId>`) layered on top (RFC-400 / ADR-007 read-only; RFC-201 anti-IDOR; ADR-008 / RFC-004 redaction; RFC-005 separate diagnostic metering). See RELEASE-SCOPE §5 Resolved — SD-22.
+
 * **Argument Slot Provenance (Prompt-Injection Defense):** Tool parameter schemas must support declaring per-argument **provenance rules** enforced deterministically by `ToolExecutor` (complementing, not replacing, RBAC):
   * `context`: Supplied exclusively by the trusted execution gateway from run/entity context (e.g., `repo`, `baseBranch`, `tenantId`); any model-generated value for this slot is ignored or rejected so indirect prompt injection cannot redirect target resources.
   * `constrained`: Model may propose a value (e.g., `reviewer`, `channelId`), but `ToolExecutor` validates it against a trusted allow-list/policy before dispatch.
