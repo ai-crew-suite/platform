@@ -824,6 +824,8 @@ Enterprise Backstage deployments track thousands of `catalog-info.yaml` descript
 ### Deterministic Pre-Loop Entity & TechDocs Hydration
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 39: Contextual Reference Expansion & Implicit Mention Resolution (# / @ Resolvers)) -->
 
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. Explicit entity-page launch handoff passes `{ agentId, input: { entityRef } }` with visible target confirmation (never silent inference or ambient credentials); global ambient `UIContextCollector` is excluded by §9 `OOS-16`. Workflow authors declare step context (`catalogEntity: { ref, include: ['summary' | 'owner' | 'dependencies'], required }`, explicit opt-in `techDocs` via RFC-500); backend validates `(tenantId, principalId)` read access (RFC-201 / OWN-07), permission-filters relationships/TechDocs, projects compact summary (`entityRef`, `name`, `description`, `owner`, `lifecycle` — never raw `annotations`), scrubbed (ADR-008), bounded with truncation metadata, framed as untrusted data; `required: true` fails closed (RFC-002).
+
 * **Single-Pass Grounding Before Turn 1:** When a prompt contains explicit `@entity` or `#techdocs` mentions—or inherits the active Backstage catalog page context (`entityRef`)—the context assembler resolves the entity descriptor, graph relations, and explicitly referenced bounded documents in a single batched lookup prior to Turn 1, populating `SessionStore` live state slots immediately. This launch behavior uses direct Catalog/document reads; semantic Catalog/TechDocs indexing and hybrid vector RAG are deferred by `DF-07`.
 
 ### Pinned Working Set Persistence in `SessionStore`

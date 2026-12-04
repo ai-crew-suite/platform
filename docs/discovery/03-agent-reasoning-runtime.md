@@ -784,6 +784,8 @@ The reasoning runtime never treats an LLM's self-reported `"done"` response as s
 ### Pre-Loop Context-Aware Intent Routing (`IIntentService` Pattern)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 10: Context-Aware Intent Routing (IIntentService) Before Loop Entry) -->
 
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. Strategy (`'explicit' | 'rule' | 'model-classifier' | 'general-loop'`), root default + per-step override (RFC-001), default `'explicit'`; fast paths never bypass `(tenantId, principalId)` anti-IDOR, `CapabilityGateway` policy, or HITL (RFC-201 / RFC-400), RBAC denial surfaces immediately with zero silent fallback; at-launch auto paths restricted to `read`-effect handlers; rule `exact` full-request match falling through to agent loop or `ask_questions` (`CF-14`) on ambiguity; model classification inside an Activity (RFC-002 §2.1), scrubbed (ADR-008), metered (RFC-005).
+
 Before spinning up an expensive, multi-step autonomous reasoning loop, incoming requests pass through a lightweight **Intent & Entity Router** modeled on VS Code Copilot Chat's `IIntentService`:
 
 * **Explicit Mentions, Slash Commands & Lightweight Classification:**
@@ -814,6 +816,8 @@ To keep multi-step IDP workflows (such as 10–15 turn incident triage) financia
 
 ### Read-Only Diagnostic Meta-Agent (`/troubleshoot` Runtime Profile)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 16: Built-In Self-Troubleshooting (/troubleshoot Over Session Logs)) -->
+
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. Read-only diagnostic helper (RFC-400 / ADR-007; mutating effects banned), `(tenantId, principalId)` anti-IDOR (RFC-201), reads only via `RedactionEngine` (ADR-008 / RFC-004) over `RunStore`, `PlatformError` records (OWN-10), `3.4.PL-04` diagnostics, and `ArtifactSink` pointers (RFC-501), metered under a separate diagnostic run ID (RFC-005), no recursive `/troubleshoot`; layered on deterministic preflight (`3.4.PL-04`).
 
 * **Zero-Mutation Diagnostic Execution:** The `/troubleshoot` agent runs as a single-turn or strictly read-only reasoning profile with zero mutating capabilities (`mutating: false`), analyzing structured execution timelines and `ErrorCode` metadata inside delimited `<execution_trace trust="internal_redacted">` blocks.
 
@@ -978,6 +982,8 @@ Because an enterprise Backstage agent continuously ingests external text authore
 ### Pre-Turn Contextual Reference Expansion (`#` / `@` Mention Resolver Pipeline)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 39: Contextual Reference Expansion & Implicit Mention Resolution (# / @ Resolvers)) -->
 
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. V1 targets: Catalog entities (`@<kind>:<namespace>/<name>`) and workflow runs (`#run:<runId>`); external live-system references not fetched eagerly, on-demand via `CapabilityGateway` (RFC-400). Resolved once at ingress / deterministic ingress Activity (RFC-002); `(tenantId, principalId)` + `PermissionsService` anti-IDOR (RFC-201 / OWN-07), uniform non-leaking errors; compact metadata summaries (RFC-500 / RFC-501) scrubbed via `RedactionEngine` (ADR-008 / RFC-004).
+
 Rather than passing raw `@` or `#` reference tokens into the model and forcing the LLM to burn initial tool calls looking them up, the runtime executes a deterministic **Pre-Turn Reference Resolution Pipeline** (modeled on VS Code Copilot Chat's `#file`, `#sym`, and `@terminal` resolvers) before compiling the prompt tree:
 
 * **Supported Backstage Reference Tokens:**
@@ -989,6 +995,8 @@ Rather than passing raw `@` or `#` reference tokens into the model and forcing t
 
 ### Speculative Next-Step Suggestions (`ChatFollowupProvider` Pattern)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 40: Speculative Next-Step Suggestions (ChatFollowupProvider)) -->
+
+> **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. Declarative UI prompt chips only (zero speculative background execution): `RedactionEngine`-scrubbed (RFC-004) `AgentStreamPart` chips (RFC-006), configurable via `app-config.yaml` (`3.6.PL-11`), omitted when FinOps budget is exhausted (RFC-005). Click submits a normal user turn under `(tenantId, principalId)` identity, `CapabilityGateway` RBAC/allow-lists, and HITL (RFC-201 / RFC-400) — never pre-authorized tokens.
 
 At the conclusion of every completed turn (`agent_end` lifecycle hook), the runtime runs a lightweight **Follow-Up Suggestion Generator** modeled on VS Code Copilot Chat's `ChatFollowupProvider`:
 
