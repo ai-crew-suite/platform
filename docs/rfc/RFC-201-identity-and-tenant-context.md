@@ -4,10 +4,10 @@
 - **RFC ID:** `RFC-201`
 - **Originating Subsystem:** 02 Durable Execution Engine (BD-05 lists 02 as its expected first pass)
 - **Impacted Subsystems:** 02 Durable Execution Engine, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 01 (data-sensitivity routing inputs) and 03 (per-tenant model routing inputs) consume the tenant reference but don't define it.
-- **Related Candidates:** BD-05 (resolves). OWN-12 (proposes the owner split). CF-05 (proposes the architectural reconciliation; approval of refresh-token storage stays with SD-08). SD-08 (provides custody options and a recommendation for the PO; doesn't decide it). SD-01 (resolved by ADR-001; this RFC implements its tenancy contract rather than comparing tenancy models). SD-03 (resolved: Mem0 is a core launch dependency; this RFC supplies its verified tenant/principal scope inputs). Fills the `RunEnvelope` identity slot and answers Q13 of RFC-200. Supplies the re-consent vs. revocation inputs that RFC-002 classifies. Consumes CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14, CD-17. Coordinates with BD-02 (authoritative run record and Mem0/state lifecycle), BD-06 (stream authorization), BD-07 / SD-13 (policy and approval authority — **not decided here**), BD-09 (redaction), OWN-05 (audit schema), OWN-06 (child-run narrowing), SD-04 (channels), SD-09 (resolved: MCP is excluded in both directions as a permanent non-goal, §9 `OOS-03`; no MCP identity-forwarding contract is required), SD-10 (local execution), SD-14 (compliance posture, BYOK).
+- **Related Candidates:** BD-05 (resolves). OWN-12 (proposes the owner split). CF-05 (resolved by [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md)). SD-08 (resolved by [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md); day-one providers GitHub and Atlassian (Jira/Confluence) for `user` standing). SD-01 (resolved by ADR-001; this RFC implements its tenancy contract rather than comparing tenancy models). SD-03 (resolved: Mem0 is a core launch dependency; this RFC supplies its verified tenant/principal scope inputs). Fills the `RunEnvelope` identity slot and answers Q13 of RFC-200. Supplies the re-consent vs. revocation inputs that RFC-002 classifies. Consumes CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14, CD-17. Coordinates with BD-02 (authoritative run record and Mem0/state lifecycle), BD-06 (stream authorization), BD-07 / SD-13 (policy and approval authority — **not decided here**), BD-09 (redaction), OWN-05 (audit schema), OWN-06 (child-run narrowing), SD-04 (channels), SD-09 (resolved: MCP is excluded in both directions as a permanent non-goal, §9 `OOS-03`; no MCP identity-forwarding contract is required), SD-10 (local execution), SD-14 (compliance posture, BYOK).
 - **Related Capability Map IDs:** `3.1.PL-06` (tenant context only), `3.2.PL-17`, `3.4.PL-02` (tenant and run-binding checks only), `3.4.PL-08`, `3.4.UR-03` (options only), `3.5.PL-07` (scope keys only), `3.6.PL-07`, `3.6.PL-20`, `3.6.UR-07` (tenant reference only), `3.7.PL-06`, `3.7.PL-12`
 - **Dependent REQ IDs:** `TBD`
-- **Target ADR(s):** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (tenancy only); `TBD` for the remaining identity and credential-delegation decisions
+- **Target ADR(s):** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (tenancy only); [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md) (Token Broker custody, `KeyProtectionProvider`, `CredentialExchangeAdapter`, custody modes; resolves SD-08, CF-05, `3.4.UR-03`)
 
 ## 1. Problem Statement & Constraints
 
@@ -18,7 +18,7 @@ Every subsystem assumes a `tenantId` and a verified principal, and most long-run
 1. **What identity context crosses Temporal**, in which carrier (start args, headers, memo, search attributes, signals), and whether a worker may trust it.
 2. **How an Activity attempt gets fresh, narrowly scoped authority** for a capability call, and what the Token Broker returns to whom.
 3. **What happens when access changes mid-run**: expiry, upstream revocation, offboarding, RBAC loss, admin revocation.
-4. **Where per-user provider credentials live**, if anywhere, and how that fits the "no vendor KMS SDKs in core" policy (CF-05).
+4. **Where per-user provider credentials live**, if anywhere, and how that fits the "no vendor KMS SDKs in core" policy (CF-05 — resolved by ADR-015: pluggable `KeyProtectionProvider`, zero vendor KMS SDKs in core).
 5. **Whose authority unattended work uses**: schedules, webhooks, child runs.
 
 RFC-200 reserves a `RunEnvelope` slot for identity and an internal worker → control-plane API, and defers both to BD-05. RFC-002 defines `suspend` and `terminal` dispositions but needs BD-05 to say which access failures map to each. Passes 02, 04, 06 and 07 can't write stable requirements for runs, the gateway, consent, or audit until these are settled. Reversing them later would touch persisted workflow histories, credential stores, and public APIs.
@@ -68,8 +68,8 @@ RFC-001, RFC-002 and RFC-200 are still `Draft`. If their contracts change, §2.5
 | Identity vocabulary: tenant reference, principal, initiator, attributed actor, standing, connection | Canonical tenancy model and administrative-boundary meaning (ADR-001, resolved SD-01) |
 | Which identity fields may cross Temporal, in which carrier, and how workers verify them | Run-state enum and the authoritative run record's storage (BD-02) |
 | Ingress resolution and admission-time identity binding | Which permissions exist and who authors approval policy (SD-13, governance RFC / BD-07) |
-| Token Broker port, standing modes, anti-substitution, custody modes, account pinning | Day-one providers and approval of refresh-token custody (SD-08) |
-| `CredentialStore` / `KeyProtectionProvider` ports and the CF-05 reconciliation | Workflow payload and checkpoint encryption policy (`3.7.PL-13`, BD-09) — this RFC only keeps the seams distinct |
+| Token Broker port, standing modes, anti-substitution, custody modes, account pinning | Day-one providers and refresh-token custody approval — resolved by ADR-015 |
+| `CredentialStore` / `KeyProtectionProvider` ports, the CF-05 reconciliation (resolved by ADR-015), and the `CredentialExchangeAdapter` extension contract | Workflow payload and checkpoint encryption policy (`3.7.PL-13`, BD-09) — this RFC only keeps the seams distinct |
 | Access-loss classification, revocation semantics, and verified re-consent | Stream framing and replay (BD-06); approval state machine (OWN-04) |
 | Unattended authority for schedules, webhooks, and child runs | Child-run capability narrowing (OWN-06 / governance) |
 | Internal service authentication for worker → control plane and worker → broker | Audit record schema (OWN-05); this RFC lists the identity facts it must carry |
@@ -78,7 +78,7 @@ RFC-001, RFC-002 and RFC-200 are still `Draft`. If their contracts change, §2.5
 
 ## 2. Proposed Architecture & Shared Contracts
 
-Everything in this section is a proposal except the accepted tenancy invariants imported from ADR-001. Recommendations are marked; the remaining identity and credential-delegation contracts are not approved.
+Everything in this section is a proposal except the accepted tenancy invariants imported from ADR-001 and the Token Broker custody / credential-exchange contracts accepted by ADR-015 (§2.6–§2.10, §2.14: `TokenBroker`, `CredentialExchangeAdapter`, `CredentialStore`, `KeyProtectionProvider`, custody modes). Recommendations are marked; the remaining identity contracts are not approved.
 
 ### 2.1 Vocabulary
 
@@ -221,18 +221,18 @@ Rules:
 - **Standing is part of cache identity.** Capability response caches key on tenant, principal or service scope, and connection (04 §Recommended Tool Architecture, two-tier caching; 04 §Capability Response Caching via Backstage `CacheService`).
 - **Platform model credentials are not standing.** Model provider keys are deployment credentials selected by credential profile (RFC-002 §2.8). Tenant-supplied provider keys (`3.6.UR-07`) would be runtime-managed secrets under §2.9 with service standing, scoped to the ADR-001 administrative boundary and principal. Q15 covers the remaining registry-design choices, not the tenancy model.
 
-### 2.8 Custody modes (input to SD-08)
+### 2.8 Custody modes (resolved by ADR-015)
 
 How a long-running, browser-less attempt gets a fresh user credential depends on the provider and the deployment. The broker supports these modes per **provider instance**, declared by the provider adapter (04 §Server-Side Token Broker: Provider Adapter Contract) and enabled by operator configuration:
 
 | Mode | Who holds long-lived material | Works unattended? | Discovery |
 | :-- | :-- | :-- | :-- |
-| **M1 — Enterprise broker** | Customer's IdP / broker (for example RFC 8693 token exchange) | Yes, if the broker supports it | 04 §Token Broker Delegation Precedence (Mode 1) |
-| **M2 — Foreground-only** | Nobody; only short-lived tokens from an active session | No. On expiry the run suspends for re-consent. | Same section (Mode 2) |
-| **M3 — Service identity** | Deployment (static secret, for example a GitHub App private key) | Yes, but only for `service` / `service+actor` standing | Same section (Mode 3) |
-| **M4 — Platform custody** | Platform `CredentialStore`, KMS envelope-encrypted | Yes | 04 §`CredentialStore` Interface |
+| **M1 — External broker (`external-broker`)** | Customer's IdP / broker (for example RFC 8693 token exchange) | Yes, if the broker supports it | 04 §Token Broker Delegation Precedence (Mode 1) |
+| **M2 — Ephemeral interactive (`ephemeral-interactive`, default)** | Nobody; only short-lived tokens from an active session | No. On expiry the run suspends for re-consent. | Same section (Mode 2) |
+| **M3 — Service identity (orthogonal standing axis, not a custody mode)** | Deployment (static secret, for example a GitHub App private key) | Yes, but only for `service` / `service+actor` standing | Same section (Mode 3) |
+| **M4 — KMS envelope custody (`kms-envelope-custody`, opt-in)** | Platform `CredentialStore`, KMS envelope-encrypted | Yes | 04 §`CredentialStore` Interface |
 
-**Recommendation for SD-08 (not a decision):**
+**Decision (ADR-015; SD-08 resolved):** the three deployment-configured custody modes are `ephemeral-interactive` (default when server-side refresh storage is disabled), `kms-envelope-custody` (approved opt-in server-side custody), and `external-broker` (optional enterprise OIDC / token-vault adapter), configured via `app-config.yaml` / `config.d.ts` (`3.6.PL-11`). Discovery §2.8 modes M1–M4 map as shown above; `service` standing (M3) is an orthogonal axis. The original recommendation, retained for traceability:
 
 1. Launch default: **M2 + M3.** No platform custody of user refresh tokens unless explicitly enabled.
 2. **M1** where a launch customer already has a broker that supports the selected providers.
@@ -241,7 +241,7 @@ How a long-running, browser-less attempt gets a fresh user credential depends on
 
 The cost of this default is real: with M2, any run that waits longer than the provider's access-token lifetime (for example across a multi-day approval) suspends for re-consent before its next user-standing write. That's honest but adds friction. Decision C (§3) records the alternatives.
 
-### 2.9 Credential storage and key protection (CF-05)
+### 2.9 Credential storage and key protection (CF-05 — resolved by ADR-015)
 
 CF-05 compresses three different seams. This RFC keeps them separate:
 
@@ -251,12 +251,12 @@ CF-05 compresses three different seams. This RFC keeps them separate:
 | **Runtime-created provider credentials** (M4 only) | Per-user refresh and access tokens | `CredentialStore` (metadata and ciphertext separated) + `KeyProtectionProvider` envelope encryption | The broker's custody workload only |
 | **Workflow payloads and checkpoints** | Encrypted Temporal payloads, checkpoint fields | Payload codec / `StateSerializer` (`3.7.PL-13`) | Workers and authorized codec servers |
 
-**Proposed reconciliation of CF-05:**
+**Reconciliation of CF-05 (ADR-015):**
 
 - Keep "no vendor KMS or secret-manager SDKs in **core** packages". Vendor SDKs (AWS KMS, Vault/OpenBao Transit, GCP KMS, Azure Key Vault) live only in adapter modules registered through a fixed security-driver extension point (CD-13).
 - Narrow "environment injection is the only mechanism" to static deployment secrets. Runtime-created per-user credentials can't reasonably be deployment-injected. This amends a 07 standard and needs 07 sign-off (Q6).
 - Payload/checkpoint encryption and credential encryption may share the `KeyProtectionProvider` **port**, but never keys, key purposes, or decrypt permissions (RELEASE-SCOPE `3.4.UR-03` recommendation 1).
-- A local `node:crypto` key provider is allowed for development and test. Production use requires an explicit opt-in flag and is disclosed as weaker isolation, because the key-encryption key sits in process memory.
+- Built-in `LocalNodeCryptoKeyProvider` (`node:crypto` AES-256-GCM + HKDF, zero external dependencies) is enabled by default in `development`/`test` and gated behind explicit opt-in (`allowLocalMasterKeyInProduction: true`) for single-node / air-gapped Kubernetes Secret deployments. Production use requires the flag and is disclosed as weaker isolation, because the KEK sits in process memory; otherwise boot fails (CD-14). Cloud/enterprise KMS implementations (AWS KMS, GCP KMS, Azure Key Vault, HashiCorp Vault / OpenBao Transit) ship strictly as optional Backstage backend infrastructure modules, never as Subsystem 04 agent tools. Every DEK unwrap emits a secret-free `AuditLogSink` event (`token.dek.unwrapped`, RFC-004).
 
 **Record layout (M4).**
 
@@ -423,7 +423,7 @@ export interface SecretEnvelope {
 export type ConnectionStatus =
   | 'connected' | 'insufficient_permission' | 'expired' | 'revoked' | 'reconnect_required';
 
-export type CustodyMode = 'enterprise-broker' | 'foreground-only' | 'service-identity' | 'platform-custody';
+export type CustodyMode = 'ephemeral-interactive' | 'kms-envelope-custody' | 'external-broker'; // ADR-015; service standing is orthogonal
 
 /** Broker-private (04). Metadata and ciphertext are separate records with separate access. */
 export interface CredentialStore {
@@ -435,7 +435,7 @@ export interface CredentialStore {
   purge(tenantRef: TenantRef, connectionId: string): Promise<void>;
 }
 
-/** Shared port; separate keys and permissions per purpose. Vendor SDKs only in adapters. */
+/** Shared port; separate keys and permissions per purpose. Zero vendor KMS SDKs in core (ADR-015): LocalNodeCryptoKeyProvider built-in (dev/test default; prod behind allowLocalMasterKeyInProduction); cloud KMS only as optional backend infra modules. Every unwrap emits AuditLogSink token.dek.unwrapped. */
 export interface KeyProtectionProvider {
   readonly providerId: string;
   generateDataKey(ctx: KeyContext): Promise<{ readonly plaintextDek: Uint8Array; readonly wrapped: WrappedKey }>;
@@ -501,9 +501,9 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 
 **Recommendation:** Adopt the B-independent port now. Tie the launch tier to custody: **B1 when no platform custody (M4) is enabled; B2 is required before M4 can be enabled.** Keep B3 as a later option for high-compliance deployments (the Option D seam in 04 §Recommended Tool Architecture), not a launch requirement.
 
-### Decision C — Custody of long-lived user credentials (input to SD-08)
+### Decision C — Custody of long-lived user credentials (resolved by ADR-015)
 
-#### Option C1: Layered per provider instance — M2 + M3 by default; M1 where available; M4 only by explicit opt-in after SD-08 approval (Recommended)
+#### Option C1: Layered per provider instance — ephemeral-interactive default; external-broker where available; kms-envelope-custody only by explicit opt-in (Accepted by ADR-015)
 
 - **Pros:** No platform custody of user refresh tokens by default. Uses customer brokers where they exist. Lets a regulated deployment refuse M4 entirely. Matches 04 §Token Broker Delegation Precedence.
 - **Cons / Risks:** Long pauses force re-consent under M2. More adapter and configuration combinations to test. Operators must understand per-instance modes.
@@ -518,9 +518,9 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 - **Pros:** Simplest and smallest attack surface.
 - **Cons / Risks:** Writes are no longer limited by the user's own provider permissions. Weakens least privilege for user-initiated actions and conflicts with the OBO direction in `3.4.PL-08`.
 
-### Decision D — CF-05 secret storage
+### Decision D — CF-05 secret storage (resolved by ADR-015)
 
-#### Option D1: Three distinct seams; vendor SDKs only in adapters; env injection limited to static secrets (Recommended)
+#### Option D1: Three distinct seams; vendor SDKs only in adapters; env injection limited to static secrets (Accepted by ADR-015)
 
 - **Pros:** Satisfies both notes' actual intents. Keeps checkpoint and credential keys and permissions separate. Lets deployments choose KMS, Vault Transit, or (dev only) local keys.
 - **Cons / Risks:** Amends the 07 standard's wording. More adapters to maintain and certify.
@@ -638,11 +638,11 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 ## 5. Open Questions & Resolution Checklist
 
 - [x] **Q1 — SD-01 (PO, resolved 2026-11-30):** ADR-001 selects a single organization per Backstage installation by default, with a required opaque `TenantRef` representing an administrative boundary and defaulting to `"default"`. Multi-organization SaaS is out of scope.
-- [ ] **Q2 — SD-08 providers (PO, blocking for 04):** Which provider instances need `user` standing at launch?
-- [ ] **Q3 — SD-08 custody (PO + security):** Approve C1 (M2 + M3 default; M1 where available; M4 opt-in only), or choose C2 / C3? If M4 is allowed, confirm B2 isolation is a precondition.
+- [x] **Q2 — SD-08 providers (resolved by ADR-015):** Day-one bundled `user`-standing `CredentialExchangeAdapter`s ship for GitHub and Atlassian (Jira/Confluence) only; all other V1 categories use `service` standing or interactive short-lived tokens until additional adapters are registered.
+- [x] **Q3 — SD-08 custody (resolved by ADR-015):** C1 accepted — `ephemeral-interactive` default, `external-broker` where available, `kms-envelope-custody` opt-in only; B2 isolation is a precondition for `kms-envelope-custody`.
 - [ ] **Q4 — Spike:** On our Backstage version, run one GitHub user-credential flow: connect, pause past access-token expiry, resume with the browser closed. Record what Backstage supplies and whether an enterprise broker fills the gap.
 - [ ] **Q5 — Broker tier:** Confirm the coupling "B1 without M4, B2 required for M4". Is B3 needed for any launch customer?
-- [ ] **Q6 — 07 standard amendment (07 sign-off):** Narrow "environment-driven credentials" to static deployment secrets, keep "no vendor KMS SDKs in core", and allow runtime credentials through `CredentialStore` + adapter-hosted `KeyProtectionProvider`.
+- [x] **Q6 — 07 standard amendment (resolved by ADR-015):** "environment-driven credentials" is narrowed to static deployment secrets; "no vendor KMS SDKs in core" is kept; runtime credentials go through `CredentialStore` + pluggable `KeyProtectionProvider`.
 - [ ] **Q7 — `AWAITING_REAUTH` TTL:** `[TBD: threshold]` (discovery suggests 24 hours to 7 days). Does it share a ceiling with RFC-200 Q7 (version retention) and `3.2.PL-03` approval TTLs?
 - [ ] **Q8 — Admin revocation:** Does an admin or security revocation of a connection end affected runs (proposed for security revocation) or suspend them (proposed for routine disconnects)?
 - [ ] **Q9 — Schedule owner offboarding:** Pause the schedule, end it, or transfer it to an admin-selected principal with explicit re-authorization?
@@ -676,14 +676,14 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 | `3.1.PL-06` | **Constrains**: data-sensitivity routing uses the run's verified `TenantRef`, never caller input | Provider restrictions and routing (01, 03); data classes (SD-14) |
 | `3.2.PL-17` | **Owns** access-loss classification, `AWAITING_REAUTH` entry, verified resume, and no-fallback rule | Dispositions (RFC-002); run-status enum (BD-02 / BD-06); TTL (Q7) |
 | `3.4.PL-02` | **Constrains**: gateway enforces run binding, tenant match, and destination binding before credentials | Allow-lists and policy authority (governance RFC, SD-13); redaction (BD-09) |
-| `3.4.PL-08` | **Owns** the Token Broker contract, standing modes, anti-substitution, account pinning, re-acquisition per attempt | Day-one providers and custody approval (SD-08) |
-| `3.4.UR-03` | **Provides options** (custody modes, CF-05 reconciliation) | Decision (SD-08) |
+| `3.4.PL-08` | **Owns** the Token Broker contract, standing modes, anti-substitution, account pinning, re-acquisition per attempt | Resolved by ADR-015 (GitHub + Atlassian `user`-standing adapters at launch) |
+| `3.4.UR-03` | **Provides options** (custody modes, CF-05 reconciliation) | Resolved by ADR-015 (SD-08, CF-05) |
 | `3.5.PL-07` | **Constrains**: memory scope keys come from verified identity | Resolved Mem0 launch scope (SD-03); poisoning write-gates and memory lifecycle (BD-02 / state RFC) |
-| `3.6.PL-07` | **Owns** callback binding and the consent → broker hand-off contract | Preflight states and UI (06); providers (SD-08) |
+| `3.6.PL-07` | **Owns** callback binding and the consent → broker hand-off contract | Preflight states and UI (06); providers resolved by ADR-015 |
 | `3.6.PL-20` | **Owns** re-consent verification semantics | UI and notification surfaces (06) |
 | `3.6.UR-07` | **Constrains**: administrative-boundary routing keys on `TenantRef` | Tenancy (ADR-001); registry design (06); Q15 |
 | `3.7.PL-06` | **Owns** the identity half: tenant-first check against the authoritative record | Permission rules (06, SD-13); stream framing (BD-06) |
-| `3.7.PL-12` | **Owns** the CF-05 reconciliation proposal | 07 sign-off (Q6); payload encryption (`3.7.PL-13`) |
+| `3.7.PL-12` | **Owns** the CF-05 reconciliation (resolved by ADR-015) | Payload encryption (`3.7.PL-13`); DF-13 BYOK seam |
 
 **Contracts consumed, not defined:**
 
@@ -698,7 +698,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - OWN-06: child-run capability narrowing
 - ADR-001: resolved SD-01 tenancy model and mandatory administrative-boundary isolation
 - SD-03: resolved Mem0 launch scope; this RFC supplies the verified identity and scope inputs
-- SD-04, SD-08, SD-10, SD-14: open scope inputs named above
+- SD-04, SD-10, SD-14: open scope inputs named above (SD-08 resolved by ADR-015)
 - SD-09: resolved MCP scope; MCP support and MCP identity forwarding are permanently excluded under RELEASE-SCOPE §9 `OOS-03` (not a post-launch commitment)
 
 ## 7. Sources
@@ -709,7 +709,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - `docs/discovery/06-backstage-control-plane.md` — §Mandatory `httpAuth` Identity Resolution & Zero Anonymous Fallbacks; §Modern Backstage `PermissionsService` DI & Decision Parsing; §SSE Stream Authorization & Anti-IDOR Control (`streamRunEvents`); §Authenticated Provider Callback Ingress for Async Operations (P13); §Mid-Run User Reauthorization Flow & Distinct Audit Facts (P14); §Backstage `rootConfig` Secret Resolution & Router Factory DI Wiring; §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture; §Backstage Frontend Capability Preflight Endpoint; §OAuth Callback Binding & CSRF / Substitution Protection; §Two-Sided Backstage RBAC, Capability Report API & Token Broker Endpoints; §Backstage RBAC Permissions, OBO Identity Extraction & HITL Approval Surfaces; §Token Broker OAuth / GitHub App Consent & Callback Endpoints; §Connection Settings UI, OAuth Callback Binding & Recovery State Machine; §Backstage Auth Provider Delegation for Downstream Capabilities; §Backstage Extension Point Packaging (`-node` + `createBackendModule`) & Hardened `/execute` Flow; §Internal Backstage Policy Evaluation Bridge for Remote Workers; §Ingress Principal Extraction & Internal Identity Resolution Endpoint; §Pluggable Model Provider Registry & Per-Tenant Routing Configuration (tenant reference only)
 - `docs/discovery/07-nfrs-security-observability.md` — §Anti-IDOR Resource-Scoped Access Control Standard; §Immutable Append-Only Audit Logging Standard (`AuditLogSink`); §Child-Run Zero-Trust Authorization & Provenance Audit (P10); §Autonomous Schedule Governance & Anti-Proliferation Guardrails (P11); §Environment-Driven Credentials Policy & Pluggable Envelope Encryption; §Pending Compliance Sign-Offs (Token Vault, Approval Policy & Regulated Cache); §Regulatory Data Governance, Cryptographic Tenant Isolation & Erasure Auditing; §Credential IAM Boundaries, Key Compromise Runbook & Secret-Leakage Tests; §Token Broker Concurrency & Rotation-Crash Test Suite; §Secret-Free Credential Usage Audit Events (`AuditLogSink`); §Long-Running Auth Lifecycle & Re-Consent Test Matrix; §Token Broker Audit Taxonomy, Operational Alerts & Security Assurance Gates; §Temporal Codec Server Access Controls & Payload Encryption Assurance; §Ephemeral Secret Envelopes & Zero-Token Serialization Guardrails; §Distributed Cache Isolation & Sensitive Data Prohibition; §Principal Attribution & Audit Logging for Scheduled Agent Runs; §PII Minimization & Log Hygiene for Resolved User Profiles; §Automated Secret-Leak & Structured-Logging Assertions in Test Harnesses; §Multi-Client Identity Normalization & Steering Auditability
 - `docs/incoming/ANALYSIS_ANYTHING_LLM.md` — Executive summary item 4; §5 Agent skills, tool discovery and MCP identity; §9 Programmatic access and embedded chat; §12 Prioritized decisions (identity provenance and revocation); Pass 3 §3 External channels need identity and delivery contracts (corroborating: forwarded or caller-supplied identity is not authentication or delegation)
-- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14, CD-17); `3.1.PL-06`, `3.2.PL-17`, `3.4.PL-02`, `3.4.PL-08`, `3.4.UR-03` (CF-05 / SD-08 analysis and Backstage OAuth findings), `3.4.UR-04` (account and instance binding), `3.5.PL-07`, `3.6.PL-07`, `3.6.PL-20`, `3.6.UR-07`, `3.7.PL-06`, `3.7.PL-12`; §5 (resolved SD-01, SD-03, and SD-09; open SD-04, SD-08, SD-10, SD-13, SD-14) and the P14 row; §6 CF-05; §7 BD-05; §8 OWN-12; §9 `OOS-03` (permanent MCP exclusion)
+- `docs/requirements/RELEASE-SCOPE.md` — §2 (CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14, CD-17); `3.1.PL-06`, `3.2.PL-17`, `3.4.PL-02`, `3.4.PL-08`, `3.4.UR-03` (CF-05 / SD-08 analysis and Backstage OAuth findings), `3.4.UR-04` (account and instance binding), `3.5.PL-07`, `3.6.PL-07`, `3.6.PL-20`, `3.6.UR-07`, `3.7.PL-06`, `3.7.PL-12`; §5 (resolved SD-01, SD-03, SD-08 (ADR-015), SD-09; open SD-04, SD-10, SD-13, SD-14) and the P14 row; §6 CF-05 (resolved by ADR-015); §7 BD-05; §8 OWN-12; §9 `OOS-03` (permanent MCP exclusion)
 - `docs/adr/ADR-001-single-organization-tenancy.md` — accepted tenancy definition, server-side resolution, and subsystem isolation guarantees
 - `docs/rfc/RFC-001-portable-core-and-middleware.md` — Lane 3 infrastructure interceptors; Lane 1 credential prohibition
 - `docs/rfc/RFC-002-determinism-retries-and-resilience.md` — dispositions; principal vs. platform credentials; per-attempt authorization (§4)

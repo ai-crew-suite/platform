@@ -384,7 +384,7 @@ export interface PlatformError {
 ### Pending Compliance Sign-Offs (Token Vault, Approval Policy & Regulated Cache)
 <!-- Source: incoming/TOOLS_INTERFACE_OPTIONS.md (Open Questions) -->
 
-> **Governing decision (ADR-007 / RFC-400):** Item (b) is resolved by SD-13: the Backstage Permission Framework (native `PermissionsService` + `app-config`) owns write-approval policy at launch behind the `PolicyEvaluator` seam, with OPA/Cedar pluggable post-launch. Items (a) (Token Broker custody) and (c) (`regulated` cache rule) remain open with SD-08 and `3.4.UR-05.2` respectively.
+> **Governing decision (ADR-007 / RFC-400):** Item (b) is resolved by SD-13: the Backstage Permission Framework (native `PermissionsService` + `app-config`) owns write-approval policy at launch behind the `PolicyEvaluator` seam, with OPA/Cedar pluggable post-launch. Item (a) (Token Broker custody) is resolved by [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md): provider-agnostic `TokenBroker` + driver-contributed `CredentialExchangeAdapter`s (GitHub and Atlassian `user`-standing at launch), pluggable `KeyProtectionProvider` with zero vendor KMS SDKs in core, and three custody modes (`ephemeral-interactive` default, `kms-envelope-custody` opt-in, `external-broker`). Item (c) (`regulated` cache rule) remains open with `3.4.UR-05.2`.
 
 * **Compliance Sign-Off Items:** Before finalizing production security controls, obtain explicit architectural decisions on: (a) KMS-backed server-side refresh token persistence in the Token Broker, (b) external policy engine (OPA/Cedar) vs. Backstage Permission Framework ownership for write approvals, and (c) L2 Redis cache prohibition vs. short-TTL policy for `dataClass: 'regulated'` payloads.
 

@@ -51,7 +51,7 @@ The normative interfaces, failure modes, and verification requirements are defin
 - The ADR-006/RFC-501 "Proposed RFC #7" deferrals (WORM durability, acknowledgment modes, compliance posture) and the ADR-007/RFC-400 redaction-policy internals are now settled here; `3.7.PL-05` requirements must implement the two-acknowledgment pipeline.
 - No requirement, document, or UI may assert regulatory certification; "designed for regulated deployments" is the only approved posture phrasing, enforced by posture lint in the verification suite.
 - DF-10–DF-13 are the only valid bases for `Scope: Deferred` on tokenization, DSSE attestation, PITR/DR drill automation, and BYOK rotation; their preserved seams (mode parameter, envelope signature field, drill-compatible archive layout, key-version metadata) are launch constraints.
-- SD-08 (Token Broker custody) and `3.4.UR-05.2` (`regulated` cache rule) remain open with their own owners; SD-14 no longer blocks subsystem 07 or any redaction/audit requirement.
+- SD-08 (Token Broker custody — resolved by [ADR-015](./ADR-015-token-broker-custody-and-pluggable-credential-exchange.md)) is closed; `3.4.UR-05.2` (`regulated` cache rule) remains open with its own owner; SD-14 no longer blocks subsystem 07 or any redaction/audit requirement.
 
 ## Sources
 
