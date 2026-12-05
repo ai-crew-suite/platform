@@ -14,33 +14,6 @@
 
 ## External Knowledge Federation Guardrails, Document-Level ACL Boundary & Degraded-Source Reporting
 
-```markdown
-Read `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/06-backstage-control-plane.md`, and `docs/discovery/07-nfrs-security-observability.md` to locate the Backstage Search / external corpus boundary (`3.5.PL-05`), `embeddingSpaceId` compatibility rules, and acceptance checks.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Document **External Knowledge Store Federation Guardrails, Document-Level Authorization Boundaries, and Partial-Availability Reporting** across `docs/discovery/05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md`:
-
-1. **Scope Boundary — Backstage Search & Direct Capabilities First (`05-context-memory-and-rag.md` & `06-backstage-control-plane.md`):**
-   - Explicitly exclude generic multi-vendor external vector-database federation (`Qdrant`, `Milvus`, external `pgvector`, OpenAI `vector_stores`) from baseline scope (`3.5.PL-05`); satisfy retrieval via Backstage Search and governed direct source capabilities (`04`), evaluating external store federation only for a concrete enterprise corpus that cannot be served through those paths.
-2. **Strict Document-Level Authorization & Anti-Confused-Deputy Rule (`05-context-memory-and-rag.md`):**
-   - For any federated external source, forbid relying solely on a shared service-account credential plus a collection-level grant. Require either delegated principal identity propagation or authoritative document-level ACL filtering (`RFC-201`) inside the trusted boundary **before** chunks enter ranking, prompt context, or citations; if document-level authorization cannot be established inside the trusted boundary, forbid exposing the corpus through that path.
-3. **Embedding-Space Identity, Provenance, Residency & Degraded-Store Semantics (`05-context-memory-and-rag.md` & `06-backstage-control-plane.md`):**
-   - Require exact `embeddingSpaceId` (`modelId` + `dimension` + `prefixVersion`) matching—rejecting same-dimensional but mismatched embedding models.
-   - Require mapped provenance (`sourceUrl` / `documentId` / `sourceRevision` / `page`), marking citations with missing URL/version metadata as unverified provenance rather than fabricating links.
-   - Enforce `ADR-008` / `3.3.UR-04.2` provider and data-residency checks on federated results, forbid serving cached chunks for remotely deleted documents, and on timeout/outage return partial results from healthy sources while surfacing an explicit `SOURCE_UNAVAILABLE` omission naming only the unsearched source identifier without leaking protected contents.
-4. **Subsystem 07 External Federation & Partial-Availability Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add the 5 verification checks to `07`: (1) a restricted document visible to a backend service credential is blocked when the requesting end user lacks document-level read access (`RFC-201`), (2) an external index built with a same-dimensional but different embedding model is rejected by `embeddingSpaceId` validation, (3) an external hit lacking source URL/revision metadata is surfaced with explicit unverified-provenance status, (4) a remotely deleted document is never served from stale local cache, and (5) an unreachable/timed-out external store reports `SOURCE_UNAVAILABLE` in `omissions` without leaking contents or aborting healthy sources.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/discovery/` for `SOURCE_UNAVAILABLE` and `embeddingSpaceId` to confirm `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-```
-
 ## Knowledge & RAG Subsystem Decision Matrix, Calibrated Retrieval Evaluation & Cross-Cutting Acceptance Test
 
 ```markdown
