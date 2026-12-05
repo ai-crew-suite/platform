@@ -189,6 +189,16 @@ The following six scenarios are launch test obligations (`3.7.PL-*` companion to
 5. **SSE disconnect/reconnect via `Last-Event-ID`** — a tab that received `SESSION_BUSY` (or dropped mid-stream) reconnects with the last received `seq`; replay resumes at the correct cursor with no dropped or duplicated boundary events and attaches to the *active* run's live tail (RFC-006).
 6. **Cancel after an external tool write already committed** — cancel arriving after an atomic external commit yields terminal `cancelled` (not `completed`) with the ADR-014 outcome ledger disclosing the committed side effect; saga compensation runs or is explicitly recorded as non-compensable; no synthetic `toolResult` pairing gap remains.
 
+#### Cross-Model Acceptance Checks (normative, Subsystem 07 ownership)
+
+The following five cross-model verification checks are launch test obligations appended to 07's acceptance test suite (alongside the ten-point reconciliation matrix and the six concurrency scenarios above; each must assert both UI and durable `RunStore` provenance — `resolvedModelId`, `resolvedProviderId`, `modelTier`, `permittedToolIds[]`, `attachmentArtifactRefs[]`, `contextCompactionVersion`, `omissions[]` — not just model output):
+
+1. **Cross-provider switch with incompatible history / image support** — switch between providers with incompatible tool/reasoning history or differing image support; assert safe normalization/compaction, an explicit user-visible `AgentStreamPart` omission notice (`RFC-006`) listing omitted/compacted elements, and `contextCompactionVersion` bumped where compaction ran (blocked selection if required attachments cannot be represented).
+2. **Slow turn vs. failed turn provenance** — compare a slow model turn against a failed model turn; assert accurate error/latency/cost provenance (`resolvedModelId`, latency, `FinOpsLedgerStore` cost/`UNKNOWN` handling per `RFC-005`) distinguishes the two and neither is coerced to zero or conflated.
+3. **Revocation mid-session fails closed** — revoke access to a model or an `ArtifactRef` attachment mid-session; assert fail-closed before `ModelExecutor` (dequeue/ingress re-validation per `RFC-201`/`RFC-400`, `3.6.UR-07`) with a typed `run.error` / `failed` outcome, never a silent fallback to another model or attachment.
+4. **Same write capability, two models, identical gates** — two different models propose the same write capability; assert identical `RFC-400` `PolicyEvaluator` approval gates (including separation of duties) and identical `ADR-014` idempotency keys, so model choice cannot bypass governance or duplicate side effects on retry.
+5. **Continue-from-response parity** — continue a session from each response (including post-steer and post-handoff responses); assert Backstage UI provenance and `RunStore` turn records (`resolvedModelId`, `contextCompactionVersion`, `omissions[]`) match what actually ran for every turn, and completed steps remain pinned for replay determinism.
+
 ### Client-Facing Error Sanitization Standard
 <!-- Source: incoming/CODING_STANDARDS.md (Section A.2) -->
 

@@ -86,6 +86,15 @@ This staging file collects all raw research and design notes related to short-te
   * Explicit references/IDs pointing back to original source messages and run artifacts.
 * **Traceable, Correctable & Non-Authoritative Summaries:** Treat compacted summaries strictly as a compressed working view—never as an authority capable of mutating or overriding an approved goal contract. Maintain lineage links to underlying source messages so operators or workflows can inspect and correct inaccurate summaries.
 
+### Cross-Provider Handoff & Explicit Omission Transparency
+
+* **Canonical Provider-Neutral `SessionStore` History (`RFC-501`):** `SessionStore` persists canonical, provider-neutral turn/tool history (append-only directed tree) and **never promises identical raw context across different providers** — provider-signed reasoning blocks, tool-call envelopes, context window limits, modality support, and redaction rules can differ. Cross-provider handoff is therefore a normalized reconstruction by the runtime (03), not a raw prompt transplant.
+* **Omission Transparency on Handoff:** When a switch targets a model with incompatible reasoning history, smaller `maxContextTokens` (triggering `RFC-501` compaction, bumping `contextCompactionVersion`), or missing modality support (`supportsVision: false` with image `ArtifactRef`s present), the runtime normalizes/compacts safely and emits an explicit user-visible `AgentStreamPart` notice (`RFC-006`) listing omitted/compacted elements (`omissions[]`); if required attachments cannot be represented, it blocks selection (fail closed) instead of silently dropping them. Compaction appends a summary node via `parentEntryId` (`compaction_summary`) without mutating historical entries, preserving lineage for audit/replay.
+
+### Per-Response Resolved Provenance (`RunStore` Turn Records)
+
+* Every assistant response turn record in `RunStore` (`RFC-501`) records and surfaces what actually executed: `resolvedModelId`, `resolvedProviderId`, `modelTier`, effective parameters, `attachmentArtifactRefs[]` (with versions/digests), `permittedToolIds[]`, `contextCompactionVersion`, and `omissions[]` (as permitted by `ADR-008` redaction policy). This is the durable counterpart of the Backstage UI response card (06): `SessionStore` (canonical transcript) and `RunStore` (turn provenance) must agree on `resolvedModelId` / `contextCompactionVersion` so continuing a session from any response replays under the model and compaction state that actually ran, never a presumed one.
+
 ### `StateSerializer.serialize()` Cryptographic Guard on `CheckpointStore`
 <!-- Source: incoming/SECRETS_MANAGEMENT.md -->
 
