@@ -4,7 +4,7 @@
 - **RFC ID:** `RFC-001`
 - **Originating Subsystem:** 07 Cross-Cutting (NFRs, Security, Observability & Testing). BD-08 and BD-11 list 01 as their expected first pass; this RFC uses the cross-cutting block because the boundary spans five subsystems.
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 06 Backstage Control Plane, 07 NFRs/Security/Observability
-- **Related Candidates:** BD-08, BD-11, CF-04. Consumes the confirmed CD-03, CD-04, CD-05, CD-06, CD-08, CD-09, CD-13, and CD-14. Consumes resolved SD-12 ([ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)): the tracing-hook portion of CF-04 is settled (no parallel proprietary APM/tracing callback API in core; standard OTel instrumentation, domain child spans, Temporal OTel interceptors, and behavioral middleware are permitted), and this RFC's Decision C is answered (C1 adopted, C2 as fallback). SD-19 constrains stability. CF-12 (package naming) is explicitly out of scope.
+- **Related Candidates:** BD-08, BD-11, CF-04. Consumes the confirmed CD-03, CD-04, CD-05, CD-06, CD-08, CD-09, CD-13, and CD-14. Consumes resolved SD-12 ([ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)): the tracing-hook portion of CF-04 is settled (no parallel proprietary APM/tracing callback API in core; standard OTel instrumentation, domain child spans, Temporal OTel interceptors, and behavioral middleware are permitted), and this RFC's Decision C is answered (C1 adopted, C2 as fallback). SD-19 resolved → [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md) (2026-12-04): Tier 1 `v1.0.0` extension contract, Standard Schema boundary (Q2), extension entries in revision identity (Q10). CF-12 (package naming) is explicitly out of scope.
 - **Related Capability Map IDs:**
   - `3.1.UR-06` `.addInterceptor` / `.extend` vs. the tracing-hook ban (owns)
   - `3.3.UR-07` Framework-agnostic core ports-and-adapters boundary (owns)
@@ -55,7 +55,7 @@ Each subsystem builds on both decisions: the first 01 requirements pass, the wor
 | :-- | :-- |
 | Package names and count | CF-12 / implementation plan |
 | Langfuse launch role | SD-12 (resolved → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md)) |
-| Which surfaces are semver-stable | SD-19 |
+| Which surfaces are semver-stable | SD-19 (resolved → [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md)) |
 | Retry, idempotency, and uncertain outcomes | BD-01 |
 | Store semantics and state authority | BD-02, OWN-01, OWN-05 |
 | Fluent type inference | BD-03 |
@@ -384,12 +384,12 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
   - Lint gates can miss dynamic imports or code generation. Fixture tests and the transitive rule reduce this risk.
   - Gates catch accidental coupling. They are not a sandbox.
 - **Stability:**
-  - If SD-19 marks the extension contract semver-stable, hook semantics (ordering, per-attempt execution, event visibility) become part of that contract. They must be settled before release.
+  - Resolved by [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md): the Tier 1 extension contract is `v1.0.0` semver-stable; hook semantics (ordering, per-attempt execution, event visibility) are part of that contract.
 
 ## 5. Open Questions & Resolution Checklist
 
 - [ ] **Q1 - AI SDK in Zone B:** Type-only imports from `ai` / `@ai-sdk/provider` (proposed), selected pure runtime helpers too, or none?
-- [ ] **Q2 - Schema dependency in Zone A:** Is Zod the sanctioned schema library for public contracts? How do its major versions affect SD-19 stability? Is a schema-agnostic interface (for example, Standard Schema) worth the indirection?
+- [x] **Q2 - Schema dependency in Zone A:** **Resolved by [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md):** public packages accept Standard Schema / JSON Schema at public contract boundaries; Zod stays internal, insulating downstream plugins from Zod major-version churn.
 - [ ] **Q3 - `@opentelemetry/api` in Zone A:** Confirm that the vendor-neutral OTel API package is allowed in the portable zone and is treated as the telemetry port (proposed yes). Confirm that 07's "telemetry sinks" is reinterpreted accordingly.
 - [ ] **Q4 - Authoring hook power:** May authoring hooks add sidecar steps or alter topology, or only validate and annotate? Topology changes complicate BD-03 type inference and inspector rendering.
 - [ ] **Q5 - Event hook reach:** Which event classes are author-transformable, and may they be suppressed? Must be coordinated with BD-06's event taxonomy.
@@ -397,7 +397,7 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
 - [ ] **Q7 - Remove `.addInterceptor()`:** Approve B1 (single `.extend()`) over B2 (two narrowed APIs).
 - [ ] **Q8 - Deployment-wide author extensions:** Is "apply extension X to all workflows" needed at launch? If so, how is it reconciled with CD-13? Proposed: not at launch.
 - [x] **Q9 - Langfuse path:** **Resolved by SD-12 → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md):** Langfuse is an optional OTel exporter target; C1 (OTLP) is adopted with C2 retained as fallback pending an OTLP attribute-mapping spike. Prompt management and hosted evals are permanent non-goals (`OOS-05`, `OOS-06`) and stay out of this RFC.
-- [ ] **Q10 - Revision identity:** Do extension manifest entries (name + version) participate in workflow definition revision identity and the CD-15 upgrade evidence?
+- [x] **Q10 - Revision identity:** **Resolved by [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md):** yes — `ExtensionManifestEntry[]` (`name` + `version`) hash into `manifestDigest` under the canonical `(definitionId, manifestDigest, handlersDigest)` identity and participate in CD-15 upgrade evidence.
 - [ ] **Q11 - Lint tooling and strictness:** Choose tooling. Confirm that Zone A forbids even type-only imports of all forbidden frameworks (proposed yes).
 - [ ] **Q12 - Clock and randomness in Zone A:** Do authoring-time utilities need injected clock and ID ports, or is ambient use acceptable at compile time when it's never part of the IR?
 
@@ -435,7 +435,7 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - OWN-10: error taxonomy
 - SD-12: Langfuse role (resolved → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md); consumes this RFC's Decision C)
 - SD-18: third-party extension distribution (resolved → [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md) / [RFC-003](./RFC-003-skill-capability-pack-trust-lifecycle.md))
-- SD-19: stability tier
+- SD-19: stability tier (resolved → [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md))
 
 ## 7. Sources
 
