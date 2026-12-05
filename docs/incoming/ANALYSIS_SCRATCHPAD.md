@@ -10,65 +10,7 @@
 
 ## KNOWLEDGE & RAG: Full-Text Context Mode Contract, Budget Reservation & Honest Inclusion Status
 
-```markdown
-Read `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/06-backstage-control-plane.md`, `docs/discovery/07-nfrs-security-observability.md`, and `docs/discovery/08-ux-and-interaction-design.md` to locate the context assembly / token budgeting flow, source provenance badges, and acceptance checks.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Define the **Full-Text Context Mode Contract, Headroom Reservation, and Honest Inclusion Reporting** across `docs/discovery/05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, `07-nfrs-security-observability.md`, and `08-ux-and-interaction-design.md`:
-
-1. **Per-Source Context Mode & Mandatory Headroom Reservation (`05-context-memory-and-rag.md`):**
-   - Define per-source inclusion modes (`focused_retrieval`, `full_text`, `on_demand_tools`), where `full_text` injects the complete available extracted text only after reserving mandatory token headroom for `systemInstructions`, `activeToolSchemas`, `conversationState`, and `reservedOutputTokens`.
-   - **Never silently truncate a `full_text` source and report it as full text:** If the full authorized text exceeds remaining context headroom (including after switching to a provider/model with a smaller context window), block silent truncation, surface `actualInclusionStatus: 'excluded_budget'` with `estimatedTokens` vs. `availableContextTokens`, and prompt the user or workflow to choose a bounded alternative (`focused_retrieval`, `read_source_window` range, or larger-context model).
-   - Re-verify `RFC-201` read permissions and `ADR-008` / `3.3.UR-04.2` classification eligibility across the **entire** full-text payload on **every turn** before injecting it into the destination provider prompt (catching mid-session revocations or classification upgrades).
-   - Wrap full-text injections in untrusted-data framing (`<untrusted_source ...>`) while keeping `RFC-400` capability permissions and approval gates independent.
-2. **Transparent Provenance & Completeness Distinction (`05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, `08-ux-and-interaction-design.md`):**
-   - Surface per-source inclusion metadata in Backstage UI (`3.6.PL-05` / `3.6.PL-19` / `08`): `requestedMode`, `actualInclusionStatus` (`included_full` | `excluded_budget` | `excluded_policy` | `downgraded_with_consent`), `extractionCompleteness` (`complete` | `partial`), `estimatedTokens`, `sourceRevision`, and `destinationProvider`.
-   - Explicitly distinguish **full extracted text** from **complete original document**: when `extractionCompleteness == 'partial'` (e.g., missing OCR page or skipped table), never report the source as complete original coverage even if all extracted text was injected.
-3. **Subsystem 07 Full-Text Mode Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add the 5 verification checks to `07`: (1) a file that fits alone but overflows once conversation history and tool schemas are reserved is never silently truncated or labeled `included_full`, (2) a `full_text` attachment from a scanned PDF with a missing OCR page surfaces `extractionCompleteness: 'partial'`, (3) a mid-session ACL revocation immediately excludes a `full_text` attachment on the next turn (`excluded_policy`), (4) switching mid-session to a provider with a smaller context window triggers explicit `excluded_budget` handling rather than silent drop, and (5) adversarial instructions inside a `full_text` document cannot escalate tool permissions or bypass `RFC-400` approvals.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/discovery/` for `actualInclusionStatus` and `excluded_budget` to confirm `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, `07-nfrs-security-observability.md`, and `08-ux-and-interaction-design.md` are updated. Only after that grep confirms completion may you emit your final summary.
-```
-
-
-
 ## KNOWLEDGE & RAG: Staged Index Generation Publishing, Revision Fencing & Cross-Store Sync Recovery
-
-```markdown
-Read `docs/discovery/05-context-memory-and-rag.md` (around `§Incremental content-addressed indexing` / line 789), `docs/discovery/06-backstage-control-plane.md`, and `docs/discovery/07-nfrs-security-observability.md` to locate the incremental diff/sync indexing design, Catalog/TechDocs ingestion event handling, and index rebuild drills.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Harden **Sync Lifecycle States, Staged Generation Publishing, Revision Fencing, and Cross-Store Erasure** across `docs/discovery/05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md`:
-
-1. **Explicit Source & Index Lifecycle State Machine (`05-context-memory-and-rag.md` & `06-backstage-control-plane.md`):**
-   - Replace any assumed cross-store single-transaction diff semantics with explicit per-source and per-collection lifecycle states: `pending`, `processing`, `ready`, `partial`, `failed`, `stale`, `deleted`, and `access_revoked`.
-   - Never return an unconditional "sync/reindex complete" success status when individual items or collections failed; report structured counts (`succeeded`, `failed`, `skipped`, `stale`), per-item errors, `sourceRevision`, `lastSuccessfulSyncAt`, and actionable retry controls in Backstage (`06`).
-2. **Staged Generation Publishing & Revision Fencing (`05-context-memory-and-rag.md`):**
-   - **Stage-then-Flip Publishing:** Build and validate replacement extracted text, chunks, and vector/lexical index entries under a new `indexGeneration` before flipping the active serving pointer. Never delete the prior active revision prior to replacement readiness.
-   - **Temporary Stale Fallback (Policy-Gated):** Retain the prior `indexGeneration` for read availability during a failed/in-progress update **only** when current `RFC-201` permissions and `ADR-008` classification policies still permit access, and tag returned citations as `stale` (`activeIndexGeneration != latestSourceRevision`). Define per-workflow `failClosedOnStaleOrPartial` behavior for high-assurance workflows.
-   - **Monotonic Revision/Generation Fencing & Idempotency:** Fence all async ingestion jobs, webhook deliveries, and delayed retries by monotonic `(sourceRevision, indexGeneration)` fencing tokens so out-of-order webhooks or late retries cannot overwrite a newer generation or resurrect a `deleted` or `access_revoked` source. Treat client-supplied content hashes as optimization/dedup hints only—never as authorization or proof of client integrity.
-3. **Immediate Logical Suppression & Multi-Store Erasure (`05-context-memory-and-rag.md` & `07-nfrs-security-observability.md`):**
-   - Upon `deleted` or `access_revoked` events, immediately suppress the source/generation at query time via authoritative metadata/ACL filtering (`RFC-201`) **before** asynchronous physical cleanup completes across object storage, extracted text, chunks, vector/lexical indexes, caches, and previews.
-   - Document explicitly that full index rebuilds (`07` rebuild drills) require authoritative source bytes and active source access to still exist; sources stored as text-only or without retained originals must be flagged as non-rebuildable from source.
-4. **Subsystem 07 Sync, Fencing & Recovery Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add the 6 verification checks to `07`: (1) failure after staging starts but before replacement `indexGeneration` is ready preserves policy-authorized prior revision with `stale` label (or fails closed when `failClosedOnStaleOrPartial` is set), (2) out-of-order webhook updates (`rev 2` followed by delayed `rev 1`) are fenced and never regress active index state, (3) permission-only or embedding-model-version-only changes trigger re-evaluation/re-indexing even with unchanged file bytes, (4) deleting or revoking a source while a retry job is queued immediately suppresses results and prevents resurrection, (5) worker restart mid-rebuild recovers idempotently without leaving orphaned active pointers, and (6) partial failure in 1 of N collections reports `partial` status with per-collection diagnostics rather than `ready`.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/discovery/` for `indexGeneration` and `failClosedOnStaleOrPartial` to confirm `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-```
 
 ## External Knowledge Federation Guardrails, Document-Level ACL Boundary & Degraded-Source Reporting
 
