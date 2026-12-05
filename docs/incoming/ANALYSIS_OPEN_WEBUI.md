@@ -1,10 +1,10 @@
 # Analysis of Open WebUI
 
-## Pass 1: Chat & Conversations
+Open WebUI is a self-hosted, browser-based platform that provides a ChatGPT-style interface for interacting with both local AI models (such as those run via Ollama or vLLM) and cloud APIs (like OpenAI or Anthropic) in a browser tab. It is built for interactive Q&A, document search (RAG), and multi-user access control. Designed to keep chat histories, files, and configurations under your own infrastructure control - even running completely offline - it goes beyond basic text chat by supporting document-based Retrieval-Augmented Generation (RAG), web search, voice and image generation, sandboxed terminal execution, and extensible Python or Model Context Protocol (MCP) tools. Deployable via Docker, Kubernetes, Python (pip), or a desktop app, it also scales from single-user local setups to multi-user team environments with role-based access control, SSO, and usage monitoring.
+
+## Chat & Conversations
 
 ### Executive summary
-
-Open WebUI is a conversation-centered application with a broad set of model, content, and workspace integrations. Our planned product is a Backstage control plane for governed agentic workflows, not simply a chat application. Its chat UX is still a valuable reference: it shows how much users can accomplish without leaving a conversation, and exposes several important boundaries that our workflow-oriented design must make explicit.
 
 The most useful findings for our platform are:
 
@@ -14,19 +14,30 @@ The most useful findings for our platform are:
 4. **Show what actually reached the model.** Attachment processing, memory budgets, provider changes, and web-search failures can all change the supplied context. A successful upload or citation does not prove complete, authorized evidence reached a model.
 5. **Keep the reassuring chat interface separate from powerful execution.** Browser Python, a Jupyter server, and an attached terminal have very different trust and persistence properties. The same applies to voice, provider-hosted media generation, and automations.
 
-These are **recommendations and questions for requirements work, not new launch decisions**. Where our existing proposals already cover an idea, the sections below say so. The [capability map](../requirements/RELEASE-SCOPE.md) contains both decisions and unresolved discovery notes; in particular, the user has selected Mem0 despite stale map wording about whether it ships. This review does not propose replacing Temporal, the Vercel AI SDK, Mem0, Backstage authorization, or `CapabilityGateway`.
-
-### Review basis and limits
-
-- Scope is the **Chat & Conversations** feature set on the [Open WebUI features page](https://docs.openwebui.com/features/), including the twelve listed capabilities and directly related conversation behavior. Other feature sets will be reviewed in later passes.
-- Source observations refer to the local Open WebUI clone at commit [`926f826eaef6179c092a936eede6c7363e425975`](https://github.com/open-webui/open-webui/tree/926f826eaef6179c092a936eede6c7363e425975), dated 2026-11-25. Code links below are pinned to that revision. Live documentation can change independently and is identified as documentation when its behavior was not verified end-to-end.
-- This is a targeted source and design review, not a deployment, benchmark, complete security audit, or proof that features work for every provider and configuration. It compares our **planned** behavior, not a claim that the platform already implements it.
-- The inspected [Open WebUI license](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/LICENSE) includes branding conditions; its license history says older materials can have different terms. Use this review as design inspiration, not permission to copy source, assets, or branding. Evaluate the applicable license and dependencies separately before reuse.
-- Earlier related work: [LibreChat analysis](ANALYSIS_LIBRECHAT.md), [Oracle RAG analysis](ANALYSIS_ORACLE_RAG_ARTICLE.md), and [Workflow Builder analysis](ANALYSIS_WORKFLOW_BUILDER_ANALYSIS.md).
+These are **recommendations and questions for requirements work, not new launch decisions**. Where our existing proposals already cover an idea, the sections below say so.
 
 ### 1. Conversation model, switching, and side-by-side models
 
-**What Open WebUI does.** A chat has a current message and message branches. Regeneration produces another branch, and the documentation says subsequent context follows the branch the user is viewing. The same page describes a chat overview map, forking, and side chats ([chat overview and branching](https://docs.openwebui.com/features/chat-conversations/chat-features/)). The `/model` command switches the selected model ([implementation](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/src/lib/components/chat/Chat.svelte#L4482)). For multiple selected models, the [submission code](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/src/lib/components/chat/Chat.svelte#L5034) creates separate response IDs and model columns, and sends a request for backend fan-out. A selected model is not necessarily a change to the original conversation's past.
+**What Open WebUI does.** A chat has a current message and message branches. Regeneration produces another branch, and the documentation says subsequent context follows the branch the user is viewing. The same page describes a chat overview map, forking, and side chats.
+
+In Open WebUI, a chat isn't just a single straight line of messages—it is a **tree** (similar to Git commits). Every time you edit an earlier prompt, regenerate an AI response, or switch models mid-conversation, Open WebUI keeps the old path and creates a new path alongside it.
+
+#### "Message branches" (The Tree)
+
+Instead of overwriting messages when you make changes, Open WebUI links every message to a `parentId` and `childrenIds`
+
+- **Regenerating a reply** creates a sibling response under your same prompt.
+- **Editing and resending a prompt** creates a new fork from that point forward while preserving the original prompt and its follow-up replies.
+- **Navigating branches:** In the UI, you see `< 1 / 2 >` arrows under edited/regenerated messages to flip between versions, or you can open the **Chat Overview** tab (a visual node map of the whole conversation tree) to jump between branches.
+
+#### "A current message" (`currentId`)
+
+Because a single chat can contain dozens of dead ends, edits, and alternate replies, Open WebUI needs to know **which specific path you are actively looking at and continuing**.
+
+- In the chat's data model (`history.currentId`), the **"current message"** is a pointer to the leaf node (the final message) of your currently active branch.
+- **Why it matters for the LLM:** When you type a new message, Open WebUI walks backward from that **current message** up to the root of the tree. **Only the messages along that single active branch** are sent to the AI model as conversation context—the other branches are ignored unless you switch back to them.
+
+The `/model` command switches the selected model. For multiple selected models, the [submission code](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/src/lib/components/chat/Chat.svelte#L5034) creates separate response IDs and model columns, and sends a request for backend fan-out. A selected model is not necessarily a change to the original conversation's past.
 
 **Our plan.** We already propose a durable session linking runs, messages, approvals and artifacts (`3.5.PL-11`, `3.6.PL-19`); provider routing and transcript normalization are discussed in [cross-provider context handoff](../discovery/03-agent-reasoning-runtime.md#L460). A workflow DAG (`3.6.PL-05`) shows execution dependencies. It is not the same as a branching conversation history, and a conversation fork is not a Temporal rewind or a hypothetical execution branch.
 
