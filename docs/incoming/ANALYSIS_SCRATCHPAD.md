@@ -4,65 +4,7 @@
 
 ## KNOWLEDGE & RAG: Hybrid retrieval and reranking refinements
 
-```markdown
-Read `docs/requirements/RELEASE-SCOPE.md` (`3.5.PL-05`), `docs/discovery/05-context-memory-and-rag.md` (`§226` and `@vectorstores`), `docs/discovery/07-nfrs-security-observability.md`, and `docs/rfc/RFC-500-vector-stores-and-large-output-inspection.md` to ensure zero contradiction with existing Mem0 vs. document collection boundaries.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Refine **Hybrid Retrieval, Reranker Egress Governance, and Partial-Degradation Disclosure (`3.5.PL-05` / `RFC-500`)** across `docs/requirements/RELEASE-SCOPE.md` (`3.5.PL-05`), `05-context-memory-and-rag.md`, and `07-nfrs-security-observability.md` without conflating document RAG thresholds with Mem0 memory recall settings:
-
-1. **Pushdown Lexical + Dense Fusion & Scorer Provenance (`05-context-memory-and-rag.md` & `RELEASE-SCOPE.md` `3.5.PL-05`):**
-   - Execute lexical (`tsvector`) + dense (`pgvector`) hybrid retrieval via **database pushdown fused with Reciprocal Rank Fusion (`RRF`)** and bounded `candidateLimit`—**never** loading full collections into worker memory to build in-process BM25 indexes.
-   - Keep document/TechDocs retrieval thresholds and candidate limits explicitly separate from Mem0 memory recall parameters (`05`).
-   - Record scorer provenance on retrieved chunks: `scorerType` (`'hybrid_rrf' | 'dense_only' | 'lexical_only' | 'reranked'`), `rerankerApplied: boolean`, and `rerankerModelId?`.
-2. **Pre-Reranker Authorization & Reranker Egress Policy (`05-context-memory-and-rag.md` & `ADR-008`):**
-   - Apply identical server-derived `(tenantId, principalId)` ACL, audience, and freshness/lifecycle filters **inside `@vectorstores` before candidates leave the database** across lexical, dense, cached, and fallback paths—and **before** sending any query or candidate text to an external reranker.
-   - Treat external rerankers as full data-egress destinations governed by `ModelRegistry` and `ADR-008` / `3.3.UR-04.2` (`regulated` ZDR policy): an unapproved reranker endpoint receives neither the query nor candidate text.
-3. **Explicit `partial_degraded` Retrieval Outcome (`05-context-memory-and-rag.md` & `RELEASE-SCOPE.md` `3.5.PL-05`):**
-   - When a collection/source fails or an optional reranker is unavailable, surface an explicit `retrievalStatus: 'complete' | 'partial_degraded'` with `failedSources[]` / `degradedStage` rather than silently presenting partial results as exhaustive; fail closed (or request confirmation via `CF-14`) when the workflow step declares `requireCompleteEvidence: true`.
-4. **Subsystem 07 Hybrid & Reranker Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add the 6 verification checks to `07`: (1) exact service/error/CVE identifier retrieved lexically, (2) semantic paraphrase retrieved densely, (3) one of multiple collections fails (`retrievalStatus: 'partial_degraded'`, fails closed under `requireCompleteEvidence: true`), (4) reranker unavailable (`rerankerApplied: false`, `degradedStage` disclosed), (5) selective ACL/tenant filters enforced pre-reranker across lexical and dense paths, and (6) unapproved/non-ZDR reranker under `regulated` data receives neither query nor candidate text.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/requirements/` and `docs/discovery/` for `partial_degraded` and `rerankerApplied` to confirm `RELEASE-SCOPE.md` (`3.5.PL-05`), `05-context-memory-and-rag.md`, and `07-nfrs-security-observability.md` are updated cleanly. Only after that grep confirms completion may you emit your final summary.
-
-
-```
-
-
-
 ## KNOWLEDGE & RAG: Content-Addressed Indexing Key Versioning & Chunk Merge Boundaries
-
-```markdown
-Read `docs/discovery/05-context-memory-and-rag.md` (around `§Incremental content-addressed indexing` / line 789) and `docs/discovery/07-nfrs-security-observability.md` to locate the incremental indexing specification and Subsystem 05/07 acceptance checks.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Add two targeted invariants to **Incremental Content-Addressed Indexing & Chunk Construction** in `docs/discovery/05-context-memory-and-rag.md` and `docs/discovery/07-nfrs-security-observability.md`:
-
-1. **Composite Content-Addressed Index Key (`05-context-memory-and-rag.md`):**
-   - Key incremental indexing and re-index invalidation on `(contentHash, extractorVersion, chunkerVersion, embeddingSpaceId)` rather than `contentHash` alone, so upgrading an extractor/OCR engine or chunker/tokenizer version automatically invalidates and re-indexes unchanged source bytes, and a classification/ACL metadata update without content byte changes updates chunk metadata/filters immediately without stale visibility.
-2. **Strict Chunk Merge & Provenance Boundaries (`05-context-memory-and-rag.md`):**
-   - Preserve per-chunk source/section/page/line provenance and **never merge adjacent chunks across different documents, distinct document revisions, or differing data classification / authorization boundaries**.
-3. **Subsystem 07 Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add verification checks confirming: (1) upgrading `extractorVersion` or `chunkerVersion` with identical source `contentHash` triggers re-extraction/re-chunking, (2) updating document classification/ACL without changing source bytes immediately updates retrieval visibility (`ADR-008` / `RFC-201`), and (3) chunk merging never combines segments from different documents, versions, or classification levels.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/discovery/` for `extractorVersion` and `chunkerVersion` to confirm `05-context-memory-and-rag.md` and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-
-```
-
-
 
 ## KNOWLEDGE & RAG: Typed Read-Only Retrieval Tools, Strict Scope Intersection & Four-State Source Provenance
 
