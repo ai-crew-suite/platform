@@ -66,6 +66,12 @@ This staging file collects all raw research and design notes related to short-te
 
 * **Reference-Only History Footprint:** Store verbose verifier outputs (test reports, probe logs, diff summaries) in the redacted artifact store keyed by `evidenceRef` so Temporal workflow state remains compact and immune to history size limits.
 
+### Artifact Preview Execution & Data-Egress Boundary (`ArtifactSink`)
+
+* **Viewing active/executable content is not equivalent to reading text:** V1 `ArtifactSink` previews default to escaped text, syntax-highlighted code/diff viewers, safe Markdown (`RELEASE-SCOPE 3.6.PL-15`, external `<img>` blocked), and sanitized static Mermaid diagrams (`securityLevel: 'strict'`, no `foreignObject` scripts) — zero external bundler/Tailwind CDN dependencies ([ADR-008](../adr/ADR-008-shared-redaction-engine-and-compliance-posture.md)). Live executable React/HTML iframe sandboxes (Sandpack-style) are deferred (`DF-27` in `RELEASE-SCOPE §4`, requiring isolated origin, `sandbox` without `allow-same-origin`, strict CSP `connect-src 'none'`, self-hosted bundler, explicit operator opt-in).
+* **Format-specific renderer & download isolation:** Raw `HTML` and `SVG` artifacts render as escaped source in V1. Artifact download endpoints enforce per-fetch `(tenantId, principalId)` + `PermissionsService` authorization ([RFC-201](../rfc/RFC-201-identity-and-tenant-context.md)), size/MIME limits, `Content-Disposition: attachment`, and `Content-Security-Policy: sandbox; default-src 'none'` so downloaded active files cannot execute scripts in the Backstage origin.
+* **Edited Preview = New Immutable Revision:** Editing an artifact or proposed patch never overwrites the original verified evidence or approved diff; it creates a new `ArtifactRef` revision (`parentArtifactRef`, `editedBy`, `editedAt`, new `contentHash`, `provenance: 'user_edited'`) requiring fresh `PolicyEvaluator` / HITL approval ([RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)) before any mutating capability can execute it.
+
 ### First-Class Durable `Session` Entity & Relational Lineage (P7)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P7 - Resumable, steerable task sessions) -->
 
@@ -83,6 +89,8 @@ This staging file collects all raw research and design notes related to short-te
 
 * **Three-Way Compaction Boundary:** Keep short-term task context compaction strictly separate from both (a) Mem0 cross-session long-term semantic memory and (b) Temporal workflow-history `Continue-As-New` compaction.
 * **Bounded, Versioned Session Compaction Checkpoints:** When a durable task session approaches or exceeds model context-window limits, generate a bounded, versioned compaction checkpoint preserving:
+* **Manual & Automatic Compaction (`compaction_summary`):** Support threshold-triggered automatic compaction and user-initiated manual compaction via `POST /api/agent-orchestrator/v1/sessions/:sessionId/compact` (idle sessions only). Both write a non-destructive `compaction_summary` checkpoint ([RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md)) plus a configurable `retainRecent` verbatim tail; the full original transcript remains visible in the UI and summarizer spend is metered under [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). If the summarizer Activity fails or returns empty output, prior session context is left unchanged and the failure is reported cleanly.
+* **Projection-Only Progressive Tool-Output Fading:** Older large tool outputs (`> minPrunableToolChars`) are faded into `ArtifactRef` pointers in model input assembly (Subsystem 03). Fading is projection-only and never mutates canonical `SessionStore` / `RunStore` records.
   * Reference to the approved goal/workflow contract.
   * Key architectural/task decisions made so far.
   * Current workflow execution position/cursor.

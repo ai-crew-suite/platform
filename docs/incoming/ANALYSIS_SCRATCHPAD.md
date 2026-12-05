@@ -2,67 +2,7 @@
 
 ## CHAT: File, Image, and Code Attachments in Chat Client
 
-```markdown
-Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/03-agent-reasoning-runtime.md` (`§Attachment extraction and taint`), `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/06-backstage-control-plane.md` (`§Streaming attachment quarantine`), and `docs/discovery/07-nfrs-security-observability.md` to locate the existing attachment, `ArtifactSink`, `ModelRegistry`, and acceptance test sections.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Specify the **End-to-End Chat Composer File, Image, and Code-Snippet Attachment Contract, Pre-Storage Streaming Quarantine, Completeness Provenance, and Egress/Reauthorization Guardrails** across `docs/requirements/RELEASE-SCOPE.md`, `03-agent-reasoning-runtime.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md`:
-
-1. **Control-Plane Upload Ingress & Pre-Storage Streaming Quarantine (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md`):**
-   - Provide `POST /api/agent-orchestrator/v1/attachments` for chat composer file uploads (`.txt`, `.md`, `.json`, `.yaml`, `.log`, source code files, PDFs, and raster images `image/png`, `image/jpeg`, `image/webp`, `image/gif`), pasted screenshots, and large pasted code blocks (auto-collapsed >N lines into a named code attachment chip in Backstage UI).
-   - Enforce MIME allow-list, magic-byte validation, and **pre-storage streaming byte-size limits** *before* committing to `ArtifactSink` (`RFC-501`)—never post-storage size checks—followed by `RedactionEngine` (`STRICT_REDACT`, `ADR-008` / `RFC-004`) scanning on text/code/extracted document text.
-   - Surface explicit per-attachment lifecycle states in the chat composer: `uploading` → `scanning_and_extracting` → `ready` | `partial` | `failed` (blocking turn submission until in-flight scans finish).
-2. **Completeness Provenance & Fail-Closed Full-Evidence Rule (`03-agent-reasoning-runtime.md` & `05-context-memory-and-rag.md`):**
-   - Distinguish attaching a file from supplying its full contents to `ModelExecutor`: record `artifactRef`, `version` / `contentHash`, `processingPath` (`inline_text` | `large_output_topk_chunks` | `pdf_text_extract` | `vision_image`), and `completeness` (`complete` | `partial` with explicit `omissions[]` such as `truncated_at_bytes`, `unavailable_pages`, `ocr_unavailable_or_failed`, or `model_vision_unsupported`) in `RunStore` turn provenance.
-   - When a workflow/step declares full evidence is required (`requireCompleteExtraction: true`), a `partial` extraction MUST NOT satisfy that requirement—it must fail closed or ask for user confirmation (`CF-14`).
-3. **Provider Egress, Vision Capability & Cross-Turn Reauthorization (`03-agent-reasoning-runtime.md` & `06-backstage-control-plane.md`):**
-   - Verify `ModelRegistry` `supportsVision: true` and provider egress / `dataClass: 'regulated'` policy (`3.3.UR-04.2`, `ADR-008`) before sending original images or extracted document text to `ModelExecutor` (blocking unredactable image egress to non-approved endpoints under `regulated` policy).
-   - Re-verify caller `(tenantId, principalId)` and `PermissionsService` authorization (`RFC-201` / `RFC-400`) on every `ArtifactRef` (and derivative chunks) at **turn submission**, **queued follow-up dequeue** (`P7`), and **subsequent retrieval/replay**; referencing a prior session/run (`#run:<id>`) includes only the caller-authorized branch/summary and re-authorizes each linked artifact individually.
-4. **Subsystem 07 Attachment & Ingestion Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add the 6 verification checks to `07`'s acceptance test suite: (1) oversized upload aborted during streaming before `ArtifactSink` commit, (2) unsupported image / non-vision model rejected or disclosed, (3) OCR failure marked `failed`/`partial` (never silent empty completion), (4) partially extracted PDF marked `partial` and rejected when `requireCompleteExtraction: true`, (5) attachment revoked while a follow-up turn is queued (dequeue fails closed without leaking content), and (6) referenced run/session with restricted artifacts denies unauthorized artifact access.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/requirements/` and `docs/discovery/` for `requireCompleteExtraction` and `scanning_and_extracting` to confirm `RELEASE-SCOPE.md`, `03-agent-reasoning-runtime.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-
-```
-
-
-
 ## CHAT: External URL (e.g., a Link to Documentation) in Chat
-
-```markdown
-Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/03-agent-reasoning-runtime.md`, `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/06-backstage-control-plane.md`, and `docs/discovery/07-nfrs-security-observability.md` to locate `SessionStore`, `ArtifactSink` (`3.7.PL-13`), `3.6.PL-05`, `3.6.PL-15`, and the `07` acceptance test suites.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Assign the next unused sequential `DF-*` ID in §4 of `docs/requirements/RELEASE-SCOPE.md` only if deferring live executable React/HTML iframe sandboxes. Do **not** create any new ADRs or RFCs.
-
-### Task
-Incorporate the **Context Compaction / Non-Empty Prompt Invariant** and the **Artifact Preview Execution & Data-Egress Boundary (`ArtifactSink`, `3.6.PL-05`, `3.6.PL-15`)** lessons from the LibreChat analysis across `docs/requirements/RELEASE-SCOPE.md`, `03-agent-reasoning-runtime.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md`:
-
-1. **Manual & Automatic Context Compaction + Progressive Tool-Output Fading (`05-context-memory-and-rag.md`, `03-agent-reasoning-runtime.md`, `06-backstage-control-plane.md`):**
-   - Support both threshold-triggered automatic compaction and user-initiated manual compaction (`POST /api/agent-orchestrator/v1/sessions/:sessionId/compact`) when a session is idle, writing a non-destructive `compaction_summary` checkpoint (`RFC-501`) plus a configurable `retainRecent` verbatim tail while keeping the full original transcript visible in the UI and metering summarizer spend under `RFC-005`.
-   - If the summarizer Activity fails or returns empty output, leave prior session context unchanged and report the failure cleanly.
-   - Support projection-only progressive fading of older large tool outputs (`> minPrunableToolChars`) into `ArtifactRef` pointers in model input assembly without mutating canonical `SessionStore` / `RunStore` records.
-   - **Never Degrade to Empty Instructions (`03-agent-reasoning-runtime.md`):** Because workflow/skill revisions are immutably pinned (`ADR-004`, `RFC-200`, `ADR-018`), a missing or inaccessible prompt/skill revision MUST fail closed—never silently execute a turn with empty system instructions.
-2. **Artifact Preview Execution & Data-Egress Boundary (`06-backstage-control-plane.md`, `05-context-memory-and-rag.md`, `RELEASE-SCOPE.md` `3.6.PL-05` / `3.6.PL-15`):**
-   - **Viewing active/executable content is not equivalent to reading text:** In V1, `ArtifactSink` previews default to **escaped text, syntax-highlighted code/diff viewers, safe Markdown (`3.6.PL-15` with external `<img>` blocked), and sanitized static Mermaid diagrams (`securityLevel: 'strict'`, no `foreignObject` scripts)**—with **zero external bundler/Tailwind CDN dependencies** (`ADR-008`). Live executable React/HTML iframe sandboxes (Sandpack-style) are deferred (`DF-27` in §4, requiring isolated origin, `sandbox` without `allow-same-origin`, strict CSP `connect-src 'none'`, self-hosted bundler, and explicit operator opt-in).
-   - **Format-specific renderer & download isolation:** Raw `HTML` and `SVG` artifacts render as escaped source in V1, and artifact download endpoints enforce per-fetch `(tenantId, principalId)` + `PermissionsService` authorization (`RFC-201`), size/MIME limits, `Content-Disposition: attachment`, and `Content-Security-Policy: sandbox; default-src 'none'` so downloaded active files cannot execute scripts in the Backstage origin.
-   - **Edited Preview = New Immutable Revision (`ArtifactSink` + `RFC-400`):** Editing an artifact or proposed patch in the UI never overwrites the original verified evidence or approved diff; it creates a new `ArtifactRef` revision (`parentArtifactRef`, `editedBy`, `editedAt`, new `contentHash`, `provenance: 'user_edited'`) and requires fresh `PolicyEvaluator` / HITL approval (`RFC-400`) before any mutating capability can execute it.
-3. **Subsystem 07 Artifact Preview & Compaction Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add acceptance checks verifying: (1) malicious external URLs and script-capable `SVG`/`HTML` artifacts cannot execute scripts in Backstage UI or via download headers, (2) zero external CDN requests occur during artifact/Mermaid rendering (`ADR-008`), (3) oversized artifacts enforce size/MIME limits, (4) revoked artifact permissions fail closed on subsequent preview/download fetches, (5) editing an artifact produces a distinct `ArtifactRef` revision requiring fresh `RFC-400` approval before write execution, and (6) failed manual compaction preserves prior session context unchanged.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/requirements/` and `docs/discovery/` for `parentArtifactRef` and `compaction_summary` to confirm `RELEASE-SCOPE.md` (`3.6.PL-05`, `3.6.PL-15`, `DF-27`), `03-agent-reasoning-runtime.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-```
 
 ## CHAT: **Session History Sidebar, Multi-Run Session Thread UI (`list`, `reopen`, `replay-to-live`, `follow-up turn`), and Schema-Driven Launch/Composer Controls**
 

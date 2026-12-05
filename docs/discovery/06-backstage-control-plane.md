@@ -227,6 +227,16 @@ This staging file collects all raw research and design notes related to the Back
 * **Trusted Source Verification & Goal Binding:** Validate webhook signatures/authenticity, bind incoming events strictly to pre-approved agent definitions or approved `GoalRevision` contracts, and execute under an explicitly scoped Service Principal.
 * **Webhook Delivery Deduplication:** Deduplicate repeated event deliveries (via provider delivery IDs or deterministic idempotency keys) at the gateway boundary so retried webhooks never spawn duplicate workflow executions.
 
+### Artifact Preview Execution & Data-Egress Boundary (`ArtifactSink`, `3.6.PL-05` / `3.6.PL-15`)
+
+* **Viewing active/executable content is not equivalent to reading text:** V1 `ArtifactSink` previews default to escaped text, syntax-highlighted code/diff viewers, safe Markdown (`3.6.PL-15`, external `<img>` blocked), and sanitized static Mermaid diagrams (`securityLevel: 'strict'`, no `foreignObject` scripts) — zero external bundler/Tailwind CDN dependencies ([ADR-008](../adr/ADR-008-shared-redaction-engine-and-compliance-posture.md)). Live executable React/HTML iframe sandboxes (Sandpack-style) are deferred (`DF-27` in `RELEASE-SCOPE §4`, requiring isolated origin, `sandbox` without `allow-same-origin`, strict CSP `connect-src 'none'`, self-hosted bundler, explicit operator opt-in).
+* **Format-specific renderer & download isolation:** Raw `HTML` and `SVG` artifacts render as escaped source in V1. Artifact download endpoints enforce per-fetch `(tenantId, principalId)` + `PermissionsService` authorization ([RFC-201](../rfc/RFC-201-identity-and-tenant-context.md)), size/MIME limits, `Content-Disposition: attachment`, and `Content-Security-Policy: sandbox; default-src 'none'` so downloaded active files cannot execute scripts in the Backstage origin.
+* **Edited Preview = New Immutable Revision (`ArtifactSink` + `RFC-400`):** Editing an artifact or proposed patch in the UI never overwrites the original verified evidence or approved diff; it creates a new `ArtifactRef` revision (`parentArtifactRef`, `editedBy`, `editedAt`, new `contentHash`, `provenance: 'user_edited'`) and requires fresh `PolicyEvaluator` / HITL approval ([RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)) before any mutating capability can execute it.
+
+### Manual Context Compaction Endpoint (P15)
+
+* **User-initiated manual compaction:** `POST /api/agent-orchestrator/v1/sessions/:sessionId/compact` (idle sessions only) writes a non-destructive `compaction_summary` checkpoint ([RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md)) plus a configurable `retainRecent` verbatim tail; the full original transcript stays visible in the UI and summarizer spend is metered under [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md). If the summarizer Activity fails or returns empty output, prior session context is left unchanged and the failure is reported cleanly.
+
 ### Governed Task Session APIs & Cross-Surface Re-Authorization (P7)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P7 - Resumable, steerable task sessions) -->
 

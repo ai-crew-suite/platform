@@ -230,6 +230,17 @@ The following six attachment & ingestion verification checks are launch test obl
 5. **Attachment revoked while a follow-up turn is queued (dequeue fails closed without leaking content)** — revoke (or permission-revoke) an `ArtifactSink` attachment after a follow-up message was queued but before dequeue (P7); assert dequeue-time re-verification (`RFC-201` / `RFC-400`) marks that message `failed`, sibling queued messages still start, and no revoked content reaches `ModelExecutor`, the transcript, or search indexes.
 6. **Referenced run/session with restricted artifacts denies unauthorized artifact access** — reference `#run:<id>` (or a prior session) containing artifacts the caller is not authorized for; assert only the caller-authorized branch/summary is included, each linked artifact is individually re-authorized, unauthorized artifacts are denied with a non-leaking error, and the resulting turn provenance lists only what actually executed.
 
+#### Artifact Preview & Compaction Acceptance Checks (normative, Subsystem 07 ownership)
+
+The following six artifact preview & compaction verification checks are launch test obligations appended to 07's acceptance test suite (alongside the ten-point reconciliation matrix, six concurrency scenarios, five cross-model checks, five working-plan checklist checks, and six attachment & ingestion checks above; each must run against real `ArtifactSink`/`SessionStore`/`RunStore` storage and the real Backstage UI render path, not in-memory fakes):
+
+1. **Malicious active content cannot execute in UI or via download** — render malicious external URLs and script-capable `SVG`/`HTML` artifacts; assert no script executes in the Backstage UI, and downloaded files carry `Content-Disposition: attachment` + `Content-Security-Policy: sandbox; default-src 'none'` so they cannot execute scripts in the Backstage origin.
+2. **Zero external CDN requests during artifact/Mermaid rendering** — render artifact and Mermaid previews with network capture; assert zero external bundler/Tailwind CDN (or other external) requests occur ([ADR-008](../adr/ADR-008-shared-redaction-engine-and-compliance-posture.md)).
+3. **Oversized artifacts enforce size/MIME limits** — preview and download an oversized artifact; assert size/MIME limits fail closed with a typed, non-leaking error.
+4. **Revoked artifact permissions fail closed on subsequent fetches** — revoke artifact access mid-session; assert subsequent preview/download fetches fail closed with a non-leaking denial and no content leaks.
+5. **Edited preview produces a distinct revision requiring fresh approval** — edit an artifact or proposed patch; assert it creates a distinct `ArtifactRef` revision (`parentArtifactRef`, `editedBy`, `editedAt`, new `contentHash`, `provenance: 'user_edited'`) and that a mutating capability cannot execute the edit without fresh `RFC-400` `PolicyEvaluator`/HITL approval.
+6. **Failed manual compaction preserves prior session context unchanged** — force the manual compaction summarizer Activity to fail or return empty output via `POST /api/agent-orchestrator/v1/sessions/:sessionId/compact`; assert prior session context in `SessionStore`/`RunStore` is byte-identical to before, no `compaction_summary` is committed, and the failure is reported cleanly.
+
 ### Client-Facing Error Sanitization Standard
 <!-- Source: incoming/CODING_STANDARDS.md (Section A.2) -->
 
@@ -1130,6 +1141,7 @@ The prototype `finOpsActivities.ts` has five critical gaps that **must be reconc
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 7: Noise-Filtering Execution Subagents (execution_subagent)) -->
 
 * **Dual-Path Forensic & Context Handling:** While the parent agent receives only a redacted, high-signal distillation summary, the full raw diagnostic payload must be persisted to tenant-scoped, encrypted `ArtifactSink` storage (linked via `rawArtifactRef` in `AuditLogSink`) so SOC-2, HIPAA, and FINRA auditors can inspect the exact underlying evidence without bloating LLM context windows.
+* **Compaction Failure Invariant:** If a manual or automatic summarizer Activity fails or returns empty output, prior session context in `SessionStore`/`RunStore` is left unchanged, no `compaction_summary` is committed, and the failure is reported cleanly via a typed `PlatformError` / `run.error` — verified by Subsystem 07 acceptance check (6) under `Artifact Preview & Compaction Acceptance Checks` below.
 
 ### Verifiable Completion Evidence & Stop-Hook Audit Trail
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 9: Loop-Control Guardrails and Stop Hooks) -->
