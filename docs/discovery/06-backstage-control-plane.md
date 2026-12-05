@@ -262,8 +262,10 @@ This staging file collects all raw research and design notes related to the Back
 ### Staged Agent Release Rollouts, Rollbacks & Operator Feedback API (P12)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P12 - Continuous evaluation and safe agent releases) -->
 
-* **Staged Rollout & Instant Rollback Controls:** Support promoting tested agent/workflow revisions through staged rollouts (e.g., canary/percentage or team-scoped cohorts) and rolling back immediately to a known-good revision if live completion, escalation, latency, or cost metrics regress.
-* **Run-Linked User & Operator Feedback Capture:** Expose an authenticated Backstage API and UI control allowing users and operators to submit structured outcome feedback linked directly to a specific `runId` and `agentRevision`.
+> **Governing decision (SD-21 resolved, 2026-12-04):** Operator feedback tied to `runId` + immutable `revisionId` / `skillBundleVersion` is **In Scope at Launch** via the `Score` adapter and UI (`ADR-013`, `OWN-09`) under `(tenantId, principalId)` anti-IDOR (`RFC-201`). At launch the control plane tracks `activeRevisionId` per workflow/tenant and provides instant audited one-click rollback (`POST /api/agent/workflows/:id/rollback`, `RFC-400` + `RFC-004` `AuditLogSink`) for new runs while in-flight Temporal runs complete on their pinned `graphIR` revision (`RFC-200`); controlled group validation uses explicit revision targeting or standard `feature-flags` / `cd` drivers. Automated canary traffic-splitting, shadow replay, and consecutive-failure auto-rollback are deferred as `DF-26` — see RELEASE-SCOPE §5 `### Resolved — SD-21`.
+
+* **Staged Rollout & Instant Rollback Controls (V1, as resolved):** Promote tested revisions only after Stage 1/2 gates, track `activeRevisionId`, and roll back immediately to a known-good revision via the audited one-click endpoint.
+* **Run-Linked User & Operator Feedback Capture (In Scope at Launch):** Expose an authenticated Backstage API and UI control allowing users and operators to submit structured outcome feedback linked directly to a specific `runId` and immutable `revisionId` / `agentRevision`.
 
 ### Authenticated Provider Callback Ingress for Async Operations (P13)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P13 - Durable waiting for external operations) -->

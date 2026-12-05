@@ -16,6 +16,8 @@ This staging file collects all raw research and design notes related to workflow
 >
 > **Governing stream-protocol decision:** [BD-06](../requirements/RELEASE-SCOPE.md#7-architectural-boundary-decisions-bd-xx) and CF-08 are resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md). Durable run milestone events persist in PostgreSQL `run_events` with a strictly monotonic per-`runId` integer `seq`; ephemeral token deltas carry composite `<baseSeq>.<deltaIndex>` cursors over best-effort Redis/in-memory fan-out (never a durable authority, per ADR-006). Replay-to-live follows the subscribe-first, replay, dedupe, gapless-verify handover with `Last-Event-ID` resume.
 
+> **Governing decision (SD-21 resolved, 2026-12-04):** Release and rollout governance is resolved as V1 immutable revision pinning (content-addressed workflow/prompt/skill revisions per `ADR-004` / `RFC-003` / `RFC-200`), Stage 1 offline golden-dataset CI gate (`3.7.PL-16` / `ADR-013`) and Stage 2 GitOps PR review (`ADR-004`) before activation, and instant audited one-click rollback (`POST /api/agent/workflows/:id/rollback`, `RFC-400` + `RFC-004`) for new runs while in-flight Temporal runs complete on their pinned `graphIR` revision (`RFC-200`). Operator feedback tied to `runId` + immutable `revisionId` / `skillBundleVersion` ships at launch via the `Score` adapter (`ADR-013` / `OWN-09`). Stage 3 shadow replay and Stage 4 percentage-based canary / consecutive-failure auto-rollback are deferred as `DF-26` — see RELEASE-SCOPE §5 `### Resolved — SD-21`.
+
 ### Checkpoint & State-Patch Secret Rejection Guard
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 2) -->
 

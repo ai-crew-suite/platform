@@ -325,7 +325,7 @@ export interface PlatformError {
 ### Continuous Versioned Evaluation Suites & Revision Telemetry (P12)
 <!-- Source: incoming/PLATFORM_MISSING_FEATURES.md (P12 - Continuous evaluation and safe agent releases) -->
 
-> **Governing decision (SD-20 resolved; SD-21 separate):** Offline regression replay and revision/trigger-segmented metrics ship at launch per [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md); sampled online production evals are deferred as `DF-17`. SD-21 staged rollout/rollback (four-stage migration protocol) remains a separate open scope decision.
+> **Governing decision (SD-20 + SD-21 resolved, 2026-12-04):** Offline regression replay and revision/trigger-segmented metrics ship at launch per [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md); sampled online production evals are deferred as `DF-17`. Release and rollout governance is resolved as V1 immutable revision pinning + pre-promotion CI/review gates (Stages 1–2) + instant audited one-click rollback + operator feedback API (`Score` / `EvalScore`, `ADR-013` / `OWN-09`); Stage 3 shadow replay and Stage 4 percentage-based canary / consecutive-failure auto-rollback are deferred as `DF-26` (illustrative percentages below are non-normative examples) — see RELEASE-SCOPE §5 `### Resolved — SD-21`.
 
 * **Separate Platform Eval Suites from Online Reconciliation Verifiers:** Maintain a dedicated, versioned offline evaluation suite for testing agent and workflow revisions—kept strictly distinct from the runtime predicate verifiers used inside individual goal reconciliation runs.
 * **Mandatory Pre-Promotion Regression Replay:** Replay representative multi-turn scenarios and historical failure datasets whenever changes are proposed to:
@@ -561,6 +561,8 @@ Financial exposure spans both direct LLM token burn and agent-triggered cloud in
 
 ### Four-Stage "OS Migration" Model Rollout Protocol
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 47: Prompt and Skill Decay Across Model Generations) -->
+
+> **Governing decision (SD-21 resolved, 2026-12-04):** Stages 1–2 (offline golden-dataset benchmark CI gate per `3.7.PL-16` / `ADR-013`; GitOps PR review removing obsolete prompt workarounds per `ADR-004`) ship at launch with immutable revision pinning and audited one-click rollback (`POST /api/agent/workflows/:id/rollback`). Stages 3–4 (shadow replay; percentage-based canary + consecutive-failure auto-rollback) are deferred as `DF-26`; percentage thresholds below are non-normative illustrative examples, and controlled validation at launch uses explicit revision targeting or standard `feature-flags` / `cd` drivers. See RELEASE-SCOPE §5 `### Resolved — SD-21`.
 
 Every primary model tier upgrade follows a four-stage migration gate rather than a drop-in config swap:
 
