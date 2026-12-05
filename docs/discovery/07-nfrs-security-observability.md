@@ -209,6 +209,16 @@ The following five cross-model verification checks are launch test obligations a
 4. **Same write capability, two models, identical gates** — two different models propose the same write capability; assert identical `RFC-400` `PolicyEvaluator` approval gates (including separation of duties) and identical `ADR-014` idempotency keys, so model choice cannot bypass governance or duplicate side effects on retry.
 5. **Continue-from-response parity** — continue a session from each response (including post-steer and post-handoff responses); assert Backstage UI provenance and `RunStore` turn records (`resolvedModelId`, `contextCompactionVersion`, `omissions[]`) match what actually ran for every turn, and completed steps remain pinned for replay determinism.
 
+#### Model-Maintained Working-Plan Checklist Acceptance Checks (normative, Subsystem 07 ownership)
+
+The following five verification checks are launch test obligations appended to 07's acceptance test suite (alongside the ten-point reconciliation matrix, six concurrency scenarios, and five cross-model checks above; each must assert both the rendered advisory plan and the durable `SessionStore`/`RunStore` snapshot — `checklistRevision`, per-item `status`/`scopeKey`/`evidenceRef` — not just model output; authoritative Temporal step/DAG status (`RFC-200`), `RFC-400` approval digests, and `ADR-012` `converged` verdicts must remain untouched by every check):
+
+1. **Unverified self-reported completion renders as advisory only** — model marks an item `completed` without `evidenceRef`; assert it renders as advisory plan progress (visually/semantically distinct from Temporal step/DAG status, approval, and `converged`), labelled unverified self-reported completion, and never as a verified outcome, approval, or step success.
+2. **Temporal Activity retry replays a checklist update idempotently** — replay the same update under key `(runId, stepId, checklistRevision, itemId)` after an `RFC-002` Activity retry; assert exactly one applied mutation, no new `checklistRevision`, and no double-counted completion.
+3. **Concurrent parallel branches update scoped items without conflict** — two `.addParallelForEach` branches (`branchId` scopes) concurrently mark their own items `in_progress`/`completed`; assert both scoped updates apply (per-scope "at most one `in_progress`" rule, `scopeKey` per branch) with no collision, eviction, or cross-branch overwrite.
+4. **Checklist mutates after `RFC-400` approval; bound payload stays immutable** — approve an `ApprovalPayload`, then edit the checklist; assert `checklistRevision` increments while the bound `ApprovalPayload` digest (payload, scope, predicates) is byte-identical and never expanded or re-scoped.
+5. **Checklist survives `RFC-501` compaction without overriding authoritative state** — trigger context compaction mid-run; assert the pinned `SessionStore`/`RunStore` snapshot (`checklistRevision` history, `evidenceRef` bindings) is restored intact on resume, while authoritative Temporal workflow state, approval digests, and predicate verdicts are unchanged and win on any conflict.
+
 ### Client-Facing Error Sanitization Standard
 <!-- Source: incoming/CODING_STANDARDS.md (Section A.2) -->
 
