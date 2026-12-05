@@ -132,6 +132,26 @@ This staging file collects all raw research and design notes related to the Back
 * **Standardized Permission Asset Namespacing:** Register all AI platform permission definitions under the plugin's structural identity prefix (e.g., `kernel.agent.run`, `kernel.agent.approve`, `kernel.run.read`) so Backstage permission policies can target resources predictably.
 * **Separation of Duties (Anti-Self-Approval Enforcement):** Enforce explicit organizational separation-of-duties rules at the API routing/approval boundary—preventing the initiating principal (`UserRef`) from self-approving their own generated deployment or mutating workflow iterations.
 
+### Granular Profile Permissions, Monotonic Narrowing & Prompt Secrecy (`3.6.UR-05`, `SD-21`, `SD-13`, `ADR-008`, `RFC-201`, `RFC-400`)
+
+> **Normative — Six server-enforced permission actions across every entry point:** The control plane enforces six distinct permission checks — never a binary `read`/`write` flag — server-side at **all** entry points: Backstage UI, REST API, schedules, webhooks (`AgentWebhookExtensionPoint`), and sub-agent delegations. Each check is evaluated independently via `coreServices.permissions` (`PermissionsService` / native `PolicyEvaluator`, `RFC-201`, `RFC-400`) against the verified `(tenantId, principalId)`; approval-policy authority (who may approve) stays open under `SD-13`, but the checks themselves are always evaluated:
+>
+> 1. `profile:use` — discover and launch the agent/workflow profile (list/discover subject to preflight, and start a run). Required at the `POST /runs`, schedule-activation, webhook-dispatch, and delegation entry points.
+> 2. `profile:inspect_config` — inspect internal prompt text, private parameters, and internal wiring. Required for any endpoint or UI view returning unredacted system instructions, preset/private parameter values, or internal wiring; callers without it receive only the minimized/redacted view.
+> 3. `profile:edit_draft` — create or modify draft revisions (`SD-21`). Required for draft create/update endpoints; never promotes and never mutates a pinned `activeRevisionId`.
+> 4. `profile:promote` — promote a validated revision to active production (`3.6.UR-05` / `SD-21`), subject to `SD-13`. Required for the promote endpoint; an editor with only `profile:edit_draft` is denied here, and policy/HITL approval may be additionally required.
+> 5. `profile:manage_policy` — modify sharing audience or policy bindings. Required for audience/policy change endpoints; distinct from content editing.
+> 6. `capability_or_model:invoke` — independently authorize the resolved `ModelRegistry` deployment (`ADR-008`) and each invoked tool or source (`RFC-201`, `RFC-400`). Re-evaluated per model, per tool, and per source at launch, per invocation, and on resume; `profile:use` never satisfies it.
+
+> **Normative — UI visibility is not authorization:** Hiding or delisting a model or workflow from the composer selector, `/model` autocomplete, or workflow picker (`§Policy-Constrained /model Autocomplete, Composer Selector & Mid-Run / Follow-Up Switching`) is UX-only. Direct API requests, slash commands, or sub-agent calls targeting a hidden or disabled model/profile must still enforce full server-side `RFC-201` and `ModelRegistry` allowlist checks. Picker/discovery responses are server-filtered for convenience; the server-side checks at launch/invocation are authoritative.
+
+> **Normative — Monotonic narrowing only:** A shared `AgentDefinition` / workflow profile can only narrow the executing principal's effective access. Launch, schedule, webhook, and delegation entry points must compute the intersection of the caller's independently evaluated grants with the profile's bindings and `ModelRegistry` eligibility; a profile can never elevate privileges or grant access to a restricted model, tool, or source the caller (interactive user or unattended service principal) is not independently authorized to use.
+
+> **Normative — Best-effort prompt secrecy & secret ban:** Responses to callers lacking `profile:inspect_config` omit/minimize internal prompt text, private parameters, and internal wiring — access minimization only, because LLMs can paraphrase or disclose system instructions. Credentials, API tokens, or authorization secrets must never be stored in prompts or preset parameters; only opaque `secretRef` references are permitted, and any endpoint that would return prompt/preset content must enforce `profile:inspect_config` and `RedactionEngine` (`ADR-008`) scrubbing.
+
+> **Normative — Mid-run & unattended re-verification:** On resume of a paused/HITL run (`RFC-400`), the control plane rechecks current `RFC-201` permissions and `ModelRegistry` eligibility before dispatching further steps; at unattended schedule/webhook execution time it evaluates under the execution-time service principal only, failing closed without inheriting an interactive author's grants.
+
+
 ### Modern Backstage `PermissionsService` DI & Decision Parsing
 <!-- Source: incoming/CODING_STANDARDS.md (Section E.2 - Modern Backstage Permissions Service Architecture) -->
 
