@@ -8,68 +8,7 @@
 
 ## CHAT: Workflow Discovery & Chat Composer Workflow Selection
 
-```markdown
-Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/06-backstage-control-plane.md`, and `docs/rfc/RFC-200-control-plane-worker-topology.md` to locate `3.6.UR-06` (mention & slash-command autocomplete), `3.5.PL-06` (entity-page launch handoff), `3.6.PL-20` (`default-general-assistant`), and the `RFC-200` Revision Catalog.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Document **Workflow Discovery (`GET /api/agent-orchestrator/v1/workflows`) and Multi-Surface Workflow Selection (Hub Page, Entity-Page Cards/Actions, Chat Combo Pill, and `/workflow` Slash-Command Autocomplete)** in `docs/requirements/RELEASE-SCOPE.md` (`3.6.UR-06` / `3.5.PL-06`) and `docs/discovery/06-backstage-control-plane.md`:
-
-1. **Control-Plane Workflow Discovery Endpoint (`GET /api/agent-orchestrator/v1/workflows` — `06-backstage-control-plane.md`):**
-   - Queries the `RFC-200` Revision Catalog for approved workflows with an `activeRevisionId` (`SD-21`), defaulting to `default-general-assistant` (`3.6.PL-20`) when no specialized workflow is installed or selected.
-   - Filters results by caller `(tenantId, principalId)` and `PolicyEvaluator` permissions (`RFC-201` / `RFC-400`), supports optional `?entityRef=...` compatibility filtering (`inputSchema` match), and surfaces worker polling availability (`RFC-200` §2.5) so unavailable definitions are flagged rather than failing post-submit.
-   - Returns lightweight metadata (`definitionId`, `title`, `description`, `category`, `activeRevisionId`, `inputSchema`, `allowedModelTiers`, `workerAvailable`).
-2. **Unified Multi-Surface & Chat Composer Selection UX (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md` `3.6.UR-06`):**
-   - **Central Agent / Workflow Hub (`/agent-orchestrator`):** Browsable, permission-filtered catalog of installed workflows.
-   - **Catalog Entity Page Cards & Actions (`3.5.PL-06`):** Explicit handoff (`{ agentId, input: { entityRef } }`) into an embedded entity panel or central session pre-bound to that workflow and entity (with zero global ambient UI scraping per `OOS-16`).
-   - **Chat Composer Workflow Combo Pill & `/workflow` Autocomplete:** Displays the active workflow in the chat header/composer and supports `/workflow` (plus `/` / `/agent`) slash-command autocomplete alongside `/model` and `/troubleshoot`.
-3. **Pinned-Run & Mid-Session Switch Guardrails (`RFC-200` & `RFC-501`):**
-   - Each Temporal run remains immutably pinned to one `(definitionId, activeRevisionId)` (`RFC-200`).
-   - Switching workflows via the combo pill or `/workflow` is disabled while a run is actively executing in the session (offering to open a new session instead); on an idle session, switching updates the target workflow for the next follow-up run (`RFC-501`), re-renders required `inputSchema` fields, and carries forward only canonical `SessionStore` conversational context (never incompatible workflow-specific state).
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/requirements/` and `docs/discovery/` for `/api/agent-orchestrator/v1/workflows` and `/workflow` to confirm `RELEASE-SCOPE.md` (`3.6.UR-06`) and `06-backstage-control-plane.md` are updated. Only after that grep confirms completion may you emit your final summary.
-
-```
-
-
-
 ## CHAT: Schedule Editor Ergonomics, Occurrence Taxonomy & Trigger-Time Reauthorization
-
-```markdown
-Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/02-durable-execution-engine.md` (`§Trigger-session` / schedules), `docs/discovery/06-backstage-control-plane.md`, and `docs/discovery/07-nfrs-security-observability.md` to locate `3.1.PL-08`, `3.2.PL-18`, `3.6.PL-06`, and the `07` acceptance test suites.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Enhance `docs/requirements/RELEASE-SCOPE.md` (`3.2.PL-18`, `3.6.PL-06`), `docs/discovery/02-durable-execution-engine.md`, `docs/discovery/06-backstage-control-plane.md`, and `docs/discovery/07-nfrs-security-observability.md` with the **Schedule Editor Ergonomics, Occurrence Status Taxonomy, Isolated-Session Destination, and Trigger-Time Reauthorization** rules:
-
-1. **Schedule Editor UX, Next-Run Preview & Occurrence Taxonomy (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md` `3.6.PL-06`):**
-   - Support approachable schedule presets (`Once` for one-time future execution, `Hourly`, `Daily`, `Weekly`, `Monthly`, and validated `RRULE`/cron) bound to an explicit IANA timezone, displaying the **next 3–5 computed `nextRuns` timestamps** before saving so DST transitions and schedule cadence are transparent.
-   - Provide one-click **`Run now`**, **`Pause / Resume`**, and an **Occurrence History** distinguishing **`scheduled`**, **`queued`**, **`running`**, **`completed`**, **`failed`**, and **`skipped`** (e.g., skipped due to overlap policy or paused state) occurrences, each linking to its isolated run/session and DAG Run Inspector (`3.6.PL-05`).
-   - Display on every schedule header: the bound approved workflow `(definitionId, activeRevisionId)` (`RFC-200`, `SD-21`), execution principal / service identity (`RFC-201`), current authorization status, and configured notification destination (`CF-10`, `OWN-07`).
-2. **Governance, Trigger-Time Reauthorization & Isolated Session Boundary (`02-durable-execution-engine.md` & `RELEASE-SCOPE.md` `3.2.PL-18`):**
-   - Schedules invoke **only** approved, published workflow definitions with validated `inputSchema` payloads (`CD-05`, `ADR-004`)—never ad-hoc unreviewed prompt cron jobs, and external event triggers use `AgentWebhookExtensionPoint` (`SD-04`) rather than URL-path secret tokens.
-   - Each scheduled occurrence creates an **isolated background session** (`02` trigger-session boundary)—never silently appending into an active interactive chat—and snapshots the workflow revision (`activeRevisionId`) at occurrence start so mid-run schedule edits only affect future occurrences.
-   - Re-evaluate `(tenantId, principalId)` / service-principal validity (`RFC-201`), `PolicyEvaluator` (`RFC-400`), and `TokenBroker` (`ADR-015`) **at trigger time**; if the principal or permission was revoked, transition the occurrence to `failed` (`AUTH_REVOKED` / `POLICY_DENIED`) and surface an actionable alert rather than running with stale authority.
-3. **Subsystem 07 Schedule Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add acceptance checks verifying: (1) DST spring-forward / fall-back transitions compute expected IANA timezone `nextRuns`, (2) missed and overlapping occurrences respect Temporal overlap policy and record distinct `skipped` / `queued` / `failed` / `completed` statuses, (3) revoking the owner/service identity fails closed at trigger time without executing capabilities, (4) editing a schedule while an occurrence is running does not mutate the in-flight run, and (5) webhook replay protection (`SD-04` `deliveryId`) prevents duplicate triggered runs.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/requirements/` and `docs/discovery/` for `nextRuns` and `AUTH_REVOKED` to confirm `RELEASE-SCOPE.md` (`3.2.PL-18`, `3.6.PL-06`), `02-durable-execution-engine.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-
-```
-
-
 
 ## CHAT: Immutable Run History & Edit/Regenerate as New Follow-Up Run
 
