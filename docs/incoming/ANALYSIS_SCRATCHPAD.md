@@ -4,34 +4,7 @@
 
 ## CHAT: External URL (e.g., a Link to Documentation) in Chat
 
-## CHAT: **Session History Sidebar, Multi-Run Session Thread UI (`list`, `reopen`, `replay-to-live`, `follow-up turn`), and Schema-Driven Launch/Composer Controls**
-
-```markdown
-Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/05-context-memory-and-rag.md`, and `docs/discovery/06-backstage-control-plane.md` to locate `P7` (`3.5.PL-11`, `3.6.PL-19`), `SessionStore`, `RunStore`, and `DefinitionManifest` launch/composer controls.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Explicitly document the **Session History Sidebar, Multi-Run Session Thread UI (`list`, `reopen`, `replay-to-live`, `follow-up turn`), and Schema-Driven Launch / Composer Parameter Controls** in `docs/requirements/RELEASE-SCOPE.md` (`3.6.PL-19` / `P7`) and `docs/discovery/06-backstage-control-plane.md` (cross-linking `05-context-memory-and-rag.md` `SessionStore` / `RunStore`):
-
-1. **Session History Sidebar & Multi-Run Session Thread UI (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md` `3.6.PL-19`):**
-   - **Paginated, Auto-Titled Session Sidebar:** Backed by `GET /api/agent-orchestrator/v1/sessions` (`SessionStore`, `RFC-501`), strictly scoped to `(tenantId, principalId)` (`RFC-201` anti-IDOR), displaying session title, active/terminal status badge, bound workflow (`definitionId`), last updated timestamp, and integration with structured filters + `?q=...` full-text search.
-   - **Reopen & Full Multi-Run Timeline Replay:** Clicking any session loads its ordered sequence of runs (`run_1`, `run_2`, ...), historical `AgentStreamPart` events (`run_events` per `RFC-006`), HITL approval decisions (`RFC-400`), per-response resolved provenance, and direct links to the read-only DAG Run Inspector (`3.6.PL-05`) for each run.
-   - **Seamless Replay-to-Live Attachment:** If the reopened session has an active run (`pending`, `running`, or `suspended`), the UI transitions seamlessly from historical `run_events` replay to live SSE streaming (`Last-Event-ID` per `RFC-006`), enabling mid-run `steer`, `abort`, or follow-up queuing (`3.2.PL-05`).
-   - **Follow-Up Turn Continuation:** When the session is idle/completed, submitting a message in the composer starts a new follow-up run bound to the same `sessionId` (`RFC-501`), carrying forward durable session context and enforcing single-active-run `SESSION_BUSY` concurrency protection.
-2. **Schema-Driven Launch & Composer Parameter Controls (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md` `3.6.PL-19`):**
-   - Render typed launch forms and composer controls from `DefinitionManifest` `inputSchema` JSON Schema projections (`RFC-200`, `ADR-018`), including policy-filtered model/tier selection (`3.6.UR-07`) when declared by the workflow and permitted by caller `(tenantId, principalId)` and data-sensitivity rules (`3.3.UR-04.2`), with mandatory server-side re-validation on `POST /runs`.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/requirements/` and `docs/discovery/` for `replay-to-live` and `Session History Sidebar` to confirm `RELEASE-SCOPE.md` (`3.6.PL-19`) and `06-backstage-control-plane.md` are updated. Only after that grep confirms completion may you emit your final summary.
-
-```
-
-
+## CHAT: Session History Sidebar, Multi-Run Session Thread UI (list, reopen, replay-to-live, follow-up turn), and Schema-Driven Launch/Composer Controls
 
 ## CHAT: Workflow Discovery & Chat Composer Workflow Selection
 
