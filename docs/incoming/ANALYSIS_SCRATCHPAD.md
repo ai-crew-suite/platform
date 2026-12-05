@@ -2,35 +2,6 @@
 
 ## KNOWLEDGE & RAG: @vectorstores Pre-ANN Filtering, Embedding-Space Versioning & Driver Conformance Checks
 
-```markdown
-Read `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/07-nfrs-security-observability.md`, `docs/rfc/RFC-500-vector-stores-and-large-output-inspection.md`, and `docs/adr/ADR-002-vector-storage-and-rag-architecture.md` to locate `@vectorstores` (`3.5.UR-02`), `pgvector`, and the `07` acceptance test suites.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Harden the **`@vectorstores` Contract & Driver Conformance Suite (`ADR-002` / `RFC-500` / `3.5.UR-02`)** across `docs/discovery/05-context-memory-and-rag.md` and `docs/discovery/07-nfrs-security-observability.md` (aligning with `RFC-500`):
-
-1. **Mandatory Pre-ANN Isolation & Selective-Filter Recall (`05-context-memory-and-rag.md` & `RFC-500`):**
-   - Require every `@vectorstores` driver (`@vectorstores/postgres` `pgvector` default and any pluggable driver) to enforce `tenantId`, audience/resource ACL, and lifecycle predicates **inside the trusted retrieval boundary before returning `topK` candidates** (never post-filtering after `topK` ANN search).
-   - Configure and verify selective-filter ANN behavior (e.g., `pgvector` iterative index scans / pre-filtered execution) so small tenants or restrictive filters do not suffer silent recall collapse.
-   - Maintain strict isolation between `@vectorstores` collections and Mem0 storage (`ADR-006` / `RFC-501`): Mem0 is accessed strictly via governed memory APIs, never by querying or mutating internal Mem0 vector tables.
-2. **Embedding-Space Versioning & Fail-Closed Compatibility (`05-context-memory-and-rag.md` & `RFC-500`):**
-   - Bind each `@vectorstores` collection to explicit embedding-space metadata: `(embeddingProvider, embeddingModelId, embeddingModelVersion, dimensions, normalization, prefixProfile)`—recognizing that equal dimensions alone do not imply compatible vector spaces.
-   - Fail closed (`EMBEDDING_SPACE_MISMATCH`) if a query's embedding space does not match the target collection's pinned space, requiring explicit collection version migration (`v1` → `v2`) rather than mixing incompatible vectors.
-3. **Subsystem 07 `@vectorstores` Driver Conformance Checks (`07-nfrs-security-observability.md`):**
-   - Add the `@vectorstores` driver conformance suite to `07`: (1) near-neighbor cross-tenant isolation test (identical/near-identical vectors across `tenantA` and `tenantB` never leak across tenants), (2) selective-filter recall test (small-tenant subset inside a large multi-tenant index preserves expected recall), (3) forced index/filter failure test (fails closed cleanly rather than falling back to unfiltered search), and (4) embedding model/version change test (`EMBEDDING_SPACE_MISMATCH` enforced until explicit collection migration).
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/discovery/` for `EMBEDDING_SPACE_MISMATCH` and `prefixProfile` to confirm `05-context-memory-and-rag.md` and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-
-```
-
-
-
 ## KNOWLEDGE & RAG: Hybrid retrieval and reranking refinements
 
 ```markdown
