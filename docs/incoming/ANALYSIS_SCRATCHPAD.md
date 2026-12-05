@@ -1,44 +1,5 @@
 # Analysis Scratchpad
 
-## CHAT: File, Image, and Code Attachments in Chat Client
-
-## CHAT: External URL (e.g., a Link to Documentation) in Chat
-
-## CHAT: Session History Sidebar, Multi-Run Session Thread UI (list, reopen, replay-to-live, follow-up turn), and Schema-Driven Launch/Composer Controls
-
-## CHAT: Workflow Discovery & Chat Composer Workflow Selection
-
-## CHAT: Schedule Editor Ergonomics, Occurrence Taxonomy & Trigger-Time Reauthorization
-
-## CHAT: Immutable Run History & Edit/Regenerate as New Follow-Up Run
-
-```markdown
-Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/06-backstage-control-plane.md`, and `docs/discovery/07-nfrs-security-observability.md` to locate `P7` (`3.5.PL-11`, `3.6.PL-19`), `SessionStore`, `RunStore`, and the `07` acceptance test suites.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Specify the **Immutable Completed Run History & Edit/Regenerate-as-New-Follow-Up-Run** rule across `docs/requirements/RELEASE-SCOPE.md` (`3.5.PL-11`, `3.6.PL-19`), `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md`:
-
-1. **Append-Only Session Lineage (`05-context-memory-and-rag.md` & `RELEASE-SCOPE.md` `3.5.PL-11`):**
-   - Completed Temporal runs (`RFC-002`), `RunStore` turn records (`RFC-501`), WORM audit logs (`RFC-004`), and `ADR-014` committed side-effect records are strictly immutable—editing or regenerating an earlier turn NEVER overwrites or deletes historical run records or mutates completed Temporal workflow history.
-   - When a user edits/resubmits an earlier prompt or regenerates a response on an idle session (`SESSION_BUSY` enforced if `activeRunId` is active), the platform creates a **new follow-up run** (`RFC-501`) with explicit `parentTurnId` / `branchedFromRunId` lineage referencing the chosen branch point and re-authorizes all referenced `ArtifactRef` attachments (`RFC-201`).
-2. **UI Side-Effect Disclosure (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md` `3.6.PL-19`):**
-   - If the superseded/branched run recorded committed external side effects in the `ADR-014` outcome ledger (`RFC-400`), Backstage UI explicitly notifies the user before/upon resubmission that editing or regenerating starts a new run and does **not** undo already-committed external actions.
-3. **Subsystem 07 Acceptance Check (`07-nfrs-security-observability.md`):**
-   - Add an acceptance check verifying that editing or regenerating an earlier turn in a session spawns a distinct `runId` with `parentTurnId` / `branchedFromRunId` lineage while leaving the prior `RunStore` record, `ADR-014` side-effect ledger, and `RFC-004` WORM audit trail completely intact.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/requirements/` and `docs/discovery/` for `branchedFromRunId` and `parentTurnId` to confirm `RELEASE-SCOPE.md` (`3.5.PL-11`, `3.6.PL-19`), `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-
-```
-
-
-
 ## KNOWLEDGE & RAG: @vectorstores Pre-ANN Filtering, Embedding-Space Versioning & Driver Conformance Checks
 
 ```markdown

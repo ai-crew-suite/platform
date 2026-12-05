@@ -113,6 +113,8 @@ This staging file collects all raw research and design notes related to system-w
   3. **Archive-active-session rejection:** archiving a session while `activeRunId` is active (`pending`/`running`/`suspended`) is rejected (`409 Conflict` / disabled UI), and succeeds only after the run reaches a terminal state.
   4. **Concurrent per-session cumulative cost accuracy:** two workflows running concurrently in separate sessions report accurate, independent per-session cumulative cost from `FinOpsLedgerStore` (RFC-005), including explicit `UNKNOWN` usage disclosure (`+ UNKNOWN`, never zero) when any turn lacks provider usage metadata per ADR-009 / RFC-005, while shared atomic budget accounting still applies.
 
+* **Immutable Completed Run History & Edit/Regenerate Acceptance Check (P7, `3.5.PL-11` / `3.6.PL-19`):** the launch test suite must verify, against real PostgreSQL `SessionStore`/`RunStore`/`FinOpsLedgerStore` (not in-memory fakes), that editing or regenerating an earlier turn in a session spawns a distinct `runId` with `parentTurnId` / `branchedFromRunId` lineage referencing the chosen branch point while re-authorizing all referenced `ArtifactRef` attachments (RFC-201), and leaves the prior `RunStore` record, ADR-014 side-effect ledger, and RFC-004 WORM audit trail completely intact (byte-identical, no overwrite/delete/mutation — assert by direct table/history comparison before vs. after).
+
 ### Continuous Agent Evaluation Loop (Offline CI/CD & Online Production Evals)
 <!-- Source: incoming/AGENT_EVALS.md -->
 
