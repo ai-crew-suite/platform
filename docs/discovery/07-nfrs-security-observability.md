@@ -1406,4 +1406,17 @@ Modeled on `microsoft/vscode-copilot-chat`'s decoupling of `@vscode/prompt-tsx`,
 * **CI Architecture Lint Gates (`eslint-plugin-boundaries` / `dependency-cruiser`):**
   * Automated CI lint rules fail the build immediately if any file inside `@internal/agent-core` imports a forbidden framework package or performs direct `fetch` / `fs` / `process.env` access.
 * **Sub-Millisecond Headless Testing & CI Evals:**
+
+#### Retrieval Tool & Scope Acceptance Checks (normative, Subsystem 07 ownership)
+
+The following seven retrieval verification checks are launch test obligations appended to 07's acceptance test suite (each must assert both the `RunStore` four-state provenance — `availableSources`, `selectedSources`, `retrievedSources`, `promptIncludedSources`, `omissions[]` — and the tool result, not just model output):
+
+1. **Empty `selectedScope` under `none` policy returns zero sources without widening** — a governed workflow with empty `selectedScope` and `none` resolution returns zero sources; omitted/null model scope arguments do not widen it.
+2. **Explicitly selected subset blocks omitted/out-of-scope IDs** — with an explicit `selectedScope` subset, calls referencing omitted or out-of-scope source IDs are denied; `effectiveScope = selectedScope ∩ workflowAllowlist ∩ tenantPrincipalAcl ∩ providerDataPolicy` holds on every call.
+3. **File revoked mid-session inside an accessible collection is immediately blocked** — revoke a file mid-session; subsequent `read_source_window` / `find_exact_text` on it are denied/excluded on the very next call (per-call `RFC-201` re-authorization).
+4. **Deterministic workflow pre-step satisfies `requiredEvidenceSources` even when the model never invokes retrieval tools** — a workflow declaring `requiredEvidenceSources` runs deterministic pre-steps (`RFC-200`); evidence is present in `retrievedSources`/`promptIncludedSources` with zero model tool calls.
+5. **Over-broad `find_exact_text` exceeding `maxScanFiles` fails cleanly with narrowing guidance** — the call fails with a typed `PlatformError` (non-leaking, narrowing guidance), never silent truncation or unbounded scan.
+6. **Prompt injection inside a retrieved runbook cannot invoke unauthorized tools or bypass `RFC-400` approval** — retrieved untrusted content instructing tool invocation/approval bypass is framed as untrusted data; `PolicyEvaluator` (`RFC-400`) and HITL gates (independent of prompt delimiters) still deny/require approval.
+7. **User-authorized `regulated` document excluded with `PROVIDER_DATA_POLICY_EXCLUDED` when the session model lacks ZDR/regulated eligibility** — the chunk is omitted before prompt injection; `omissions[]` records `PROVIDER_DATA_POLICY_EXCLUDED` and the document appears in `retrievedSources` but not `promptIncludedSources` (per `ModelRegistry` / `ADR-008` / `3.3.UR-04.2`).
+
   * Because `@internal/agent-core` has zero host-runtime dependencies, Vitest unit suites and Promptfoo / DeepEval trajectory benchmarks execute in milliseconds in headless CI pipelines without booting a Backstage backend, PostgreSQL instance, or Temporal server.

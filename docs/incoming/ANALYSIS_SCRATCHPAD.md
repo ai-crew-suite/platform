@@ -8,37 +8,6 @@
 
 ## KNOWLEDGE & RAG: Typed Read-Only Retrieval Tools, Strict Scope Intersection & Four-State Source Provenance
 
-```markdown
-Read `docs/discovery/04-tool-and-capability-registry.md` (around `§Windowed reads` / line 1407), `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/06-backstage-control-plane.md`, and `docs/discovery/07-nfrs-security-observability.md` to locate the retrieval capability definitions, `ArtifactSink` windowed-read contract (`RFC-500`), and acceptance checks.
-
-### Strict Execution Rules (Mandatory)
-1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
-2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
-3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
-4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
-
-### Task
-Harden **Agentic Retrieval Tools, Scope Intersection, Four-State Source Provenance, and Untrusted-Data Boundaries** across `docs/discovery/04-tool-and-capability-registry.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md`:
-
-1. **Typed Purpose-Specific Read Capabilities — No Shell-Shaped `kb_exec` (`04-tool-and-capability-registry.md`):**
-   - Standardize on typed, read-only, schema-validated retrieval capabilities (`discover_sources`, `search_passages` / `ctx.search.query`, `find_exact_text`, and `read_source_window` supporting character `offset`/`maxChars` and line-range `startLine`/`endLine` pagination over `04#L1407` / `RFC-500`)—explicitly rejecting shell-pipeline tools (`kb_exec`) that require custom shell parsers or blur capability boundaries.
-   - Enforce per-call and per-run budgets (`maxScanFiles`, `maxMatches`, `maxChars`, latency, and call-count caps) and return explicit `truncated`, `scannedCount`, and `nextCursor` / `nextStartLine` pagination fields on every bounded result.
-   - Wrap all retrieved passages, exact-text matches, and windowed reads in untrusted-data framing with source provenance, while keeping `PolicyEvaluator` (`RFC-400`) and HITL approval gates strictly independent of prompt delimiters.
-2. **Strict Scope Intersection, Per-Call Reauthorization & Provider Egress Gate (`04-tool-and-capability-registry.md` & `05-context-memory-and-rag.md`):**
-   - Compute effective retrieval scope on **every** call as `effectiveScope = selectedScope ∩ workflowAllowlist ∩ tenantPrincipalAcl ∩ providerDataPolicy`.
-   - Require workflows (`RFC-200`) to declare explicitly whether an empty `selectedScope` resolves to `none` (default for governed workflows) or `all_authorized`; an omitted/null model argument **never** widens an active `selectedScope`, and out-of-scope IDs are denied.
-   - Re-authorize source/document read access (`RFC-201`) on **every** search, exact-match, and windowed-read call (excluding/denying a revoked file inside an otherwise accessible collection), and enforce `ModelRegistry` / `ADR-008` / `3.3.UR-04.2` provider data-classification eligibility **before** returning chunks into the active LLM's prompt (`PROVIDER_DATA_POLICY_EXCLUDED` omission).
-   - For workflows requiring guaranteed consultation of specific sources (`requiredEvidenceSources`), execute deterministic workflow pre-steps (`RFC-200`) rather than relying on model tool-choice discretion.
-3. **Four-State Source Provenance Visibility (`05-context-memory-and-rag.md` & `06-backstage-control-plane.md`):**
-   - Record and surface four distinct source sets per turn/run in `RunStore` (`RFC-501`) and Backstage UI (`3.6.PL-05` / `3.6.PL-19`): `availableSources`, `selectedSources`, `retrievedSources`, and `promptIncludedSources` (plus any `omissions`), so users and auditors can see exactly which sources were attached, queried, excluded, or injected into the prompt.
-4. **Subsystem 07 Retrieval Tool & Scope Acceptance Checks (`07-nfrs-security-observability.md`):**
-   - Add the 7 verification checks to `07`: (1) empty `selectedScope` under `none` policy returns zero sources without widening, (2) explicitly selected subset blocks omitted/out-of-scope IDs, (3) file revoked mid-session inside an accessible collection is immediately blocked on `read_source_window` / `find_exact_text`, (4) deterministic workflow pre-step satisfies `requiredEvidenceSources` even when the model never invokes retrieval tools, (5) over-broad `find_exact_text` exceeding `maxScanFiles` fails cleanly with narrowing guidance, (6) prompt injection inside a retrieved runbook cannot invoke unauthorized tools or bypass `RFC-400` approval, and (7) a user-authorized `regulated` document is excluded with `PROVIDER_DATA_POLICY_EXCLUDED` when the active session model lacks ZDR/regulated eligibility.
-
-### Mandatory Verification Grep Before Summary
-* Search `docs/discovery/` for `promptIncludedSources` and `PROVIDER_DATA_POLICY_EXCLUDED` to confirm `04-tool-and-capability-registry.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
-
-```
-
 ## KNOWLEDGE & RAG: Full-Text Context Mode Contract, Budget Reservation & Honest Inclusion Status
 
 ```markdown

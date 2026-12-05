@@ -920,4 +920,19 @@ Multi-day IDP workflows—such as cross-cluster compliance migrations, approval-
 ### Windowed Slice Retrieval on Offloaded `ArtifactSink` Blobs
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 47: Token-Aware Chunked File Reading & Line-Indexed Windows) -->
 
+
+### Agentic Retrieval Scope Intersection & Provider Egress Gate
+<!-- Hardening: Scope Intersection (RFC-200 / RFC-201 / ADR-008 / 3.3.UR-04.2) -->
+
+* **`effectiveScope = selectedScope ∩ workflowAllowlist ∩ tenantPrincipalAcl ∩ providerDataPolicy`, recomputed on every call.** Applies to `discover_sources`, `search_passages` (`ctx.search.query`), `find_exact_text`, and `read_source_window` (04). Author metadata filters cannot establish or widen scope.
+* **Empty `selectedScope`:** workflows (`RFC-200`) declare whether empty resolves to `none` (default for governed workflows) or `all_authorized`; an omitted/null model argument never widens an active `selectedScope`; out-of-scope IDs are denied.
+* **Per-call reauthorization (`RFC-201`):** every search, exact-match, and windowed-read call re-authorizes source/document read access — a file revoked mid-session inside an otherwise accessible collection is excluded/denied immediately.
+* **Provider egress gate:** `ModelRegistry` / `ADR-008` / `3.3.UR-04.2` data-classification eligibility is enforced **before** chunks enter the active LLM's prompt; ineligible chunks are omitted with `PROVIDER_DATA_POLICY_EXCLUDED` in `omissions[]`.
+* **Guaranteed evidence:** `requiredEvidenceSources` are satisfied by deterministic workflow pre-steps (`RFC-200`), not model tool-choice discretion. All retrieved passages/matches/windowed reads are untrusted-data framed with source provenance; `PolicyEvaluator` (`RFC-400`) and HITL gates stay independent of prompt delimiters.
+
+### Four-State Source Provenance (`RunStore`, RFC-501)
+<!-- Hardening: Provenance Visibility (3.6.PL-05 / 3.6.PL-19) -->
+
+* Record and surface four distinct source sets per turn/run in `RunStore` (`RFC-501`): `availableSources`, `selectedSources`, `retrievedSources`, and `promptIncludedSources`, plus any `omissions[]` (including `PROVIDER_DATA_POLICY_EXCLUDED`). This distinguishes what was attachable, what the model/workflow selected, what retrieval actually returned, and what was actually injected into the prompt — so users and auditors can see exactly which sources were attached, queried, excluded, or injected.
+
 * **Random-Access Line Indexing:** When large tool outputs (`> 20,000` chars) are offloaded to `ArtifactSink`, the store records line-offset metadata so the agent can query targeted slices (`read_artifact_window(artifactId, startLine, endLine)`) or search within the offloaded artifact without re-executing expensive upstream API calls.

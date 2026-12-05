@@ -1282,4 +1282,10 @@ Modeled on GitHub Copilot's organization-level enterprise policy flags, the Back
 ### Thin Host Adapter Layer Between Backstage and `@internal/agent-core`
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 48: Zero-Dependency Core Prompt & Evaluation Separation) -->
 
+
+### Four-State Source Provenance Visibility (`3.6.PL-05` / `3.6.PL-19`)
+<!-- Hardening: Provenance Visibility (RFC-501 / RFC-006) -->
+
+* The Backstage UI surfaces the four distinct source sets recorded per turn/run in `RunStore` (`RFC-501`): `availableSources`, `selectedSources`, `retrievedSources`, and `promptIncludedSources`, plus any `omissions[]` (including `PROVIDER_DATA_POLICY_EXCLUDED`). Render as a per-turn source provenance panel (attached vs. queried vs. excluded vs. injected into the prompt) in the run inspector / session history, fed by typed `AgentStreamPart` events (`RFC-006`) — never inferred by the client. Omitted sources display their omission reason so users and auditors can see exactly which sources were attached, queried, excluded, or injected.
+
 * **Adapter Inversion of Control:** `backstage-plugin-agent-backend` acts as a thin host adapter that implements `@internal/agent-core`'s pure TypeScript ports using Backstage `coreServices` (`permissions`, `httpAuth`, `catalog`, `cache`, `database`, `logger`) and Temporal activity/workflow bridges.
