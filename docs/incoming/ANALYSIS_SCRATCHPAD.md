@@ -2,102 +2,125 @@
 
 ## CHAT: File, Image, and Code Attachments in Chat Client
 
-We have the backend storage & large-output plumbing (`ArtifactSink` / `ArtifactRef` and paste/upload fallback), plus `#`/`@` Catalog/Run mentions (`3.3.UR-06.2`), but not an explicit end-to-end chat composer file/image/code attachment contract specified in Subsystem 06 or Subsystem 03.
+```markdown
+Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/03-agent-reasoning-runtime.md` (`§Attachment extraction and taint`), `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/06-backstage-control-plane.md` (`§Streaming attachment quarantine`), and `docs/discovery/07-nfrs-security-observability.md` to locate the existing attachment, `ArtifactSink`, `ModelRegistry`, and acceptance test sections.
 
-Here is what is **already in your architecture** vs. **what is missing** if you want WebUI-style file, image, and code-snippet attachments in the chat interface:
+### Strict Execution Rules (Mandatory)
+1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
+2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
+3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
+4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
 
-### What Your Architecture Already Has
+### Task
+Specify the **End-to-End Chat Composer File, Image, and Code-Snippet Attachment Contract, Pre-Storage Streaming Quarantine, Completeness Provenance, and Egress/Reauthorization Guardrails** across `docs/requirements/RELEASE-SCOPE.md`, `03-agent-reasoning-runtime.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md`:
 
-1. **Claim-Check Blob Storage (`ArtifactSink` & `ArtifactRef` — `ADR-006` / `RFC-501`):**
-   - Designed specifically so large payloads (logs, diffs, files, reports) never bloat Temporal workflow history (`CD-04`), storing blobs in `ArtifactSink` (with tenant-scoped encryption `3.7.PL-13`) and passing lightweight `ArtifactRef` pointers into Temporal workflows.
-2. **Large-Output Inspection (`RFC-500`):**
-   - Accepts an opaque `ArtifactRef` in a Temporal Activity and extracts bounded top-k chunks safely.
-3. **Paste / Upload Fallback for Auth-Walled URLs (`3.4.UR-06` / `OOS-09`):**
-   - When browser scraping is excluded, `3.4.UR-06` explicitly notes *"paste/upload content fallback"*—and `ctx.urlReader.*` (`OWN-07`) reads allowlisted URLs.
-4. **`#`/`@` Reference Expansion (`3.3.UR-06.2` / `3.6.UR-06`):**
-   - Expands `@component:...` and `#run:<runId>` at ingress, though it explicitly does **not** cover local file/image/code attachments.
+1. **Control-Plane Upload Ingress & Pre-Storage Streaming Quarantine (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md`):**
+   - Provide `POST /api/agent-orchestrator/v1/attachments` for chat composer file uploads (`.txt`, `.md`, `.json`, `.yaml`, `.log`, source code files, PDFs, and raster images `image/png`, `image/jpeg`, `image/webp`, `image/gif`), pasted screenshots, and large pasted code blocks (auto-collapsed >N lines into a named code attachment chip in Backstage UI).
+   - Enforce MIME allow-list, magic-byte validation, and **pre-storage streaming byte-size limits** *before* committing to `ArtifactSink` (`RFC-501`)—never post-storage size checks—followed by `RedactionEngine` (`STRICT_REDACT`, `ADR-008` / `RFC-004`) scanning on text/code/extracted document text.
+   - Surface explicit per-attachment lifecycle states in the chat composer: `uploading` → `scanning_and_extracting` → `ready` | `partial` | `failed` (blocking turn submission until in-flight scans finish).
+2. **Completeness Provenance & Fail-Closed Full-Evidence Rule (`03-agent-reasoning-runtime.md` & `05-context-memory-and-rag.md`):**
+   - Distinguish attaching a file from supplying its full contents to `ModelExecutor`: record `artifactRef`, `version` / `contentHash`, `processingPath` (`inline_text` | `large_output_topk_chunks` | `pdf_text_extract` | `vision_image`), and `completeness` (`complete` | `partial` with explicit `omissions[]` such as `truncated_at_bytes`, `unavailable_pages`, `ocr_unavailable_or_failed`, or `model_vision_unsupported`) in `RunStore` turn provenance.
+   - When a workflow/step declares full evidence is required (`requireCompleteExtraction: true`), a `partial` extraction MUST NOT satisfy that requirement—it must fail closed or ask for user confirmation (`CF-14`).
+3. **Provider Egress, Vision Capability & Cross-Turn Reauthorization (`03-agent-reasoning-runtime.md` & `06-backstage-control-plane.md`):**
+   - Verify `ModelRegistry` `supportsVision: true` and provider egress / `dataClass: 'regulated'` policy (`3.3.UR-04.2`, `ADR-008`) before sending original images or extracted document text to `ModelExecutor` (blocking unredactable image egress to non-approved endpoints under `regulated` policy).
+   - Re-verify caller `(tenantId, principalId)` and `PermissionsService` authorization (`RFC-201` / `RFC-400`) on every `ArtifactRef` (and derivative chunks) at **turn submission**, **queued follow-up dequeue** (`P7`), and **subsequent retrieval/replay**; referencing a prior session/run (`#run:<id>`) includes only the caller-authorized branch/summary and re-authorizes each linked artifact individually.
+4. **Subsystem 07 Attachment & Ingestion Acceptance Checks (`07-nfrs-security-observability.md`):**
+   - Add the 6 verification checks to `07`'s acceptance test suite: (1) oversized upload aborted during streaming before `ArtifactSink` commit, (2) unsupported image / non-vision model rejected or disclosed, (3) OCR failure marked `failed`/`partial` (never silent empty completion), (4) partially extracted PDF marked `partial` and rejected when `requireCompleteExtraction: true`, (5) attachment revoked while a follow-up turn is queued (dequeue fails closed without leaking content), and (6) referenced run/session with restricted artifacts denies unauthorized artifact access.
 
-### What Is Missing to Enable Chat Attachments
+### Mandatory Verification Grep Before Summary
+* Search `docs/requirements/` and `docs/discovery/` for `requireCompleteExtraction` and `scanning_and_extracting` to confirm `RELEASE-SCOPE.md`, `03-agent-reasoning-runtime.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
 
-Right now, **neither Subsystem 06 (chat UI & REST upload ingress) nor Subsystem 03 (`ModelExecutor` multimodal message parts)** explicitly defines:
+```
 
-1. **Control-Plane Attachment Upload Endpoint & Limits (`06`):** Multipart/presigned upload (`POST /api/agent-orchestrator/v1/attachments`) validating MIME allow-list, max byte size, `(tenantId, principalId)` ownership (`RFC-201`), and storing the blob in `ArtifactSink` (`RFC-501`) before passing only `{ artifactRef, filename, mimeType, sizeBytes }` into Temporal.
-2. **`RedactionEngine` Scanning on Text/Code Attachments (`07` / `RFC-004`):** Scanning uploaded text/code/log files through `RedactionEngine` (`STRICT_REDACT`) before storing or sending to an LLM—and defining policy for **binary/image attachments** (since regex/NER redaction cannot scrub pixels in a screenshot, enterprises often restrict image attachments when `dataClass: 'regulated'` or require `approvedRegulated` vision models).
-3. **Multimodal Capability Routing (`03` `ModelRegistry`):** Filtering `ModelRegistry` for `supportsVision: true` when an image attachment is present (and failing clearly if the selected/locked model does not support image inputs).
-4. **Chat UI Composer UX (`06`):** Drag-and-drop / paperclip upload, pasted image screenshots, and pasted code blocks (auto-collapsing large pastes >N lines into a named code attachment chip rather than flooding the chat bubble).
 
-### Recommendation: Should You Add This to V1 Scope?
 
-- **Text / Code-Snippet & Log File Attachments (`.txt`, `.md`, `.json`, `.yaml`, `.log`, source code files, pasted screenshots/images):** **Yes—very clean V1 addition** because `ArtifactSink` (`RFC-501`), `RedactionEngine` (`RFC-004`), and Vercel AI SDK multimodal content parts (`03`) already exist underneath.
-- **Where to specify it:** Add explicit requirements during your **Subsystem 06** (upload endpoint, MIME/size limits, `ArtifactSink` claim-check, composer attachment chips / large-paste auto-collapse) and **Subsystem 03** (`ModelRegistry` `supportsVision` capability check + `RedactionEngine` text-attachment gate + `regulated` image restriction) passes—no new ADR or RFC needed.
+## CHAT: External URL (e.g., a Link to Documentation) in Chat
 
-**Our plan.** [Streaming attachment quarantine](../discovery/06-backstage-control-plane.md#L494), [attachment extraction and taint](../discovery/03-agent-reasoning-runtime.md#L362), `ArtifactSink`, and `3.5.PL-05` already cover much of the infrastructure. The [LibreChat review](ANALYSIS_LIBRECHAT.md#131-document-ingestion-can-silently-produce-incomplete-evidence) already recommends per-file completeness and provenance. Do not interpret Open WebUI's upload handler as evidence that its checks are equivalent to our proposed streaming quarantine; in the inspected path, the configured size check occurs after the storage call.
+```markdown
+Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/03-agent-reasoning-runtime.md`, `docs/discovery/05-context-memory-and-rag.md`, `docs/discovery/06-backstage-control-plane.md`, and `docs/discovery/07-nfrs-security-observability.md` to locate `SessionStore`, `ArtifactSink` (`3.7.PL-13`), `3.6.PL-05`, `3.6.PL-15`, and the `07` acceptance test suites.
 
-**Recommendation.** In the composer, show each attachment's upload, scanning/extraction, indexing, ready, partial, and failed states as applicable; distinguish attaching a file from actually supplying its whole contents to a model. Record the version and processing path, and disclose truncation, unavailable pages, OCR limitations, or model incompatibility. Enforce type/size policy and quarantine before use, check provider egress before sending original images or documents, and reauthorize source and derivative access at submission and later retrieval. If supporting a referenced session, decide which branch and authorized artifacts are included; do not silently make a private conversation available to another audience.
+### Strict Execution Rules (Mandatory)
+1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
+2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
+3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
+4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Assign the next unused sequential `DF-*` ID in §4 of `docs/requirements/RELEASE-SCOPE.md` only if deferring live executable React/HTML iframe sandboxes. Do **not** create any new ADRs or RFCs.
 
-**Checks:** an oversized upload, unsupported image, OCR failure, partially extracted PDF, attachment revoked during a queued turn, and a referenced chat with restricted artifacts. If full evidence is required, a partial extraction must not satisfy that requirement.
+### Task
+Incorporate the **Context Compaction / Non-Empty Prompt Invariant** and the **Artifact Preview Execution & Data-Egress Boundary (`ArtifactSink`, `3.6.PL-05`, `3.6.PL-15`)** lessons from the LibreChat analysis across `docs/requirements/RELEASE-SCOPE.md`, `03-agent-reasoning-runtime.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md`:
 
-## Chat History Feature Where Users Can Switch Between Chats, Inspect Them, and Continue Them
+1. **Manual & Automatic Context Compaction + Progressive Tool-Output Fading (`05-context-memory-and-rag.md`, `03-agent-reasoning-runtime.md`, `06-backstage-control-plane.md`):**
+   - Support both threshold-triggered automatic compaction and user-initiated manual compaction (`POST /api/agent-orchestrator/v1/sessions/:sessionId/compact`) when a session is idle, writing a non-destructive `compaction_summary` checkpoint (`RFC-501`) plus a configurable `retainRecent` verbatim tail while keeping the full original transcript visible in the UI and metering summarizer spend under `RFC-005`.
+   - If the summarizer Activity fails or returns empty output, leave prior session context unchanged and report the failure cleanly.
+   - Support projection-only progressive fading of older large tool outputs (`> minPrunableToolChars`) into `ArtifactRef` pointers in model input assembly without mutating canonical `SessionStore` / `RunStore` records.
+   - **Never Degrade to Empty Instructions (`03-agent-reasoning-runtime.md`):** Because workflow/skill revisions are immutably pinned (`ADR-004`, `RFC-200`, `ADR-018`), a missing or inaccessible prompt/skill revision MUST fail closed—never silently execute a turn with empty system instructions.
+2. **Artifact Preview Execution & Data-Egress Boundary (`06-backstage-control-plane.md`, `05-context-memory-and-rag.md`, `RELEASE-SCOPE.md` `3.6.PL-05` / `3.6.PL-15`):**
+   - **Viewing active/executable content is not equivalent to reading text:** In V1, `ArtifactSink` previews default to **escaped text, syntax-highlighted code/diff viewers, safe Markdown (`3.6.PL-15` with external `<img>` blocked), and sanitized static Mermaid diagrams (`securityLevel: 'strict'`, no `foreignObject` scripts)**—with **zero external bundler/Tailwind CDN dependencies** (`ADR-008`). Live executable React/HTML iframe sandboxes (Sandpack-style) are deferred (`DF-27` in §4, requiring isolated origin, `sandbox` without `allow-same-origin`, strict CSP `connect-src 'none'`, self-hosted bundler, and explicit operator opt-in).
+   - **Format-specific renderer & download isolation:** Raw `HTML` and `SVG` artifacts render as escaped source in V1, and artifact download endpoints enforce per-fetch `(tenantId, principalId)` + `PermissionsService` authorization (`RFC-201`), size/MIME limits, `Content-Disposition: attachment`, and `Content-Security-Policy: sandbox; default-src 'none'` so downloaded active files cannot execute scripts in the Backstage origin.
+   - **Edited Preview = New Immutable Revision (`ArtifactSink` + `RFC-400`):** Editing an artifact or proposed patch in the UI never overwrites the original verified evidence or approved diff; it creates a new `ArtifactRef` revision (`parentArtifactRef`, `editedBy`, `editedAt`, new `contentHash`, `provenance: 'user_edited'`) and requires fresh `PolicyEvaluator` / HITL approval (`RFC-400`) before any mutating capability can execute it.
+3. **Subsystem 07 Artifact Preview & Compaction Acceptance Checks (`07-nfrs-security-observability.md`):**
+   - Add acceptance checks verifying: (1) malicious external URLs and script-capable `SVG`/`HTML` artifacts cannot execute scripts in Backstage UI or via download headers, (2) zero external CDN requests occur during artifact/Mermaid rendering (`ADR-008`), (3) oversized artifacts enforce size/MIME limits, (4) revoked artifact permissions fail closed on subsequent preview/download fetches, (5) editing an artifact produces a distinct `ArtifactRef` revision requiring fresh `RFC-400` approval before write execution, and (6) failed manual compaction preserves prior session context unchanged.
 
-This is explicitly built into our architecture via `P7` (`Durable Sessions`) + `SessionStore` (`RFC-501`) + `RunStore` (`RFC-006`):
+### Mandatory Verification Grep Before Summary
+* Search `docs/requirements/` and `docs/discovery/` for `parentArtifactRef` and `compaction_summary` to confirm `RELEASE-SCOPE.md` (`3.6.PL-05`, `3.6.PL-15`, `DF-27`), `03-agent-reasoning-runtime.md`, `05-context-memory-and-rag.md`, `06-backstage-control-plane.md`, and `07-nfrs-security-observability.md` are updated. Only after that grep confirms completion may you emit your final summary.
+```
 
-1. **Durable Sessions Spanning Multiple Runs (`P7` & `RFC-501`):**
-   - Every conversation is a **Session (`sessionId`)** stored in PostgreSQL (`SessionStore`, `RFC-501`) scoped strictly to `(tenantId, principalId)` (`RFC-201` anti-IDOR).
-   - A single session can span **multiple sequential Temporal runs** (`run_1`, `run_2`, `run_3`...) plus accumulated `SessionStore` conversational history and linked `RunStore` execution records.
-2. **Session History Sidebar / List (`P7` — \*"list, reopen, and follow-up runs"\*):**
-   - The Backstage UI provides a **Session History list / sidebar** (just like standard AI chat interfaces) backed by `GET /api/agent-orchestrator/v1/sessions` (paginated, tenant/principal-scoped, auto-titled).
-   - Clicking any past or active session:
-     - **Replays the full timeline:** Loads historical `AgentStreamPart` events (`run_events` per `RFC-006`), step outcomes, HITL approvals (`RFC-400`), and links to the read-only DAG Run Inspector (`3.6.PL-05`) for any run inside that session.
-     - **Attaches live if a run is still active:** Seamlessly transitions from historical replay to live SSE streaming (`Last-Event-ID` per `RFC-006`) so the user can watch progress or send a mid-run `steer` / `abort` signal.
-     - **Continues the conversation if idle/completed:** Typing a follow-up message in the composer launches a new follow-up run attached to the same `sessionId`, carrying forward the session's durable context (`RFC-501`).
+## CHAT: **Session History Sidebar, Multi-Run Session Thread UI (`list`, `reopen`, `replay-to-live`, `follow-up turn`), and Schema-Driven Launch/Composer Controls**
 
-### Requirements Pass
+```markdown
+Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/05-context-memory-and-rag.md`, and `docs/discovery/06-backstage-control-plane.md` to locate `P7` (`3.5.PL-11`, `3.6.PL-19`), `SessionStore`, `RunStore`, and `DefinitionManifest` launch/composer controls.
 
-All of these pieces exist across `P7`, `3.5.PL-06`, `3.6.UR-07`, `RFC-006`, `RFC-200`, and `RFC-501`, so during the **Subsystem 06 requirements pass**, make sure you write explicit `REQ-*` items for:
+### Strict Execution Rules (Mandatory)
+1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
+2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
+3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
+4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
 
-- The **Session History Sidebar & Multi-Run Session Thread UI** (`list`, `reopen`, `replay-to-live`, and `follow-up turn` over `SessionStore` + `run_events`), and
-- The **Schema-Driven Launch / Composer Parameter Controls** (including policy-filtered model/tier selection when declared in `DefinitionManifest`).
+### Task
+Explicitly document the **Session History Sidebar, Multi-Run Session Thread UI (`list`, `reopen`, `replay-to-live`, `follow-up turn`), and Schema-Driven Launch / Composer Parameter Controls** in `docs/requirements/RELEASE-SCOPE.md` (`3.6.PL-19` / `P7`) and `docs/discovery/06-backstage-control-plane.md` (cross-linking `05-context-memory-and-rag.md` `SessionStore` / `RunStore`):
 
-## Selecting Workflow in Chat Interface
+1. **Session History Sidebar & Multi-Run Session Thread UI (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md` `3.6.PL-19`):**
+   - **Paginated, Auto-Titled Session Sidebar:** Backed by `GET /api/agent-orchestrator/v1/sessions` (`SessionStore`, `RFC-501`), strictly scoped to `(tenantId, principalId)` (`RFC-201` anti-IDOR), displaying session title, active/terminal status badge, bound workflow (`definitionId`), last updated timestamp, and integration with structured filters + `?q=...` full-text search.
+   - **Reopen & Full Multi-Run Timeline Replay:** Clicking any session loads its ordered sequence of runs (`run_1`, `run_2`, ...), historical `AgentStreamPart` events (`run_events` per `RFC-006`), HITL approval decisions (`RFC-400`), per-response resolved provenance, and direct links to the read-only DAG Run Inspector (`3.6.PL-05`) for each run.
+   - **Seamless Replay-to-Live Attachment:** If the reopened session has an active run (`pending`, `running`, or `suspended`), the UI transitions seamlessly from historical `run_events` replay to live SSE streaming (`Last-Event-ID` per `RFC-006`), enabling mid-run `steer`, `abort`, or follow-up queuing (`3.2.PL-05`).
+   - **Follow-Up Turn Continuation:** When the session is idle/completed, submitting a message in the composer starts a new follow-up run bound to the same `sessionId` (`RFC-501`), carrying forward durable session context and enforcing single-active-run `SESSION_BUSY` concurrency protection.
+2. **Schema-Driven Launch & Composer Parameter Controls (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md` `3.6.PL-19`):**
+   - Render typed launch forms and composer controls from `DefinitionManifest` `inputSchema` JSON Schema projections (`RFC-200`, `ADR-018`), including policy-filtered model/tier selection (`3.6.UR-07`) when declared by the workflow and permitted by caller `(tenantId, principalId)` and data-sensitivity rules (`3.3.UR-04.2`), with mandatory server-side re-validation on `POST /runs`.
 
-You already have the exact backend registry for this in `RFC-200` (`Revision Catalog` + `DefinitionManifest`)**, and you just need to surface a lightweight read endpoint + UI selector/slash-command autocomplete in Subsystem 06!
+### Mandatory Verification Grep Before Summary
+* Search `docs/requirements/` and `docs/discovery/` for `replay-to-live` and `Session History Sidebar` to confirm `RELEASE-SCOPE.md` (`3.6.PL-19`) and `06-backstage-control-plane.md` are updated. Only after that grep confirms completion may you emit your final summary.
 
-### What Your Architecture Already Has (`RFC-200` & `ADR-018`)
+```
 
-In **`RFC-200` (`Control-Plane / Worker Topology`)** and **`ADR-018` (`Tier 2 DefinitionManifest`)**:
 
-- Every installed workflow/agent plugin registers its **`DefinitionManifest`** (containing `definitionId`, human-readable title/description, `inputSchema` JSON Schema projection, required capabilities, and `irVersion: 1`) into the control plane's **Revision Catalog** (`(definitionId, revision, manifestDigest, handlersDigest) → active Worker Deployment Versions`).
-- Your control plane (`06`) also tracks each workflow's approved `activeRevisionId` (`SD-21`) and active worker health/polling availability (`RFC-200` §2.5).
-- How to Surface It in the Chat Interface (Combo Button + `/` Slash Command)
 
-### Copy-Paste, may not fit here:
+## CHAT: Workflow Discovery & Chat Composer Workflow Selection
 
-Your architecture supports **both** entry points cleanly (`3.5.PL-06`, `3.3.UR-06.3`, `06`):
+```markdown
+Read `docs/requirements/RELEASE-SCOPE.md`, `docs/discovery/06-backstage-control-plane.md`, and `docs/rfc/RFC-200-control-plane-worker-topology.md` to locate `3.6.UR-06` (mention & slash-command autocomplete), `3.5.PL-06` (entity-page launch handoff), `3.6.PL-20` (`default-general-assistant`), and the `RFC-200` Revision Catalog.
 
-1. **Central Agent / Workflow Hub Page (`/agent-orchestrator` in Backstage Sidebar):**
-   - A dedicated Backstage frontend route that lists all installed, approved workflow/agent plugins (`Revision Catalog` per `RFC-200`) filtered by the user's RBAC permissions (`RFC-400`).
-   - A user can browse workflows by category/domain, pick one (or use pre-loop intent routing `3.3.UR-06.3` / explicit slash commands), and start a chat session there.
-2. **Catalog Entity Page Cards & Actions (`3.5.PL-06`):**
-   - Individual Backstage plugins (or your core agent frontend plugin) can mount **Entity Cards or "Run Agent" buttons** on Backstage Catalog entity pages (e.g., on `component:default/payments-api`).
-   - Clicking **"Diagnose Workflow"** or **"Triage Service"** performs an explicit handoff (`{ agentId: 'service-triage', input: { entityRef: 'component:default/payments-api' } }` per `3.5.PL-06`), opening either an embedded entity-page chat/run panel or the central chat session pre-bound to that `agentId` and `entityRef`.
-   - *Note:* There is **no** global floating "scrape-whatever-page-I'm-on" drawer (`OOS-16`)—every chat session is explicitly bound to a chosen workflow/agent definition (`agentId` + pinned `revisionId`).
+### Strict Execution Rules (Mandatory)
+1. **Act immediately:** Make your first file edit in your very first tool-call turn after reading the files above—do NOT spend turns outputting a "plan" message.
+2. **Never emit a text-only turn until finished:** In Cline, any response without a tool call ends the session. Do NOT output any text summary until every item below is edited AND verified via `grep`.
+3. **Active directories only:** Only read/search `docs/PLANNING.md`, `docs/requirements/`, `docs/discovery/`, `docs/rfc/`, and `docs/adr/`. Strictly ignore `docs/incoming/`.
+4. **Preserve all existing IDs (No Renumbering):** Do not renumber any `CD-*`, `REQ-*`, `SD-*`, `CF-*`, `BD-*`, `DF-*`, `OOS-*`, `OWN-*`, `ADR-*`, or `RFC-*` identifiers. Do **not** create any new ADRs or RFCs.
 
-### Back to normal from copy/paste:
+### Task
+Document **Workflow Discovery (`GET /api/agent-orchestrator/v1/workflows`) and Multi-Surface Workflow Selection (Hub Page, Entity-Page Cards/Actions, Chat Combo Pill, and `/workflow` Slash-Command Autocomplete)** in `docs/requirements/RELEASE-SCOPE.md` (`3.6.UR-06` / `3.5.PL-06`) and `docs/discovery/06-backstage-control-plane.md`:
 
-To let users pick or switch workflows directly in the chat composer—e.g. something like `/workflow`:
+1. **Control-Plane Workflow Discovery Endpoint (`GET /api/agent-orchestrator/v1/workflows` — `06-backstage-control-plane.md`):**
+   - Queries the `RFC-200` Revision Catalog for approved workflows with an `activeRevisionId` (`SD-21`), defaulting to `default-general-assistant` (`3.6.PL-20`) when no specialized workflow is installed or selected.
+   - Filters results by caller `(tenantId, principalId)` and `PolicyEvaluator` permissions (`RFC-201` / `RFC-400`), supports optional `?entityRef=...` compatibility filtering (`inputSchema` match), and surfaces worker polling availability (`RFC-200` §2.5) so unavailable definitions are flagged rather than failing post-submit.
+   - Returns lightweight metadata (`definitionId`, `title`, `description`, `category`, `activeRevisionId`, `inputSchema`, `allowedModelTiers`, `workerAvailable`).
+2. **Unified Multi-Surface & Chat Composer Selection UX (`06-backstage-control-plane.md` & `RELEASE-SCOPE.md` `3.6.UR-06`):**
+   - **Central Agent / Workflow Hub (`/agent-orchestrator`):** Browsable, permission-filtered catalog of installed workflows.
+   - **Catalog Entity Page Cards & Actions (`3.5.PL-06`):** Explicit handoff (`{ agentId, input: { entityRef } }`) into an embedded entity panel or central session pre-bound to that workflow and entity (with zero global ambient UI scraping per `OOS-16`).
+   - **Chat Composer Workflow Combo Pill & `/workflow` Autocomplete:** Displays the active workflow in the chat header/composer and supports `/workflow` (plus `/` / `/agent`) slash-command autocomplete alongside `/model` and `/troubleshoot`.
+3. **Pinned-Run & Mid-Session Switch Guardrails (`RFC-200` & `RFC-501`):**
+   - Each Temporal run remains immutably pinned to one `(definitionId, activeRevisionId)` (`RFC-200`).
+   - Switching workflows via the combo pill or `/workflow` is disabled while a run is actively executing in the session (offering to open a new session instead); on an idle session, switching updates the target workflow for the next follow-up run (`RFC-501`), re-renders required `inputSchema` fields, and carries forward only canonical `SessionStore` conversational context (never incompatible workflow-specific state).
 
-1. **Control-Plane Discovery Endpoint (`06` — `GET /api/agent-orchestrator/v1/workflows`):**
+### Mandatory Verification Grep Before Summary
+* Search `docs/requirements/` and `docs/discovery/` for `/api/agent-orchestrator/v1/workflows` and `/workflow` to confirm `RELEASE-SCOPE.md` (`3.6.UR-06`) and `06-backstage-control-plane.md` are updated. Only after that grep confirms completion may you emit your final summary.
 
-   - Queries the **Revision Catalog** (`RFC-200`) for approved workflows with an `activeRevisionId` (`SD-21`).
-   - Filters the list by the caller's `(tenantId, principalId)` and `PolicyEvaluator` permissions (`RFC-201` / `RFC-400`)—and optionally filters by compatibility when launched from a specific Catalog entity (`entityRef` `inputSchema` match).
-   - Returns lightweight metadata (`definitionId`, `title`, `description`, `category`, `activeRevisionId`, `inputSchema`, `allowedModelTiers`).
-
-### Two Seamless Chat Composer UX Entry Points (`06`)
-
-   - **Workflow Combo Button / Pill in the Chat Header/Composer:** Displays the active workflow (e.g., `Service Triage ▾`) and lets the user switch workflows before starting a new session/run (re-rendering any required `inputSchema` fields cleanly).
-   - **`/` Slash-Command Autocomplete (`/` or `/agent` / `/workflow`):** Typing `/` in the chat input opens the same permission-filtered workflow dropdown alongside built-in commands (`/model`, `/troubleshoot`), letting keyboard-driven developers select a workflow without touching the mouse.
-
-### One Important Guardrail for Switching Workflows Mid-Chat
-
-- Because each Temporal run is pinned to a single `(definitionId, activeRevisionId)` (`RFC-200`), switching workflows via the combo button or `/` command either **starts a new run/session** bound to the newly chosen workflow or **switches the target workflow for the next follow-up run** within the durable session (`P7` / `RFC-501`)—never mutating an already-running Temporal workflow's `graphIR` mid-flight.
+```
 
