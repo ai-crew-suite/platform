@@ -1,57 +1,5 @@
 # Analysis Scratchpad
 
-## CHAT: Letting the User Switch Allowed Models via `/model`
-
-WebUI has a `/model` command in its chat interface to change models.
-
-### Does Letting the User Switch Allowed Models via `/model` Make Sense?
-
-Yes—when the active workflow's `DefinitionManifest` and administrative policy permit multiple models/tiers for that run/session.
-
-Specifically:
-
-- **Between turns in a durable session (`P7` / `RFC-501`):** Switching models before sending the next follow-up turn is completely deterministic because the new run starts with the newly selected `modelId` / `tier` pinned in its run input.
-- **Mid-run during an active multi-step workflow (`RFC-002`):** A `/model <modelId>` command works cleanly as a **typed control-plane steering signal** (`steer` with `modelOverride: '<modelId>'`), taking effect on the **next** `ModelExecutor` Activity invocation—while any already-completed step stays pinned to the model it ran with (`RFC-002` §2.1, preserving full replay determinism).
-- **When it should NOT appear / be locked:** If the workflow hardcodes a single model, or if administrative policy (`3.6.UR-07`) / `regulated` ZDR routing (`3.3.UR-04.2`) / FinOps budget caps (`RFC-005`) narrow the allowed set to a single endpoint, `/model` either reports `"Model selection is locked by workflow/admin policy"` or hides the switch option.
-
-### Existing Plan for User Choosing Model
-
-Your architecture already has all the building blocks (`inputSchema`, `ModelRegistry`, `PolicyEvaluator`, and UI launch inputs) to support this **without** giving users arbitrary unapproved model access:
-
-1. **Author Declaration in `inputSchema` + Step Binding (`01` / `RFC-001`):**
-   - A workflow author declares an explicit input field (e.g., `modelTier: z.enum(['fast', 'reasoning']).default('reasoning')` or `modelId: z.string().optional()`) in the workflow's `inputSchema` (with optional UI metadata hints like `ui:widget: 'model-selector'` or allowed tier filter) and passes `({ input }) => input.modelId` into the agent step's model configuration.
-2. **Control-Plane Policy & Registry Intersection (`06` / `03` / `07`):**
-   - Before rendering the launch form or chat header selector, the Backstage control plane intersects:
-     1. The workflow's declared allowed models/tiers (`DefinitionManifest` JSON Schema projections per `RFC-200` / `ADR-018`),
-     2. The operator's `ModelRegistry` (`3.6.UR-07`), and
-     3. The caller's `(tenantId, principalId)` permissions & administrative routing overrides (`RFC-201`, `3.6.UR-07`).
-   - If administrative policy locks a model/tier (or restricts `regulated` data to ZDR endpoints per `3.3.UR-04.2`), the selector shows only the permitted choices (or hides the override).
-3. **How the User Chooses in Backstage UI (`06`):**
-   - Rendered as a **dropdown / pill selector** on the workflow's typed launch form (generated from `DefinitionManifest` JSON Schema) or in the **chat composer header** before/between turns—and re-validated server-side on `POST /api/agent-orchestrator/v1/runs` so a modified client payload can never select a disallowed model.
-
-### Should We Autofill `/model` With the Permitted Models?
-
-**Yes—100%!** Just like your `#`/`@` mention autocomplete (`3.3.UR-06.2` / `3.6.UR-06`):
-
-- **Policy-filtered autocomplete (`RFC-201` + `3.6.UR-07`):** When the user types `/model` in the chat composer, the UI fetches/filters the intersection of:
-  1. Models/tiers declared eligible by the active workflow (`DefinitionManifest`),
-  2. Enabled models in `ModelRegistry` (`3.6.UR-07`), and
-  3. Models permitted for the caller's `(tenantId, principalId)` and data-sensitivity class (`3.3.UR-04.2`).
-- **Helpful metadata in the dropdown:** Each autofill item can show the model's display name, logical tier (`fast` / `reasoning`), and relative cost tier (`$` / `$$` / `$$$` from the `RFC-005` rate card) so users make informed choices without exposing internal API keys or endpoint URLs.
-- **Server-side re-validation:** Even with UI autofill, the control plane re-validates the requested `modelId` against policy and `ModelRegistry` on submission so a crafted request can never bypass admin restrictions.
-
-### Where to Capture This Lesson
-
-You don't need a new ADR or RFC for `/model`—it slots directly into your **Subsystem 06 (`06-backstage-control-plane.md`)** and **Subsystem 03 (`03-agent-reasoning-runtime.md`)** requirements passes alongside `3.3.UR-06.2` / `3.6.UR-06` (slash-command & mention autocomplete) and `3.6.UR-07` (`ModelRegistry` routing overrides).
-
-### To Discuss
-
-Define model selection as policy-constrained: show the resolved model/provider per response and record the prompt, selected branch, attachment versions, tools, relevant parameters, and context/compaction version as policy permits. Do not promise that switching preserves *identical* context: context windows, modalities, tool schemas, signed provider-specific reasoning, and redaction rules can differ. Tell the user about omissions or an incompatible handoff.
-
-### Checks
-
-Switch between providers with incompatible tool/reasoning history or image support; compare one slow and one failed model; revoke access to one model or attachment; let both models propose the same write; and continue from each response. Confirm the UI and recorded provenance reflect what actually ran.
-
 ## CHAT: File, Image, and Code Attachments in Chat Client
 
 We have the backend storage & large-output plumbing (`ArtifactSink` / `ArtifactRef` and paste/upload fallback), plus `#`/`@` Catalog/Run mentions (`3.3.UR-06.2`), but not an explicit end-to-end chat composer file/image/code attachment contract specified in Subsystem 06 or Subsystem 03.
@@ -88,56 +36,6 @@ Right now, **neither Subsystem 06 (chat UI & REST upload ingress) nor Subsystem 
 **Recommendation.** In the composer, show each attachment's upload, scanning/extraction, indexing, ready, partial, and failed states as applicable; distinguish attaching a file from actually supplying its whole contents to a model. Record the version and processing path, and disclose truncation, unavailable pages, OCR limitations, or model incompatibility. Enforce type/size policy and quarantine before use, check provider egress before sending original images or documents, and reauthorize source and derivative access at submission and later retrieval. If supporting a referenced session, decide which branch and authorized artifacts are included; do not silently make a private conversation available to another audience.
 
 **Checks:** an oversized upload, unsupported image, OCR failure, partially extracted PDF, attachment revoked during a queued turn, and a referenced chat with restricted artifacts. If full evidence is required, a partial extraction must not satisfy that requirement.
-
-## CHAT: Search in Workflow Run Histories in Chat
-
-Not yet explicitly specified as a full-text search feature—right now you have structured listing & filtering (\**`P7` / `RunStore`), so adding PostgreSQL full-text search (`tsvector`) over session titles and redacted run summaries/events is a very easy, high-value V1 addition for Subsystem 05 & 06.
-
-### What Our Architecture Currently Has
-
-- **Structured List & Filter (`P7` / `RunStore` / `SessionStore` — `RFC-501`):** You have `GET /api/agent-orchestrator/v1/sessions` and `/runs` with cursor pagination, tenant/principal anti-IDOR filtering (`RFC-201`), and structured filters (status, workflow `definitionId`, `entityRef`, date range).
-- **What is missing:** There is currently **no explicit keyword/full-text search query parameter** (`?q=...`) specified for searching across past session titles, user prompts, assistant summaries, or `run_events` text.
-
-### How to Add Full-Text Run & Session Search Cleanly in V1 (Zero Extra Infrastructure)
-
-Because **`RunStore`, `SessionStore`, and `run_events` already live in PostgreSQL (`ADR-006` / `RFC-501`)**, you do **not** need Elasticsearch, OpenSearch, or a vector index for chat/run history search:
-
-1. **PostgreSQL Native Full-Text Search (`tsvector` + GIN Index — Subsystem 05):**
-   - Maintain a generated `search_tsv` column (with a `GIN` index) over **already `RedactionEngine`-scrubbed** (`ADR-008` / `RFC-004`) session titles, user turn messages, assistant summaries, and normalized error messages in `SessionStore` / `RunStore`.
-2. **Strict Anti-IDOR & Tenant Scoping (`RFC-201` / `3.7.PL-06`):**
-   - Every search query (`GET /api/agent-orchestrator/v1/sessions?q=...` and `/runs?q=...`) **must** apply the `(tenantId, principalId)` predicate *before* ranking/returning matches—never returning snippets or counts for runs belonging to another tenant or unauthorized user.
-3. **Redacted Snippets Only (`ADR-008`):**
-   - Search results return matched session/run metadata plus `ts_headline` snippets generated strictly from redacted text (never raw `ArtifactSink` blobs or unredacted Temporal histories).
-
-### Where to Capture This
-
-You don't need a new ADR or RFC—simply add **PostgreSQL full-text search (`?q=...`) over redacted `SessionStore` / `RunStore` records** into your **Subsystem 05** (schema/index) and **Subsystem 06** (session history sidebar search box & query parameter) requirements passes.
-
-## CHAT: External URL (e.g., a Link to Documentation) in Chat
-
-Right now, if a user pastes `https://example.com` into the chat box:
-
-- It is simply passed as **plain text inside the user's message** to the workflow LLM.
-
-- The workflow LLM will **only** fetch that URL if:
-
-  1. The active workflow includes `ctx.urlReader.*` (or a `documentation` / HTTP capability driver) in its permitted capability allow-list (`OWN-07` / `RFC-400`), **AND**
-  2. The URL's host matches Backstage's **`backend.reading.allow` URL allowlist** (`ctx.urlReader` security boundary in Backstage), **AND**
-  3. The LLM decides to call that tool during its reasoning loop.
-
-- If the URL is behind an auth wall (e.g., private Confluence/Notion without a configured driver) or blocked by `backend.reading.allow`, `3.4.UR-06` (`OOS-09`) explicitly bans headless browser scraping and falls back to **paste/upload content** (`ArtifactSink`).
-
-### Decision: add Explicit URL / Attachment Mention Chips in Chat (`@url:` or Pasted Link Fetch)
-
-If you want WebUI-style `#https://...` or pasted-URL context attachment in the chat composer:
-
-- **Cleanest V1 Pattern:** Keep `3.3.UR-06.2` `#`/`@` auto-expansion strictly for internal Backstage Catalog entities (`@...`) and `#run:...` at ingress (so pasting a URL doesn't trigger unauthenticated SSRF fetches at HTTP ingress), and let the **workflow's Activity-hosted `ctx.urlReader` / `documentation` capability (`RFC-400`)** fetch allowlisted URLs on demand—with **file/snippet paste upload (`ArtifactSink`)** as the immediate fallback for private/auth-walled docs.
-
-**Our plan.** The platform already proposes capability authorization, untrusted-source handling, redaction, citation references and URL restrictions. The [LibreChat multi-hop analysis](ANALYSIS_LIBRECHAT.md#146-web-search-is-a-multi-hop-data-flow-not-one-provider-call) covers the related search/fetch/reranking egress concern.
-
-**Recommendation.** Present **searching**, **fetching**, and **reading sources** separately, with a clear partial-result or failure state. Record whether a citation came from a search snippet, retrieved page, internal source, or another tool; include a source version/time where available, and distinguish a cited source from a verified claim. Apply query egress policy before search, per-hop network restrictions including redirects and connection-time resolution, and untrusted-content controls before model use. External links and automatically loaded images require different controls (`3.6.PL-15`); a link's existence is not permission to load it.
-
-**Checks:** search succeeds but all pages fail, a result redirects to a private address, a fetched page changes after citation, a result contains prompt injection, and a user opens a source they are no longer authorized to see.
 
 ## Chat History Feature Where Users Can Switch Between Chats, Inspect Them, and Continue Them
 
