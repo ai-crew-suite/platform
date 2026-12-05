@@ -1,9 +1,5 @@
 # Analysis Scratchpad
 
-## CHAT: General Assistant / Triage workflow
-
-Because every chat session runs a **workflow definition**, check whether you want a **built-in "General Assistant / Triage" workflow** (or if your architecture intentionally leaves *all* concrete agent/workflow definitions to the separate agent/workflow plugins, parallel to `SD-07` / `OOS-14` where the Platform repo ships zero concrete vendor drivers). Right now, your architecture treats the Platform as the **runtime & control plane**—meaning the chat UI interacts with whichever approved workflow/agent plugins are installed in that Backstage instance.
-
 ## CHAT: Letting the User Switch Allowed Models via `/model`
 
 WebUI has a `/model` command in its chat interface to change models.
@@ -48,9 +44,13 @@ Your architecture already has all the building blocks (`inputSchema`, `ModelRegi
 
 You don't need a new ADR or RFC for `/model`—it slots directly into your **Subsystem 06 (`06-backstage-control-plane.md`)** and **Subsystem 03 (`03-agent-reasoning-runtime.md`)** requirements passes alongside `3.3.UR-06.2` / `3.6.UR-06` (slash-command & mention autocomplete) and `3.6.UR-07` (`ModelRegistry` routing overrides).
 
+### To Discuss
+
 Define model selection as policy-constrained: show the resolved model/provider per response and record the prompt, selected branch, attachment versions, tools, relevant parameters, and context/compaction version as policy permits. Do not promise that switching preserves *identical* context: context windows, modalities, tool schemas, signed provider-specific reasoning, and redaction rules can differ. Tell the user about omissions or an incompatible handoff.
 
-**Checks:** switch between providers with incompatible tool/reasoning history or image support; compare one slow and one failed model; revoke access to one model or attachment; let both models propose the same write; and continue from each response. Confirm the UI and recorded provenance reflect what actually ran.
+### Checks
+
+Switch between providers with incompatible tool/reasoning history or image support; compare one slow and one failed model; revoke access to one model or attachment; let both models propose the same write; and continue from each response. Confirm the UI and recorded provenance reflect what actually ran.
 
 ## CHAT: File, Image, and Code Attachments in Chat Client
 
