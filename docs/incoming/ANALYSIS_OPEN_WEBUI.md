@@ -70,16 +70,6 @@ The `/model` command switches the selected model. For multiple selected models, 
 
 **Checks:** search succeeds but all pages fail, a result redirects to a private address, a fetched page changes after citation, a result contains prompt injection, and a user opens a source they are no longer authorized to see.
 
-### 4. Code execution
-
-**What Open WebUI does.** The live [Python guide](https://docs.openwebui.com/features/chat-conversations/chat-features/code-execution/python/) distinguishes a user-run code block from model-driven Code Interpreter; it describes Pyodide and Jupyter as legacy options and points to Open Terminal for a fuller environment. The inspected [factory](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/src/lib/pyodide/createPyodideWorker.ts) chooses a worker when file persistence is enabled and a [sandboxed iframe](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/src/lib/pyodide/pyodideSandboxHost.ts#L212) otherwise. [Open Terminal's documentation](https://docs.openwebui.com/features/open-terminal/) describes Docker **or bare-metal** execution; it is a separate project, not the same thing as browser Python.
-
-**Our plan.** Sandboxed execution depth remains an explicit decision (`3.4.UR-07` / SD-11). We already have proposals for [isolated workspaces and environment profiles](../discovery/04-tool-and-capability-registry.md#L116), resource limits, and capability-mediated execution.
-
-**Recommendation.** If execution is included, distinguish **user-clicked local calculation**, **agent-invoked sandbox job**, and **connected external machine** in permissions and UI. A browser worker or WebAssembly alone does not establish a regulated, server-enforced sandbox; conversely, an external machine is not necessarily isolated. Show where code runs, its network and file access, persistence, limits, and output location. Use explicit platform capability authorization, auditable execution identity, and a defined artifact transfer path rather than allowing a model to select a host implicitly.
-
-**Checks:** browser closes mid-job, persistent files from a previous task remain, code attempts network access, a job exceeds resource limits, and a generated active-content artifact is previewed. Treat workspace persistence and preview isolation as separate controls.
-
 ### 5. Message queue, follow-up, and steering
 
 **What Open WebUI does.** Its [chat component](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/src/lib/components/chat/Chat.svelte#L3762) has a browser queue and, for eligible saved owned chats, a backend queue; filesystem attachments stay in the browser queue. It can combine multiple queued prompts and files. Its separate [agent runner](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/backend/open_webui/utils/agents/runner.py#L58) attempts to steer an eligible active agent with queued text, while attachments wait for the next turn. The [queue insertion path](https://github.com/open-webui/open-webui/blob/926f826eaef6179c092a936eede6c7363e425975/backend/open_webui/utils/subagents.py#L186) combines accepted queued entries into a new conversation turn. Behavior depends on the active path; the marketing phrase “messages send automatically” does not by itself establish durable, exactly-once processing.
@@ -185,7 +175,7 @@ Prioritize these as contracts and UX questions during the relevant subsystem pas
 
 ### Executive summary
 
-Open WebUI's knowledge feature combines a reusable document library, extraction, indexing, several retrieval modes, agent-accessible document tools, and a browser for inspecting both original files and extracted text. It is a useful reference for making retrieval understandable to users. It is **not evidence that we need to build another complete knowledge-base product or support all of its providers**.
+Open WebUI's knowledge feature combines a reusable document library, extraction, indexing, several retrieval modes, agent-accessible document tools, and a browser for inspecting both original files and extracted text.
 
 The strongest ideas and cautions are:
 
@@ -195,8 +185,6 @@ The strongest ideas and cautions are:
 4. **Treat retrieval quality and authorization as end-to-end contracts.** Hybrid search, reranking, model-driven browsing, external stores and fallback paths must all preserve the same eligibility rules. A result score or a collection-level permission is not proof of per-document authorization.
 5. **Make indexing an observable, versioned lifecycle.** Open WebUI illustrates useful progress and incremental sync UX, but its documented replacement and inspected reindex paths also show why staged publication, failure reporting and deletion reconciliation matter.
 6. **Decide which knowledge product we actually need.** Our proposed Catalog/TechDocs RAG and attachment paths do not by themselves define a general-purpose shared knowledge library, enterprise connectors, or external vector-store federation.
-
-These are recommendations for subsystem design, **not approved launch-scope changes**. The previously noted source revision, licensing cautions, and distinction between live documentation and pinned code in the [pass 1 review basis](#review-basis-and-limits) also apply here. This pass is a focused source and documentation review, not a deployed benchmark or a complete security audit.
 
 ### 1. What we have planned versus Open WebUI's product
 
