@@ -748,6 +748,7 @@ The following three profile-preflight and workflow-verification checks are launc
   * Activity failure rates, retry spikes, and heartbeat timeouts.
   * Stalled/non-progressing workflow counts.
   * **Redis roles, eviction & policy freshness (Deploy Anywhere Finding #4; `BD-02`, `BD-06`):** Redis `evicted_keys`, `OOM` / rejected-write errors, Pub/Sub disconnect/reconnect counts, and `policyVersion` propagation lag vs. `maxPolicyPropagationSkewSeconds` (see `07 §Persistence Durability Tiers & Redis Startup Readiness Probes` below).
+  * **DB connection-pool saturation (Deploy Anywhere Finding #7; `3.7.PL-11`):** `db_pool_active_connections`, `db_pool_wait_duration_ms`, and `db_pool_acquire_timeouts` per destination pool (API, workers, vector/Mem0 clients, migrations) so rollout-overlap and replica growth are visible before PostgreSQL `max_connections` exhaustion.
 * **Documented Operator Recovery Playbooks:** Maintain explicit operational runbooks and tested administrative commands for recovering, draining, or safely terminating exhausted or abandoned workflow executions.
 
 ### Environment-Driven Credentials Policy & Pluggable Envelope Encryption
@@ -1178,6 +1179,20 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 > (e) **Rotate Encryption/Signing Key During Active Session:** rotate a `CredentialStore` or signing key from `v1` to `v2` during an active user session/run; verify existing `v1` ciphertexts/signatures decrypt/verify during the overlap window, new writes use `v2`, and retired `v1` keys are rejected post-retirement.
 
 > (f) **Terminate Worker Without Grace Period (`SIGKILL`):** send `SIGKILL` (zero grace period, no shutdown hooks executed) to a worker executing an active run; verify replacement worker recovers from Temporal history + PostgreSQL ledgers with zero lost critical state or duplicate side effects (`3.2.PL-13`).
+
+### Deploy Anywhere Finding #7 Acceptance Checks (Capacity, Health & Degraded Operation)
+
+> **Normative — capacity, health & degraded operation (no new ADR/RFC, no renumbering; `3.2.PL-16`, `3.6.PL-02`, `3.6.PL-05`, `3.6.PL-09.1`, `3.6.PL-10`, `3.7.PL-11`, `BD-06`, `ADR-010`, `ADR-014`, `RFC-006`, `RFC-200`):** the five verification checks below are launch test obligations appended to 07's acceptance test suite (alongside the Finding #6 checks above; each must assert both the enforcement decision and the durable PostgreSQL `RunStore` / `AuditLogSink` / ledger record — not just model output — and must run against real PostgreSQL / Temporal / Redis backends, not in-memory fakes).
+
+> (a) **Double Replicas Near DB Connection Limit:** double API/worker replicas (simulating rollout overlap) near PostgreSQL `max_connections`; verify bounded per-pool caps + acquire timeouts prevent connection exhaustion storms and surface `db_pool_wait_duration_ms` telemetry cleanly (`3.2.PL-16`, `3.7.PL-11`).
+
+> (b) **Slow Model Provider:** inject high latency / `429` throttling on a model provider; verify per-tenant fairness quotas, bounded retry budgets, and `scheduleToStartLatency` queue scaling prevent healthy tenants/queues from starving and do not amplify the provider outage (`3.2.PL-16`, `ADR-014`).
+
+> (c) **Exhaust Queue or Scratch Disk:** saturate a task queue backlog or per-activity scratch disk quota; verify admission quotas shed/reject excess work (`RATE_LIMITED` / `SCRATCH_QUOTA_EXCEEDED`) while `/healthz` stays alive and `/readyz` / functional health reports degraded capacity accurately (`3.2.PL-16`, `3.7.PL-11`).
+
+> (d) **Restart Broker / Upstream Dependency (Degraded Mode):** take optional Redis, Mem0, or an LLM provider offline mid-operation; verify pods do NOT crash-loop (`/healthz` 200), authorized read-only Run Inspector/usage views remain accessible under live RBAC (zero stale-authz fallback), and recovery restores full readiness automatically (`3.6.PL-05`, `3.6.PL-10`, `3.7.PL-11`).
+
+> (e) **Disconnect Client Behind Buffering Ingress:** sever an SSE client behind a reverse proxy/ingress; verify `X-Accel-Buffering: no` / `Cache-Control: no-cache` prevented proxy chunk stall, client reconnects with jittered backoff and `Last-Event-ID` onto another replica without a storm, and all events replay cleanly (`3.6.PL-02`, `BD-06`, `ADR-010`/`RFC-006`).
 
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
