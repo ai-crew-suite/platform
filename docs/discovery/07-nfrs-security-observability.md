@@ -623,6 +623,13 @@ The following three profile-preflight and workflow-verification checks are launc
 
 > **Governing decision (ADR-008 / RFC-004):** SD-14 is resolved. Launch posture is "Designed-For Regulated Deployments" — the non-nullable verified-attribution rule below is a launch control of the WORM `AuditLogSink` pipeline (intake → WORM archive → SQL operational view, with `durably_recorded` vs. `worm_protected` acknowledgment states), while formal certification claims remain deployment-specific and are not made.
 
+### Honest Accessibility & i18n Quality Gates (`3.7.UR-01`, `3.7.PL-01`)
+
+> **Normative — Roadmap Finding #2 + Internationalization (additive; no new ADR/RFC, no renumbering):** launch surfaces target **WCAG 2.2 Level AA** across all core user and operator journeys (`RELEASE-SCOPE.md` `3.7.UR-01`), and UI localization follows `3.7.PL-01` as detailed in `06 §Internationalization (i18n) & BiDi Architecture`.
+
+* **Accessibility gates:** CI MUST pair automated accessibility scans (`axe` / Playwright) with keyboard-only verification and representative screen-reader verification across the core journeys, MUST track known gaps against WCAG 2.2 AA in a transparent inventory, and MUST NOT make blanket conformance or legal-compliance claims from automated tools alone.
+* **i18n gates:** CI MUST enforce key-extraction parity (every default-English string has a key), placeholder/plural validation against the default English messages, pseudo-localization layout/expansion checks (text expansion, zoom/reflow, RTL), and human linguistic review before a language ships.
+
 * **Non-Nullable Actor Attribution in All Audit Logs:** To satisfy FINRA and SOC-2 non-repudiation requirements, every workflow invocation, tool execution, memory mutation, and human approval event must record a non-nullable, cryptographically verified `UserRef` or Service Principal identifier—anonymous or unattributed audit entries are strictly prohibited.
 
 ### Separation of Duties & Anti-Self-Approval Compliance Control
@@ -1242,6 +1249,27 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 
 > 4. **Explicit Inventory of Unrecoverable Transient Data:** verification explicitly confirms and documents that the three unpersisted transient classes — (i) uncommitted mid-token ephemeral SSE deltas, (ii) unfinalized streaming upload bytes prior to `READY` commit, and (iii) ephemeral Redis caches/rate-limit windows — were never durable systems of record and cannot be reconstructed (`BD-02`) — assert by inspecting the scenario report inventory against the durable stores (zero reconstructed bytes for any of the three classes).
 
+
+### Roadmap Finding #2 Acceptance Checks (Accessibility Across Core Journeys)
+
+> **Normative — launch test obligations** (`3.6.PL-02`, `3.6.PL-03`, `3.6.PL-05`, `3.6.PL-09.1`, `3.6.PL-10`; WCAG 2.2 AA, `3.7.UR-01`): each check must be exercised with the surfaces named below (Backstage UI + headless REST/SSE where applicable) and must assert both the rendered accessible UI and the durable `RunStore` record — not just model output. Contrast with `07 §Roadmap Finding #1 Acceptance Checks` above.
+
+> (a) **Keyboard-Only Run & Consequential Approval:** start a run, navigate to a pending `3.6.PL-03` HITL approval card, inspect the action-consequence summary and deadline, and submit the approval using only a keyboard (`Tab`, `Shift+Tab`, `Enter`, `Space`, `Escape`, arrow keys) with visible `:focus-visible` rings throughout.
+> (b) **Screen-Reader Streamed Output With Concurrent Run:** follow a streaming run with a screen reader while a second background run updates; verify `aria-live` announces meaningful state transitions (`generating`, `approval required`, `completed`) without token-by-token speech flooding or stealing focus.
+> (c) **Portaled Menu & Modal Dialog Focus Lifecycle:** open and close a portaled dropdown menu and a confirmation/clarification dialog via keyboard; verify initial focus placement, `Escape` dismissal, focus restoration to the invoking trigger, and absence of focus traps on non-modal popups.
+> (d) **Inspect Failed Node Without Visual DAG or Color:** navigate the Run Inspector (`3.6.PL-05`) using the equivalent textual/tabular step view with color/graph hidden; verify the node/attempt hierarchy, failure status, error message, and retry/inspect actions are fully discoverable without relying on graph coordinates or color alone.
+> (e) **Settings & Inspector at High Zoom With Reduced Motion:** operate settings and run inspection at 200%–400% zoom with `prefers-reduced-motion: reduce` and high-contrast mode enabled; verify responsive reflow without clipped controls or horizontal scroll traps and suppressed non-essential animations.
+
+### Internationalization (i18n) Acceptance Checks (Localization, BiDi & Locale Independence)
+
+> **Normative — launch test obligations** (`3.7.PL-01`, `3.2.PL-18`, `3.3.PL-04`, `DF-14`): each check must assert both the rendered localized UI and the durable records (`RunStore`, `AuditLogSink`) that prove execution/audit facts stayed unlocalized.
+
+> (a) **Mid-Stream UI Language Switch & Cross-Device Persistence:** switch UI language during an active SSE run and reopen the session on another device; verify UI labels update cleanly while user/model/tool content remains untranslated and the persisted language preference reloads.
+> (b) **Missing Regional Translation & Failed Catalog Fallback:** request a regional variant with missing keys and simulate a translation resource load failure; verify script/region fallback to default English text with zero raw semantic keys rendered.
+> (c) **Approval With RTL Question & LTR Resource ID:** render an approval card containing an RTL prompt/question alongside an LTR Backstage `entityRef`/resource ID; verify `dir` and BiDi isolation (`unicode-bidi: isolate`) preserve readable punctuation, copyable IDs, and accessible labels.
+> (d) **Scheduled Deadline Across DST & Two Time Zones:** view the same scheduled or HITL expiration deadline across a daylight-saving transition and from two different viewer time zones; verify dual local + UTC rendering (`06 §Dual Local + UTC Timestamp Echo in Schedule & HITL Confirmations`) shifts display offsets accurately without moving the underlying canonical UTC deadline (`3.2.PL-18`).
+> (e) **Localized Async Error After Preference Change:** change UI language preference before an asynchronous run/notification error arrives; verify the error/notification localizes via `code` + `messageKey` + safe `params?` (`3.7.PL-01`) under the recipient's active delivery policy while `AuditLogSink` preserves canonical unlocalized audit facts.
+> (f) **EUR Cost Displayed in English UI Without Conversion:** display a recorded EUR `Money` cost in an en-US UI; verify locale-aware number formatting renders EUR explicitly without unapproved currency conversion (`3.3.PL-04`, `DF-14`).
 
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
