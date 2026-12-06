@@ -215,6 +215,22 @@ This staging file collects all raw research and design notes related to the Back
 * **Standardized Permission Asset Namespacing:** Register all AI platform permission definitions under the plugin's structural identity prefix (e.g., `kernel.agent.run`, `kernel.agent.approve`, `kernel.run.read`) so Backstage permission policies can target resources predictably.
 * **Separation of Duties (Anti-Self-Approval Enforcement):** Enforce explicit organizational separation-of-duties rules at the API routing/approval boundary—preventing the initiating principal (`UserRef`) from self-approving their own generated deployment or mutating workflow iterations.
 
+### Five-Layer Auth Separation & Host Identity Reuse (`CD-07`, `RFC-201`; Auth & Access Finding #1)
+
+> **Normative — five layers, strictly separate (no new ADR/RFC, no renumbering; `SD-01`/`SD-08`/`SD-13`/`BD-05` remain open where unresolved; no built-in SCIM server is implied):** identity, provisioning, authorization, downstream authority, and assurance MUST NOT be conflated. The plugin reuses the host Backstage identity stack; it creates no parallel product login, no standalone user directory, and no independent RBAC universe.
+>
+> 1. **Authentication:** the host Backstage auth provider + sign-in resolver (`CD-07`) is the sole sign-in path; the plugin consumes the verified `BackstageCredentials` / `principalId` it yields.
+> 2. **Provisioning & Membership:** membership comes from the customer-authoritative directory / Catalog org ingestion. A Catalog `User`/`Group` entity is descriptive metadata only — never proof of active employment, current sign-in, platform authorization, or downstream access. Deactivation/removal in the authoritative source, not Catalog presence, governs standing.
+> 3. **Platform Authorization:** typed plugin resource/action permissions enforced via Backstage `PermissionsService` (`coreServices.permissions`, `RFC-201`) at **every** HTTP route, worker entry, and query. Installing an auth provider or permission backend never by itself protects custom endpoints — each enforcement point MUST evaluate explicitly; middleware presence alone is never assumed sufficient.
+> 4. **Downstream Authority:** `CapabilityGateway` + Token Broker bind execution to delegated user credentials or explicitly authorized service standing per `SD-08` (see `04 §Downstream Authoritativeness`). A platform `ALLOW` never substitutes for downstream standing.
+> 5. **Assurance:** verifiable IdP/policy evidence (authentication method/assurance and recency where the host exposes them). A `principalId` alone never proves recent MFA; human-only approvals MUST require the deployment's declared assurance evidence, not mere signed-in state.
+
+### Deployment Auth Contract & Fail-Closed Policy Guard (`CD-07`, `RFC-201`; Auth & Access Finding #1)
+
+> **Normative — every deployment MUST declare an explicit Deployment Auth Contract** identifying: (a) active auth provider(s) and sign-in resolver; (b) authoritative user/group source; (c) permission policy owner; (d) downstream provider grant mechanism (`SD-08`); and (e) revocation propagation path. The contract is deployment configuration/evidence, not code inference — an absent or incomplete contract is a failed deployment check, not a default posture.
+>
+> * **Fail-closed guard (normative):** plugin routes, `CapabilityGateway`, and approval endpoints MUST fail closed if `PermissionsService` is unconfigured or resolves to an unauthenticated/default-allow posture in non-dev environments (typed `NotAllowedError` / configuration error; zero dispatch, zero side effects). Dev-only permissive postures MUST NOT reach non-dev. This guard does not close `SD-01`, `SD-08`, `SD-13`, or `BD-05`.
+
 ### Granular Profile Permissions, Monotonic Narrowing & Prompt Secrecy (`3.6.UR-05`, `SD-21`, `SD-13`, `ADR-008`, `RFC-201`, `RFC-400`)
 
 > **Normative — Six server-enforced permission actions across every entry point:** The control plane enforces six distinct permission checks — never a binary `read`/`write` flag — server-side at **all** entry points: Backstage UI, REST API, schedules, webhooks (`AgentWebhookExtensionPoint`), and sub-agent delegations. Each check is evaluated independently via `coreServices.permissions` (`PermissionsService` / native `PolicyEvaluator`, `RFC-201`, `RFC-400`) against the verified `(tenantId, principalId)`; approval-policy authority (who may approve) stays open under `SD-13`, but the checks themselves are always evaluated:
