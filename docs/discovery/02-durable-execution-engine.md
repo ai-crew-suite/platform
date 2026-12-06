@@ -897,14 +897,14 @@ When running a dedicated Temporal Worker Pool outside the Backstage process, thr
 
 #### 1. Identity & Grant Reference Propagation (`ContextPropagator` + `ActivityInboundInterceptor`)
 * **Zero Raw Tokens in Temporal Headers:** Never inject raw Backstage user JWTs or downstream OAuth tokens into Temporal payload headers (`backstage-user-token`). Raw tokens risk persistence in Temporal event histories and expire during long-running HITL pauses or activity retries.
-* **Opaque Context Propagation:** The Backstage `TemporalClient` outbound interceptor propagates verified caller claims (`tenantId`, `userId`, `actorEntityRef`, `sessionGrantRef`, and `traceparent`) in Temporal headers.
-* **Worker Activity Binding:** On the worker, `WorkerAuthInterceptor` (implementing `ActivityInboundInterceptor`) extracts these verified identity claims from `input.headers` and binds them into `AsyncLocalStorage` / `StepExecutionContext`. When a step invokes `CapabilityGateway`, the **Token Broker** exchanges `sessionGrantRef` for a fresh, short-lived downstream token just-in-time.
+* **Opaque Context Propagation:** The Backstage `TemporalClient` outbound interceptor propagates verified caller claims (`tenantId`, `userId`, `actorEntityRef`, `sessionGrantRef`, and full W3C `traceparent` + `tracestate`) in Temporal headers.
+* **Worker Activity Binding:** On the worker, `WorkerAuthInterceptor` (implementing `ActivityInboundInterceptor`) extracts these verified identity claims from `input.headers` and binds them into `AsyncLocalStorage` / `StepExecutionContext`, preserving `traceparent` + `tracestate` so the active context propagates onward to `CapabilityGateway` / `HttpConnector` / storage calls. When a step invokes `CapabilityGateway`, the **Token Broker** exchanges `sessionGrantRef` for a fresh, short-lived downstream token just-in-time.
 
 #### 2. Backstage-Consistent Worker Logging (`Runtime.install`)
 * Standalone worker containers instantiate a structured **Winston** JSON logger matching Backstage's production log schema (`timestamp`, `level`, `service`, `workflowId`, `runId`, `activityId`, `tenantId`) with a secret-redaction filter, and register it globally via `Runtime.install({ logger })` so both Temporal SDK internals and step handlers emit uniform logs.
 
 #### 3. Distributed Trace Stitching (`@temporalio/interceptors-opentelemetry`)
-* Both the Backstage `TemporalClient` (`OpenTelemetryWorkflowClientInterceptor`) and the dedicated `Worker` (`OpenTelemetryActivityInboundInterceptor`) register Temporal's OpenTelemetry interceptors so spans initiated in Backstage HTTP handlers stitch seamlessly to remote worker activities, `ModelExecutor` LLM calls, and Langfuse traces.
+* Both the Backstage `TemporalClient` (`OpenTelemetryWorkflowClientInterceptor`) and the dedicated `Worker` (`OpenTelemetryActivityInboundInterceptor`) register Temporal's OpenTelemetry interceptors so spans initiated in Backstage HTTP handlers stitch seamlessly to remote worker activities, `ModelExecutor` LLM calls, and Langfuse traces. **Deploy Anywhere Finding #8 (additive refinement):** across multi-day HITL pause/resume boundaries, Activity retries, and child workflows (`3.2.PL-06`), stitch segments with **OTel Span Links** rather than keeping continuous spans open across long waits.
 
 ### Out-of-Process Activity Context Hydration & Serialization Boundary
 <!-- Source: incoming/GRAPH_ORCHESTRATOR_INTEGRATION.md (Sections: Shared Memory in Backstage Backend Modules vs. Temporal Workers) -->
@@ -1035,7 +1035,7 @@ To enforce `.configureThrottling()` deterministically across horizontally scaled
 When `historyOptimization.autoContinueAsNew` is enabled:
 
 * **Event Count & Payload Size Triggers:** Before entering any step or loop turn, the Generic Temporal Orchestrator checks `workflowInfo().historyLength >= maxEventsBeforeSnapshot` (clamped safely below Temporal's 50,000-event hard limit) *or* `workflowInfo().continueAsNewSuggested` (which triggers early if history byte size grows large).
-* **Complete Execution Envelope Rollover:** Prior to invoking `continueAsNew(...)`, the workflow drains any in-flight signal handlers (`condition(() => workflowInfo().handlersFinished)`), packages the validated `TState`, active graph/loop cursor, cumulative FinOps spend ledger (`totalSpendUsd`), committed checkpoint history, and propagated identity/OpenTelemetry headers, and resumes cleanly in a fresh Temporal `runId` under the identical `workflowId`.
+* **Complete Execution Envelope Rollover:** Prior to invoking `continueAsNew(...)`, the workflow drains any in-flight signal handlers (`condition(() => workflowInfo().handlersFinished)`), packages the validated `TState`, active graph/loop cursor, cumulative FinOps spend ledger (`totalSpendUsd`), committed checkpoint history, and propagated identity/OpenTelemetry headers (`traceparent` + `tracestate`), and resumes cleanly in a fresh Temporal `runId` under the identical `workflowId`. **Deploy Anywhere Finding #8 (additive refinement):** the post-`continueAsNew` segment MUST be stitched to the pre-rollover segment with an **OTel Span Link**, never by holding a single span open across the compaction boundary.
 
 ### Temporal Versioning (`patched` / `getVersion`) & State Upgrade Mechanics
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: .configureVersion(config)) -->
@@ -1311,7 +1311,7 @@ For workflows that modify repositories, configuration, or infrastructure (e.g., 
 ### Distributed Trace Context Propagation Across Temporal Boundaries
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 15: Native GenAI OpenTelemetry Span Trees (invoke_agent -> chat -> execute_tool)) -->
 
-* **End-to-End W3C Trace Continuity:** Temporal client interceptors and worker workflow/activity interceptors (`@temporalio/interceptors-opentelemetry`) propagate the initiating HTTP request's `traceparent` context into `dynamic-agent-executor.workflow.ts` and every dispatched `executeStepActivity`, ensuring `chat` and `execute_tool` spans attach cleanly under the root `invoke_agent` trace tree across async worker hops.
+* **End-to-End W3C Trace Continuity:** Temporal client interceptors and worker workflow/activity interceptors (`@temporalio/interceptors-opentelemetry`) propagate the initiating HTTP request's full W3C `traceparent` + `tracestate` context into `dynamic-agent-executor.workflow.ts` and every dispatched `executeStepActivity`, ensuring `chat` and `execute_tool` spans attach cleanly under the root `invoke_agent` trace tree across async worker hops. **Deploy Anywhere Finding #8 (additive refinement):** the same context continues from Activities to `CapabilityGateway` / `HttpConnector` / storage calls, and multi-day HITL pauses, Activity retries, `continueAsNew` segments, and child workflows (`3.2.PL-06`) are stitched with **OTel Span Links** — never multi-day open spans (`3.2.PL-15`, `ADR-003`).
 
 ### Delayed Outcome & Survival Reconciliation Checks
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 17: Downstream "Survival" Metrics Over Simple Completion Counts) -->

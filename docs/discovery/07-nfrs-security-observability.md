@@ -648,7 +648,7 @@ The following three profile-preflight and workflow-verification checks are launc
 
 * **Standard OTel SDK & W3C Trace Propagation Only:** All distributed tracing and APM instrumentation across the platform must use the standard OpenTelemetry SDK and standard trace-context propagation headers.
 * **Ban Bespoke Tracing Hooks & Callbacks:** Explicitly forbid custom event-tracing hooks, proprietary logging callbacks, or bespoke context-factory interfaces (such as `TracingPluginHook`) inside core packages.
-* **Collector-Driven Enterprise Export:** Keep application code decoupled from vendor APM SDKs (Datadog, Dynatrace, New Relic, Tempo); rely on standard OpenTelemetry agents and Collectors to capture, scrub, transform, and route span signals externally.
+* **Collector-Driven Enterprise Export:** Keep application code decoupled from vendor APM SDKs (Datadog, Dynatrace, New Relic, Tempo); rely on standard OpenTelemetry agents and Collectors to capture, scrub, transform, and route span signals externally. **Deploy Anywhere Finding #8 — Collector Governance, Backpressure & Audit Separation (additive refinement; no new ADR/RFC, no renumbering; `3.2.PL-15`, `3.7.PL-03`, `3.7.PL-05`, `CD-09`, `SD-12`, `ADR-003`, `ADR-008`, `RFC-004`):** the OTel Collector is governed with TLS/mTLS + collector authentication, destination allowlists, tenant-scoped trace access, and sampling/retention policies; exporters MUST use bounded queues with drop-counter metrics/alerts (`otel_exporter_dropped_spans_total`) so a collector outage never blocks, fails, or retries Temporal Activities; diagnostic/sampled OTel traces and logs **never substitute for `AuditLogSink` or `FinOpsLedgerStore`** (`3.7.PL-05`).
 
 ### "Fail Boot, Not First Run" Operational Readiness Standard
 <!-- Source: incoming/CODING_STANDARDS.md (Section G.1) -->
@@ -811,14 +811,14 @@ The following three profile-preflight and workflow-verification checks are launc
 
 LLM tracing alone (e.g., Langfuse) is insufficient for an enterprise Backstage IDP because failures frequently span prompt reasoning, memory retrieval drift, and downstream infrastructure APIs (Scaffolder, Kubernetes, CI/CD). The platform bridges LLM telemetry with infrastructure APM under strict compliance controls:
 
-1. **W3C `traceparent` Context Propagation:**
+1. **W3C `traceparent` + `tracestate` Context Propagation:**
    - Bridge Vercel AI SDK / Langfuse traces with Backstage's native OpenTelemetry SDK so every agent step shares a single distributed `traceId`.
-   - Inject the active W3C `traceparent` header into all outbound Temporal Activity calls, `CapabilityGateway` HTTP intents, and Backstage Scaffolder/Catalog requests so engineers can pivot directly from an LLM tool span to downstream microservice logs in Datadog, Grafana, or Jaeger.
+   - Inject the active W3C `traceparent` + `tracestate` headers into all outbound Temporal Activity calls, `CapabilityGateway` HTTP intents (`HttpConnector`), Backstage Scaffolder/Catalog requests, and storage calls so engineers can pivot directly from an LLM tool span to downstream microservice logs in Datadog, Grafana, or Jaeger. Across multi-day HITL pauses, Activity retries, `continueAsNew`, and child workflows (`3.2.PL-06`), stitch segments with **OTel Span Links** rather than holding continuous spans open (`3.2.PL-15`, `ADR-003`).
 2. **Pre-Ingestion Secret & Regulated Data Redaction:**
-   - All telemetry exporters (OTel collector and Langfuse SDK masking callbacks) must pass payloads through a mandatory pre-egress scrubbing filter that strips bearer tokens, GitHub PATs, Kubernetes secrets, `ENV` credentials, and regulated PII/PHI *before* traces leave the runtime boundary.
+   - All telemetry exporters (OTel collector and Langfuse SDK masking callbacks) must pass payloads through a mandatory pre-egress scrubbing filter that strips bearer tokens, GitHub PATs, Kubernetes secrets, `ENV` credentials, and regulated PII/PHI *before* traces leave the runtime boundary. **Deploy Anywhere Finding #8 — Pre-Export Scrubbing & Metric Cardinality Ban (additive refinement):** pre-export OTel `SpanProcessor` and `LogRecordProcessor` scrubbing (`ADR-008` / `RFC-004`) MUST cover **all** auto-instrumented and custom fields — `http.url`, query strings, path tokens, `db.statement`, Redis command arguments, prompts, tool outputs, and `exception.message` / stack traces — prior to OTLP export.
    - For HIPAA/FINRA workloads, Langfuse must run as a self-hosted deployment within the compliant network boundary rather than an external multi-tenant SaaS endpoint.
 3. **Mandatory Backstage Identity & Correlation Tagging:**
-   - Attach canonical metadata attributes to every root trace, child span, and `LoggerService` entry: `userEntityRef` (authenticated caller), `catalogEntityRef` (target software component), `workflowId`, `runId`, `nodeId`, `subsystem` (`gateway`, `tools`, `memory`, `reasoning`), and `pluginVersion`.
+   - Attach canonical metadata attributes to every root trace, child span, and `LoggerService` entry: `userEntityRef` (authenticated caller), `catalogEntityRef` (target software component), `workflowId`, `runId`, `nodeId`, `subsystem` (`gateway`, `tools`, `memory`, `reasoning`), and `pluginVersion`. **Deploy Anywhere Finding #8 — Metric Cardinality Ban (additive refinement):** high-cardinality identifiers (`runId`, `sessionId`, `traceId`, raw user content, full URLs) are explicitly banned as unrestricted OTel/Prometheus metric labels; `runId`/`traceId` are kept strictly in RBAC-scoped traces and logs only (`3.7.PL-10`).
    - Surface trace deep-links in the Backstage run detail UI for one-click post-mortem inspection.
 
 ### Sandbox Network Containment & Skill Supply-Chain Security Gates
@@ -1193,6 +1193,21 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 > (d) **Restart Broker / Upstream Dependency (Degraded Mode):** take optional Redis, Mem0, or an LLM provider offline mid-operation; verify pods do NOT crash-loop (`/healthz` 200), authorized read-only Run Inspector/usage views remain accessible under live RBAC (zero stale-authz fallback), and recovery restores full readiness automatically (`3.6.PL-05`, `3.6.PL-10`, `3.7.PL-11`).
 
 > (e) **Disconnect Client Behind Buffering Ingress:** sever an SSE client behind a reverse proxy/ingress; verify `X-Accel-Buffering: no` / `Cache-Control: no-cache` prevented proxy chunk stall, client reconnects with jittered backoff and `Last-Event-ID` onto another replica without a storm, and all events replay cleanly (`3.6.PL-02`, `BD-06`, `ADR-010`/`RFC-006`).
+
+### Deploy Anywhere Finding #8 Acceptance Checks (OTel Propagation, Redaction & Collector Resilience)
+
+> **Normative — OTel propagation, redaction & collector resilience (no new ADR/RFC, no renumbering; `3.2.PL-06`, `3.2.PL-15`, `3.7.PL-03`, `3.7.PL-04`, `3.7.PL-05`, `3.7.PL-10`, `CD-09`, `SD-12`, `ADR-003`, `ADR-008`, `RFC-004`):** the five verification checks below are launch test obligations appended to 07's acceptance test suite (alongside the Finding #7 checks above; each must assert both the enforcement decision and the durable PostgreSQL `RunStore` / `AuditLogSink` / ledger record — not just model output — and must run against real PostgreSQL / Temporal / Redis backends, not in-memory fakes; trace inspection must happen at the configured OTel Collector destination, not just in-process).
+
+> (a) **Cross-Replica & Retry Trace Continuity:** Follow a run across multiple API replicas, Activity retries, and an HITL pause/`continueAsNew`; verify W3C `traceparent`/`tracestate` propagation and OTel Span Links stitch the trace cleanly without holding multi-day spans open (`3.2.PL-15`, `ADR-003`).
+
+> (b) **Subset Sampling Override:** Disable/adjust sampling for a designated diagnostic subset; verify sampled traces capture full child spans while metric label cardinality remains bounded (zero `runId`/`sessionId` metric labels) (`3.7.PL-10`).
+
+> (c) **OTel Collector Unavailable:** Make the OTel Collector unreachable mid-run; verify Temporal Activities never block or fail, bounded exporter queues drop overflow cleanly with `otel_exporter_dropped_spans_total` incrementing, and `AuditLogSink` + `FinOpsLedgerStore` remain 100% intact (`3.7.PL-05`).
+
+> (d) **Synthetic Canary Secrets in Auto-Instrumentation:** Inject synthetic secret canaries into request URLs/query strings, DB query arguments, Redis commands, tool outputs, and thrown `exception.message` text; inspect exported spans/logs at the Collector destination and verify zero raw canary leakage (`3.7.PL-04`, `ADR-008`, `RFC-004`).
+
+> (e) **Cross-Tenant Trace Link Inspection:** Attempt to access a trace deep-link or follow a Span Link belonging to Tenant A while authenticated as Tenant B (or an unauthorized principal); verify cross-tenant access is denied (`404`/`403`) at the destination (`3.7.PL-06`).
+
 
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
