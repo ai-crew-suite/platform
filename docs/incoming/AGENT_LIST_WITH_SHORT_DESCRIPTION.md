@@ -73,7 +73,7 @@ This plugin aggregates timeline sequences from Slack channels, incident manageme
 
 This plugin continuously scans internal repositories and software lifecycle telemetry to automatically recommend status promotions or deprecations on your company's Technology Radar.
 
-## Where an Editable Working Draft is Useful
+## Editor in Platform Use Cases
 
 Your example—**`Oncall AI Handover Assistant`**—is the textbook use case, alongside three others where an agent produces a multi-section human-reviewed document before publishing:
 
@@ -83,3 +83,28 @@ Your example—**`Oncall AI Handover Assistant`**—is the textbook use case, al
 4. **`Scaffolder AI PRD`:** Product/tech lead refines the parsed PRD / task breakdown before triggering Scaffolder templates.
 
 By contrast, `Alert AI Tuner`, `Techdocs AI Janitor`, and `Scaffolder AI Infra` already have Git PRs as their collaborative review/edit surface.
+
+## Ephemeral Hosted Sandboxes Use Cases
+
+### High-Value Use Cases in Proposed IDP Agent Plugins
+
+- **Repo Migration, Refactoring & Scaffolder Dry-Runs (`scaffolder` / `code-modification` / `repo-hygiene` agents):**
+
+  - Cloning an approved repo snapshot into a clean container, running codemods/dependency upgrades (`npm`, `pip`, `go mod`), executing linters/unit tests to verify the patch compiles and passes locally *before* opening a PR via your SCM driver.
+
+- **Incident Triage, Log/Trace Crunching & Data Analysis (`incident-response` / `observability` / `finops` agents):**
+
+  - Processing large exported logs, stack traces, heap dumps, Prometheus/cost CSVs, or Terraform plan JSONs using Python/DuckDB/jq scripts and generating structured summaries, charts, or remediation diffs without bloating the LLM context window.
+
+- **IaC & Policy Validation (`platform-ops` / `security-compliance` agents):**
+
+  - Running `terraform plan` (read-only/mocked state), `conftest`/`opa eval`, `kubeconform`, or `trivy` against a proposed repo branch or Helm chart inside an isolated container with zero production credentials.
+
+- **Structured Artifact & Report Generation (`reporting` / `docs` agents):**
+
+  - Generating validated PDF/DOCX/XLSX compliance reports, architecture diagrams, or OpenAPI client bundles that get published back to Backstage as immutable run artifacts.
+
+### Where You Should *Not* Use a Sandbox
+
+- **Standard Control-Plane API Calls:** Creating a Jira ticket, querying PagerDuty, posting a Slack message, or triggering a GitHub Actions workflow should use your **typed drivers (`CapabilityGateway`)**, not shell scripts inside a container.
+- **Production Deployments & Heavy CI Pipelines:** Long-running builds or prod deploys with live cloud IAM roles belong in your existing **CI/CD drivers** (GitHub Actions, GitLab CI, ArgoCD, Jenkins) where enterprise secrets and deployment approvals already live.
