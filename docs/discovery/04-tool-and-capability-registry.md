@@ -195,6 +195,15 @@ This staging file collects all raw research and design notes related to the unif
 > **Normative — Best-effort prompt secrecy & secret ban:** Tool descriptions, skill bodies, and knowledge-source content shown to callers lacking `profile:inspect_config` must be minimized/redacted, but this is access minimization only — LLMs can paraphrase or disclose system instructions, so credentials, API tokens, or authorization secrets must **never** be stored inside prompts, skill bodies, preset parameters, or tool argument defaults. Credential resolution is just-in-time via the Token Broker from opaque references; the gateway must reject or redact credential-shaped values in prompt/preset surfaces and fail closed rather than forwarding them.
 
 > **Normative — Mid-run & unattended re-verification:** The gateway re-evaluates `RFC-201` permissions, `ModelRegistry` eligibility, and credential health at every invocation — including upon resuming a paused/HITL run (`RFC-400`), where a knowledge or tool revocation while paused blocks subsequent access on resume — and at unattended schedule/webhook execution time under the execution-time service principal, without inheriting any interactive author's grants.
+### Server-Side Validation & Principal-Scoped Resolution for Plugin Slash Prompts (`defineSlashPrompt`, Extensibility Finding #9)
+
+> **Normative — client form is UI convenience only (`3.1.PL-12`, `3.3.UR-06.2`, `3.5.PL-06`/`3.5.PL-11`):** the backend MUST re-validate all slash-prompt inputs against the compiled JSON Schema on submission or direct API call, resolve `entityRef` (`@<kind>:<namespace>/<name>`) and `runRef` (`#run:<runId>`) strictly under the **invoking principal's** RBAC/ACL, and fail explicitly if any required variable, template, or target is unavailable or unauthorized — never substituting raw placeholder tokens or sentinel text.
+
+* **Server-side re-validation:** every invocation (UI form, direct REST API, sub-agent) passes Zod/JSON-Schema validation server-side before any dispatch; forged/missing fields fail with typed `VALIDATION_FAILED` (see `07` checks).
+* **Principal-scoped resolution:** `entityRef`/`runRef` resolution, target workflow/agent authorization (`profile:use`, `capability_or_model:invoke`), and `CapabilityGateway`/`sendApprovalRequest` gates are evaluated for the invoking principal only; author/promoter grants never inherit (monotonic narrowing, `RFC-201`/`RFC-400`).
+* **Scope isolation & non-escalation:** personal drafts, shared workflow templates, and privileged system/workflow prompts remain distinct scopes/authority levels (`OOS-05`); invoking a slash prompt MUST NOT modify system policy, bypass approvals, or confer author privileges. Production workflow prompts (`3.1.PL-05`) are evaluated together with model, tools, and output contract.
+* **Provenance:** record `(pluginId, slashPromptId, manifestDigest, renderedInputDigest)` in `RunStore` (`RFC-501`) subject to retention and `RedactionEngine` (`BD-09`).
+
 
 
 

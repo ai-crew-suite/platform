@@ -385,6 +385,13 @@ This staging file collects all raw research and design notes related to the Back
 ### Schema-Driven Launch & Composer Parameter Controls (P7, `3.6.PL-19`)
 
 * **Schema-Driven Launch & Composer Parameter Controls:** render typed launch forms and composer controls from `DefinitionManifest` `inputSchema` JSON Schema projections ([RFC-200](../../rfc/RFC-200-control-plane-worker-topology.md), [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md)), including policy-filtered model/tier selection (`3.6.UR-07`) when declared by the workflow and permitted by caller `(tenantId, principalId)` and data-sensitivity rules (`3.3.UR-04.2`), with mandatory server-side re-validation on `POST /runs` (`POST /api/agent-orchestrator/v1/runs`) against the pinned `DefinitionManifest` `inputSchema` — client-rendered form values are never trusted.
+### Plugin Slash Prompts — Form Rendering, Pre-Submission Preview & Server-Side Enforcement (`defineSlashPrompt`, Extensibility Finding #9; `3.1.PL-12`/`3.6.UR-06.1`)
+
+* **Autocomplete & RBAC filtering:** Backstage composer autocomplete surfaces admitted plugin slash commands (`/<command>` and `/<pluginId>:<command>` alias) filtered by the invoking principal's RBAC/ACL — unadmitted, revoked, or unauthorized commands never appear; direct invocation of a hidden command still fails server-side.
+* **Typed form rendering:** selecting a command renders a typed form from the compiled JSON Schema, including `@` entity and `#run:` pickers (permission-filtered, `3.3.UR-06.2`); form fields are UI convenience only.
+* **Pre-submission preview:** `.confirmation('preview')` shows a rendered preview (resolved target, inputs, rendered template) allowing the user to inspect, edit, or cancel before dispatch; cancelling dispatches nothing.
+* **Server-side validation & principal-scoped resolution:** on submit or direct API call the backend re-validates against the compiled schema, resolves `entityRef`/`runRef` under the invoking principal, and fails explicitly on unavailable/unauthorized variables, templates, or targets — never raw placeholders/sentinels (see `04`). Dispatch `.bindsWorkflow()` launches the admitted workflow; `.populatesChat()` populates a structured turn for the admitted `AgentDefinition`. `RunStore` provenance `(pluginId, slashPromptId, manifestDigest, renderedInputDigest)` per `04`; scope isolation/non-escalation per `04` (`OOS-05`/`OOS-16`).
+
 
 
 
@@ -1383,6 +1390,8 @@ Modeled on VS Code Copilot Chat's typed `ChatResponsePart` discriminated union, 
 > **Governing decision (SD-22 resolved, 2026-12-04):** In Scope at Launch (V1) per RELEASE-SCOPE §5 Resolved — SD-22. V1 targets: Catalog entities (`@<kind>:<namespace>/<name>`) and workflow runs (`#run:<runId>`); external live-system references not fetched eagerly, on-demand via `CapabilityGateway` (RFC-400). Resolved once at ingress / deterministic ingress Activity (RFC-002); `(tenantId, principalId)` + `PermissionsService` anti-IDOR (RFC-201 / OWN-07), uniform non-leaking errors; compact metadata summaries (RFC-500 / RFC-501) scrubbed via `RedactionEngine` (ADR-008 / RFC-004).
 
 * **Frontend Mention Picker & Server-Side Verification:** The Backstage React chat input provides typeahead autocomplete for `@` and `#techdocs:` references via the Catalog Search API, while the backend run-submission pipeline re-verifies `PermissionsService` (`catalog.entity.read`) for the submitting `principalRef` on every parsed mention before hydrating entity metadata (preventing reference-injection probing of restricted entities).
+* **Slash-prompt `@`/`#run:` pickers reuse this verification:** entities/runs picked inside a `defineSlashPrompt` form (`3.1.PL-12`) are filtered by the invoking principal and re-verified server-side at submission; a picked reference the invoking user cannot access fails closed (see `07` Finding #9 checks) — never hydrated from picker cache alone.
+
 
 ### Interactive Follow-Up Action Chips in Backstage UI (`followup_suggestions` SSE Part)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 40: Speculative Next-Step Suggestions (ChatFollowupProvider)) -->
