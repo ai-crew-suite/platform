@@ -999,6 +999,7 @@ Because platform state spans PostgreSQL (Backstage Catalog, `SessionStore`, `Aud
      2. Boots Backstage and Temporal workers in `READ_ONLY_SAFE_MODE` and verifies `DataConverter` decryption of active/paused workflows.
      3. Drops derived vector indexes and executes `rebuildVectorIndexFromCanonicalSql` from scratch.
      4. Runs smoke assertions across restored Temporal Schedules and read-only queries, tears down the namespace, and publishes measured **`RTO` and `RPO` SLA metrics** to `#platform-agent-alerts`.
+5. **Cross-Store Referential Integrity Reconciliation (Deploy Anywhere Finding #5):** coordinated restore verification checks referential integrity between PostgreSQL `ArtifactSink` metadata, S3/GCS object versions, and KMS keys — any restored metadata row whose backing object is absent is flagged `MISSING_BLOB` (never served as readable), and derived vector indexes are rebuilt strictly from authoritative SQL/artifact sources.
 
 ### Multi-Tenant Sovereign Routing & End-to-End Pipeline Compliance
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 50: Multi-Tenant Data Residency & Enterprise AI Governance (Zero Data Retention / Sovereign Routing)) -->
@@ -1145,6 +1146,22 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 > (c) **Redis Failover:** trigger a Redis Sentinel/Cluster failover mid-run; replicas reconnect cleanly, reconcile `policyVersion` from PostgreSQL, preserve SSE replay via PostgreSQL `run_events` (`BD-06`), and emit reconnect telemetry without split-brain execution.
 
 > (d) **Redis Memory Exhaustion (`maxmemory` / `OOM`):** fill Redis to `maxmemory` under both `volatile-lru` and `noeviction`; verify early key evictions never cause duplicate side effects or authz bypasses, `OOM` write errors are handled cleanly (degrading to PostgreSQL or failing closed on security gates), and `evicted_keys` / rejected-write metrics increment.
+
+### Deploy Anywhere Finding #5 Acceptance Checks (Shared Files, Indexes & Coordinated Recovery)
+
+> **Normative — shared files, indexes & coordinated recovery (no new ADR/RFC, no renumbering; `3.2.PL-11`, `3.4.PL-03`, `3.5.PL-01`, `3.5.PL-11`, `BD-02`, `CD-13`, `ADR-006`, `ADR-008`, `RFC-500`, `RFC-501`):** the six verification checks below are launch test obligations appended to 07's acceptance test suite (alongside the Finding #4 checks above; each must assert both the enforcement decision and the durable PostgreSQL `ArtifactSink` / `RunStore` / `AuditLogSink` record — not just model output — and must run against real PostgreSQL / S3-GCS / Temporal backends, not in-memory fakes).
+
+> (a) **Cross-Replica Artifact Upload & Read:** upload an artifact via Replica A, verify `READY` publication, and read it via Replica B under authorized indirection (never a raw bucket path).
+
+> (b) **Kill Worker Mid-Upload (`SIGKILL`):** terminate a worker process mid-upload before metadata commit; verify no `READY` row is visible to readers and the orphan sweeper reclaims both the staged quarantine blob and local scratch files.
+
+> (c) **Scratch Storage Full / Quota Exceeded:** fill or exceed the per-activity/per-replica scratch quota during upload/extraction; verify bounded streaming aborts cleanly with `SCRATCH_QUOTA_EXCEEDED` without corrupting existing `READY` artifacts.
+
+> (d) **Delete Artifact While Vector Index Entry Remains:** delete/tombstone an artifact while its derived vector chunk still exists in the vector store; verify pre-ANN suppression (`status === 'active'`) returns zero hits immediately and async erasure purges the chunk (unless blocked by an active `3.5.PL-11` legal hold).
+
+> (e) **Restore Metadata Without Corresponding Object:** restore a PostgreSQL metadata backup where the corresponding S3/GCS object version is missing; verify integrity reconciliation flags the record `MISSING_BLOB` and refuses to serve it as readable.
+
+> (f) **Rebuild Index From Authoritative Source:** drop the derived vector index and rebuild from canonical PostgreSQL + verified `ArtifactSink` sources (`07` §Index Rebuild Drills & Rebuildability and the PITR drill above); verify deleted/revoked/legal-held states are respected and non-rebuildable sources are flagged.
 
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
@@ -1457,6 +1474,7 @@ For local development, Langfuse runs via Docker Compose (`postgres:16`, `clickho
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: ctx.lifecycle.addShutdownHook(hookFn)) -->
 
 * **Tenant-Isolated Temp Workspaces & Guaranteed Cleanup:** Any local filesystem scratch space used during code/repository inspection must be isolated under unique per-activity directories (`<tmpdir>/<tenantId>/<activityId>`) with restrictive permissions (`0700`) and paired with a `ctx.lifecycle.addShutdownHook()` + `try/finally` purge so sensitive source code or build artifacts never persist on shared worker disks after step completion or pod eviction.
+* **Scratch-Disk Quotas & Crash Cleanup (Deploy Anywhere Finding #5):** per-tenant/per-activity scratch-disk byte quotas are enforced with a typed `SCRATCH_QUOTA_EXCEEDED` denial before disk exhaustion, plus startup/periodic reconciliation of orphaned `<tmpdir>/<tenantId>/` directories left behind by unclean `SIGKILL`/OOM worker crashes.
 
 ### Notification Egress Scrubbing & Audit Trail Attribution
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: ctx.notifications.send(targetRef, content)) -->
