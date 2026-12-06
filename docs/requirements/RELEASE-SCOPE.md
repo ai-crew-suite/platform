@@ -611,7 +611,7 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 - **Ownership (OWN-08 resolved):** 01 owns the authoring surface (GitOps conventions, branch-and-PR authoring, inline-prompt escape hatch, plugin `skills/` layout); 03 owns progressive disclosure in the prompt; 04 owns the skill as a governed capability artifact (Entity Provider pinning, digest storage, runtime hash verification, `load_skill`); 05 owns nothing for skills (Git is the only authority); 07 owns the supply-chain CI gates, attestation, and SARIF/JSON report contract.
 - **Fluent API escape hatch:** the fluent LLM call API supports an explicit inline prompt option (`default`) alongside `skillRef` for simple one-line prompts, with CLI-enforced guardrails (mutual exclusion, length ceiling, no tool schemas). The recommended plugin convention is top-level package `skills/<skill-name>/` exported as package assets (RFC-003 §6).
 - **Cross-repository follow-up:** the platform CLI lives in a separate repository; the exact commands, SARIF/JSON output contract, and CI gate checks it must implement are specified in [RFC-003 §8](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md) and are a launch-blocking deliverable.
-- **Traceability:** `3.1.UR-03` and `3.7.UR-05` are retained as stable capability IDs, resolved by ADR-004 / RFC-003.
+- **Traceability:** `3.1.UR-03` and `3.7.UR-05` are retained as stable capability IDs, resolved by ADR-004 / RFC-003. End-to-end acceptance scenarios composing Findings #2–#9 (incident-triage & external write; skill snapshot & concurrent draft) are defined as launch test obligations in `07` (Extensibility Finding #10, additive; no renumbering, no launch-scope change).
 
 ### Resolved — SD-20: Evaluations
 
