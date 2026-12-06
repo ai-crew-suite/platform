@@ -230,6 +230,10 @@ This staging file collects all raw research and design notes related to the Back
 > **Normative — every deployment MUST declare an explicit Deployment Auth Contract** identifying: (a) active auth provider(s) and sign-in resolver; (b) authoritative user/group source; (c) permission policy owner; (d) downstream provider grant mechanism (`SD-08`); and (e) revocation propagation path. The contract is deployment configuration/evidence, not code inference — an absent or incomplete contract is a failed deployment check, not a default posture.
 >
 > * **Fail-closed guard (normative):** plugin routes, `CapabilityGateway`, and approval endpoints MUST fail closed if `PermissionsService` is unconfigured or resolves to an unauthenticated/default-allow posture in non-dev environments (typed `NotAllowedError` / configuration error; zero dispatch, zero side effects). Dev-only permissive postures MUST NOT reach non-dev. This guard does not close `SD-01`, `SD-08`, `SD-13`, or `BD-05`.
+>
+> **Host-boundary note (Auth & Access Finding #3; `CD-07`)**: SSO, OIDC/LDAP, and account linking are host Backstage responsibilities, out of scope for the agent plugin itself; the deployment contract MUST verify the host sign-in resolver maps trusted `(issuer, subject)` claims (never unverified email merging or `dangerouslyAllowSignInWithoutUserInCatalog` in production) and strips untrusted client identity headers at the ingress proxy.
+>
+> **Plugin boundary invariant**: plugin endpoints and workers MUST consume **only** the Backstage-verified canonical `principalId` (`user:<namespace>/<name>`) — never inferring identity from raw email headers, query/body parameters, group names, or model-generated text — and MUST fail closed when the host directory/auth service is unreachable.
 
 ### Granular Profile Permissions, Monotonic Narrowing & Prompt Secrecy (`3.6.UR-05`, `SD-21`, `SD-13`, `ADR-008`, `RFC-201`, `RFC-400`)
 
