@@ -997,7 +997,7 @@ Because platform state spans PostgreSQL (Backstage Catalog, `SessionStore`, `Aud
 ### Outcome-Based Developer Trust KPIs & Feedback Calibration Loop
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 53: Developer Feedback Loops, Calibration & Trust Metrics (Beyond Technical Telemetry)) -->
 
-Technical telemetry (latency, token usage, HTTP error rates) alone does not measure whether engineers trust agent outputs or accept generated changes. The observability layer tracks three outcome-based trust KPIs across OTel, Langfuse (optional sink, ADR-003), and Backstage Analytics. Governing decision (SD-20 resolved): the V1 baseline per [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md) counts explicit thumbs up/down (`(tenantId, runId, traceId)`) and deterministic ratios (HITL approval/rejection, stop-reason distributions); PR merge/revert polling is deferred as `DF-17`:
+Technical telemetry (latency, token usage, HTTP error rates) alone does not measure whether engineers trust agent outputs or accept generated changes. The observability layer tracks three outcome-based trust KPIs across OTel, Langfuse (optional sink, ADR-003), and Backstage Analytics. Governing decision (SD-20 resolved): the V1 baseline per [ADR-013](../adr/ADR-013-evaluation-architecture-and-developer-trust-kpis.md) counts explicit thumbs up/down (`(tenantId, principalId, runId, turnId, traceId)`, one idempotent vote per principal per turn per `3.7.UR-03`) and deterministic ratios (HITL approval/rejection, stop-reason distributions); PR merge/revert polling is deferred as `DF-17`:
 
 1. **Agent PR Merge vs. Close-Without-Merge Rate:**
    - Correlate GitHub/GitLab `pull_request.closed` webhook outcomes (`merged` vs. `closed_unmerged` and post-merge diff churn) back to the originating `runId`, `skillId`, and `modelGenerationProfile` via deterministic branch prefixes and PR metadata trailers.
@@ -1005,6 +1005,21 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
    - Track `APPROVE`, `REJECT`, and `MODIFY` rates per `capabilityId`, `skillId`, and `riskTier` to detect noisy or miscalibrated prompts and tune Tier 2 Supervisor confidence thresholds—while enforcing a hard security floor that never auto-approves `WRITE_HIGH` or `tainted` runs.
 3. **Per-Turn Thumbs Up/Down + Structured `"Why?"` Triage Queue:**
    - Attach explicit developer feedback scores (`score: 1 | -1`, `reasonCategory`, optional comment) to the corresponding trace span. Downvoted turns pass through the synchronous **DLP secret and PII/PHI redactor** before entering a weekly prompt/skill refinement triage queue.
+
+### Evaluation Separation, Side-by-Side Agent Safety & Non-Gating Subjective Feedback (`Administration Finding #3`; `3.7.PL-16`, `3.7.UR-03`, `SD-06`, `SD-20`, `SD-21`, `DF-17`, `DF-26`, `OOS-22`)
+
+> **Normative — no new ADR/RFC, no renumbering.** Additive reconciliation of the offline/online evaluation split (`SD-20`), the V1 release/rollout split (`SD-21`), the preregistered comparative gate (`SD-06`), and the permanent blind-router exclusion (`OOS-22`). Where the deferred shadow/canary sketches in `07 §Four-Stage "OS Migration" Model Rollout Protocol` and `07 §Canary & Read-Only Shadow Rollouts` conflict with this subsection, this subsection governs.
+
+* **Distinct Evidence Tiers & Non-Gating Rule:** Per-turn satisfaction feedback (`3.7.UR-03`), offline deterministic CI golden/trajectory suites (`3.7.PL-16`), preregistered isolated comparisons (`SD-06` / `DF-26`), and deterministic operational KPIs are four distinct evidence tiers and SHALL NOT be conflated. Subjective thumbs-up/down ratings MUST NEVER override deterministic CI/security gates (`3.7.PL-16`, `SD-13`) and MUST NEVER trigger automated rollout or promotion (`SD-21`); they feed the triage queue and offline golden datasets only.
+* **Side-by-Side Agent Safety & Dual-Branch Cost:** Any comparative or shadow branch (`SD-06`, `DF-26`) MUST execute against read-only fixtures or isolated mocks with mutating `CapabilityGateway` writes suppressed or simulated (zero unisolated live writes), MUST meter and sum **both** branches' token/cost usage into `agent_finops_ledger` (`3.7.PL-08`), and MUST record candidate/baseline `revisionId`, `modelId`, tool configuration, cohort/sample size, and failed/excluded runs. Blind-router arenas and Elo leaderboards are excluded by `OOS-22`.
+
+**Administration Finding #3 Acceptance Checks:** The launch test suite MUST verify, against real PostgreSQL `SessionStore`/`RunStore`/`FinOpsLedgerStore` (not in-memory fakes), each asserting the persisted record — not just model output:
+
+1. **Idempotent duplicate/updated vote:** Submit thumbs-up, then a conflicting thumbs-down (and a duplicate thumbs-down) for the same `(tenantId, principalId, runId, turnId)`. Assert a single stored vote remains (latest-vote update), aggregate counts change by at most one, and no pairwise win is recorded.
+2. **Cross-user feedback fails closed:** As a second principal, attempt to read or write feedback on another user's private turn (`:runId` / `:turnId`). Assert `404`/`403`, zero content leak, and an audit denial record.
+3. **Comparison branch write suppression + dual metering:** Run a comparative/shadow branch whose candidate proposes a `write` capability. Assert the write is suppressed/simulated with zero live mutations, and both branches' token/cost usage appear in `agent_finops_ledger` with candidate/baseline `revisionId`/`modelId` recorded.
+4. **Thumbs cannot promote past deterministic gates:** Give a revision a high thumbs-up count while its deterministic CI/security gate (`3.7.PL-16`) fails. Assert promotion is denied and `activeRevisionId` is unchanged.
+
 
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
