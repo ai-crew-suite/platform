@@ -1055,6 +1055,18 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 3. **Admin-authored content is blocked/escaped under `3.6.PL-15` CSP:** Submit an admin/operator-authored banner, operational notice, or inbox card containing an external `<img>` (`https://…`) or raw `<script>`/`<iframe>`. Assert the external image is blocked under `img-src 'self' data:`, the raw HTML is rendered as escaped source (zero script/iframe execution and zero external GET), and outbound links are allowlisted with `rel="noopener noreferrer"`.
 4. **Tenant-scoped incident notification is never misdelivered:** Route a tenant-scoped incident notification toward an unauthorized principal or a cross-tenant recipient. Assert delivery is denied with `404`/`403` (`TenantIsolationViolationError`), zero content leak, and an `AuditLogSink` denial record.
 
+### Notifications, Webhooks & External Callback Boundaries (`Administration Finding #7`; `3.6.PL-18`, `3.1.PL-09`, `3.4.PL-03`, `3.4.PL-07`, `SD-04`, `OOS-25`)
+
+> **Normative — no new ADR/RFC, no renumbering.** Additive reconciliation of the inbound/outbound webhook boundary: inbound signed triggers (`3.6.PL-18` / `SD-04`), interactive callbacks that never authorize approvals on possession alone, personal/group notifications (`3.1.PL-09`), and governed outbound capability HTTP calls (`3.4.PL-03` / `3.4.PL-07`). A general-purpose admin-managed outbound event-webhook subscription engine is permanently out of scope (`OOS-25`). Surface detail: `06 §Notifications, Webhooks & External Callback Boundaries (Administration Finding #7)`.
+
+**Administration Finding #7 Acceptance Checks:** The launch test suite MUST verify:
+
+1. **Outbound SSRF/DNS/redirect blocked (`3.4.PL-03`):** Configure an outbound webhook/HTTP target whose hostname resolves (via rebind) to a private/RFC1918 or link-local metadata IP (`169.254.169.254`), or whose endpoint returns an HTTP redirect. Assert `createGuardedFetch` / `HttpConnector` blocks the connection (destination allowlist + private-IP/link-local rejection, connect-time DNS pinning, `redirect: 'error'`), zero bytes are egressed to the disallowed destination, and a secret-free `AuditLogSink` denial record exists (no destination URL query tokens or signing headers logged).
+2. **Outbound timeout is honestly `delivery_unknown`, never false success (`3.4.PL-07`):** Force an outbound webhook delivery to time out after the receiver has committed. Assert the delivery is recorded as `delivery_unknown` with its stable `eventId` and `schemaVersion` preserved for consumer idempotency, and is reconciled before retry — never marked delivered and never promised as exactly-once.
+3. **Duplicate inbound webhooks deduplicated (`3.6.PL-18` / `SD-04`):** Deliver duplicate inbound signup/event webhooks (same `deliveryId` / `eventId`). Assert `deliveryId` / `eventId` deduplication at ingress prevents duplicate runs and notifications — exactly one isolated run/session per delivery, with no second run, occurrence, or notification created.
+4. **Forged/replayed callback cannot approve (`06` callback boundary):** Attempt to approve a run via a forged or replayed external callback (stale `messageRef`, wrong responder, or vendor signature only). Assert the attempt fails closed with zero state change — no approval settlement, no Temporal signal, and no `RunStore`/`AuditLogSink` approval record — because approval requires an authenticated responder plus a live `SD-13` policy and separation-of-duties re-check, not mere possession of the notification link.
+
+
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
 
