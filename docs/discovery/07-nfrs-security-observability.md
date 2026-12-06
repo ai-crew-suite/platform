@@ -1118,6 +1118,20 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 
 > 7. **Cancel with external write in flight (Finding #2g):** issue `POST /runs/:runId/cancel` while an external write Activity is in flight. Assert the endpoint returns `accepted` (`stopping`/`cancelling`); the external outcome is reconciled via `3.4.PL-07` stable operation keys and the ADR-014 outcome ledger before any retry; and the terminal `AgentStreamPart` surfaces `cancelled`, `completed`, or `unknown` (dispatched without a settled response) honestly — with zero duplicate side effects and never collapsing `unknown` into `cancelled`.
 
+### Deploy Anywhere Finding #3 Acceptance Checks (Shared Coordination, Claims & Stale Owners)
+
+> **Normative — shared coordination, claims & stale owners (no new ADR/RFC, no renumbering; `3.2.PL-02`, `3.2.PL-05`, `3.2.PL-10`, `3.4.PL-07`, `BD-01`, `BD-05`, `DF-15`, `OOS-17`, `OOS-25`, ADR-014, ADR-015, RFC-002, RFC-400):** the five verification checks below are launch test obligations appended to 07's acceptance test suite (alongside the Finding #2 checks above; each must assert both the enforcement decision and the durable PostgreSQL `RunStore` / outcome ledger / `AuditLogSink` record — not just model output — and must run against real PostgreSQL / Redis / Temporal backends, not in-memory fakes). Linearizable guarantees (outcome ledgers, token-refresh locks) rely on PostgreSQL transactional guarantees/CAS, never best-effort `coreServices.cache`.
+
+> (a) **Kill Worker Immediately After External Commit (Before Ledger Finalization):** worker crashes after provider commits an external mutation but before `COMMITTED` is persisted; replacement Activity reconciles via `INTENT_RECORDED` + provider idempotency/query (`3.4.PL-07` / `ADR-014`) without duplicating the write, or surfaces `unknown` if unqueryable.
+
+> (b) **Stale Lease / Version Holder Past Expiry:** a paused writer wakes up after lease/version expiry and attempts a write with a stale fencing token or `ETag`; `CapabilityGateway` / conditional version check rejects the stale write (`CONFLICT_STALE_VERSION`).
+
+> (c) **Worker Partitioned From Redis:** partitioning a worker from Redis never causes double token-refresh, double schedule dispatch, or split-brain ledger writes because `CredentialStore` refresh (`SELECT ... FOR UPDATE` + `refreshGeneration` CAS), schedule `workflowId` uniqueness, and `ADR-014` ledgers enforce linearizability in PostgreSQL.
+
+> (d) **Concurrent Refresh of Rotating Provider Grant:** `N` parallel workers concurrently encounter an expired rotating OAuth/OBO token; PostgreSQL row lock + `refreshGeneration` CAS executes exactly one upstream refresh call while siblings read the newly rotated grant cleanly.
+
+> (e) **Duplicate Scheduled Triggers:** replaying or racing duplicate schedule triggers for the same `(tenantId, scheduleId, scheduledTime)` dispatches at most one Temporal workflow (`occurrenceId` / `REJECT_DUPLICATE`) and records a single run.
+
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
 
