@@ -51,6 +51,8 @@ This staging file collects all raw research and design notes related to short-te
 ### Short-Term Checkpoint Store Schema & Composite Key Invariant
 <!-- Source: incoming/CODING_STANDARDS.md (Section C.1) -->
 
+> **Governing reconciliation (Deploy Anywhere Finding #1; `BD-02` / RFC-501, resolving `CF-11` and `OWN-01`):** the standalone `CheckpointStore` contract below is superseded and retired. Temporal is the sole execution/resume authority; `.checkpoint(name, data?)` is retained only as an author-declared business-milestone / evidence-snapshot primitive recorded in `RunStore` with optional `ArtifactSink` payloads (see `3.5.PL-01`, `3.2.UR-01`). Do not implement a `CheckpointStore` schema, serializer seam, or `ping()` probe from the notes below.
+
 * **`(runId, seq)` Uniqueness & Versioning:** The short-term checkpoint persistence layer must enforce an append-only model indexed by `(runId, seq)` and store an explicit `stateVersion` alongside each checkpoint payload to support safe schema evolution and corruption checks.
 
 ### Pluggable `StateSerializer` Seam on `CheckpointStore`
@@ -160,6 +162,8 @@ This staging file collects all raw research and design notes related to short-te
 
 ### Decoupled Runtime Persistence Contracts & Dedicated Redis Isolation
 <!-- Source: incoming/STORAGE_RUNTIME_README_PERSISTENT_STATE.md -->
+
+> **Governing reconciliation (Deploy Anywhere Finding #1; `BD-02` / RFC-501):** the `database`-or-`redis` options for `SessionStore` and `CheckpointStore` below are superseded. The standalone `CheckpointStore` contract is retired and `SessionStore` is PostgreSQL-authoritative (`3.5.PL-01`); Redis is ephemeral-only per `BD-02` and is never an authoritative store for sessions, checkpoints, run records, or audit records. The dedicated-Redis isolation requirement below survives only for ephemeral caches (rate-limit counters, capability-response caching, session scratchpads) and governs the `coreServices.cache` backing store, not durable state.
 
 * **Decouple Runtime State from Vector Storage:** Separate operational run/session/checkpoint persistence from vector embedding stores (e.g., `pgvector` / Mem0) so deployments can mix and match storage technologies independently.
 * **Five Core Persistence Contracts:** Standardize runtime persistence behind five distinct interfaces:
