@@ -747,6 +747,7 @@ The following three profile-preflight and workflow-verification checks are launc
   * Active worker count, build versions, and polling slot saturation.
   * Activity failure rates, retry spikes, and heartbeat timeouts.
   * Stalled/non-progressing workflow counts.
+  * **Redis roles, eviction & policy freshness (Deploy Anywhere Finding #4; `BD-02`, `BD-06`):** Redis `evicted_keys`, `OOM` / rejected-write errors, Pub/Sub disconnect/reconnect counts, and `policyVersion` propagation lag vs. `maxPolicyPropagationSkewSeconds` (see `07 §Persistence Durability Tiers & Redis Startup Readiness Probes` below).
 * **Documented Operator Recovery Playbooks:** Maintain explicit operational runbooks and tested administrative commands for recovering, draining, or safely terminating exhausted or abandoned workflow executions.
 
 ### Environment-Driven Credentials Policy & Pluggable Envelope Encryption
@@ -761,6 +762,7 @@ The following three profile-preflight and workflow-verification checks are launc
 
 * **Compliance Records Must Use Durable SQL:** Runs, approvals, artifact references, and audit logs (`RunStore`, `ArtifactSink`, `AuditLogSink`) are compliance-relevant systems of record and must always persist to durable SQL storage—never volatile or TTL-evicting stores.
 * **Redis Boot-Time Ping & TLS Support:** When Redis is enabled for sessions or checkpoints, support `rediss://` TLS connections and execute a live Redis `PING` during backend startup so misconfigurations or network blocks fail boot immediately rather than failing on the first agent run.
+* **Redis ACLs, Namespace Isolation & Telemetry (Deploy Anywhere Finding #4; `BD-02`, `BD-06`):** Redis MUST be accessed through least-privilege ACLs — a per-service user with key-pattern restriction (`~tenant:*` / explicit coordination prefixes) and dangerous admin commands disabled (`FLUSHALL`, `FLUSHDB`, `KEYS`, `CONFIG`) — over TLS (`rediss://`). Export OTel metrics and operator alerts for Redis `evicted_keys`, `OOM` / rejected writes, Pub/Sub disconnect/reconnect counts, and `policyVersion` propagation lag vs. `maxPolicyPropagationSkewSeconds` (see `07 §Worker-Fleet Telemetry, Saturation Alerts & Recovery Runbooks (P16)` and `07 §Deploy Anywhere Finding #4 Acceptance Checks`).
 
 ### Boot-First Worker OTel Instrumentation & Container Hardening
 <!-- Source: incoming/TEMPORAL_WORKER.md -->
@@ -1131,6 +1133,18 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 > (d) **Concurrent Refresh of Rotating Provider Grant:** `N` parallel workers concurrently encounter an expired rotating OAuth/OBO token; PostgreSQL row lock + `refreshGeneration` CAS executes exactly one upstream refresh call while siblings read the newly rotated grant cleanly.
 
 > (e) **Duplicate Scheduled Triggers:** replaying or racing duplicate schedule triggers for the same `(tenantId, scheduleId, scheduledTime)` dispatches at most one Temporal workflow (`occurrenceId` / `REJECT_DUPLICATE`) and records a single run.
+
+### Deploy Anywhere Finding #4 Acceptance Checks (Redis Roles, Eviction & Policy Freshness)
+
+> **Normative — Redis roles, eviction & policy freshness (no new ADR/RFC, no renumbering; `BD-02`, `BD-05`, `BD-06`, `3.2.PL-05`, `3.4.PL-07`, `3.5.UR-04`, `3.6.PL-02`, `ADR-014`, `ADR-015`):** the four verification checks below are launch test obligations appended to 07's acceptance test suite (alongside the Finding #3 checks above; each must assert both the enforcement decision and the durable PostgreSQL `RunStore` / outcome ledger / `AuditLogSink` record — not just model output — and must run against real PostgreSQL / Redis / Temporal backends, not in-memory fakes). Redis is ephemeral-only (`BD-02` / RFC-501): an evictable Redis key is never the sole proof of an idempotency record, lease, approval decision, revocation, or checkpoint.
+
+> (a) **Early Eviction of Cache / Idempotency Key:** evict a `tenant:${tenantId}:idem:...` or policy cache key from Redis prior to its TTL; retry falls through to PostgreSQL (`ADR-014` ledger / policy store) with zero duplicate external writes and zero policy/kill-switch bypass.
+
+> (b) **Missed Pub/Sub Invalidation While Disconnected:** disconnect Replica B from Redis Pub/Sub while a policy tightening or revocation is published; on reconnect, Replica B eagerly synchronizes `policyVersion`/revocations from PostgreSQL and rejects newly forbidden actions (and closing an SSE stream never masks an active OBO/step revocation boundary).
+
+> (c) **Redis Failover:** trigger a Redis Sentinel/Cluster failover mid-run; replicas reconnect cleanly, reconcile `policyVersion` from PostgreSQL, preserve SSE replay via PostgreSQL `run_events` (`BD-06`), and emit reconnect telemetry without split-brain execution.
+
+> (d) **Redis Memory Exhaustion (`maxmemory` / `OOM`):** fill Redis to `maxmemory` under both `volatile-lru` and `noeviction`; verify early key evictions never cause duplicate side effects or authz bypasses, `OOM` write errors are handled cleanly (degrading to PostgreSQL or failing closed on security gates), and `evicted_keys` / rejected-write metrics increment.
 
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
