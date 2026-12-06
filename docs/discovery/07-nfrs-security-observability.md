@@ -1163,6 +1163,22 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 
 > (f) **Rebuild Index From Authoritative Source:** drop the derived vector index and rebuild from canonical PostgreSQL + verified `ArtifactSink` sources (`07` §Index Rebuild Drills & Rebuildability and the PITR drill above); verify deleted/revoked/legal-held states are respected and non-rebuildable sources are flagged.
 
+### Deploy Anywhere Finding #6 Acceptance Checks (Versioned Rollouts, Migrations & Worker Lifecycle)
+
+> **Normative — versioned rollouts, migrations & worker lifecycle (no new ADR/RFC, no renumbering; `CD-14`, `CD-15`, `3.2.PL-08`, `3.2.PL-13`, `3.2.PL-14`, `3.6.PL-03`, `BD-05`, `BD-06`, `ADR-014`, `ADR-017`, `ADR-018`, `RFC-002`, `RFC-200`):** the six verification checks below are launch test obligations appended to 07's acceptance test suite (alongside the Finding #5 checks above; each must assert both the enforcement decision and the durable PostgreSQL `RunStore` / `AuditLogSink` / ledger record — not just model output — and must run against real PostgreSQL / Temporal backends, not in-memory fakes).
+
+> (a) **Deploy With Workflow Paused for Approval:** roll out `N+1` API replicas and `Build ID` workers while a workflow is paused at a `3.6.PL-03` HITL checkpoint; verify the paused run survives upgrade (`CD-15` / `ADR-018`) and resumes cleanly upon human approval.
+
+> (b) **Race Two Migration Starters:** start two control-plane replicas concurrently against an unmigrated database; verify `pg_advisory_lock` serializes DDL execution cleanly without schema corruption or duplicate migration errors.
+
+> (c) **Old and New Workers Against Compatible and Incompatible Data:** run `N` and `N+1` workers concurrently; verify compatible `patched()` / `continueAsNew` histories complete cleanly while an incompatible `handlersDigest` is rejected non-retryably (`revision_unavailable`, `RFC-200`) rather than misrouted.
+
+> (d) **Interrupt a Migration:** abort/kill a migration runner mid-migration; verify `/readyz` fails closed (`fail boot, not first run`, `CD-14`) until migration recovery completes cleanly.
+
+> (e) **Rotate Encryption/Signing Key During Active Session:** rotate a `CredentialStore` or signing key from `v1` to `v2` during an active user session/run; verify existing `v1` ciphertexts/signatures decrypt/verify during the overlap window, new writes use `v2`, and retired `v1` keys are rejected post-retirement.
+
+> (f) **Terminate Worker Without Grace Period (`SIGKILL`):** send `SIGKILL` (zero grace period, no shutdown hooks executed) to a worker executing an active run; verify replacement worker recovers from Temporal history + PostgreSQL ledgers with zero lost critical state or duplicate side effects (`3.2.PL-13`).
+
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
 
