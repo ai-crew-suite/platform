@@ -235,6 +235,16 @@ This staging file collects all raw research and design notes related to the Back
 >
 > **Plugin boundary invariant**: plugin endpoints and workers MUST consume **only** the Backstage-verified canonical `principalId` (`user:<namespace>/<name>`) — never inferring identity from raw email headers, query/body parameters, group names, or model-generated text — and MUST fail closed when the host directory/auth service is unreachable.
 
+### Step-Up Authentication Assurance & Recency (Auth & Access Finding #5; `CD-07`, `SD-13`, `OOS-20`)
+
+> **Normative — delegated MFA, verifiable step-up (no new ADR/RFC, no renumbering; `OOS-20`):** interactive MFA enrollment, phishing-resistant factors, rate limiting, and account recovery are owned by the customer IdP and the host Backstage auth stack (`CD-07`); the plugin builds no MFA/TOTP factor or recovery engine (`OOS-20`). It consumes verified assurance/recency evidence where the host stack exposes it and enforces step-up policy gates at approval/admin boundaries (`SD-13`).
+>
+> * **Sign-in ≠ verified MFA:** an active Backstage `principalId` or OIDC session alone does NOT prove recent MFA. Every Deployment Auth Contract MUST document which sign-in paths (including proxy and break-glass paths) enforce IdP MFA and whether the host auth layer propagates trustworthy assurance (`acr`/`amr`) and `auth_time` claims.
+>
+> * **Action- and approver-bound step-up policy (`SD-13`):** high-risk approvals (`sendApprovalRequest`) and privileged administrative mutations (`agent.policy.admin`, `profile:promote`) may require verified step-up assurance and a maximum `auth_time` recency bound to the specific approver and action. Step-up assurance complements — and NEVER replaces — RBAC authorization, separation of duties, and action-bound approval.
+>
+> * **Fail-closed missing evidence & human-only floor:** if a policy requires step-up assurance and the host identity stack omits, cannot verify, or reports stale `auth_time`/assurance evidence, the approval or admin action MUST **fail closed**, requiring fresh interactive re-authentication rather than silently proceeding. Non-interactive API keys or service credentials MUST NEVER satisfy a human step-up MFA requirement.
+
 ### Granular Profile Permissions, Monotonic Narrowing & Prompt Secrecy (`3.6.UR-05`, `SD-21`, `SD-13`, `ADR-008`, `RFC-201`, `RFC-400`)
 
 > **Normative — Six server-enforced permission actions across every entry point:** The control plane enforces six distinct permission checks — never a binary `read`/`write` flag — server-side at **all** entry points: Backstage UI, REST API, schedules, webhooks (`AgentWebhookExtensionPoint`), and sub-agent delegations. Each check is evaluated independently via `coreServices.permissions` (`PermissionsService` / native `PolicyEvaluator`, `RFC-201`, `RFC-400`) against the verified `(tenantId, principalId)`; approval-policy authority (who may approve) stays open under `SD-13`, but the checks themselves are always evaluated:
@@ -1460,6 +1470,7 @@ Modeled on GitHub Copilot's organization-level enterprise policy flags, the Back
   * **Model & Telemetry Policy Locks:** Enforce org-wide model allowlists (blocking preview/non-ZDR models) and lock audit logging (`auditLevel: 'strict'`) against local workflow overrides.
 * **Admin Policy Management API & RBAC:**
   * Any runtime policy mutation API (`PUT /admin/policies/:tenantId`) requires strict Backstage `PermissionsService` security-admin authorization (`agent.policy.admin`), validates policy schemas with Zod, broadcasts cache invalidation via Redis Pub/Sub, and records full before/after diffs in `AuditLogSink`.
+  * **Step-up assurance on privileged mutations (Auth & Access Finding #5; `SD-13`, `OOS-20`):** where policy requires step-up assurance, `agent.policy.admin` (and `profile:promote`) mutations MUST additionally verify the acting principal's step-up assurance and `auth_time` recency bound to the specific action — missing, unverifiable, or stale evidence fails closed and requires fresh interactive re-authentication; non-interactive API keys or service credentials never satisfy the human step-up requirement (see `06 §Step-Up Authentication Assurance & Recency`; `04 §Step-Up Authentication Assurance & Recency`).
 
 ### Thin Host Adapter Layer Between Backstage and `@internal/agent-core`
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 48: Zero-Dependency Core Prompt & Evaluation Separation) -->
