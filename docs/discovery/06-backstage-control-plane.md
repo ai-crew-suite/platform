@@ -614,6 +614,7 @@ To prevent indirect prompt injections from leaking sensitive catalog or reposito
 
 - **Blocked External Image Beacons:** The Backstage UI chat and run-detail Markdown renderer must disable rendering of external `<img>` / Markdown image embeds (`![alt](https://...)`) and enforce a strict Content Security Policy (`img-src 'self' data:`) so crafted URLs cannot trigger automatic browser GET requests to attacker-controlled servers.
 - **Link Domain Allowlisting:** Render outbound hyperlinks with `rel="noopener noreferrer"` and restrict auto-linked URLs to approved enterprise domains (e.g., internal Backstage, GitHub Enterprise, observability portals), displaying explicit visual warnings on unverified external links.
+- **Uniform application to admin/operator-authored content (`3.6.PL-15`, `Administration Finding #5`):** operator/admin-authored banners, operational notices, notification/inbox cards, and schedule headers use the exact same `3.6.PL-15` safe-Markdown and strict CSP (`img-src 'self' data:`) pipeline as user/assistant content — external images blocked, raw inline HTML escaped, and outbound links allowlisted, regardless of author role.
 
 ### SSE Step-Progress Streaming & Speculative Context Pre-Fetching
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 5: Latency and Token Costs) -->
@@ -1206,6 +1207,14 @@ To protect core Backstage IDP responsiveness (Software Catalog, Scaffolder, Tech
 
 * **Authenticated Notification Bridge:** The Backstage control plane exposes an internal service-authenticated bridge to `@backstage/plugin-notifications-node` that validates `targetRef` (`user:*` or `group:*`) against the caller's verified `tenantId` boundary—blocking cross-tenant notification routing with `TenantIsolationViolationError`.
 * **Run Deep-Link Resolution:** Notification `link` fields route directly to the Backstage run inspector (`/agent-workflows/runs/${instanceId}`) so recipients land on the exact execution graph, approval prompt, or artifact output.
+
+### Operational Notices, Live Service State & Audited Policy Acknowledgments (`Administration Finding #5`; `3.6.UR-04`, `3.6.PL-09.1`, `3.6.PL-09.2`, `3.6.PL-15`, `3.7.PL-05`, `OOS-24`)
+
+> **Normative — no new ADR/RFC, no renumbering.** General organization-wide announcements reuse host Backstage announcements/notifications (`@backstage/plugin-notifications`); a built-in global announcement/banner CMS is permanently out of scope (`OOS-24`).
+
+* **Authoritative Service State vs. Authored Notices:** Live kill-switch, circuit-breaker, and preflight degradation states (`3.4.PL-09`, `3.1.PL-06`, `3.6.PL-09.2`) MUST reflect authoritative runtime status — an authored notice is NEVER a kill switch, and sensitive incident details MUST stay scoped to authorized `(tenantId, principalId)` recipients.
+* **Dismissible Notices vs. Audited Policy Acknowledgments (`3.7.PL-05`):** Browser-local dismissal of informational banners MUST NEVER be treated as proof of policy or outage acknowledgment; wherever deployment policy requires acknowledgment before action, it MUST be recorded as a server-side, version-bound receipt `(tenantId, principalId, policyVersion, noticeId, acknowledgedAt)` in `AuditLogSink`.
+* **Uniform `3.6.PL-15` Sanitization:** All operator/admin-authored banners, notification payloads, and inbox cards render through the `3.6.PL-15` safe-Markdown/CSP pipeline (external images blocked under `img-src 'self' data:`, raw inline HTML escaped, outbound links allowlisted with `rel="noopener noreferrer"`), regardless of author role.
 
 ### Backstage Inbox Action Card Projection & Atomic Single-Responder Resolution
 <!-- Source: incoming/FLUENT_GRAPH_BUILDER.md (Sections: ctx.notifications.requestAction(targetRef, responseSchema)) -->

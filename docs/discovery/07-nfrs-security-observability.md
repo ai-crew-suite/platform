@@ -1035,6 +1035,17 @@ Technical telemetry (latency, token usage, HTTP error rates) alone does not meas
 3. **Unredacted-secret promotion fails closed:** Attempt to promote a case containing unredacted secrets. Assert promotion is denied at the `ADR-008` DLP gate with zero dataset-row write and an `AuditLogSink` denial record.
 4. **Cross-tenant dataset/feedback export fails closed:** Attempt cross-tenant dataset or feedback export. Assert `404`/`403`, zero content leak, and an `AuditLogSink` denial record.
 
+### Operational Notices, Live Service State & Audited Policy Acknowledgments (`Administration Finding #5`; `3.6.UR-04`, `3.6.PL-09.1`, `3.6.PL-09.2`, `3.6.PL-15`, `3.7.PL-05`, `OOS-24`)
+
+> **Normative — no new ADR/RFC, no renumbering.** Additive reconciliation of run-scoped operational banners (`3.6.UR-04`), operator fleet health and admin kill-switch state (`3.6.PL-09.1`, `3.6.PL-09.2`), uniform Markdown/CSP hardening (`3.6.PL-15`), and the append-only audit standard (`3.7.PL-05`). General organization-wide announcements reuse host Backstage announcements/notifications (`@backstage/plugin-notifications`); a built-in global announcement/banner CMS is permanently out of scope (`OOS-24`).
+
+**Administration Finding #5 Acceptance Checks:** The launch test suite MUST verify:
+
+1. **Browser dismissal does not satisfy required acknowledgment:** Dismiss an operational/policy notice in browser storage for a principal whose deployment policy requires acknowledgment before action. Assert the dismissal alone does not satisfy the requirement — no server-side, version-bound receipt `(tenantId, principalId, policyVersion, noticeId, acknowledgedAt)` exists in `AuditLogSink` (`3.7.PL-05`) — and the gated action remains blocked until that receipt is recorded.
+2. **Live kill-switch/degraded state enforces independent of UI notices:** Activate a kill switch or degraded preflight state (`3.4.PL-09`, `3.1.PL-06`, `3.6.PL-09.2`), then dismiss or tamper with UI notices. Assert the live state continues enforcing (denials/`degraded_optional` or `blocked_missing_required` as applicable) and every blocked capability invocation is recorded in `AuditLogSink`, regardless of notice dismissal or unauthored notice content.
+3. **Admin-authored content is blocked/escaped under `3.6.PL-15` CSP:** Submit an admin/operator-authored banner, operational notice, or inbox card containing an external `<img>` (`https://…`) or raw `<script>`/`<iframe>`. Assert the external image is blocked under `img-src 'self' data:`, the raw HTML is rendered as escaped source (zero script/iframe execution and zero external GET), and outbound links are allowlisted with `rel="noopener noreferrer"`.
+4. **Tenant-scoped incident notification is never misdelivered:** Route a tenant-scoped incident notification toward an unauthorized principal or a cross-tenant recipient. Assert delivery is denied with `404`/`403` (`TenantIsolationViolationError`), zero content leak, and an `AuditLogSink` denial record.
+
 ### Five-Plane Unified Reference Architecture (Cross-Cutting Topology)
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section: Unified Reference Architecture (How All 53 Issues Fit Together)) -->
 
