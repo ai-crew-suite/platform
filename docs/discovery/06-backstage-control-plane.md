@@ -314,6 +314,7 @@ This staging file collects all raw research and design notes related to the Back
 * **Mandatory Execution Sequence:** Before writing SSE headers or replaying historical events:
   1. Look up the target run record to verify existence (`NotFoundError` if absent) and resolve its owner/tenant resource attributes.
   2. Authorize the `kernel.run.read` permission via `permissions.authorize(...)` against the caller's verified `BackstageCredentials` and the resolved run resource context, throwing `NotAllowedError` on denial.
+  3. On `TERMINATED_ACCESS_REVOKED` (or principal deactivation / tenant removal / RBAC loss), emit a terminal `run.terminated` event and immediately terminate/deny active SSE stream subscriptions for the revoked principal across all replicas (via the distributed pub/sub transport, `06 §Real-Time SSE Event Broker`), rather than letting unauthorized streams drain or serve further live/replayed events.
 
 ### Backstage `LoggerService` Structured Metadata Usage
 <!-- Source: incoming/CODING_STANDARDS.md (Section F.1) -->
@@ -1295,6 +1296,7 @@ The prototype `EventBroker.ts` contains five architectural and security flaws th
 3. **Mandatory Platform Redaction Before Custom Transformers:** `publishAndTransform` must execute `deepSanitizeStateDelta` and the platform's deterministic PII/PHI/Secret redactor **unconditionally** before invoking any workflow-specific `transformerHooks` or emitting to the wire—never relying solely on optional user-registered hooks for compliance safety.
 4. **Prevent `MaxListenersExceededWarning` & Memory Leaks:** Node's default `EventEmitter` warns at 10 concurrent listeners per channel. Configure explicit listener limits, enforce per-run SSE subscriber caps, and clean up `transformerHooks` when a workflow blueprint is unregistered or a run terminates.
 5. **Strict Typing & Deep Clone:** Replace `Function[]` and `any` with typed `EventTransformer<TState>` signatures and `structuredClone(rawPayload)` (since shallow `{ ...rawPayload }` leaves nested objects mutable across hooks).
+6. **Revocation Closes Live Streams (Auth & Access Finding #7):** On `TERMINATED_ACCESS_REVOKED` (or principal deactivation / tenant removal / RBAC loss), the control plane emits a terminal `run.terminated` event and immediately terminates/denies active SSE stream subscriptions for the revoked principal across all replicas (via the distributed pub/sub transport in item 2), rather than letting unauthorized streams drain or serving further live/replayed events; reconnect attempts re-authorize via `streamRunEvents` (`06 §SSE Stream Authorization & Anti-IDOR Control`) and are denied.
 
 ### Mediated UI Actions & Event-Driven Execution (normative, Extensibility Finding #6; `3.6`, `RFC-400`, `RFC-200`; no new ADR/RFC, no renumbering; launch scope unchanged)
 

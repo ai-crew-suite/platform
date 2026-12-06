@@ -708,18 +708,26 @@ Platform SREs can freeze or restrict the entire agent fleet in `< 50ms` without 
 ### Mid-Run Access Revocation Policy, Re-Consent State Transitions & Retry Idempotency
 <!-- Source: incoming/TOOLS_TOKEN_BROKER.md (Section F: Temporal and long-running behavior) -->
 
+> **Normative — Auth & Access Finding #7 (no new ADR/RFC, no renumbering; preserves `3.2.PL-17` / `3.2.PL-18`, `CD-07`, `CD-08`, `ADR-014`, `ADR-015`, `SD-13`, `BD-05`):** `reauth_required` (`3.2.PL-17`), `AWAITING_REAUTH`, and `reconnect_required` are names for the same recoverable provider-grant pause (bounded `24h`–`7d` TTL; `AWAITING_USER_ACTION` superstate, `02 §Non-Retryable AuthenticationRequiredError & Auth-Wall Suspension`), distinct from immediate termination on principal disablement, tenant removal/suspension, or platform RBAC revocation (see item 2 below). All items below apply at every step boundary, on HITL resume, and on retry.
+
 Temporal workflows persist only opaque identifiers (`tenantId`, `userEntityRef`, `grantId`, `providerInstanceId`, `checkpointId`)—never raw access or refresh tokens—and enforce explicit state transitions when user access changes mid-run:
 
 1. **Per-Action Authorization & Standing Recheck:**
    - Every `toolExecutionActivity` re-evaluates user standing, Backstage RBAC (`PermissionsService`), and Token Broker grant validity immediately before execution rather than trusting run-start authorization.
 2. **Explicit State Transitions on Mid-Run Access Loss:**
    - **Recoverable Grant Expiry / Upstream Disconnect (`RUNNING` -> `AWAITING_REAUTH`):** If the user remains active and RBAC-authorized in Backstage but their provider grant expired or requires re-consent, suspend the workflow via `Workflow.condition` with a bounded TTL (`24h`–`7d`) and notify the user.
-   - **User Offboarded / Disabled or RBAC Revoked (`RUNNING` -> `TERMINATED_ACCESS_REVOKED`):** If the Backstage `User` is disabled/deleted or loses required RBAC permissions mid-run, fail closed immediately without offering reconnection, cancel pending HITL gates, and log an `AuditLogSink` termination record.
+   - **User Offboarded / Disabled, Tenant Removed/Suspended, or RBAC Revoked (`RUNNING` -> `TERMINATED_ACCESS_REVOKED`):** If the Backstage `User` is disabled/deleted, the tenant is removed/suspended, or the principal loses required RBAC permissions mid-run, fail closed immediately without offering reconnection, cancel pending HITL gates, and log an `AuditLogSink` termination record.
    - **TTL Expiration (`AWAITING_REAUTH` -> `EXPIRED`):** If re-consent is not completed within the suspension TTL, transition cleanly to `EXPIRED` and update any pending UI/Slack cards.
 3. **Identity-Verified Reconnection Resume:**
    - An `AWAITING_REAUTH` workflow resumes only upon receiving a Token Broker-signed `reauthCompleted` signal confirming the exact `runId`, `checkpointId`, `initiatingUserRef`, `providerInstanceId`, and `providerAccountId`.
 4. **Orthogonal Write Idempotency Across Retries:**
    - Obtaining a valid or refreshed token from the broker does not deduplicate external side effects; mutating activities must still enforce deterministic `Idempotency-Key` headers (`${workflowId}:${stepIndex}:${toolCallId}`) and OCC version stamps across Temporal retries.
+5. **Pending & Granted-but-Unexecuted Approvals on Termination:**
+   - On `TERMINATED_ACCESS_REVOKED`, cancel all pending HITL gates **and** invalidate any already-granted-but-unexecuted approvals (`APPROVAL_INVALIDATED_AUTH_REVOKED`) so queued tool calls cannot execute after standing/RBAC loss, even if `sendApprovalRequest` was previously granted.
+6. **Interactive Browser Logout vs. Authorized Work:**
+   - Ordinary interactive browser sign-out or session expiry does **not** silently cancel already-authorized background runs or separately authorized service-owned schedules (which execute under their own least-privilege Service Principal, `CD-07` / `3.2.PL-18`); revocation is governed independently by standing/RBAC/grant state (`04 §Independent Revocation Domains`), not by browser presence.
+7. **In-Flight External Call Cancellation & `committed` vs. `unknown` Ledger:**
+   - When revocation occurs while an external Activity is already in flight, attempt best-effort `CancellationScope` cancellation where supported (`02 §Graceful Run Interruption`, heartbeat-driven `cancellationSignal`), record the honest outcome (`cancelled`, `committed`, or `unknown` if dispatched without a settled response) in `RunStore` and the `ADR-014` outcome ledger, and require external-state reconciliation (`02 §Durable Waiting for Long-Running External Operations`) before any retry — never claiming revocation retroactively undoes a completed side effect.
 
 ### Temporal Payload Codec Encryption, Failure Converter & Codec Server Governance
 <!-- Source: incoming/TOOLS_TEMPORAL_PAYLOAD_CODEC.md (Sections: Why credentials should stay out of Temporal, What the payload codec does, What encryption does not automatically cover, What the optional codec server does) -->
