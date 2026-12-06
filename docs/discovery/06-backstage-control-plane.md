@@ -286,6 +286,18 @@ This staging file collects all raw research and design notes related to the Back
 >
 > * **Break-Glass Governance:** Any emergency break-glass principal MUST have an explicitly governed, time-bounded, audited lifecycle in the Deployment Auth Contract — never an undocumented permanent exemption from offboarding or `AuditLogSink` logging.
 
+### Service Principals, External Caller Credentials & Revocation Windows (`Auth & Access Finding #6`; `CD-07`, `3.2.PL-18`, `3.4.PL-08`, `ADR-015`, `OOS-21`)
+
+> **Normative — distinct service identities, defense-in-depth only, independent revocation domains (no new ADR/RFC, no renumbering; `OOS-21`):** external and unattended callers authenticate through the host Backstage identity stack (`CD-07`); the plugin never issues or stores personal API keys (`OOS-21`).
+>
+> * **Distinct Service Principals & Defense-in-Depth (`CD-07`, `3.2.PL-18`):** Every unattended integration, schedule, or webhook trigger MUST execute under an explicitly provisioned, least-privilege Service Principal with a declared owner, purpose, and scope ceiling — never sharing a human principal's credentials. Webhook origin authentication (`AgentWebhookExtensionPoint`) is evaluated separately from the Service Principal's workflow/capability permissions. Route-level allowlists (`externalAccess` `accessRestrictions`) are defense-in-depth only and NEVER bypass `(tenantId, principalId)` resource-level RBAC/ACL (`PermissionsService` / `PolicyEvaluator`) or human-only approval/step-up gates (`SD-13`).
+>
+> * **Controlled Rotation & Secret-Free Audit:** External caller credentials and webhook verifier secrets MUST support controlled dual-credential overlap windows so rotating one integration does not disrupt sibling integrations, and MUST log credential subject/ID and authorization outcomes in `AuditLogSink` without logging raw secrets (`CD-08`).
+>
+> * **Independent Revocation Domains & Honest Token Windows (`3.4.PL-08`, `ADR-015`):** Treat (a) interactive browser logout, (b) Backstage offline-session / refresh-token revocation, (c) external service credential revocation, (d) upstream provider OAuth disconnection in `CredentialStore` (`ADR-015`), and (e) queued/in-flight run cancellation as distinct revocation domains (revoking a Backstage offline session does NOT automatically revoke downstream provider grants unless explicitly disconnected or deprovisioned).
+>   * *Control-plane JWT window:* Because an already-issued short-lived Backstage user/caller JWT remains cryptographically valid until `exp` after offline-session revocation, **sensitive mutations (`sendApprovalRequest`, `agent.policy.admin`, `profile:promote`, `CredentialStore` changes) and queued/resuming run execution boundaries MUST re-verify live principal standing and revocation state** rather than trusting JWT `exp` alone.
+>   * *Downstream token & in-flight Activity honesty:* Revocation immediately stops new token minting/refreshing and blocks subsequent step boundaries (`AUTH_REVOKED`), **but** already-minted short-lived downstream access tokens and already-dispatched in-flight external Activities cannot be recalled if the downstream provider lacks token revocation — keep downstream tokens short-lived (`ADR-015`) and record honest execution/audit provenance in `RunStore` and `AuditLogSink`.
+
 
 ### Modern Backstage `PermissionsService` DI & Decision Parsing
 <!-- Source: incoming/CODING_STANDARDS.md (Section E.2 - Modern Backstage Permissions Service Architecture) -->
