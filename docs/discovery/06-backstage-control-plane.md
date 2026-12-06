@@ -1217,6 +1217,10 @@ The prototype `EventBroker.ts` contains five architectural and security flaws th
 4. **Prevent `MaxListenersExceededWarning` & Memory Leaks:** Node's default `EventEmitter` warns at 10 concurrent listeners per channel. Configure explicit listener limits, enforce per-run SSE subscriber caps, and clean up `transformerHooks` when a workflow blueprint is unregistered or a run terminates.
 5. **Strict Typing & Deep Clone:** Replace `Function[]` and `any` with typed `EventTransformer<TState>` signatures and `structuredClone(rawPayload)` (since shallow `{ ...rawPayload }` leaves nested objects mutable across hooks).
 
+### Mediated UI Actions & Event-Driven Execution (normative, Extensibility Finding #6; `3.6`, `RFC-400`, `RFC-200`; no new ADR/RFC, no renumbering; launch scope unchanged)
+
+> **Normative — UI/event callbacks are never privileged executors (Extensibility Finding #6):** any Backstage UI message action (`3.6`, including follow-up chips, handoff triggers, and approval-card callbacks) or `HardenedEventBroker` / lifecycle handler that triggers work or side effects MUST route through the standard authentication, RBAC/ACL, `CapabilityGateway` (`3.4.PL-02`, `RFC-400`), Temporal durable execution (`RFC-200`), approval (`sendApprovalRequest`, `SD-13`), and audit pipeline — never executing privileged writes directly inside UI/event callbacks. The callback surface MAY acknowledge and enqueue (`202 Accepted`, `runId`); the side effect itself executes only as a governed, audited Temporal/ToolExecutor invocation under the resolved `(tenantId, principalId)` (or explicit service principal for unattended triggers), re-checked at execution time. Optional UI formatting transforms remain separate from mandatory controls: governed users MUST NOT toggle off mandatory checks, and a mandatory boundary failure MUST fail closed (block the crossing) rather than log and proceed (see `02 §Typed Extension Seams…`, `04 §Typed Extension Seams…`).
+
 ### Headless Control-Plane vs. Worker Pod Separation
 <!-- Source: incoming/ARCHITECTURE_WHITE_PAPER.md (Section: Production Deployment Topology Configuration) -->
 
