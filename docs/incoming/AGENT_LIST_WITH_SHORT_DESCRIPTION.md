@@ -73,3 +73,13 @@ This plugin aggregates timeline sequences from Slack channels, incident manageme
 
 This plugin continuously scans internal repositories and software lifecycle telemetry to automatically recommend status promotions or deprecations on your company's Technology Radar.
 
+## Where an Editable Working Draft is Useful
+
+Your example—**`Oncall AI Handover Assistant`**—is the textbook use case, alongside three others where an agent produces a multi-section human-reviewed document before publishing:
+
+1. **`Oncall AI Handover Assistant`:** Agent synthesizes shift events, unresolved alerts, and notes into a structured shift brief; outgoing engineer edits/annotates open items in Markdown (and asks the docked agent to tighten a section) before handing off to the incoming on-call engineer.
+2. **`Techdocs AI Postmortem`:** Agent reconstructs the incident timeline from Slack, PagerDuty/Opsgenie, and observability logs into a post-mortem draft; incident commander refines root-cause narrative and action items before opening a PR to TechDocs.
+3. **`Release Notes AI Generator`:** Product/engineering lead edits customer-facing wording on the generated release notes draft before publishing.
+4. **`Scaffolder AI PRD`:** Product/tech lead refines the parsed PRD / task breakdown before triggering Scaffolder templates.
+
+By contrast, `Alert AI Tuner`, `Techdocs AI Janitor`, and `Scaffolder AI Infra` already have Git PRs as their collaborative review/edit surface.

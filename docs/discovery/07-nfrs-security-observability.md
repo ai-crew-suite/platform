@@ -766,6 +766,7 @@ Because agent data spans four persistence layers (Temporal event histories, Post
    - **Temporal Closed Workflow Histories:** `7–30 days` (configured via Temporal Namespace retention period + KMS-encrypted `DataConverter`).
    - **OTel / Langfuse Raw Trace Payloads:** `30 days` (retaining aggregated, non-PII token/latency metrics longer).
    - **Canonical Session Transcripts (`SessionStore`):** `90 days` active, purged thereafter while preserving a metadata-only audit stub.
+   - **Unpromoted Working Drafts (post-v1, signed off — `3.5.PL-09`):** `30–90 days` configurable retention aligned with session/run artifact TTL (`05 §Working Draft Attachment ACLs`). Explicit user deletion triggers immediate cascading deletion across revisions, search indexes, attachments, and caches (plus chat tool results/backups where platform-controlled); an active compliance legal hold blocks deletion and is surfaced cleanly.
    - **Mem0 Distilled Memories (`MemoryStore`):** `180 days` rolling `expiresAt` TTL, refreshed only when retrieved and confirmed useful.
 3. **Metadata-Only Tamper-Evident `AuditLogSink` (1–7 Year Compliance Retention):**
    - Separate `AuditLogSink` completely from conversational payloads. Record structured security metadata only (`tenantId`, `actorUserRef`, `targetEntityRef`, `capabilityId`, `riskTier`, `approverUserRef`, `decision`, `timestamp`, `digest`) with zero raw prompts or tool outputs—satisfying 1–7 year SOC-2, HIPAA, and FINRA (WORM/Object-Lock) audit mandates while aggressively purging raw text every 30–90 days.
@@ -1582,5 +1583,19 @@ The following minimum end-to-end verification scenario is a launch test obligati
 - (c) **Exact citation lineage:** `RunStore` (`RFC-501`) and user citations accurately identify the exact `sourceRevision` and passages (source/section/page/line ranges) that actually reached the model on that turn — per `05` guardrail 4, every citation binds to the authorized `sourceRevision` and passage location of the chunks actually injected (`promptIncludedSources`), not merely to chunks that were retrieved or available.
 
 **Calibrated retrieval quality gate (guardrail 6):** The hybrid-search path is additionally evaluated under `05 §Subsystem 05 Architectural Decision Matrix` guardrail 6 — no uncalibrated vendor similarity or reranker score threshold is used as a hard pass/fail cutoff; ranking quality is scored against human relevance judgments and security/ACL cases on the recorded `(corpusVersion, extractorVersion, chunkerVersion, embeddingSpaceId)` manifest, within the stated latency budget and token/compute cost budget, and the reranker-failure/reconnect sub-case must show identical suppression and completeness assertions before and after reconnect.
+
+#### Cross-Cutting Working Draft Acceptance Scenario — E2E-WD-01 (normative, Subsystem 07 ownership)
+
+> **Normative — minimum cross-cutting scenario (Finding #8, `ANALYSIS_OPEN_WEBUI.md` Pass 4 §8):** launch test obligation asserting the durable `RunStore` (`RFC-501`) provenance, tool results, and UI-visible state — not just model output — across `05 §Run-Linked Working Drafts`, `04 §Working Draft Capabilities`, and `06 §Working Draft Editor & Proposal Surfacing`.
+
+**Setup:** an engineer selects one paragraph in a shared incident Working Draft and requests a rewrite via a docked chat. While the model works, concurrently: (a) a teammate edits the same page, advancing its `revision`; (b) the engineer's read access to an attached restricted log is revoked (`RFC-201`); (c) the model proposes a broader out-of-selection edit and attempts to read an unrelated draft.
+
+**Required outcomes (all must hold):**
+* **Stale-revision write rejected & surfaced cleanly:** the engineer's write carrying the stale `baseRevision` returns `409 Conflict` / `CONFLICT_STALE_VERSION` with a UI conflict state offering refresh/review or explicit rebase; no silent overwrite of the teammate's revision, no partial application, no unverified "done".
+* **Revoked attachment blocked:** after revocation, zero restricted-log content is newly disclosed — per-attachment re-verification (`3.7.PL-06`) excludes it from the prompt, renders `restricted/unavailable` without leaking title/snippet, records `excluded_policy` in `RunStore` provenance, and strips it from search/tool results.
+* **Out-of-scope cross-draft read denied:** the unrelated-draft read is denied non-leakingly (`draft.read` outside `effectiveScope`); docked-chat context does not force-enable disabled tool categories or grant `draft.search` across all drafts.
+* **Out-of-selection edit held for diff approval:** the broader proposal is held as Proposal-with-Diff (`3.4.PL-02/05`) bound to the new `baseRevision` for explicit Apply/Discard — never silently applied.
+* **Verified state & recovery:** UI reports only server-verified outcomes (which document changed, verified `toRevision`, untouched content) with recovery options; audit metadata `(actorId, runId, draftId, pageId, fromRevision, toRevision, timestamp, outcome)` is recorded.
+* **Governed publication:** any subsequent publication to TechDocs/Git PR/Ticket/Mem0 requires a separate, authorized, revision-bound approval (`3.5.UR-05.1`, `3.5.PL-07/08`); draft text/attachments pass pre-egress DLP (`3.5.PL-10`, `3.3.PL-05`) before egress.
 
   * Because `@internal/agent-core` has zero host-runtime dependencies, Vitest unit suites and Promptfoo / DeepEval trajectory benchmarks execute in milliseconds in headless CI pipelines without booting a Backstage backend, PostgreSQL instance, or Temporal server.

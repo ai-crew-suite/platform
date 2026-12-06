@@ -307,6 +307,8 @@ Unless something is listed in §4 (Deferred), §5 (Undecided), or §9 (Out of Sc
 
 - **3.5.UR-06 Asynchronous AST Indexing / Code-Graph Weaver (DF-08).** Repository-wide source-code embeddings, AST/code-graph semantic indexing, and code-vector weaving are post-launch (that dimension of SD-17 was previously resolved through `DF-08`).
 
+- **Working Drafts — out of v1 launch scope (signed off; post-v1 discovery track).** Run-linked Working Drafts (see `05 §Run-Linked Working Drafts`) are **deferred / post-v1** and are not promoted to a new `3.5.PL-*` requirement for v1. V1 editing uses session/run artifacts (`3.5.PL-03`) + canonical TechDocs/Git workflows. A new `3.5.PL-*` requirement may only be proposed if an existing workflow (e.g. incident postmortems, pre-PR RFC drafting) demonstrably fails on that baseline; the signed-off collaboration baseline (`05 §Working Draft Single-Writer Revisioning`), capability/risk tiers (`04 §Working Draft Capabilities`), retention/legal-hold policy (`05 §Working Draft Attachment ACLs`, `07 §Pre-Persistence DLP Scrubbing`), and acceptance scenario `E2E-WD-01` (`07`) apply if/when the launch gate passes. No standalone Notes product is approved.
+
 ### 3.6 Subsystem 06 - Backstage Control Plane & Surface Layer
 
 | Category | Capabilities |

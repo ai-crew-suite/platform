@@ -629,6 +629,21 @@ Treat content in a note as untrusted even if the user can edit it. Instructions 
 
 **Minimum cross-cutting scenario:** an engineer selects one paragraph in a shared incident draft and requests a rewrite. While the model works, a teammate edits the page and the engineer loses access to an attached restricted log. The model also proposes a broader edit and tries to use another note. Verify the stale or out-of-scope change is not silently applied, revoked content is not newly disclosed, the user sees the actual result and recovery options, and any later publication uses a separately authorized, version-bound proposal.
 
+### Disposition in discovery (Findings #1–#8 integrated — not a Notes launch decision)
+
+> The recommendations above are **not decisions to add Notes to launch**. They are integrated into discovery as the *Working Drafts* contract only; no new `3.x.PL-*` ID and no standalone Notes workspace scope were created.
+
+| Finding | Integrated into |
+| --- | --- |
+| #1 Product boundary | [`05 §Run-Linked Working Drafts`](../discovery/05-context-memory-and-rag.md) — decision gate before any broader workspace |
+| #2–#3 Canonical Markdown & exact-coordinate edits | [`05 §Working Draft Canonical Representation`](../discovery/05-context-memory-and-rag.md), [`04 §Working Draft Capabilities`](../discovery/04-tool-and-capability-registry.md), [`06 §Working Draft Editor & Proposal Surfacing`](../discovery/06-backstage-control-plane.md) |
+| #4 Single-writer revisioning / history / collaboration | [`05 §Working Draft Single-Writer Revisioning`](../discovery/05-context-memory-and-rag.md) |
+| #5–#6 Context injection, token budgeting, no privilege escalation | [`05 §Working Draft Explicit Context Injection`](../discovery/05-context-memory-and-rag.md), [`04 §Working Draft Capabilities`](../discovery/04-tool-and-capability-registry.md) |
+| #7 Attachment ACLs, derived sensitivity, sanitization, deletion | [`05 §Working Draft Attachment ACLs`](../discovery/05-context-memory-and-rag.md) |
+| #8 Minimum cross-cutting scenario | [`07 §E2E-WD-01`](../discovery/07-nfrs-security-observability.md) |
+
+**Open decisions flagged for human sign-off:** (1) Working Drafts themselves remain a discovery proposal — they enter launch scope only if the `05` decision gate passes and a `3.5.PL-*` requirement is approved in `RELEASE-SCOPE.md`; (2) whether live `Yjs` collaboration is ever needed (default: single-writer); (3) `draft.*` capability/category naming and approval tier under `SD-07`/`SD-13`; (4) draft retention periods and legal-hold scope across revisions/indexes/backups under `3.5.PL-09`.
+
 ## Pass 5: Channels
 
 ### Executive summary

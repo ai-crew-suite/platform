@@ -60,6 +60,16 @@ This staging file collects all raw research and design notes related to the Back
 * **Per-run provenance surfaced, retention & erasure:** The Run Inspector / provenance surfaces display the per-run/call `RunStore` (`RFC-501`) resolution record (prompt/skill hashes, tool descriptor/schema versions, logical role + resolved `ModelRegistry` deployment ID, effective parameter/control choices, approved context references). Revision history and `RunStore` provenance are subject to retention/erasure governance: erased user/context references may be redacted/tombstoned without breaking structural audit logs or revision digests. A pinned required dependency that was deleted fails closed (`MISSING_PINNED_DEPENDENCY`) — never substitute the current version and claim the historical revision ran; a revoked tool / active kill switch (`04`) blocks use even on a run pinned to an older revision.
 
 
+### Working Draft Editor & Proposal Surfacing (Backstage UI, `3.6.PL-05`)
+<!-- Source: incoming/ANALYSIS_OPEN_WEBUI.md (Pass 4: Notes, Findings #2–#7); builds on 05 §Run-Linked Working Drafts -->
+
+> **Normative — UI surfaces verified server state, never model claims:** the editor renders only server-authoritative draft revision state (`05`); a model's description of an edit is not shown as success.
+
+* **Markdown-first editor:** Markdown with preview as canonical view (rich-text rendering is a projection); safe rendering/link/image policies, keyboard/assistive-technology editing and error feedback, and explicit lossy-conversion warnings (never present a degraded conversion as full fidelity).
+* **Proposal-with-Diff approval card:** AI proposals render as a diff bound to `(draftId, pageId, baseRevision, targetAnchor/rangeHash, expectedText)` with **Apply/Discard**; out-of-selection/multi-section proposals are held for explicit confirmation. The card shows which document changed and the verified outcome after apply.
+* **Conflict & lifecycle states:** stale-revision/mismatched-target writes surface a `409`-mapped conflict state with refresh/review or explicit rebase options and untouched-content confirmation — never silent overwrite. If live collaboration is later enabled, surface `connected / saving / saved / conflicted / offline` with server acknowledgements; unsaved/conflicting work is never reported as saved.
+* **Honest context & attachment surfacing:** the composer/response card distinguishes `attached` vs. `tool-read` vs. `actually included`, shows `(draftId, pageId, revision)` and handling mode (`full`/`excerpt`/`on-demand tool read`/`omitted`), token-budget/truncation warnings, and `restricted/unavailable` placeholders for attachments the viewer cannot access (no leaked title/snippet). Drafts are labelled `unverified` with ownership/source/lifecycle, never promoted silently to canonical docs or memory.
+
 ### Observability Plugin Surface & Usage Read API
 <!-- Source: incoming/_AGENT_Q_AND_A.md (Question 1) -->
 
