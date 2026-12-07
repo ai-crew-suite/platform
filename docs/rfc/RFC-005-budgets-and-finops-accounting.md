@@ -153,6 +153,21 @@ Persistence guarantees (subsystem 05): append-only `agent_finops_ledger` in the 
 - **Query-time reporting.** The Usage Read API returns recorded `estimatedCost` by default. The optional `repriceWithCurrentRates` query mode recomputes against the current rate card as a **read-only, clearly flagged simulation** (`simulated: true` in the response); it never writes back. This reconciles 07 §Query-Time Cost Computation as an optional read mode, not the storage model.
 - **`estimatedCost` ≠ invoice.** Platform-computed `estimatedCost` is an internal estimate for enforcement and chargeback reporting; external provider billing invoices are a separate reconciliation source and never overwrite ledger entries.
 
+### 2.4a Evidence-Basis Taxonomy & Non-Promotion Invariant (`3.3.PL-03`, `3.7.PL-08`)
+
+```typescript
+export type EvidenceBasis =
+  | 'provider_reported'
+  | 'local_inferred'
+  | 'benchmark_counterfactual'
+  | 'billing_verified'
+  | 'needs_eval';
+```
+
+- **Evidence-basis taxonomy (presentation/reporting, paired with `UsageStatus`).** Every usage/cost read response and UI surface MUST pair the settled `usageStatus` (`REPORTED` | `ESTIMATED` | `UNKNOWN`) with an explicit `evidenceBasis`: `provider_reported` (usage/cost as reported by the provider for that attempt), `local_inferred` (local tokenizer counts or list-price estimates computed by the platform), `benchmark_counterfactual` (what a baseline/counterfactual would have cost or reported, for comparison only), `billing_verified` (reconciled against an external provider billing invoice), and `needs_eval` (insufficient evidence to classify — never silently promoted). `UsageStatus` remains the ledger settlement truth; `evidenceBasis` is the non-promotable presentation label and MUST never rewrite a settled `FinOpsLedgerEntry`.
+- **Non-Promotion Invariant (normative).** `local_inferred` estimates (local tokenizer counts, list-price calculations) or single-metric deltas MUST NEVER be promoted to `billing_verified` savings, and MUST NEVER be presented as proof of answer quality, without (a) invoice reconciliation for a savings claim, or (b) a paired task evaluation (`needs_eval` until such evaluation exists) for a quality claim. `benchmark_counterfactual` figures MUST be labeled as counterfactual wherever surfaced. This invariant is additive: it changes no `UsageStatus` values, ledger schemas, or `UNKNOWN` never-zero rules in §2.6.
+
+
 ### 2.5 `FinOpsLedgerStore` contract (owned by 05; consumed by 02, 03, 06)
 
 ```typescript

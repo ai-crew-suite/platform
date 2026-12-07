@@ -159,6 +159,9 @@ User-initiated memory deletion ("Manage My Memory") executes as:
 
 The same workflow family propagates erasure to artifact bytes and derived data whose classification requires it, honoring `legalHold`.
 
+**Complete memory-forget lineage (additive refinement; ID and scope unchanged):** user-initiated memory deletion/forget under this section MUST cascade across the full versioned lineage of the memory being forgotten — purging the current **and** historical memory versions, their associated vector/lexical index chunks, and any derived/recovery `ArtifactRef` records (including cached recovery payloads) — and MUST never delete only the latest version ID while leaving prior versions or cached recovery payloads active. `legalHold` handling is unchanged: a held record blocks purge as before and the skip is recorded with provenance.
+
+
 ### 2.10 Startup-validated upcaster registry (`3.5.PL-02`)
 
 Each persisted record family (`SessionStore` entries, `RunStore` rows and milestone events, `ArtifactSink` metadata) carries an explicit `schemaVersion`. Schema evolution is handled by an upcaster registry:

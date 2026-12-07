@@ -1855,6 +1855,7 @@ The prototype `finOpsActivities.ts` has five critical gaps that **must be reconc
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 5: First-Class Handoffs Between Scoped Agents (.agent.md)) -->
 
 * **Mandatory Read/Write Agent Segregation:** For regulated production mutations (SOC-2 / HIPAA / FINRA change control), diagnostic/planning agents must operate with read-only capability sets and transition to write-capable execution agents exclusively via schema-validated handoff artifacts, cryptographic input-hash verification, and logged human approval events in `AuditLogSink`.
+* **Diagnostic-to-Mutation Separation (general invariant; additive refinement):** passive telemetry, workspace diagnostics, and optimization/recommendation reports NEVER constitute implicit authority to mutate workspace configuration, prompts, skills, or memory. Any state mutation must flow through explicit user/admin approval and `CapabilityGateway` validation (`RFC-400`) — a diagnostic report or recommendation is never, by itself, permission to apply a fix.
 
 ### Compaction Integrity, Redaction & Observability
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 6: Structured, Intent-Focused Compaction (summarizer.ts)) -->

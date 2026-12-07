@@ -128,7 +128,7 @@ This RFC deliberately mandates **checks and the report contract, not scanner pro
 Resolved by [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md):
 
 - [x] Git (not a database CMS) is the single source of truth for prompts and skills.
-- [x] Immutable commit-SHA / OCI-digest pinning plus SHA-256 content-hash verification at discovery and runtime.
+- [x] Immutable commit-SHA / OCI-digest pinning plus SHA-256 content-hash verification at discovery and runtime. **Skill admission verification (additive refinement; ID and scope unchanged):** custom/reusable skills and workflow packs require **both** cryptographic `contentSha256` verification **and** passing deterministic fixture validation (`createTestHarness` / CI eval gate) prior to active admission; any post-verification content or fixture drift invalidates active eligibility until re-verified.
 - [x] Canonical layout (`SKILL.md` + `scripts/` + `references/` + `assets/`) with mandatory frontmatter (`name`, `description`, `compatibility`, `metadata`, `allowed-tools`).
 - [x] Scanner-neutral policy gates with SARIF/JSON blocking output (no product mandates in architecture).
 - [x] Plugin directory convention (§6): top-level package `skills/` exported as package assets.

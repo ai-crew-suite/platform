@@ -929,7 +929,7 @@ Rather than storing all facts in a single flat vector collection, the memory arc
 ### Content-Addressed Tool Output Handles in `SessionStore`
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 28: Per-Turn Tool Result Deduplication & Reference Handles) -->
 
-* **Lossless Replay with Compact Active History:** While `SessionStore` renders compact stub pointers in the active LLM prompt window for superseded polling turns, the underlying full tool outputs (or `ArtifactSink` references for large payloads) remain indexed by `(runId, toolCallId, contentHash)` so Temporal replay, `/troubleshoot`, and compliance audits retain complete historical visibility.
+* **Lossless Replay with Compact Active History:** While `SessionStore` renders compact stub pointers in the active LLM prompt window for superseded polling turns, the underlying full tool outputs (or `ArtifactSink` references for large payloads) remain indexed by `(runId, toolCallId, contentHash)` so Temporal replay, `/troubleshoot`, and compliance audits retain complete historical visibility. Projection-only fading/compaction patches only a derived outbound model-request copy — never canonical `SessionStore`/`RunStore` history or executable tool-call arguments — validates replacements atomically (rejecting the entire replacement plan on any `ArtifactRef`/`contentSha256` or marker mismatch), and freezes memoized block replacements keyed by `(contentSha256, transformVersion, queryDigest)` across turns so prompt-cache prefixes remain byte-stable.
 
 ### Content-Addressed RAG Indexing & Merkle/SHA Incremental Sync
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 31: Content-Addressed Workspace Indexing & Merkle Tree Sync) -->

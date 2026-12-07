@@ -306,6 +306,11 @@ Inline text, the task, chunker options, `topK`, each returned chunk, and the agg
 The result contains only selected top-k chunks and compact source/provenance references. It MUST NOT contain the complete source, unselected chunks, embedding vectors, driver response payloads, signed URLs, or ArtifactStore credentials. The returned `artifactRef` MAY be used for a separately authorized bounded window read; it is not a bypass for that reader's policy.
 
 **Reranker / retrieval-leg degradation (`3.5.PL-05`):** When hybrid/reranked retrieval is active (`DF-07`), a reranker or retrieval-leg failure/timeout MUST surface explicit `partial_degraded` status (`retrievalStatus: 'partial_degraded'`, `degradedStage: 'rerank'`) — and fail closed when `requireCompleteEvidence: true` — rather than silently returning an empty result indistinguishable from authoritative "no evidence" (see `05-context-memory-and-rag.md` § Explicit `partial_degraded` Retrieval Outcome, `3.5.PL-05`).
+**Store-First & Executable-Recovery Precondition for Lossy Context Transforms (additive refinement; ID and scope unchanged):** any lossy compaction, elision, or representation transform applied to model-bound tool/context output MUST commit the exact original bytes to `ArtifactSink` (issued as an `ArtifactRef`) **before** emitting a shortened replacement, and MUST NOT emit a lossy replacement if `ArtifactSink` persistence fails or if the authorized inspection/recovery capability (`read_source_window` / `read_large_output_window`) is unavailable or disabled for the run. The shortened replacement MUST carry the recovery handle (`ArtifactRef` + `contentSha256`) so the original remains re-readable.
+
+**Protected Payload Classes (additive refinement):** the following MUST be excluded from lossy heuristic text compaction: error envelopes/outputs (`isError` / non-zero failures), active recovery-tool outputs, multimodal/binary payloads, stateful provider continuation tokens, executable tool-call arguments and approval envelopes, and any turn with `requireCompleteEvidence: true`. Protected payloads MAY use only lossless projection (e.g., `ArtifactRef` pointer with full recovery) or fail closed to the unmodified original.
+
+
 
 ### 2.7 Inspection Activity flow and derived-index lifecycle
 
@@ -391,6 +396,7 @@ The launch schema and driver SPI preserve the following ingestion hooks without 
 | Artifact missing, expired, digest-mismatched, or cross-tenant | Fail closed with a sanitized non-retryable result; do not substitute another tenant's artifact, fetch a handle as a URL, or copy the full value into history. |
 | Oversized inline input or unbounded result | Reject before recording an unbounded Activity payload; require producer claim-check offload or a smaller bounded request. |
 | Worker crash after derived inspection indexing | A retry reuses the derived identity; abandoned derivatives expire and are removed by the tenant-scoped sweeper. Source artifact TTL is unaffected. |
+| ArtifactSink write failure or missing inspection tool during lossy compaction | Fail closed to the unmodified original or reject per `3.3.PL-06` budget cap; never emit unrecoverable lossy output. |
 
 ### 4.2 Security and data governance
 
