@@ -178,7 +178,7 @@ Evaluates the driver's `structuredPaths` + global rules on raw tool responses **
 
 Implemented as Vercel AI SDK `wrapLanguageModel` middleware:
 
-- **Egress (`transformParams`):** scans the assembled `CoreMessage[]` — including Mem0/RAG chunks and tool outputs — immediately before provider dispatch (`model-egress`). `BLOCK_EGRESS` findings abort the call as a non-retryable, sanitized error.
+- **Egress (`transformParams`):** scans the assembled `CoreMessage[]` — including Mem0/RAG chunks and tool outputs — immediately before provider dispatch (`model-egress`). `BLOCK_EGRESS` findings abort the call as a non-retryable, sanitized error. On every L0 fallback candidate (`RFC-002 §2.2`), this gate MUST re-verify the run's `(tenantId, dataClass)` egress policy immediately prior to dispatch to that candidate; a candidate failing re-verification is skipped/blocked (`BLOCK_EGRESS`) and never dispatched to on the strength of an earlier candidate's checks.
 - **Ingress (`wrapStream` / response wrap):** classifies and scrubs incoming model response parts — text, reasoning, tool calls, metadata — before routing downstream (`model-ingress`). Opaque or provider-signed parts that cannot be inspected are stripped or blocked per §2.2, never forwarded on assumption.
 
 #### 2.4.3 Pre-persistence & embedding gate (`3.5.PL-10`)
