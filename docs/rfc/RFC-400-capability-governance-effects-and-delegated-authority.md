@@ -346,17 +346,23 @@ export interface ApprovalRequest {
 
 export interface ApprovalDecision {
   readonly approvalId: string;
+  readonly tenantId: string;
+  readonly runId: string;
+  readonly checkpointId: string;
+  readonly attempt: string;
   readonly outcome: 'approve' | 'reject' | 'modify';
   readonly approverPrincipalId: string;
   readonly decidedAt: string;
   readonly reason?: string;
   /** Reviewer-edited parameters; forces re-stage and a fresh digest. */
   readonly modifiedArgs?: unknown;
+  /** Materialized settled payload after full JSON Schema validation (WB4). */
+  readonly settledApprovedPayload?: unknown;
 }
 ```
 
 - **Shared queue routing:** approval requests route to an eligible group/owner queue resolved via Backstage Catalog ownership and identity claims (never to a hard-coded individual).
-- **Atomic single-responder settlement:** the decision endpoint transitions `pending → approved | rejected` via a compare-and-swap on `status`/`version` in PostgreSQL. Double-clicks and concurrent reviewers settle idempotently: exactly one decision wins, subsequent submissions receive the settled state, and UI/notifications update in place (pending → approved / expired / superseded).
+- **Atomic single-responder settlement:** the decision endpoint transitions `pending → approved | rejected` via a compare-and-swap on `status`/`version` in PostgreSQL. Double-clicks and concurrent reviewers settle idempotently: exactly one decision wins, subsequent submissions receive the settled state, and UI/notifications update in place (pending → approved / expired / superseded). Caller idempotent retry returns the caller's own settled receipt, while a competing approver winning the CAS race receives `409` already-settled conflict. `ApprovalDecision` binds to `(tenantId, runId, checkpointId, attempt, payloadDigest, approverPrincipalId)` — never bare `'human'`; the server validates `modifiedArgs` against the full canonical JSON Schema and materializes a **settled approved payload** (never leaving edits as unapplied patches). Approval-signal delivery timeouts are reconciled before reporting failure, and stale approval forms are invalidated across all open viewers via SSE.
 - **Decision-time re-verification:** the responder's permission and eligibility are verified at decision time (not queue-read time); when `separationOfDuties` is required, `approverPrincipalId !== requesterPrincipalId` is enforced deterministically (`3.7.PL-07`).
 - **TTL:** expiry transitions the request to `expired` and the workflow step to a denied-timeout outcome, fail-closed, with a structured observation back to the reasoning loop; unattended background runs fail closed the same way.
 - **Suspension mechanics** (02): the workflow persists the pending `approvalId` and digest, suspends on `Workflow.condition`, and resumes on the verified signal — zero raw credentials in workflow state.

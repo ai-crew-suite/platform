@@ -1210,7 +1210,7 @@ To prevent long-lived human inbox tasks from holding Temporal worker threads ope
 <!-- Source: incoming/ARCHITECTURE_WHITE_PAPER.md (Section: Pre-Flight Graph Validation Engine (graphValidator)) -->
 
 * **No Arbitrary Graph Cycles:** Arbitrary cyclic transitions in workflow graphs are disallowed at compile time to guarantee predictable termination and prevent unbounded Temporal event-history growth.
-* **Bounded `.repeatUntil()` Sub-Pipelines:** Iterative refinement loops must use `.repeatUntil()` nodes configured with an explicit `maxIterations` ceiling (and `ContinueAsNew` threshold monitoring in `dynamic-agent-executor.workflow.ts` when iteration payloads accumulate large state).
+* **Bounded `.repeatUntil()` Sub-Pipelines:** Iterative refinement loops must use `.repeatUntil()` nodes configured with an explicit `maxIterations` ceiling (and `ContinueAsNew` threshold monitoring in `dynamic-agent-executor.workflow.ts` when iteration payloads accumulate large state). Independent parallel branches progress asynchronously without wave-barrier head-of-line blocking unless an explicit join/barrier node is declared (WB6).
 
 ### Master Deterministic Workflow Loop (`genericAgenticGraphWorkflow`)
 <!-- Source: incoming/ARCHITECTURE_WHITE_PAPER.md (Section: The Master Deterministic Runtime (Temporal Loop) — framework/runtime/master-engine-workflow.ts) -->

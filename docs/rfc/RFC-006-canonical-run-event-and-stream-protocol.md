@@ -113,7 +113,7 @@ data: <JSON part>       # the full Zod-validated AgentStreamPart
 | **Durable milestones** | `run.started`, `step.started`, `step.completed`, `tool.call`, `tool.result`, `checkpoint.recorded`, `approval.requested`, `approval.resolved`, `message.completed`, `usage.recorded`, `run.error`, `run.terminal` | PostgreSQL `run_events` (RunStore-aligned, RFC-501) | Strictly monotonic per-`runId` integer `seq` (`1, 2, 3…`), assigned atomically at insert |
 | **Ephemeral deltas** | `text.delta`, `status.progress` | None (live fan-out only) | Composite `<baseSeq>.<deltaIndex>` anchored to the enclosing step's durable `baseSeq` |
 
-- `run_events` columns: `(tenant_id, run_id, seq, type, part_json, recorded_at)` with `UNIQUE (run_id, seq)` and RLS on `tenant_id` — writes are append-only and idempotent.
+- `run_events` columns: `(tenant_id, run_id, seq, type, part_json, recorded_at)` with `UNIQUE (run_id, seq)` and RLS on `tenant_id` — writes are append-only and idempotent. Stable event identity is `(runId, seq)` / `cursor`; stream snapshots are bounded in size, keeping ephemeral token deltas (`text.delta`) separate from durable operational records.
 - **Live fan-out transport:** Redis Pub/Sub (or Redis Streams used strictly as an ephemeral buffer) when Redis is configured; an in-process event bus in single-node/dev deployments. Loss of Redis never loses durable events and never breaks `Last-Event-ID` recovery (ADR-006: Redis is best-effort only). Temporal histories stay lean: only consolidated step outcomes cross the gRPC wire (02 §Out-of-Band Stream Relay).
 
 ### 2.4 Connection sequence: race-free replay-to-live & `Last-Event-ID` resume
@@ -141,7 +141,7 @@ function parseCursor(header: string | undefined): { lastDurableSeq: number; from
 
 A client reconnecting with a composite cursor replays from the anchor `baseSeq`; already-rendered deltas are deduplicated client-side by `cursor`. Reconnecting while the run is terminal flushes remaining durable events and closes.
 
-**Atomic snapshot+cursor reconciliation (normative, additive):** when `Last-Event-ID` falls outside the retention window and the endpoint emits `CURSOR_EXPIRED` / `run.resync`, it MUST carry an atomic `(snapshotSeq, snapshotState)` pair plus monotonic tail events (`seq > snapshotSeq`). `snapshotSeq` anchors the snapshot so clients deduplicate by `(runId, seq)` across snapshot and tail — never missing or duplicating the terminal state. A snapshot MUST NOT be delivered without its tail, nor a tail without its anchoring `snapshotSeq`; the pair is one atomic unit.
+**Atomic snapshot+cursor reconciliation (normative, additive):** when `Last-Event-ID` falls outside the retention window and the endpoint emits `CURSOR_EXPIRED` / `run.resync` (HTTP `410 Gone`), it MUST carry an atomic `(snapshotSeq, snapshotState)` pair plus monotonic tail events (`seq > snapshotSeq`). `snapshotSeq` anchors the snapshot so clients deduplicate by `(runId, seq)` across snapshot and tail — never missing or duplicating the terminal state. A snapshot MUST NOT be delivered without its tail, nor a tail without its anchoring `snapshotSeq`; the pair is one atomic unit. The UI distinguishes `disconnected`, `reconnecting`, `projection_incomplete`, and `run_still_executing` (closing a browser tab never cancels a server run). Best-effort SSE/UI stream events are NEVER a substitute for durable `AuditLogSink` records (`3.7.PL-05`).
 
 
 ### 2.5 Anti-IDOR stream authorization flow (`3.6.PL-02`, `3.7.PL-06`, CD-07)
