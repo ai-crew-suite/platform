@@ -1,6 +1,6 @@
 # RFC-001: Portable Core Boundary and Controlled Middleware Model
 
-- **Status:** Draft
+- **Status:** Accepted
 - **RFC ID:** `RFC-001`
 - **Originating Subsystem:** 07 Cross-Cutting (NFRs, Security, Observability & Testing). BD-08 and BD-11 list 01 as their expected first pass; this RFC uses the cross-cutting block because the boundary spans five subsystems.
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 06 Backstage Control Plane, 07 NFRs/Security/Observability
@@ -12,7 +12,7 @@
   - `3.7.PL-17` Data-retention purge standard. Architecture lint gates - core package boundary, driver network imports (owns the architecture lint gate portion only; retention purge is out of scope)
   - `3.7.UR-02` Langfuse as a launch dependency (constrains how Langfuse integrates: OTel-only and outside the core; launch role resolved by SD-12 → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md))
 - **Dependent REQ IDs:** `TBD`
-- **Target ADR(s):** `TBD`
+- **Target ADR(s):** [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md) (Decision C), [ADR-019](../adr/ADR-019-portable-core-and-controlled-middleware.md)
 
 ## 1. Problem Statement & Constraints
 
@@ -67,7 +67,7 @@ Each subsystem builds on both decisions: the first 01 requirements pass, the wor
 
 ## 2. Proposed Architecture & Shared Contracts
 
-> Everything in this section is a **proposal** for review, not an approved decision.
+> Approved as Accepted by [ADR-019](../adr/ADR-019-portable-core-and-controlled-middleware.md).
 
 ### 2.1 Terms
 
@@ -89,18 +89,18 @@ Dependencies point **downward only**. Zones A and B never import Zone C or D. Do
 | :-- | :-- | :-- | :-- | :-- |
 | `@backstage/*`, `express`, React | ✗ | ✗ | Backstage adapter only | ✓ |
 | `@temporalio/*` | ✗ | ✗ | Temporal adapter only | ✓ |
-| `ai`, `@ai-sdk/provider` (provider-neutral) | ✗ | **Type-only** (proposed, see Q1) | ✓ | ✓ |
+| `ai`, `@ai-sdk/provider` (provider-neutral) | ✗ | **Type-only** (approved, see Q1) | ✓ | ✓ |
 | `@ai-sdk/<vendor>` provider packages | ✗ | ✗ | Model adapter only | ✓ |
 | Storage/cache drivers (`knex`, `pg`, `ioredis`, …) | ✗ | ✗ | Store adapters only | ✓ |
-| `@opentelemetry/api` | ✓ (proposed, see Q3) | ✓ | ✓ | ✓ |
+| `@opentelemetry/api` | ✓ (approved, see Q3) | ✓ | ✓ | ✓ |
 | `@opentelemetry/sdk-*`, exporters, vendor APM/LLM-observability SDKs (including Langfuse) | ✗ | ✗ | ✗ | ✓ (bootstrap only) |
 | Schema library (Zod, see Q2) | ✓ | ✓ | ✓ | ✓ |
 | Direct I/O globals (`fetch`, `fs`, `net`, `process.env`) | ✗ | ✗ | ✓ | ✓ |
 
 **Notes on the table:**
 
-- **`@opentelemetry/api` is the port.** 07 §Zero-Framework lists "telemetry sinks" among injected interfaces. Reading that as a platform-defined telemetry sink interface would recreate the bespoke tracing hook that CD-09 forbids. The OTel API package is vendor-neutral and does nothing until a composition root installs an SDK, so it already fills the port role. This RFC proposes that **no platform tracing interface exists.** Audit (`AuditLogSink`), run events, and the FinOps ledger are separate business contracts, not telemetry sinks (§2.6).
-- **Zone B and the AI SDK.** Prompt assembly and model-facing logic exist to manipulate messages and tool calls. Type-only imports of the AI SDK's provider-neutral types avoid a parallel hierarchy (CD-06) without adding runtime or vendor coupling. Vendor provider packages and runtime model calls stay in the model adapter.
+- **`@opentelemetry/api` is the port.** 07 §Zero-Framework lists "telemetry sinks" among injected interfaces. Reading that as a platform-defined telemetry sink interface would recreate the bespoke tracing hook that CD-09 forbids. The OTel API package is vendor-neutral and does nothing until a composition root installs an SDK, so it already fills the port role. **Q3 resolved:** `@opentelemetry/api` is approved in Zone A as the sole vendor-neutral telemetry port; no platform tracing interface exists, and no custom `TelemetrySink` interface is defined. Audit (`AuditLogSink`), run events, and the FinOps ledger are separate business contracts, not telemetry sinks (§2.6).
+- **Zone B and the AI SDK.** Prompt assembly and model-facing logic exist to manipulate messages and tool calls. **Q1 resolved:** type-only imports (`import type`) from provider-neutral `ai` and `@ai-sdk/provider` are allowed in Zone B only; zero runtime value imports of `ai` or `@ai-sdk/*` are permitted in Zones A and B. Type-only imports avoid a parallel hierarchy (CD-06) without adding runtime or vendor coupling. Vendor provider packages and runtime model calls stay in the model adapter.
 - **Platform-owned durable and public schemas.** The Graph IR, persisted workflow state (`TState`), and checkpoint/run records use platform-owned, versioned schemas, not AI SDK types. That way an SDK upgrade doesn't silently change persisted data or in-flight runs (CD-15). If BD-02 persists model message history, that persisted form must be versioned and must round-trip provider-required parts (tool-call IDs, opaque reasoning parts). It must not use a lossy simplification. The run-stream wire format is left to BD-06; it may adopt an AI SDK UI protocol **at the adapter edge** without affecting Zone A.
 - **Structural graph validation is pure.** Environment-dependent preflight (registered capabilities, configuration snapshots) receives a snapshot from an adapter. Runtime authorization is never replaced by compile-time validation.
 
@@ -114,7 +114,11 @@ The gates enforce only the zone rules above. They are not a blanket "no dependen
 4. **Fixture tests:** For each rule, one fixture that must fail and one legitimate adapter import that must pass.
 5. **Diagnostics name the fix.** For example: `"Zone A cannot import @temporalio/workflow; move this into the Temporal adapter."`
 
-These gates complement, and don't replace, the driver network-import rule in the same capability item, which 04 and 07 own. Static checks are guardrails, not a security boundary. Tool choice (`eslint-plugin-boundaries`, `dependency-cruiser`, or similar) is an implementation detail.
+These gates complement, and don't replace, the driver network-import rule in the same capability item, which 04 and 07 own. Static checks are guardrails, not a security boundary.
+
+**Q11 resolved:** Zone A forbids all imports (including `import type`) of forbidden frameworks (`@backstage/*`, `@temporalio/*`, `ai`, `@ai-sdk/*`, `express`, React, storage drivers) in public Zone A contracts so `.d.ts` surfaces stay insulated from vendor churn. Zone B allows `import type` for provider-neutral `ai` and `@ai-sdk/provider` enforced via `verbatimModuleSyntax` + `@typescript-eslint/consistent-type-imports`. Zone rules are enforced via `eslint-plugin-boundaries` + `dependency-cruiser` + positive/negative fixture tests. Extracting/standardizing the shared lint config in the separate lint-tooling repository is recorded as a deferred roadmap item.
+
+**Q12 resolved:** Injected `Clock` and `IdGenerator` ports are required for runtime logic. Ambient clock/IDs are strictly prohibited from writing into `graphIR` or `manifestDigest`; allowed only in non-IR compile-time diagnostic/log metadata.
 
 ### 2.4 Sanctioned extension and middleware lanes (BD-11, CF-04)
 
@@ -127,7 +131,7 @@ There are exactly **four** lanes. No other lane exists (CD-13). Behavior that fi
 | **3. Infrastructure interceptors** | Composition roots (Zone D) from a closed platform list | Temporal client/worker interceptors and Backstage middleware (Zone C) | OTel context propagation (`@temporalio/interceptors-opentelemetry`), identity-reference propagation (BD-05), payload codec | Exposure to workflow authors, business logic |
 | **4. Observability** | Nobody "registers" code. Composition roots configure the OTel SDK. | Ambient `@opentelemetry/api` in every zone. SDK, processors, and exporters in Zone D only. | Platform auto-instrumentation (step, extension, helper, model, and capability spans). Domain code may add policy-compliant spans and attributes. Vendor destinations are configuration. | Any platform `TracingPluginHook`, vendor SDK in Zones A–C, or telemetry export affecting workflow outcome |
 
-**Proposed resolution of the `.extend()` / `.addInterceptor()` overlap:** keep **one** author entry point, `.extend()`, with three explicit hook categories. Do **not** retain `.addInterceptor()` as a second spelling of the same execution and event hooks (Option B2 in §3 keeps both with narrowed roles).
+**Q7 resolved (Option B1):** adopt `.extend({ authoring?, execution?, events? })` as the sole author-facing extension API and retire `.addInterceptor()`.
 
 Illustrative contract only. Names, generics, and exact signatures belong to the 01/02 requirements and the BD-03 prototype.
 
@@ -187,14 +191,14 @@ export interface ExtensionManifestEntry {
 
 **Rules per hook category:**
 
-- **Authoring hooks** run only during `.compile()` and are subject to Zone A rules. They may return diagnostics that fail compilation. Whether they may also add sidecar steps or otherwise change topology is open (Q4). Either way, the resulting IR must remain deterministic.
-- **Execution hooks** run in the same Activity as the handler (02 §Temporal Retry & Determinism Guardrails for `.extend()`; 02 §Activity-Scoped Execution of `.addInterceptor()`).
+- **Authoring hooks** run only during `.compile()` and are subject to Zone A rules. They may return diagnostics that fail compilation. **Q4 resolved:** authoring hooks validate and annotate only (`AuthoringDiagnostic` + safe bounded metadata); injecting sidecar steps, removing edges, or mutating graph topology is forbidden. The resulting IR must remain deterministic.
+- **Execution hooks** run in the same Activity as the handler (02 §Temporal Retry & Determinism Guardrails for `.extend()`; 02 §Activity-Scoped Execution of `.extend()`).
   - They receive the same governed step context, with **no added authority**. Any external effect (for example, a Slack alert) goes through governed capabilities, never raw network access.
   - They run **once per attempt**, so "after step" does not mean "after logical completion." Use `StepAttemptInfo` to gate final-attempt-only behavior. Idempotency and retry semantics are owned by BD-01.
   - Returned state deltas pass the platform's state-schema validation.
-  - Errors must be rethrown or translated only into platform taxonomy errors (OWN-10). Whether a hook may convert a failure into a success is open (Q6).
-- **Event hooks** may enrich or suppress only **author-emitted** event classes. Platform-mandatory events (lifecycle, approval, error, budget, terminal) are not visible to them, or are read-only. Every output passes platform egress validation, tenant stamping, and redaction, which always run last (06 §Outbound SSE Event Shaping & Mandatory Platform Interceptors). Event classes and framing are owned by BD-06.
-- **Scope:** "Global" means *all applicable steps of this workflow*. Operator-wide application of an author extension across every workflow is not proposed for launch (Q8). Deployment-wide behavior belongs in Lane 2 or validated configuration.
+  - **Q6 resolved:** silent error-to-success swallowing is forbidden; governance/security denials (`POLICY_DENIED`, `APPROVAL_REJECTED`, `BUDGET_EXCEEDED`, `TENANT_MISMATCH`, `CANCELLED`) cannot be caught or overridden; `execution.wrapStep` may enrich error metadata within `OWN-10`, narrow retryability (`transient → permanent`), or implement an explicit fallback that emits an audited fallback marker (`AuditLogSink` + `failed_but_handled` facet).
+- **Event hooks** may enrich or suppress only **author-emitted** event classes. **Q5 resolved:** `events.transformEvent` is scoped strictly to author-emitted custom events (`author.*` namespace in `RFC-006`, enrich or suppress via `null`); platform canonical lifecycle, approval, error, budget, security, and terminal events are invisible/immutable to Lane 1. Lane 2 egress (`RedactionEngine`, schema validation, tenant/sequence stamping) always runs last. Event classes and framing are owned by BD-06.
+- **Scope:** **Q8 resolved:** "Global" means *all applicable steps of this workflow*. Deployment-wide author extensions are deferred out of V1; explicit per-workflow `.extend(...)` only. Deployment-wide enforcement lives in Lane 2 platform mandatory chains and Lane 3 composition-root interceptors.
 - **Manifest:** `.compile()` records `ExtensionManifestEntry` values in the IR. This feeds run-inspector badges (06 §Middleware Extension Badges) and definition revision identity (Q10). Extension code deploys with handlers. The IR never carries live functions.
 
 **Execution order for one step attempt:**
@@ -388,18 +392,18 @@ Runtime code → @opentelemetry/api → OTel SDK (Zone D) → mandatory redactio
 
 ## 5. Open Questions & Resolution Checklist
 
-- [ ] **Q1 - AI SDK in Zone B:** Type-only imports from `ai` / `@ai-sdk/provider` (proposed), selected pure runtime helpers too, or none?
+- [x] **Q1 - AI SDK in Zone B:** **Resolved:** Type-only (`import type`) from provider-neutral `ai` and `@ai-sdk/provider` allowed in Zone B (`03`) only; zero runtime value imports of `ai` or `@ai-sdk/*` in Zones A & B.
 - [x] **Q2 - Schema dependency in Zone A:** **Resolved by [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md):** public packages accept Standard Schema / JSON Schema at public contract boundaries; Zod stays internal, insulating downstream plugins from Zod major-version churn.
-- [ ] **Q3 - `@opentelemetry/api` in Zone A:** Confirm that the vendor-neutral OTel API package is allowed in the portable zone and is treated as the telemetry port (proposed yes). Confirm that 07's "telemetry sinks" is reinterpreted accordingly.
-- [ ] **Q4 - Authoring hook power:** May authoring hooks add sidecar steps or alter topology, or only validate and annotate? Topology changes complicate BD-03 type inference and inspector rendering.
-- [ ] **Q5 - Event hook reach:** Which event classes are author-transformable, and may they be suppressed? Must be coordinated with BD-06's event taxonomy.
-- [ ] **Q6 - Failure translation:** May execution middleware convert a failure into a success (for example, cache fallback), or change retryability? If yes, under what audit and taxonomy rules (BD-01, OWN-10)?
-- [ ] **Q7 - Remove `.addInterceptor()`:** Approve B1 (single `.extend()`) over B2 (two narrowed APIs).
-- [ ] **Q8 - Deployment-wide author extensions:** Is "apply extension X to all workflows" needed at launch? If so, how is it reconciled with CD-13? Proposed: not at launch.
+- [x] **Q3 - `@opentelemetry/api` in Zone A:** **Resolved:** Approved in Zone A as the sole vendor-neutral telemetry port; no custom `TelemetrySink` interface exists (`AuditLogSink`, `RunStore` events, and `FinOpsLedgerStore` remain separate business/compliance ports).
+- [x] **Q4 - Authoring hook power:** **Resolved:** Authoring hooks (`onStepAdded`) validate and annotate only (`AuthoringDiagnostic` + safe bounded metadata); injecting sidecar steps, removing edges, or mutating graph topology is forbidden.
+- [x] **Q5 - Event hook reach:** **Resolved:** `events.transformEvent` scoped strictly to author-emitted custom events (`author.*` namespace in `RFC-006`, enrich or suppress via `null`); platform canonical lifecycle, approval, error, budget, security, and terminal events are invisible/immutable to Lane 1; Lane 2 egress (`RedactionEngine`, schema validation, tenant/sequence stamping) always runs last.
+- [x] **Q6 - Failure translation:** **Resolved:** Silent error-to-success swallowing is forbidden; governance/security denials (`POLICY_DENIED`, `APPROVAL_REJECTED`, `BUDGET_EXCEEDED`, `TENANT_MISMATCH`, `CANCELLED`) cannot be caught or overridden; `execution.wrapStep` may enrich error metadata within `OWN-10`, narrow retryability (`transient → permanent`), or implement an explicit fallback that emits an audited fallback marker (`AuditLogSink` + `failed_but_handled` facet).
+- [x] **Q7 - Remove `.addInterceptor()`:** **Resolved (Option B1):** adopt `.extend({ authoring?, execution?, events? })` as the sole author-facing extension API and retire `.addInterceptor()`.
+- [x] **Q8 - Deployment-wide author extensions:** **Resolved:** Deferred out of V1; explicit per-workflow `.extend(...)` only (deployment-wide enforcement lives in Lane 2 platform mandatory chains and Lane 3 composition-root interceptors).
 - [x] **Q9 - Langfuse path:** **Resolved by SD-12 → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md):** Langfuse is an optional OTel exporter target; C1 (OTLP) is adopted with C2 retained as fallback pending an OTLP attribute-mapping spike. Prompt management and hosted evals are permanent non-goals (`OOS-05`, `OOS-06`) and stay out of this RFC.
 - [x] **Q10 - Revision identity:** **Resolved by [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md):** yes — `ExtensionManifestEntry[]` (`name` + `version`) hash into `manifestDigest` under the canonical `(definitionId, manifestDigest, handlersDigest)` identity and participate in CD-15 upgrade evidence.
-- [ ] **Q11 - Lint tooling and strictness:** Choose tooling. Confirm that Zone A forbids even type-only imports of all forbidden frameworks (proposed yes).
-- [ ] **Q12 - Clock and randomness in Zone A:** Do authoring-time utilities need injected clock and ID ports, or is ambient use acceptable at compile time when it's never part of the IR?
+- [x] **Q11 - Lint tooling & type-import strictness:** **Resolved:** Zone A forbids all imports (including `import type`) of forbidden frameworks (`@backstage/*`, `@temporalio/*`, `ai`, `@ai-sdk/*`, `express`, React, storage drivers) in public Zone A contracts so `.d.ts` surfaces stay insulated from vendor churn; Zone B allows `import type` for provider-neutral `ai` and `@ai-sdk/provider` enforced via `verbatimModuleSyntax` + `@typescript-eslint/consistent-type-imports`. Enforce zone rules via `eslint-plugin-boundaries` + `dependency-cruiser` + positive/negative fixture tests; record extracting/standardizing the shared lint config in the separate lint-tooling repository as a deferred roadmap item.
+- [x] **Q12 - Clock & randomness in Zone A:** **Resolved:** Require injected `Clock` and `IdGenerator` ports for runtime logic; ambient clock/IDs are strictly prohibited from writing into `graphIR` or `manifestDigest` (allowed only in non-IR compile-time diagnostic/log metadata).
 
 ## 6. Subsystem Responsibility & Target REQ Mapping
 

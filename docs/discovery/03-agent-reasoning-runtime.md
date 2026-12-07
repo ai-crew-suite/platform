@@ -91,7 +91,7 @@ This section hardens the three-layer prompt builder (immutable core prefix → w
 ### Anti-Contamination: Retry Chain Pruning & Immutable System Invariants
 <!-- Source: incoming/AGENT_COMMON_DESIGN_FLAWS.md (Prompt & Context Contamination) -->
 
-* **Prune Failed Tool-Call Chains Upon Recovery:** When an agent fails a tool call and subsequently succeeds on a retry, the runtime must prune or collapse the intermediate failed tool-call/error turns from the active message history. Leaving failed exchanges in the prompt creates few-shot poisoning where the model imitates its own prior mistakes.
+* **Prune Failed Tool-Call Chains Upon Recovery:** When an agent fails a tool call and subsequently succeeds on a retry, the runtime must prune or collapse the intermediate failed tool-call/error turns from the active message history. Leaving failed exchanges in the prompt creates few-shot poisoning where the model imitates its own prior mistakes. This pruning/collapsing is strictly an active model-prompt projection optimization (derived outbound model-request copy only, cf. Projection-Only Progressive Tool-Output Fading above): every individual failed attempt, validation error, and retry sequence MUST remain durably preserved in `SessionStore`, `RunStore`, and `AuditLogSink` for full auditability and replay inspection — prompt projection MUST NEVER mutate canonical history.
 * **Immutable Core System Instructions:** Core system prompts, persona definitions, and platform safety invariants must be strictly read-only at runtime. Agents must never be permitted to mutate or overwrite their base system instructions during execution.
 
 ### Iterative Planning, Explicit Stopping Criteria & Blocker Escalation

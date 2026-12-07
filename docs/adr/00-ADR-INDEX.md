@@ -1,10 +1,32 @@
 # ADRs — Architecture Decision Index
 
-**Status:** Active architectural ledger
-
 This directory (`docs/adr/`) holds **accepted, immutable Architecture Decision Records (`ADR-###-<slug>.md`)**.
 
 An `ADR-###` captures the final architectural choice, rationale, rejected alternatives, and system-wide consequences for high-impact structural boundaries. Exploratory comparisons, interface prototypes, and multi-subsystem investigations happen first in [`docs/rfc/`](../rfc/00-RFC-INDEX.md) (`RFC-###`) and graduate here only once resolved.
+
+## Log
+
+| ADR ID | Slug | Owner | Status | Source RFC | Resolves (`BD`/`OWN`/`CF`/`SD`) | Impacted Subsystems |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| [ADR-001](./ADR-001-single-organization-tenancy.md) | `single-organization-tenancy` | 02 Durable Execution Engine | Accepted | RFC-201 (tenancy dimension only) | SD-01 | 01, 02, 03, 04, 05, 06, 07 |
+| [ADR-002](./ADR-002-vector-storage-and-rag-architecture.md) | `vector-storage-and-rag-architecture` | 05 Context, Memory & RAG | Accepted | RFC-500 | CF-06; BD-02 (vector-backend dimension only); SD-17 (AST/code-graph indexing dimension only → DF-08) | 01, 02, 03, 04, 05, 06, 07 |
+| [ADR-003](./ADR-003-otel-genai-observability-and-optional-langfuse.md) | `otel-genai-observability-and-optional-langfuse` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-001 (Decision C — Langfuse integration path only; RFC-001 remains Draft for BD-08 / BD-11) | SD-12; CF-04 (tracing-hook portion of `3.1.UR-06` only; BD-11 remains open) | 01, 02, 03, 06, 07 |
+| [ADR-004](./ADR-004-gitops-skill-packs-and-supply-chain-governance.md) | `gitops-skill-packs-and-supply-chain-governance` | 04 Tool & Capability Registry | Accepted | RFC-003 | SD-18; OWN-08 | 01, 03, 04, 05, 07 |
+| [ADR-005](./ADR-005-idp-server-side-execution-boundary.md) | `idp-server-side-execution-boundary` | 02 Durable Execution Engine | Accepted | None (direct decision) | SD-10 (→ OOS-07, OOS-08, OOS-09; drops Conditional Proposed RFC #12) | 02, 03, 04, 07 |
+| [ADR-006](./ADR-006-state-resume-and-memory-lifecycle.md) | `state-resume-and-memory-lifecycle` | 05 Context, Memory & RAG | Accepted | RFC-501 | BD-02 (remaining state/memory lifecycle); CF-11; CF-07; OWN-01; `3.2.UR-01` (checkpoint-authority half); `3.5.UR-03`; `3.5.UR-04`; SD-14 (WORM/audit-archival dimension deferred to Proposed RFC #7) | 01, 02, 03, 04, 05, 06, 07 |
+| [ADR-007](./ADR-007-capability-governance-and-approval-authority.md) | `capability-governance-and-approval-authority` | 04 Tool & Capability Registry | Accepted | RFC-400 | BD-07; CF-09; CF-13; SD-13; OWN-04; OWN-06 (authority/security portion); `3.4.UR-01`; adds DF-09 | 01, 02, 03, 04, 06, 07 |
+| [ADR-008](./ADR-008-shared-redaction-engine-and-compliance-posture.md) | `shared-redaction-engine-and-compliance-posture` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-004 | BD-09; CF-02; OWN-03; SD-14; adds DF-10, DF-11, DF-12, DF-13 | 02, 03, 04, 05, 06, 07 |
+| [ADR-009](./ADR-009-finops-accounting-currency-and-budget-invariants.md) | `finops-accounting-currency-and-budget-invariants` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-005 | OWN-02; OWN-06 (budget roll-up & child lifecycle portion); adds DF-14 | 01, 02, 03, 05, 06, 07 |
+| [ADR-010](./ADR-010-canonical-run-event-and-sse-stream-protocol.md) | `canonical-run-event-and-sse-stream-protocol` | 06 Backstage Control Plane | Accepted | RFC-006 | BD-06; CF-08; `3.6.UR-01` | 02, 03, 05, 06, 07 |
+| [ADR-011](./ADR-011-trusted-plugin-distribution-and-execution-boundary.md) | `trusted-plugin-distribution-and-execution-boundary` | 04 Tool & Capability Registry | Accepted | None (direct decision) | SD-11 (→ OOS-10, OOS-11; retires DF-03; drops Conditional Proposed RFC #11); `3.4.UR-07` | 02, 04, 07 |
+| [ADR-012](./ADR-012-opt-in-goal-reconciliation-architecture.md) | `opt-in-goal-reconciliation-architecture` | 02 Durable Execution Engine | Accepted | RFC-007 | SD-06; `3.1.UR-02`; `3.2.UR-04`; `3.4.UR-08`; `3.6.UR-08`; `3.7.UR-06` (pre-scale comparative gate portion only; SD-20 remains separate); registers Proposed RFC #10; adds DF-15, DF-16 | 01, 02, 03, 04, 05, 06, 07 |
+| [ADR-013](./ADR-013-evaluation-architecture-and-developer-trust-kpis.md) | `evaluation-architecture-and-developer-trust-kpis` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | None (direct decision) | SD-20; OWN-09; `3.7.PL-16`; `3.7.UR-03`; `3.7.UR-06` (distinguished from continuous production eval); OOS-06 (honored); adds DF-17 | 03, 06, 07 |
+| [ADR-014](./ADR-014-resilience-retry-ownership-and-local-cooldowns.md) | `resilience-retry-ownership-and-local-cooldowns` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-002 | BD-10; CF-03; `3.3.UR-02`; BD-01 (consumed as resolved); OWN-10 (retryability/disposition dimension only); adds DF-18 | 01, 02, 03, 04, 07 (05, 06 consumers) |
+| [ADR-015](./ADR-015-token-broker-custody-and-pluggable-credential-exchange.md) | `token-broker-custody-and-pluggable-credential-exchange` | 04 Tool & Capability Registry | Accepted | RFC-201 | SD-08; CF-05; `3.4.UR-03`; BD-05 (credential-delegation dimension); aligns DF-06, DF-13; P14 | 02, 04, 06, 07 |
+| [ADR-016](./ADR-016-out-of-process-voice-worker-and-extension-points.md) | `out-of-process-voice-worker-and-extension-points` | 06 Backstage Control Plane | Accepted | RFC-008 | SD-05; `3.2.UR-03`; `3.3.UR-03`; `3.6.UR-03`; adds DF-20, DF-21 | 02, 03, 06, 07 |
+| [ADR-017](./ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md) | `advanced-builder-primitives-streaming-and-version-migrations` | 01 Workflow Authoring & Graph Definition SDK | Accepted | None (direct decision) | SD-15; `3.1.UR-01`; BD-03 (consumed as resolved) | 01, 02, 06, 07 |
+| [ADR-018](./ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md) | `public-stable-surfaces-and-upgrade-evidence-bar` | 01 Workflow Authoring SDK | Accepted | None (direct decision) | SD-19; CD-15; `3.1.PL-05`; `3.2.PL-08` (resolves RFC-001 Q2/Q10 and RFC-200 Q5) | 01, 02, 04, 05, 06, 07 |
+| [ADR-019](./ADR-019-portable-core-and-controlled-middleware.md) | `portable-core-and-controlled-middleware` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-001 | BD-08; BD-11; CF-04 (remaining middleware/extension portion of `3.1.UR-06`; tracing-hook portion resolved by ADR-003); `3.3.UR-07`; `3.6.PL-12` (zone placement constraint); `3.7.PL-17` (architecture lint gate rules) | 01, 02, 03, 06, 07 |
 
 ## What Belongs in an ADR
 
@@ -74,26 +96,3 @@ Copy this structure for each accepted decision. Keep fields in this order.
 
 - `docs/discovery/<file>.md` — §<Heading>
 ```
-
-## Log
-
-| ADR ID | Slug | Owner | Status | Source RFC | Resolves (`BD`/`OWN`/`CF`/`SD`) | Impacted Subsystems |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| [ADR-001](./ADR-001-single-organization-tenancy.md) | `single-organization-tenancy` | 02 Durable Execution Engine | Accepted | RFC-201 (tenancy dimension only) | SD-01 | 01, 02, 03, 04, 05, 06, 07 |
-| [ADR-002](./ADR-002-vector-storage-and-rag-architecture.md) | `vector-storage-and-rag-architecture` | 05 Context, Memory & RAG | Accepted | RFC-500 | CF-06; BD-02 (vector-backend dimension only); SD-17 (AST/code-graph indexing dimension only → DF-08) | 01, 02, 03, 04, 05, 06, 07 |
-| [ADR-003](./ADR-003-otel-genai-observability-and-optional-langfuse.md) | `otel-genai-observability-and-optional-langfuse` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-001 (Decision C — Langfuse integration path only; RFC-001 remains Draft for BD-08 / BD-11) | SD-12; CF-04 (tracing-hook portion of `3.1.UR-06` only; BD-11 remains open) | 01, 02, 03, 06, 07 |
-| [ADR-004](./ADR-004-gitops-skill-packs-and-supply-chain-governance.md) | `gitops-skill-packs-and-supply-chain-governance` | 04 Tool & Capability Registry | Accepted | RFC-003 | SD-18; OWN-08 | 01, 03, 04, 05, 07 |
-| [ADR-005](./ADR-005-idp-server-side-execution-boundary.md) | `idp-server-side-execution-boundary` | 02 Durable Execution Engine | Accepted | None (direct decision) | SD-10 (→ OOS-07, OOS-08, OOS-09; drops Conditional Proposed RFC #12) | 02, 03, 04, 07 |
-| [ADR-006](./ADR-006-state-resume-and-memory-lifecycle.md) | `state-resume-and-memory-lifecycle` | 05 Context, Memory & RAG | Accepted | RFC-501 | BD-02 (remaining state/memory lifecycle); CF-11; CF-07; OWN-01; `3.2.UR-01` (checkpoint-authority half); `3.5.UR-03`; `3.5.UR-04`; SD-14 (WORM/audit-archival dimension deferred to Proposed RFC #7) | 01, 02, 03, 04, 05, 06, 07 |
-| [ADR-007](./ADR-007-capability-governance-and-approval-authority.md) | `capability-governance-and-approval-authority` | 04 Tool & Capability Registry | Accepted | RFC-400 | BD-07; CF-09; CF-13; SD-13; OWN-04; OWN-06 (authority/security portion); `3.4.UR-01`; adds DF-09 | 01, 02, 03, 04, 06, 07 |
-| [ADR-008](./ADR-008-shared-redaction-engine-and-compliance-posture.md) | `shared-redaction-engine-and-compliance-posture` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-004 | BD-09; CF-02; OWN-03; SD-14; adds DF-10, DF-11, DF-12, DF-13 | 02, 03, 04, 05, 06, 07 |
-| [ADR-009](./ADR-009-finops-accounting-currency-and-budget-invariants.md) | `finops-accounting-currency-and-budget-invariants` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-005 | OWN-02; OWN-06 (budget roll-up & child lifecycle portion); adds DF-14 | 01, 02, 03, 05, 06, 07 |
-| [ADR-010](./ADR-010-canonical-run-event-and-sse-stream-protocol.md) | `canonical-run-event-and-sse-stream-protocol` | 06 Backstage Control Plane | Accepted | RFC-006 | BD-06; CF-08; `3.6.UR-01` | 02, 03, 05, 06, 07 |
-| [ADR-011](./ADR-011-trusted-plugin-distribution-and-execution-boundary.md) | `trusted-plugin-distribution-and-execution-boundary` | 04 Tool & Capability Registry | Accepted | None (direct decision) | SD-11 (→ OOS-10, OOS-11; retires DF-03; drops Conditional Proposed RFC #11); `3.4.UR-07` | 02, 04, 07 |
-| [ADR-012](./ADR-012-opt-in-goal-reconciliation-architecture.md) | `opt-in-goal-reconciliation-architecture` | 02 Durable Execution Engine | Accepted | RFC-007 | SD-06; `3.1.UR-02`; `3.2.UR-04`; `3.4.UR-08`; `3.6.UR-08`; `3.7.UR-06` (pre-scale comparative gate portion only; SD-20 remains separate); registers Proposed RFC #10; adds DF-15, DF-16 | 01, 02, 03, 04, 05, 06, 07 |
-| [ADR-013](./ADR-013-evaluation-architecture-and-developer-trust-kpis.md) | `evaluation-architecture-and-developer-trust-kpis` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | None (direct decision) | SD-20; OWN-09; `3.7.PL-16`; `3.7.UR-03`; `3.7.UR-06` (distinguished from continuous production eval); OOS-06 (honored); adds DF-17 | 03, 06, 07 |
-| [ADR-014](./ADR-014-resilience-retry-ownership-and-local-cooldowns.md) | `resilience-retry-ownership-and-local-cooldowns` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-002 | BD-10; CF-03; `3.3.UR-02`; BD-01 (consumed as resolved); OWN-10 (retryability/disposition dimension only); adds DF-18 | 01, 02, 03, 04, 07 (05, 06 consumers) |
-| [ADR-015](./ADR-015-token-broker-custody-and-pluggable-credential-exchange.md) | `token-broker-custody-and-pluggable-credential-exchange` | 04 Tool & Capability Registry | Accepted | RFC-201 | SD-08; CF-05; `3.4.UR-03`; BD-05 (credential-delegation dimension); aligns DF-06, DF-13; P14 | 02, 04, 06, 07 |
-| [ADR-016](./ADR-016-out-of-process-voice-worker-and-extension-points.md) | `out-of-process-voice-worker-and-extension-points` | 06 Backstage Control Plane | Accepted | RFC-008 | SD-05; `3.2.UR-03`; `3.3.UR-03`; `3.6.UR-03`; adds DF-20, DF-21 | 02, 03, 06, 07 |
-| [ADR-017](./ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md) | `advanced-builder-primitives-streaming-and-version-migrations` | 01 Workflow Authoring & Graph Definition SDK | Accepted | None (direct decision) | SD-15; `3.1.UR-01`; BD-03 (consumed as resolved) | 01, 02, 06, 07 |
-| [ADR-018](./ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md) | `public-stable-surfaces-and-upgrade-evidence-bar` | 01 Workflow Authoring SDK | Accepted | None (direct decision) | SD-19; CD-15; `3.1.PL-05`; `3.2.PL-08` (resolves RFC-001 Q2/Q10 and RFC-200 Q5) | 01, 02, 04, 05, 06, 07 |
