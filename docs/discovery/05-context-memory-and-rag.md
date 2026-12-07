@@ -863,11 +863,15 @@ The platform leverages Backstage's native **Cache Service** (`coreServices.cache
 * **Externalized Durability vs. Lean In-Context State:** When session token usage crosses the compaction watermark:
   * **Durable Facts** are persisted to **Mem0** (scoped by `tenantId`, `entityRef`, `principalRef`) and `CheckpointStore` for cross-run recall and compliance auditability.
   * **Active Working State** is overwritten in `SessionStore` with the compact, schema-validated `summarizer.ts` object (`USER_INTENT`, `TASK_DESCRIPTION`, `EXISTING`, `PENDING`, `CODE_STATE`, `RELEVANT_SNIPPETS`), keeping subsequent LLM turns deterministic and token-efficient.
+  * **Exact-invariant preservation & validation fail-closed:** The schema-validated `summarizer.ts` object MUST preserve exact `ArtifactRef` handles, entity/resource identifiers, and negations/constraints verbatim while discarding superseded troubleshooting dead ends—and if Zod schema validation fails, compaction fails closed, leaving prior session context unchanged (typed `PlatformError`, never a silent empty summary), matching `03 §Safe Context Window Compaction`.
+
 
 ### Live Entity State Slots vs. Append-Only Turn History (`SessionStore`)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 8: Per-Turn Prompt Rebuilding Over Append-Only History) -->
 
 * **State-Slot Superseding in `SessionStore`:** `SessionStore` separates immutable conversational turns (`user` / `assistant` messages and tool call IDs) from **keyed mutable state slots** (`stateSlots[resourceKey]`). When a tool or background signal updates a Backstage Catalog entity or deployment status, `stateSlots[resourceKey]` is atomically replaced rather than duplicated in message history, preventing context bloat and stale-state reasoning.
+* **Outbound-projection view:** `stateSlots[resourceKey]` (`(entityRef, resourceType)` / `(entityRef, deploymentId, prRef)`) is rendered as a derived outbound-projection view placed immediately after the static system/tool cache prefix, superseding stale snapshots of the same `resourceKey` in the model prompt without mutating append-only `SessionStore` history or busting the static prefix cache.
+
 
 ### Paired State & Artifact Baseline Snapshots in `CheckpointStore`
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 12: Two-Tier Edits & Reversible Workspace Checkpoints) -->
@@ -875,6 +879,8 @@ The platform leverages Backstage's native **Cache Service** (`coreServices.cache
 * **Point-in-Time Checkpoint Records:** Each entry in `CheckpointStore` (`tenantId`, `runId`, `checkpointId`, `stepIndex`, `createdAt`) persists:
   1. The sanitized workflow state snapshot (`currentState`) and `SessionStore` pointer.
   2. References (`artifactId` / `baseSha` / `resourceVersion`) to pre-mutation external baselines stored in `ArtifactSink`, enabling non-destructive rewind to any prior checkpoint without losing earlier session diagnostics.
+* **Retired-`CheckpointStore` reconciliation (normative; `RFC-501`, `ADR-006`):** the standalone `CheckpointStore` contract above is retired and its rewind semantics do not apply. Baseline references (`artifactId` / `baseSha` / `resourceVersion`) are retained as `ArtifactSink`/`RunStore` evidence only; any rollback executes as explicit Temporal workflow compensation via `RFC-400` `compensate()` using the recorded pre-mutation baseline `ArtifactRef`, never as a `CheckpointStore` rewind.
+
 
 ### Transport-Agnostic `SessionStore` & `RunStore` Ownership
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 13: The Client / Agent Host Split (Transport-Agnostic Sessions)) -->

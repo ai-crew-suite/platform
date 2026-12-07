@@ -1296,6 +1296,8 @@ Production deployments enforce **headless separation** between synchronous Backs
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 12: Two-Tier Edits & Reversible Workspace Checkpoints) -->
 
 For workflows that modify repositories, configuration, or infrastructure (e.g., updating Terraform variables, opening GitOps PRs, modifying `catalog-info.yaml` metadata), the execution engine enforces **two-tier staged mutations** paired with **reversible checkpoints** (modeled on VS Code Copilot Chat's diff-based edits and snapshot checkpoints):
+> **Retired-store reconciliation (normative; `RFC-501`, `ADR-006`):** the standalone `CheckpointStore` rewind described below is retired — a `CheckpointStore` registration fails boot and `.checkpoint()` never rewinds Temporal execution. Pre-mutation baseline `ArtifactRef`s (e.g., base Git SHA, manifest snapshot) plus compensating rollback descriptors are recorded via `ArtifactSink`/`RunStore` and executed only as explicit Temporal workflow compensation through `RFC-400` `compensate()` (post-condition/Stop-Hook failure or reviewer rejection/revert), never as a silent state rewind.
+
 
 * **Stage-Then-Commit Execution Model:**
   * **Tier 1 (Propose / Stage):** Mutating steps first generate a deterministic diff, patch, or dry-run plan (e.g., unified git diff, Terraform plan artifact, proposed catalog patch) without applying irreversible production side effects.

@@ -757,6 +757,8 @@ Rather than concatenating raw strings or static Markdown files, the agent reason
 * **Token-Aware Prompt Flexbox (`priority`, `flexGrow`, `flexReserve`):**
   * Every prompt segment—system instructions, compliance guardrails, active tool schemas, Backstage Catalog entity metadata, retrieved Mem0 facts, conversation history, and raw tool outputs—is modeled as a weighted node in a prompt tree with explicit `priority` rank and token allocation budgets (`flexGrow` / `flexReserve`).
   * At render time, the compiler measures token counts against the resolved target model's context window (minus reserved output/reasoning tokens) and deterministically prunes or truncates lowest-priority nodes first.
+  * **Deterministic eviction & `requireCompleteEvidence` fail-closed:** Eviction prunes lowest-priority historical tool-output projections and distant RAG chunks first while protecting pinned system instructions, the active user turn, and high-priority Backstage Catalog entity metadata—subject to `requireCompleteEvidence: true` fail-closed rules (`RFC-500` Protected Payload Classes): when complete evidence is mandated, the compiler MUST NOT silently drop required evidence to fit the window; it fails closed (typed `PlatformError` / `ask_questions`) instead.
+
 * **IDP Operational Log Protection:**
   * Verbose operational artifacts (e.g., Kubernetes pod logs, Terraform plan diffs, stack traces) are assigned lower retention priority and bounded token caps so a single noisy tool response never overflows the model context window or evicts invariant system guardrails, user instructions, or core Backstage Catalog entity metadata (`catalog-info.yaml` ownership, lifecycle, and dependency graph).
 
@@ -789,6 +791,8 @@ To avoid paying a high baseline token tax from eagerly injecting every organizat
 
 #### Reconciliations & Hardening Notes (Prototype vs. Target Standard)
 1. **Treat Entity-Sourced `SKILL.md` & TechDocs as Untrusted Data (Prompt-Injection Boundary):** Because `catalog-info.yaml` annotations and repository `SKILL.md` files can be edited by arbitrary repo contributors, lazily loaded skills must **never** be concatenated into the privileged `instructions` (system) role. Render them inside delimited, lower-trust data blocks (``), enforce strict token/byte ceilings, and run prompt-injection/secret scanning before prompt assembly.
+2. **RFC-003 admission gate before trusted instructions:** Lazily loaded entity-scoped instructions/runbooks (`applicableEntityKinds`, `backstage.io/techdocs-ref`, `agent.io/skills`) MUST pass `RFC-003` admission/digest verification (`contentSha256` + deterministic fixture validation) before acting as trusted skill instructions. Unvetted repository or entity-annotation runbooks MUST either be blocked or rendered strictly inside delimited `<untrusted_data>` reference blocks—never promoted to privileged `system` instructions or capability grants (`allowed-tools` enforcement remains at dispatch).
+
 2. **Annotation Key Compliance:** Custom annotation keys (e.g., `agent.io/skills`) must strictly follow Backstage's DNS-prefixed metadata naming rules (`[a-z0-9.-]+/[a-zA-Z0-9._-]+`, max 63-char name segment).
 
 ### Structured, Schema-Enforced Context Compaction (`summarizer.ts` Pattern)
@@ -807,6 +811,8 @@ Rather than compressing long conversation transcripts into free-form prose summa
      * `RELEVANT_SNIPPETS` — Minimal, exact log lines, error codes, or identifiers required for upcoming steps.
 * **Dead-End Pruning & Latest-Decision Precedence:**
   * The compaction prompt explicitly instructs the summarizer model to **discard superseded hypotheses, failed retry loops, and obsolete tool outputs**, prioritizing the most recent verified decisions so the agent does not re-enter resolved failure loops.
+  * **Exact-invariant preservation & validation fail-closed:** The Zod-validated working-state summary MUST preserve exact `ArtifactRef` handles, entity/resource identifiers, and negations/constraints verbatim while discarding superseded troubleshooting dead ends—and if Zod schema validation fails, compaction fails closed, leaving prior session context unchanged (typed `PlatformError` / `AgentStreamPart` `run.error`, never a silent empty summary), matching §Safe Context Window Compaction above.
+
 
 #### Reconciliations & Hardening Notes (Prototype vs. Target Standard)
 1. **Treat Transcript Tool Outputs as Untrusted Input During Summarization:** Because raw tool outputs in the transcript may contain prompt-injection strings from external repositories or logs, run the compaction model with strict system framing (`instructions`) treating the transcript purely as passive data, and run PII/PHI/Secret redaction over the resulting structured summary before persisting to `SessionStore` or `CheckpointStore`.
@@ -837,6 +843,8 @@ Rather than relying on a purely append-only `messages[]` array where stale JSON 
   * On every turn, the prompt compiler hydrates the latest snapshot into the active state slot and **deduplicates or supersedes** earlier snapshots of the same resource key (`entityRef`, `deploymentId`, `prRef`), ensuring the model never acts on three-turn-old infrastructure state.
 * **Prompt-Cache Prefix Preservation:**
   * Place invariant system instructions, compliance rules, and active tool cluster schemas in the **static prefix** (preserving provider prompt-cache hits) while placing refreshed live state slots immediately after the cached prefix boundary so freshness does not invalidate the entire prompt cache on every step.
+  * **Outbound-projection view (no canonical mutation):** `stateSlots[resourceKey]` (`(entityRef, resourceType)` / `(entityRef, deploymentId, prRef)`) is assembled as a derived outbound-projection view placed immediately after the static system/tool cache prefix, superseding stale snapshots of the same `resourceKey` in the model prompt without mutating append-only `SessionStore` history or busting the static prefix cache.
+
 
 #### Reconciliations & Hardening Notes (Prototype vs. Target Standard)
 1. **Temporal Activity Boundary & Replay Snapshotting:** In Temporal-backed workflows, live state refreshes (fetching updated Catalog entities or deployment status) must execute **inside Temporal activities** (never directly inside deterministic workflow replay functions) and record the resolved state hash/snapshot in `CheckpointStore` / `AuditLogSink` so post-incident replays know the exact state the model observed on turn $N$.
@@ -870,6 +878,8 @@ Before spinning up an expensive, multi-step autonomous reasoning loop, incoming 
   * **`@scaffolder` (Deterministic Form/Template Flow):** Routes service creation requests to a schema-guided Scaffolder parameter-extraction and validation flow with approval gates.
   * **`@ops` (Full Multi-Step Durable Agent Loop):** Routes complex incident triage and remediation requests into the full Temporal-backed multi-step reasoning harness with Stop Hooks and scoped agent handoffs.
 * **Hardening Note:** Regardless of which intent fast-path is selected, the request must still execute full `httpAuth` identity extraction, `PermissionsService` authorization, PII/PHI egress redaction, and `AuditLogSink` logging—fast-path routing reduces LLM token/loop cost, never compliance or RBAC checks.
+* **Ambiguity fallback to the read-only General Assistant:** When pre-loop `IIntentService` classification is ambiguous or low-confidence (no explicit `@participant` mention or `/command`, or a low-confidence classifier result), routing MUST default to the read-only `default-general-assistant` (`effect: 'read'`, `3.6.PL-20`)—never escalate to `write`-capable workflows such as `@scaffolder`/`@ops` on a guess. Clarification via `ask_questions` (`CF-14`) remains available; the General Assistant handoff (read-only discovery + one-click follow-up chip) preserves the request without widening authority.
+
 
 ### Multi-Anchor Sliding Prompt Cache Breakpoints & Prefix Stability
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 14: Multi-Anchor Sliding Cache Breakpoints & Cache Diffing) -->

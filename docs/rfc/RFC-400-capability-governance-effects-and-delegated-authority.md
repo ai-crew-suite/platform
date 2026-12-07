@@ -213,6 +213,8 @@ export interface CapabilityGateway {
   /** Phase 1 of a two-phase write: validate args against slotProvenance,
       evaluate policy, and produce a preview/dry-run artifact (ArtifactRef)
       plus baseline concurrency token. Performs no external mutation. */
+  /** `stage()` records the baseline concurrency token (`etag` / Git `baseSha` / K8s `resourceVersion`) and, where reversible compensation is supported, a pre-mutation baseline snapshot `ArtifactRef` captured before mutation, so `compensate()` can execute deterministic workflow-level compensation on post-condition verification failure or reviewer rejection/revert — without rewinding Temporal execution (`RFC-501` / `ADR-006`: standalone `CheckpointStore` retired, `.checkpoint()` never rewinds). */
+
   stage(context: GatewayContext, request: StageRequest): Promise<StageResult>;
 
   /** Phase 2: re-evaluate kill switches + cascade immediately before mutation,
