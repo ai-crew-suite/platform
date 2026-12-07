@@ -530,7 +530,7 @@ Requirements that depend on open decisions are marked `Scope: Undecided` and lin
 
 ### Resolved — SD-09: MCP Support at Launch (Both Directions)
 
-- **Status:** **Resolved → §9 `OOS-03`** (2026-11-30). The subsystem 04 and 07 MCP scope question is closed. This product-scope decision is recorded directly here; no ADR is created for SD-09. The exclusion is permanent: it is recorded in §9 (Out of Scope / Explicit Non-Goals), not as a deferral.
+- **Status:** **Resolved → §9 `OOS-03`** (2026-11-30). The subsystem 04 and 07 MCP scope question is closed. This product-scope decision is recorded directly here; no ADR is created for SD-09. The exclusion is permanent: it is recorded in §9 (Out of Scope / Explicit Non-Goals), not as a deferral. **Offline SDK docs boundary (WB22, additive; SD-09 unchanged, no V1 scope expansion):** any future offline local docs/TypeScript-signature helper for Workflow SDK authoring is strictly read-only, version-pinned to public SDK/capability-pack contracts with zero network calls, zero tenant data, and zero runtime agent `CapabilityGateway` execution authority.
 - **Decision:** Model Context Protocol (MCP) support is **permanently excluded in both directions** (§9, `OOS-03`). The platform neither consumes external MCP servers as tool providers nor exposes its own workflows, agents, tool registries, or capabilities as an MCP server.
 - **Canonical tooling scope:** At launch, all agent tools and external integrations are authored and executed through the platform's native tool/capability registry, driver abstractions, and Temporal Activity model (CD-17). `CapabilityGateway` remains the governed dispatch point for those native capabilities.
 - **Explicit non-goals (recorded in §9 as `OOS-03`):**

@@ -390,8 +390,8 @@ export interface AttemptSettlement {
 
 | Check | Proposed mechanism |
 | :-- | :-- |
-| Replay compatibility | CI replays recorded workflow histories (Temporal replay testing, e.g., `Worker.runReplayHistories`) against the current interpreter bundle. Any nondeterminism fails the build. |
-| Byte-identical replay | Scripted model and fake drivers. Deterministic clock and ID seeds. State and event output compared against the baseline. |
+| Replay compatibility | CI replays the immutable, synthetic/sanitized per-release Temporal Event History corpus (`Worker.runReplayHistories`, WB18) covering every in-flight orchestration path (`loops`, `child workflows`, `retries`, `approval expiry/races`, `compensation`, `cancellation`, `continueAsNew`, `patched()` branches) against the current interpreter bundle — published baselines never overwritten, no unredacted production histories committed. Any nondeterminism fails the build. |
+| Byte-identical replay | Scripted model and fake drivers. Deterministic clock and ID seeds. State and event output compared against the baseline (determinism including uncached `maxCachedWorkflows: 0`), AND semantic outcome equivalence asserted. Forward-compatible worker rollout ordering enforced by `minCompatibleWorkerVersion`. |
 | Crash after external success | Fault injection kills the attempt after `EXT` succeeds but before ledger `applied`. Asserts exactly one external write and the reconciled result. |
 | Unknown outcome | `reconcile` returns `unknown`. Asserts no automatic re-dispatch, `AWAITING_RECONCILIATION`, and no success-shaped event. |
 | Retry multiplication bound | Persistent `5xx` across all candidates. Asserts total upstream calls ≤ `maximumAttempts × inCallCandidateLimit`. |
@@ -567,7 +567,7 @@ Time-skipping test environments (02 §Virtual Time Advancement) cover backoff, c
 - **Replay determinism:**
   - Only platform interpreter code runs in the workflow. Author closures are recorded Activity results.
   - Keys and call ordinals are workflow-computed and recorded.
-  - CI replay tests (§2.10) gate interpreter changes.
+  - CI replay tests (§2.10) gate interpreter changes — per-release immutable synthetic/sanitized corpus (WB18), semantic outcome equivalence in addition to determinism (`maxCachedWorkflows: 0`), and `minCompatibleWorkerVersion` rollout ordering.
   - Risk: a retried Activity routed to a worker with a different handler revision. BD-04 must guarantee attempt-level revision pinning (version-pinned queues or worker versioning).
 - **Crash windows:**
   - *Before ledger `dispatching`:* safe retry.
