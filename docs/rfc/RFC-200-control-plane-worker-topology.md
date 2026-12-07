@@ -1,13 +1,13 @@
 # RFC-200: Control-Plane and Worker Topology
 
-- **Status:** Draft
+- **Status:** Accepted → [ADR-020](../adr/ADR-020-control-plane-and-worker-topology.md)
 - **RFC ID:** `RFC-200`
 - **Originating Subsystem:** 02 Durable Execution Engine (BD-04 lists 02 as its expected first pass)
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 04 (capability adapters on workers) and 05 (store bindings on workers) consume the worker composition contract but don't define it.
 - **Related Candidates:** BD-04 (resolves). CF-01 and SD-02 (resolved: dedicated out-of-process Temporal worker pools connected to an external Temporal service only; no embedded worker or bundled server fallback). Answers RFC-002 Q15 (revision pinning per attempt). Consumes CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15 and ADR-001 (single-organization tenancy and administrative boundaries). Coordinates with BD-05 (identity crossing the boundary), BD-02 (stores and run state), BD-06 (event transport), SD-10 (local task queues), SD-11 (sandbox fleet), SD-19 (resolved → [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md); Tier 2 `DefinitionManifest`/`graphIR`, `RunEnvelope` `@internal`), SD-21 (product rollout governance).
 - **Related Capability Map IDs:** `3.1.PL-01` (`.compile` output split only), `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01` (worker-topology half only), `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`
 - **Dependent REQ IDs:** `TBD`
-- **Target ADR(s):** `TBD`
+- **Target ADR(s):** [ADR-020](../adr/ADR-020-control-plane-and-worker-topology.md)
 
 ## 1. Problem Statement & Constraints
 
@@ -52,10 +52,10 @@ These choices change deployment artifacts, scaling signals, failure blast radius
 | CD-13 / CD-14 | Fixed extension points. Invalid configuration or registration fails boot. Registries freeze after boot. |
 | CD-15 | A representative upgrade must preserve workflow definitions and **in-flight runs**. |
 | 06 §Lightweight `@temporalio/client` Gateway | The control plane talks to Temporal through `@temporalio/client` and returns `202 Accepted`. |
-| RFC-001 §2.2 (Draft) | Zones A–D. The Backstage backend and each worker process are separate **composition roots** (Zone D) that bind the same Zone A ports. |
+| RFC-001 §2.2 / [ADR-019](../adr/ADR-019-portable-core-and-controlled-middleware.md) (`Accepted`) | Zones A–D. The Backstage backend and each worker process are separate **composition roots** (Zone D) that bind the same Zone A ports. |
 | RFC-002 §2.1 (Draft) | Only platform interpreter code runs in the workflow isolate. The Graph IR is pinned at run start and never re-read live during replay. All attempts of an Activity run the same handler revision. |
 
-RFC-001 and RFC-002 are still `Draft`. This RFC builds on their proposals. If either changes, §2.3 and §2.5 must be re-checked.
+RFC-001 is `Accepted → ADR-019` ([ADR-019](../adr/ADR-019-portable-core-and-controlled-middleware.md)). This RFC builds on its proposals. If it changes, §2.3 and §2.5 must be re-checked.
 
 ### 1.4 Scope
 
@@ -193,7 +193,7 @@ Temporal documents that a Pinned workflow completes on the Deployment Version wh
 
 **Upgrade path for long runs (CD-15):** Runs can suspend for days on approval or re-consent (`3.2.PL-03`, `3.2.PL-17`). Pinning means the old version must stay deployed until its pinned runs finish. Proposal:
 
-1. **Default:** Keep each deployment version polling until Temporal reports it drained. Old versions may scale down to a minimal poller set `[TBD: threshold]`.
+1. **Default:** Keep each deployment version polling until Temporal reports it drained. Old versions may scale down to a minimal poller floor of `1` poller replica per required queue class while `drainageStatus !== 'DRAINED'`. The default version retention ceiling is `maxSuspensionTtl + 5d` (default `35 days` given the `30-day` human-suspension TTL in `3.2.PL-03` / `3.2.PL-17`, configurable up to `95 days`). At the ceiling, fire an operator alert for explicit audited per-run choice (`extend`, `.configureVersion` migrate per ADR-017, or audited terminate — never silent re-routing).
 2. **Upgrade on `continueAsNew`:** At safe points (for example, history-size rollovers already required by 02 §Temporal Production Safeguards), the interpreter may continue-as-new onto the Current version. It may do so only if the Current version serves the **same** `(revision, handlersDigest)`. Moving a run to a *different* revision is a mid-flight migration (`.configureVersion`, resolved SD-15 / ADR-017), not a deployment concern.
 3. **Retention ceiling:** If a version must be retired before it drains, an operator action lists its open runs and chooses, per run, between waiting, terminating with an audited reason, or migrating (resolved SD-15 / ADR-017 ships). Nothing is silently re-routed (Q7).
 4. **Interpreter fixes:** Platform interpreter changes still use `patched` / `getVersion` (RFC-002 §2.7), so that an upgrade-on-continue-as-new and any future Auto-Upgrade adoption stay replay-safe.
@@ -257,7 +257,7 @@ Launch proposal, with namespacing and exact names left to the 02 pass:
 | Phase | Dedicated worker pool |
 | :-- | :-- |
 | **Startup** | Validate config → install OTel and Temporal `Runtime` in the worker composition root → bind ports → verify manifest digests → register with catalog → start polling the external Temporal service → readiness `ready`. Backstage starts independently as a client-only control plane. **WB30 (additive):** boot also runs the `activityInfo()` bundle smoke test and single-version `@temporalio/*` lockfile check, failing readiness on failure. |
-| **Drain** (`SIGTERM` / rollout) | Readiness flips → `worker.shutdown()` stops polling → in-flight Activities get a bounded grace period, heartbeat, and run `ctx.lifecycle` shutdown hooks (02 §Worker Graceful Shutdown) → flush telemetry → exit. Grace period < orchestrator termination grace `[TBD: threshold]`. |
+| **Drain** (`SIGTERM` / rollout) | Readiness flips → `worker.shutdown()` stops polling → in-flight Activities get a bounded grace period, heartbeat, and run `ctx.lifecycle` shutdown hooks (02 §Worker Graceful Shutdown) → flush telemetry → exit. `workerShutdownGracePeriodMs` MUST be strictly less than the container orchestrator's pod termination grace period by an explicit safety buffer (default `25s` worker drain grace inside a `30s` Kubernetes `terminationGracePeriodSeconds`, configurable per pool for long-running Activities). |
 | **Abandoned work** | Heartbeat and `scheduleToClose` timeouts return work to Temporal. Recovery semantics belong to RFC-002 and pass 02. Topology guarantees that a worker death never needs a control-plane action to resume pinned runs while the version still has pollers. **WB25 (additive):** timeouts resolve from the frozen, boot-validated Activity profile (full suite, `02:211`); long Activities heartbeat and honor cooperative cancellation and emit the sanitized `(occurrenceId, safeDisplayLabel)` `summary` (02:1388). |
 | **Version retirement** | See §2.5 (drain status, retention ceiling, audited operator action). |
 
@@ -497,17 +497,17 @@ export interface HandlerActivityInput {
 - [x] **Q1 — SD-02 wording (PO):** Resolved. Worker placement and Temporal service bundling are both fixed: dedicated out-of-process workers and an external Temporal service only; no server is bundled inside or alongside Backstage.
 - [x] **Q2 — SD-02 answer (PO):** Resolved as A2, dedicated only everywhere. A1 and A3 are rejected.
 - [x] **Q3 — Single-node evaluation installs:** Resolved by A2. Evaluation installs use separate dedicated worker processes and an external Temporal service; co-location is not permitted. SD-07 (resolved — zero bundled vendor drivers; §9 `OOS-14`) owns the required fixtures via synthetic/in-memory fake drivers + the `3.7.PL-15` contract test suite, with concrete vendor fixtures in the separate `foundry` repository.
-- [ ] **Q4 — Extension point fate:** Under B1, retire `agentWorkflowExtensionPointRef`, or keep it as a manifest-only registration path for Backstage-hosted catalogs? Coordinate with RFC-001 §2.6 and CD-13.
+- [x] **Q4 — Extension point fate:** Retire `agentWorkflowExtensionPointRef` (full **Option B1**); Backstage discovers runnable definitions exclusively via the Revision Catalog fed by `DefinitionManifest` registration, keeping the fixed Backstage extension-point set (`CD-13`) strictly to `runtimeStoreExtensionPoint` and `AuditLogSink` (`ADR-019` / `3.6.PL-12`).
 - [x] **Q5 — Revision identity (with `3.1.PL-05`, SD-19):** **Resolved by [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md):** canonical identity is `(definitionId, manifestDigest, handlersDigest)`; `handlersDigest` hashes the compiled worker handler bundle (bundle digest) and is part of the revision identity.
-- [ ] **Q6 — Catalog feed:** Worker registration at boot (proposed), CI publication, or both? Where is the catalog stored (BD-02)?
-- [ ] **Q7 — Version retention ceiling:** Maximum time a draining version is kept `[TBD: threshold]`. What the operator action offers when the ceiling is reached. Whether this ties to the maximum suspension TTL in `3.2.PL-03` / `3.2.PL-17`.
-- [ ] **Q8 — Worker Versioning readiness:** Spike confirming the target Temporal server, Temporal Cloud, and TypeScript SDK support Worker Deployments with Pinned behavior, drainage status, and upgrade-on-continue-as-new. If not, fall back to C2.
+- [x] **Q6 — Catalog feed:** Mandatory idempotent worker boot registration (`POST /internal/v1/revisions/register`) + optional CI/GitOps pre-publish to the same idempotent endpoint, persisted in PostgreSQL (`RevisionCatalogStore`, `NOT NULL` tenant/org scope per `ADR-001`), with `POST /runs` servability gated on Temporal's live Worker Deployment API showing at least one `Current` or `Ramping` deployment version serving that `(revision, handlersDigest)`.
+- [x] **Q7 — Version retention ceiling:** `1` minimal poller replica per required queue class while draining; default retention ceiling = `maxSuspensionTtl + 5d` (`35 days` default); at ceiling, fire an operator alert and present explicit audited per-run choices in `3.6.PL-09.1` (extend retention, migrate via `.configureVersion` per `ADR-017`, or terminate with an audited reason in `AuditLogSink`)—never silent re-routing.
+- [x] **Q8 — Worker Versioning readiness:** Adopt **Option C1** (`WorkerDeployment` + `VersioningBehavior.PINNED`, Temporal Server `>= 1.29.1`, Temporal Cloud, and `@temporalio/worker` `>= 1.12.0`) gated on a required pre-GA verification spike; retain **Option C2** (version-suffixed task queues `…-v{buildId}`) solely as the documented fallback for legacy self-hosted Temporal servers `< 1.29.1`, preserving identical Invariants V1 and V2.
 - [x] **Q9 — Co-located resource reuse:** Closed by SD-02. There is no co-located worker, so all workers open or access resources through their own out-of-process composition root and explicit adapters.
-- [ ] **Q10 — Per-provider queues at launch:** Adopt `act.provider.<instance>` at launch (it affects RFC-002 Q5's cooldown effectiveness), or defer?
+- [x] **Q10 — Per-provider queues at launch:** Adopt `act.provider.<instance>` as an opt-in per-connector queue routing class at launch (defaulting to `act.capability` when no per-provider instance override is configured), isolating rate-limited upstream connectors (`ADR-014`).
 - [x] **Q11 — Co-located startup coupling:** Closed by SD-02. Backstage and workers have independent process lifecycles; no co-located worker can affect Backstage boot. Worker configuration still fails that worker's boot under CD-14.
-- [ ] **Q12 — Enforcing V1:** How deployment tooling proves every handler queue is polled by every serving version (deploy-time check against Temporal's deployment description, CI manifest check, or both).
-- [ ] **Q13 — Internal service API scope (BD-05 / SD-13):** Which worker-to-control-plane bridges exist at launch (permission evaluation, profile lookup, registration only)? Their authentication mechanism.
-- [ ] **Q14 — Worker configuration source:** Should workers load the Backstage config schema (`app-config` with `config.d.ts` validation) for parity, or a separate worker config schema?
+- [x] **Q12 — Enforcing V1:** Dual-gate enforcement: (1) CI manifest validation verifying every queue class referenced by `DefinitionManifest` steps is declared in the worker deployment manifest, plus (2) pre-promotion `DescribeWorkerDeploymentVersion` poller verification confirming active pollers on every required queue before setting `Current` or `Ramping`, backed by (3) runtime V2 `handlersDigest` rejection (`revision_unavailable`).
+- [x] **Q13 — Internal service API scope (BD-05 / SD-13):** Closed 3-endpoint V1 surface (`/internal/v1/revisions/register`, `/internal/v1/authorize/evaluate`, `/internal/v1/tokens/exchange`), called only from Activities, authenticated via workload mTLS or short-lived signed service JWT + verified `(tenantId, runId)` envelope (`ADR-015` / `RFC-201`), fail-closed (`503` retryable dependency failure on control-plane outage).
+- [x] **Q14 — Worker configuration source:** Standalone typed `WorkerRuntimeConfig` validated at worker boot (`CD-14`) without `@backstage/config-loader`, sharing the unified Temporal Connection/TLS/mTLS validator (`WB39`) and store/OTel schema contracts with the Backstage control plane.
 
 ## 6. Subsystem Responsibility & Target REQ Mapping
 
@@ -567,5 +567,6 @@ To be finalized once the RFC converges. All REQ IDs are `TBD` until the SUBSYSTE
 - **Canonical topology:** The Backstage backend is a Temporal client and event-streaming control plane only. Dedicated out-of-process worker pools execute all workflows and Activities against an external Temporal service.
 - **Local development parity:** The existing Docker Compose stack runs the standard Temporal container alongside other infrastructure dependencies, with separate dedicated worker processes. The former Temporal CLI dev-server proposal and all embedded/co-located alternatives were removed from the active architecture.
 - **Resolved checklist items:** Q1, Q2, Q3, Q9, and Q11 are closed by SD-02. Q8's possible C2 fallback concerns only version-suffixed task queues if Worker Versioning is unavailable; it does not permit embedded execution or a bundled Temporal server.
-- **SD-19 / CD-15 resolved (2026-12-04) → [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md):** Q5 closed; Tier 2 revision identity `(definitionId, manifestDigest, handlersDigest)` and the CD-15 three-part Upgrade-Evidence Bar are locked. Remaining open questions retain their IDs (Q4, Q6–Q8, Q10, Q12–Q14) and must supply the bar's `[TBD: threshold]` values (Q7 retention ceiling, minimal draining pollers) before execution.
+- **SD-19 / CD-15 resolved (2026-12-04) → [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md):** Q5 closed; Tier 2 revision identity `(definitionId, manifestDigest, handlersDigest)` and the CD-15 three-part Upgrade-Evidence Bar are locked.
+- **RFC-200 accepted (2026-12-07) → [ADR-020](../adr/ADR-020-control-plane-and-worker-topology.md):** Q1–Q14 all resolved. Q7 retention ceiling fixed at `maxSuspensionTtl + 5d` (`35 days` default, `1` minimal poller replica per required queue class while draining) and §2.10 shutdown grace fixed at `25s < 30s`; Q8 gates GA on the required pre-GA verification spike with Option C2 retained only as the legacy `< 1.29.1` fallback. No `[TBD: threshold]` placeholders remain.
 

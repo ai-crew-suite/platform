@@ -27,6 +27,7 @@ An `ADR-###` captures the final architectural choice, rationale, rejected altern
 | [ADR-017](./ADR-017-advanced-builder-primitives-streaming-and-version-migrations.md) | `advanced-builder-primitives-streaming-and-version-migrations` | 01 Workflow Authoring & Graph Definition SDK | Accepted | None (direct decision) | SD-15; `3.1.UR-01`; BD-03 (consumed as resolved) | 01, 02, 06, 07 |
 | [ADR-018](./ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md) | `public-stable-surfaces-and-upgrade-evidence-bar` | 01 Workflow Authoring SDK | Accepted | None (direct decision) | SD-19; CD-15; `3.1.PL-05`; `3.2.PL-08` (resolves RFC-001 Q2/Q10 and RFC-200 Q5) | 01, 02, 04, 05, 06, 07 |
 | [ADR-019](./ADR-019-portable-core-and-controlled-middleware.md) | `portable-core-and-controlled-middleware` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-001 | BD-08; BD-11; CF-04 (remaining middleware/extension portion of `3.1.UR-06`; tracing-hook portion resolved by ADR-003); `3.3.UR-07`; `3.6.PL-12` (zone placement constraint); `3.7.PL-17` (architecture lint gate rules) | 01, 02, 03, 06, 07 |
+| [ADR-020](./ADR-020-control-plane-and-worker-topology.md) | `control-plane-and-worker-topology` | 02 Durable Execution Engine | Accepted | RFC-200 | BD-04; CF-01 (with SD-02); RFC-002 Q15 (revision pinning per attempt); `3.1.PL-01` (`.compile()` split); `3.2.PL-01`; `3.2.PL-13`; `3.2.PL-16`; `3.2.UR-01` (worker-topology half); `3.6.PL-01`; `3.6.PL-09.1`; `3.7.PL-11` | 01, 02, 04, 05, 06, 07 |
 
 ## What Belongs in an ADR
 
