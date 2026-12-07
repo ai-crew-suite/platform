@@ -1,13 +1,13 @@
 # RFC-201: Tenant/Principal Identity and Credential Delegation
 
-- **Status:** Draft
+- **Status:** Accepted → [ADR-021](../adr/ADR-021-tenant-principal-identity-and-delegation.md)
 - **RFC ID:** `RFC-201`
 - **Originating Subsystem:** 02 Durable Execution Engine (BD-05 lists 02 as its expected first pass)
 - **Impacted Subsystems:** 02 Durable Execution Engine, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 01 (data-sensitivity routing inputs) and 03 (per-tenant model routing inputs) consume the tenant reference but don't define it.
 - **Related Candidates:** BD-05 (resolves). OWN-12 (proposes the owner split). CF-05 (resolved by [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md)). SD-08 (resolved by [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md); day-one providers GitHub and Atlassian (Jira/Confluence) for `user` standing). SD-01 (resolved by ADR-001; this RFC implements its tenancy contract rather than comparing tenancy models). SD-03 (resolved: Mem0 is a core launch dependency; this RFC supplies its verified tenant/principal scope inputs). Fills the `RunEnvelope` identity slot and answers Q13 of RFC-200. Supplies the re-consent vs. revocation inputs that RFC-002 classifies. Consumes CD-04, CD-07, CD-08, CD-09, CD-12, CD-13, CD-14, CD-17. Coordinates with BD-02 (authoritative run record and Mem0/state lifecycle), BD-06 (stream authorization), BD-07 / SD-13 (policy and approval authority — **not decided here**), BD-09 (redaction), OWN-05 (audit schema), OWN-06 (child-run narrowing), SD-04 (resolved 2026-12-04: Backstage UI + headless REST/SSE + `AgentWebhookExtensionPoint`; `DF-19` / `OOS-15`), SD-09 (resolved: MCP is excluded in both directions as a permanent non-goal, §9 `OOS-03`; no MCP identity-forwarding contract is required), SD-10 (local execution), SD-14 (compliance posture, BYOK).
 - **Related Capability Map IDs:** `3.1.PL-06` (tenant context only), `3.2.PL-17`, `3.4.PL-02` (tenant and run-binding checks only), `3.4.PL-08`, `3.4.UR-03` (options only), `3.5.PL-07` (scope keys only), `3.6.PL-07`, `3.6.PL-20`, `3.6.UR-07` (tenant reference only), `3.7.PL-06`, `3.7.PL-12`
 - **Dependent REQ IDs:** `TBD`
-- **Target ADR(s):** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (tenancy only); [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md) (Token Broker custody, `KeyProtectionProvider`, `CredentialExchangeAdapter`, custody modes; resolves SD-08, CF-05, `3.4.UR-03`)
+- **Target ADR(s):** [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (tenancy only); [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md) (Token Broker custody, `KeyProtectionProvider`, `CredentialExchangeAdapter`, custody modes; resolves SD-08, CF-05, `3.4.UR-03`); [ADR-021](../adr/ADR-021-tenant-principal-identity-and-delegation.md) (identity carrier, run-record binding, standing/anti-substitution, access-loss classification, unattended authority, and internal service authentication; resolves BD-05, OWN-12, Q1–Q17)
 
 ## 1. Problem Statement & Constraints
 
@@ -55,11 +55,11 @@ RFC-200 reserves a `RunEnvelope` slot for identity and an internal worker → co
 | ADR-001 | One installation represents one organization by default. `TenantRef` is a required, non-empty opaque administrative boundary resolved server-side; multi-organization SaaS is out of scope. |
 | SD-03 (resolved) | Mem0 is a core platform dependency at launch. Its governed cross-run long-term memory ships alongside session/checkpoint state and stateless RAG; all Mem0 operations and storage partitions enforce the verified tenant and applicable principal/scope boundaries. |
 | P14 (§5 table) | Just-in-time credential resolution, a `reauth_required` pause with verified resume, **no fallback to broader credentials**, and separate audit facts for actor, credential standing, and approval. |
-| RFC-001 (Draft) | Identity-reference propagation is a Lane 3 infrastructure interceptor from a closed platform list. Lane 1 (author middleware) can't obtain credentials. |
-| RFC-002 (Draft) | Each attempt re-mints credentials and re-checks standing and RBAC; a retry never reuses a token. Principal-specific auth failures are `suspend` or `terminal`, never failover or cooldown. |
-| RFC-200 (Draft) | The control plane and workers are separate composition roots. Workers reach the control plane only through a service-authenticated internal API, called from Activities, that authorizes the **run's** principal and tenant, not the worker's identity alone. |
+| RFC-001 (Accepted → [ADR-019](../adr/ADR-019-portable-core-and-controlled-middleware.md)) | Identity-reference propagation is a Lane 3 infrastructure interceptor from a closed platform list. Lane 1 (author middleware) can't obtain credentials. |
+| RFC-002 (Accepted → [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md)) | Each attempt re-mints credentials and re-checks standing and RBAC; a retry never reuses a token. Principal-specific auth failures are `suspend` or `terminal`, never failover or cooldown. |
+| RFC-200 (Accepted → [ADR-020](../adr/ADR-020-control-plane-and-worker-topology.md)) | The control plane and workers are separate composition roots. Workers reach the control plane only through a service-authenticated internal API, called from Activities, that authorizes the **run's** principal and tenant, not the worker's identity alone. |
 
-RFC-001, RFC-002 and RFC-200 are still `Draft`. If their contracts change, §2.5, §2.6 and §2.12 must be re-checked.
+RFC-001 (Accepted → ADR-019), RFC-002 (Accepted → ADR-014) and RFC-200 (Accepted → ADR-020) are accepted; §2.5, §2.6 and §2.12 are aligned with their contracts, and any future contract change requires re-checking those sections.
 
 ### 1.4 Scope
 
@@ -78,7 +78,7 @@ RFC-001, RFC-002 and RFC-200 are still `Draft`. If their contracts change, §2.5
 
 ## 2. Proposed Architecture & Shared Contracts
 
-Everything in this section is a proposal except the accepted tenancy invariants imported from ADR-001 and the Token Broker custody / credential-exchange contracts accepted by ADR-015 (§2.6–§2.10, §2.14: `TokenBroker`, `CredentialExchangeAdapter`, `CredentialStore`, `KeyProtectionProvider`, custody modes). Recommendations are marked; the remaining identity contracts are not approved.
+Everything in this section is accepted by [ADR-021](../adr/ADR-021-tenant-principal-identity-and-delegation.md), incorporating the accepted tenancy invariants imported from ADR-001 and the Token Broker custody / credential-exchange contracts accepted by ADR-015 (§2.6–§2.10, §2.14: `TokenBroker`, `CredentialExchangeAdapter`, `CredentialStore`, `KeyProtectionProvider`, custody modes). Recommended options in §3 are normative; rejected options are recorded for traceability.
 
 ### 2.1 Vocabulary
 
@@ -113,7 +113,7 @@ This table is the core of the contract. It extends CD-08 with explicit per-carri
 | Field | Start args (`RunEnvelope`) | Activity / workflow headers | Signals | Search attributes | Memo | Activity results / state | Logs and spans |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | `runId`, `TenantRef` | ✅ authoritative | ✅ derived copy | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Initiator / attributed actor (entity refs) | ✅ authoritative | ✅ derived copy | — | ⚠️ only if SD-14 allows indexing entity refs (Q12) | ⚠️ same as search attributes unless the codec is verified to cover memo | ✅ refs only | ✅ refs only |
+| Initiator / attributed actor (entity refs) | ✅ authoritative | ✅ derived copy | — | ❌ (Q12 resolved: entity refs excluded) | ❌ (Q12 resolved: same minimization as search attributes) | ✅ refs only | ✅ refs only |
 | Trigger (kind, `scheduleId`, `integrationId`, `deliveryId`) | ✅ | ✅ | — | ✅ | ✅ | ✅ | ✅ |
 | Connection bindings (`connectionId`, `providerInstanceId`, standing) | ✅ | ✅ derived copy | ✅ (`connectionId` only) | ❌ | ❌ | ✅ | ✅ |
 | Pinned `providerAccountId`, account login | ❌ (broker metadata only) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -126,7 +126,7 @@ Rules:
 
 1. **One authoritative carrier.** `RunEnvelope.identity` (start args) is authoritative. Headers carry a derived copy so the Lane 3 interceptor (RFC-001) can bind context without parsing args. Headers are recorded in history too, so they get exactly the same content rules (resolves I1).
 2. **Immutable for the run.** `RunIdentity` never changes after admission, including across `continueAsNew` and child runs (§2.11). Reconnecting an account doesn't change the binding (§2.10), so no state mutation is needed on resume.
-3. **Search attributes are the most exposed carrier.** They're readable by anyone with namespace visibility access and aren't codec-encoded. Restrict them to `runId`, `TenantRef`, trigger, and definition fields unless SD-14 approves more (Q12).
+3. **Search attributes are the most exposed carrier.** They're readable by anyone with namespace visibility access and aren't codec-encoded. Restrict them to `runId`, `TenantRef`, trigger, and definition fields only (Q12 resolved: entity refs, connection IDs, and other identity data are excluded from search attributes and memo; they appear only in `RunEnvelope.identity` and the authoritative run record).
 4. **Codec server access reveals identity references.** Operators decoding payloads see entity refs and connection IDs. That's acceptable only because no credential is present; codec-server access controls stay with 07 §Temporal Codec Server Access Controls.
 5. **Enforced, not just documented.** A boundary validator rejects any `Partial<TState>` delta, signal, or Activity result containing a `SecretEnvelope` or a value matching credential detectors (02 §Checkpoint & State-Patch Secret Rejection Guard; 07 §Ephemeral Secret Envelopes & Zero-Token Serialization Guardrails). Detection rules come from BD-09.
 
@@ -219,7 +219,7 @@ Rules:
 - **Standing is chosen per call by declaration and policy, never by failure.** If `user` standing fails for any reason, the result is an access-loss outcome (§2.10). It never becomes `service` (P14; 04 §Just-In-Time Credential Resolution; 04 §Token Broker Delegation Precedence).
 - **The capability declares; policy narrows.** A descriptor's `standing` lists what it supports; policy decides what this caller may use. The effective set can only shrink (governance RFC).
 - **Standing is part of cache identity.** Capability response caches key on tenant, principal or service scope, and connection (04 §Recommended Tool Architecture, two-tier caching; 04 §Capability Response Caching via Backstage `CacheService`).
-- **Platform model credentials are not standing.** Model provider keys are deployment credentials selected by credential profile (RFC-002 §2.8). Tenant-supplied provider keys (`3.6.UR-07`) would be runtime-managed secrets under §2.9 with service standing, scoped to the ADR-001 administrative boundary and principal. Q15 covers the remaining registry-design choices, not the tenancy model.
+- **Platform model credentials are not standing.** Model provider keys are deployment credentials selected by credential profile (RFC-002 §2.8). Tenant-supplied provider keys (`3.6.UR-07`) are runtime-managed secrets under §2.9 with service standing, scoped to the ADR-001 administrative boundary and principal (Q15 resolved).
 
 ### 2.8 Custody modes (resolved by ADR-015)
 
@@ -265,7 +265,7 @@ CF-05 compresses three different seams. This RFC keeps them separate:
 
 **Associated data (resolves I12).** Bind `(TenantRef, connectionId, principal, providerInstanceId, purpose, generation)` into the payload's AEAD associated data. Do **not** bind the KEK version there. Re-wrapping replaces only the wrapped DEK; the DEK and therefore the payload ciphertext stay valid. The key provider binds its own KEK identifier into the wrapped-key envelope.
 
-**Per-tenant key domains.** `KeyContext` always carries `TenantRef`, and KMS encryption contexts, DEKs, and OAuth/PAT connection IDs are scoped to `(tenantId, principalId)` as required by ADR-001. Adapters may map the boundary to a per-tenant key (BYOK, if SD-14 includes it) or derive per-tenant keys from a shared root. Whether distinct physical per-tenant keys are mandatory depends only on SD-14 (Q13), not on the resolved tenancy model. Encryption complements, never replaces, query-level tenant predicates (07 §Regulatory Data Governance, Cryptographic Tenant Isolation).
+**Per-tenant key domains.** `KeyContext` always carries `TenantRef`, and KMS encryption contexts, DEKs, and OAuth/PAT connection IDs are scoped to `(tenantId, principalId)` as required by ADR-001. Adapters may map the boundary to a per-tenant key (BYOK, if SD-14 includes it) or derive per-tenant keys from a shared root. Q13 resolved: distinct physical per-tenant keys are optional (BYOK seam aligned with DF-13 / ADR-008), not mandatory at launch. Encryption complements, never replaces, query-level tenant predicates (07 §Regulatory Data Governance, Cryptographic Tenant Isolation).
 
 **Consent and persistence ownership (resolves I5).** The control plane (06) owns the consent UI, the authorize and callback routes, and callback binding (§2.10). At callback it hands the authorization code and PKCE verifier to the broker over the internal API and never persists or decrypts credentials itself. The broker exchanges the code, pins the account, and stores the result. "Encrypted grant persistence" moves from 06 to 04. **OAuth/re-consent callback revision pinning (normative, additive; ID and scope unchanged):** every pending OAuth/re-consent flow MUST be bound to `(tenantId, principalId, connectorId, connectorRevisionDigest, requestedScopes, callbackNonce, expiresAt)`. On callback — and again on workflow resume — the broker/control plane MUST re-verify current `PermissionsService` access for that principal against that connector, and reject the callback/resume with `flow_mismatch` (nonce/principal binding no longer matches the pending flow), `connector_changed` (the connector definition or endpoint changed mid-flow, i.e. `connectorRevisionDigest` no longer matches), or `expired` (`expiresAt` passed) if the connector definition/endpoint or principal access changed mid-flow. A rejected callback/resume MUST NOT mint or refresh credentials and MUST NOT resume the suspended run.
 
@@ -277,11 +277,11 @@ CF-05 compresses three different seams. This RFC keeps them separate:
 | :-- | :-- | :-- | :-- | :-- |
 | Access token near expiry, refresh succeeds | Broker | Transparent | — | None |
 | Broker, KMS, credential store, or policy service unavailable | Broker / gateway | Dependency failure | `retry` (with dependency) | Retries per policy; **never** "allow", never fallback |
-| Refresh rejected (`invalid_grant`), upstream grant revoked, scopes downgraded, M2 token expired, or user disconnected the account | Broker | `access_lost` (recoverable) | `suspend` | `AWAITING_REAUTH` with TTL `[TBD: threshold]`; user notified |
+| Refresh rejected (`invalid_grant`), upstream grant revoked, scopes downgraded, M2 token expired, or user disconnected the account | Broker | `access_lost` (recoverable) | `suspend` | `AWAITING_REAUTH` with TTL **7 days (`168h`)** default, configurable `1h`–`30d` (human-suspension ceiling; within ADR-020's `35d` version retention); user notified |
 | Connection lacks permissions the capability needs | Broker | `access_lost` (`insufficient_permission`) | `suspend` | `AWAITING_REAUTH`; consent asks only for the missing permissions |
 | Principal disabled or offboarded; principal loses permission to continue this run | Gateway (standing / RBAC check) | `terminal` (`access_revoked`) | `terminal` | Run ends; pending approvals cancelled; audit record |
 | Tenant disabled | Gateway | `terminal` | `terminal` | Same |
-| Admin or security revocation of a connection | Broker | See Q8 | `suspend` or `terminal` | Proposed: `terminal` for security revocation, `suspend` for routine admin disconnect |
+| Admin or security revocation of a connection | Broker | `access_lost` (`admin_revoked`) / `terminal` (`security_revoked`) | `suspend` / `terminal` | Q8 resolved: `security_revoked` → `terminal` (`access_revoked`, pending approvals cancelled); `admin_revoked` (routine admin disconnect) → `suspend` in `AWAITING_REAUTH` |
 | Run binding or tenant mismatch | Gateway / broker | `denied` | `terminal` | Security audit event; never retried |
 | `AWAITING_REAUTH` TTL elapses | Workflow timer | — | — | Run ends with `reauth_expired`; UI cards updated |
 
@@ -294,11 +294,11 @@ CF-05 compresses three different seams. This RFC keeps them separate:
 
 This removes the need for a broker signing key and is robust to forged or replayed signals. Decision E (§3) records the signed-signal alternative.
 
-**Re-check after resume.** The next capability attempt acquires a fresh credential and re-checks pre-conditions as usual (04 §Post-Pause Credential Re-Minting & Pre-Condition Re-Verification). Whether an approval granted before the pause still applies is a governance question (BD-07 / SD-13), not decided here.
+**Re-check after resume.** The next capability attempt acquires a fresh credential and re-checks pre-conditions as usual (04 §Post-Pause Credential Re-Minting & Pre-Condition Re-Verification). Whether an approval granted before the pause still applies is validated under RFC-400 / ADR-007 by a CAS (compare-and-swap) check on the approval digest and generation: resume proceeds only if the approval record is unchanged, unexpired, and the approver still holds standing; any mismatch requires fresh approval (Q16 resolved).
 
 **Revocation latency, stated honestly.** Revocation takes effect at the next broker call or standing check, which happens on every attempt. An attempt that already holds a credential can finish its in-flight request, bounded by the attempt timeout and the token's lifetime. Cutting off an in-flight request needs either provider-side revocation or an egress proxy that holds the credential (Decision B, option B3). The "Revoke Agent Credentials" break-glass control (04 §Capability-Level Kill Switches & Token Broker Emergency Revocation) therefore: marks affected connections `revoked`, invokes provider revocation where the adapter supports it, and blocks new acquisitions immediately. Kill switches that stop dispatch belong to `3.4.PL-09`.
 
-**Standing and RBAC freshness.** Per-attempt checks may use a cached decision no older than `[TBD: threshold]` (Q14). Caches are keyed by tenant and principal and never shared across tenants.
+**Standing and RBAC freshness (Q14 resolved).** `write`/`destructive` capabilities use a `0s` cache TTL (fresh evaluation on every attempt). `read` capabilities may use a bounded `30s` cache TTL, configurable `0s`–`60s`, keyed strictly by `(tenantId, principalId, capabilityId, standing, connectionId)`, never shared across tenants, and invalidated immediately on revocation or offboarding.
 
 ### 2.11 Non-interactive runs: schedules, webhooks, child runs, channels
 
@@ -307,7 +307,7 @@ Every run has an explicit initiator. Unattended runs never get an implicit ident
 - **Schedules.** Each schedule declares an `executionPrincipal`, recorded with the schedule's creator (07 §Principal Attribution for Scheduled Agent Runs):
   - *Owner:* the run's initiator is the schedule owner. The owner's standing and run-level permission are re-checked **at each fire** (admission) and each attempt. User-standing capabilities work only if the owner's connections support unattended use (M1 or M4). Under M2 the run suspends for re-consent.
   - *Service principal:* a registered service principal the owner is authorized to use. The owner is the attributed actor (`service+actor`). User-standing capabilities are unavailable.
-  - Offboarding the owner suspends or ends the schedule per Q9; it never silently continues under another identity.
+  - Q9 resolved: offboarding the owner **pauses** the schedule; it never silently continues or transfers under another identity. Resuming or transferring to an admin-selected principal requires explicit re-authorization by the (new) execution principal.
 - **Webhooks and provider callbacks.** The control plane verifies the provider signature and deduplicates the delivery (06 §Authenticated Provider Callback Ingress for Async Operations (P13)). A webhook-started run's initiator is the integration's service principal. Mapping an upstream actor to a platform user is attribution only, unless an explicit account link (resolved SD-04) and policy allow `service+actor`. A webhook payload never supplies a user ID that becomes authority.
 - **Child runs.** A child inherits `TenantRef`, initiator, and attributed actor unchanged and records `parentRunId`. It may use only connection bindings that the parent already holds; it can't start new consent flows on its own. Its capability set can only narrow; how it narrows is OWN-06 / governance (07 §Child-Run Zero-Trust Authorization & Provenance Audit (P10)).
 - **Other channels (resolved SD-04).** Headless REST/SSE clients authenticate via Backstage `httpAuth` tokens bound to `(tenantId, principalId)`; webhook ingress resolves via `AgentWebhookExtensionPoint` verified OIDC/adapter claims or a configured least-privilege service principal; third-party chat plugins call the same APIs. A channel identity, bot token, or message ID is never itself authority (`ANALYSIS_ANYTHING_LLM.md` Pass 3 §3; 07 §Multi-Client Identity Normalization & Steering Auditability). First-party Slack/Teams bot UI is deferred (`DF-19`); email ingress is excluded (`OOS-15`).
@@ -316,20 +316,20 @@ Every run has an explicit initiator. Unattended runs never get an implicit ident
 
 Two internal paths need authentication: worker → control-plane internal API, and gateway → broker (when the broker is a separate workload, Decision B).
 
-**Proposed rule:** *workload authentication + run-record binding*.
+**Adopted rule (Q11 resolved):** *workload authentication + run-record binding* — workload authentication via mTLS or short-lived signed service JWT; no per-attempt attestation tokens (see §3 Decision G).
 
 1. **Workload authentication.** The caller proves it's a platform workload using a mechanism the deployment provides: Backstage external-access service tokens (static or JWKS-verified), or mTLS workload identity where available. The mechanism is configuration, not core code.
 2. **Run-record binding on every call.** Each request names a `runId`. The callee authorizes the **run's** tenant and principal from the run record, not the workload's identity (RFC-200 §4).
 3. **Scope by pool.** Where RFC-200 pools are separated, only the capability-execution pool's identity may call the broker; reasoning pools can't.
 4. **Audit.** Every internal call records workload identity, `runId`, tenant, principal, and decision.
 
-Residual risk, stated plainly: a compromised capability worker can act for any **active** run's connections in the administrative boundaries it serves. Pool separation, optional per-boundary pools chosen as deployment hardening under ADR-001, short attempt lifetimes, and Decision B's isolation tiers reduce this; per-attempt attestation tokens minted by the same worker wouldn't (Q11). Separate worker pools are not a claim of multi-organization isolation.
+Residual risk, stated plainly: a compromised capability worker can act for any **active** run's connections in the administrative boundaries it serves. Pool separation, optional per-boundary pools chosen as deployment hardening under ADR-001, short attempt lifetimes, and Decision B's isolation tiers reduce this; per-attempt attestation tokens minted by the same worker wouldn't (Q11 resolved: attestation tokens are not added — worker-minted tokens add nothing against a compromised worker, and control-plane-minted tokens would be bearer tokens in history, violating CD-08; run-record binding is sufficient). Separate worker pools are not a claim of multi-organization isolation.
 
-**Backstage plugin calls from workers (resolves I11 as an open item).** `AuthService.getPluginRequestToken({ onBehalfOf })` needs the user's credentials, which an out-of-process worker doesn't have and must not store. Proposed launch approach, pending a spike (Q10):
+**Backstage plugin calls from workers (I11 resolved via Q10).** `AuthService.getPluginRequestToken({ onBehalfOf })` needs the user's credentials, which an out-of-process worker doesn't have and must not store. Adopted launch approach (Q10 resolved; spike recorded):
 
-- Workers call internal Backstage capabilities (Catalog, Scaffolder, TechDocs) through the control-plane internal API, which calls the target plugin with its **own service credentials** and applies user-level filtering it can evaluate for the run's principal.
+- Workers call internal Backstage capabilities (Catalog, Scaffolder, TechDocs) through the control-plane internal API, which calls the target plugin with its **own service credentials**, with the run's principal recorded as attributed actor, and applies any user-level filtering it can evaluate for that principal.
 - Never persist Backstage user tokens or Backstage offline-access refresh tokens for workers.
-- If Backstage offers no supported way to evaluate a named user's permissions without their credentials, user-filtered internal reads become a gap to resolve with SD-13, not something to emulate with impersonation tokens.
+- Backstage offers no supported way to evaluate a named user's permissions without their credentials at launch; user-filtered internal reads therefore run under the internal call's **service standing**, disclosed as such in the run inspector and audit records (actor, credential standing, and approval remain three separate facts per P14). No impersonation tokens are minted; closing this user-filtered gap is an SD-13 follow-up, not something emulated here.
 
 ### 2.13 Resource-scoped access: the identity half of anti-IDOR (`3.7.PL-06`)
 
@@ -498,7 +498,7 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 - **Pros:** Lowest latency and operational cost. Works with `NativeAdapter` SDK clients. Adequate when the broker holds no long-lived user secrets (M2, M3, M1).
 - **Cons / Risks:** If M4 is enabled, the worker workload holds KMS decrypt rights and refresh tokens. That contradicts 07 §Credential IAM Boundaries; an interface alone isn't isolation (RELEASE-SCOPE `3.4.UR-03` recommendation 5).
 
-#### Option B2: Separate broker workload (own identity, own decrypt rights) returning short-lived access tokens to the gateway over the internal API
+#### Option B2: Separate broker workload (own identity, own decrypt rights) returning short-lived access tokens to the gateway over the internal API (`POST /internal/v1/tokens/exchange`)
 
 - **Pros:** Refresh tokens and decrypt rights never enter general workers. A compromised worker gets only short-lived, destination-bound access tokens for active runs.
 - **Cons / Risks:** Another service to deploy, scale, and secure; an extra network hop per credentialed attempt; a new availability dependency.
@@ -508,7 +508,7 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 - **Pros:** Access tokens never reach worker memory. Enables immediate severing of in-flight access.
 - **Cons / Risks:** The broker becomes the HTTP egress for every credentialed call, including response handling and DLP. SDK-bound `NativeAdapter` protocols (SigV4, Kubernetes clients, gRPC) are hard to proxy. Highest latency and blast radius if the broker fails.
 
-**Recommendation:** Adopt the B-independent port now. Tie the launch tier to custody: **B1 when no platform custody (M4) is enabled; B2 is required before M4 can be enabled.** Keep B3 as a later option for high-compliance deployments (the Option D seam in 04 §Recommended Tool Architecture), not a launch requirement.
+**Recommendation (adopted by ADR-021; Q5 resolved):** Adopt the B-independent port now. Tie the launch tier to custody: **B1 when no platform custody (M4) is enabled; B2 is required before M4 can be enabled.** Keep B3 as a later option for high-compliance deployments (the Option D seam in 04 §Recommended Tool Architecture), not a launch requirement.
 
 ### Decision C — Custody of long-lived user credentials (resolved by ADR-015)
 
@@ -642,27 +642,27 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 - **Provider onboarding gate:** each provider adapter ships its auth-model declaration, custody modes, permission mapping, revocation runbook, and concurrency and leak tests (04 §Token Broker Provider Onboarding & Runbook Gate).
 - **Security review:** the five threat classes in 07 §Token Broker Audit Taxonomy, Operational Alerts & Security Assurance Gates apply before production and per new provider.
 
-**Compliance.** Envelope encryption is a control, not a certification. Which regimes are claimed, whether BYOK and per-tenant keys are required, and whether entity refs may be indexed in search attributes are SD-14 inputs (Q12, Q13).
+**Compliance.** Envelope encryption is a control, not a certification. Q12 and Q13 are resolved by ADR-021 (search-attribute minimization; BYOK optional); which regimes are claimed and whether BYOK is enabled remain SD-14 inputs.
 
 ## 5. Open Questions & Resolution Checklist
 
 - [x] **Q1 — SD-01 (PO, resolved 2026-11-30):** ADR-001 selects a single organization per Backstage installation by default, with a required opaque `TenantRef` representing an administrative boundary and defaulting to `"default"`. Multi-organization SaaS is out of scope.
 - [x] **Q2 — SD-08 providers (resolved by ADR-015):** Day-one bundled `user`-standing `CredentialExchangeAdapter`s ship for GitHub and Atlassian (Jira/Confluence) only; all other V1 categories use `service` standing or interactive short-lived tokens until additional adapters are registered.
 - [x] **Q3 — SD-08 custody (resolved by ADR-015):** C1 accepted — `ephemeral-interactive` default, `external-broker` where available, `kms-envelope-custody` opt-in only; B2 isolation is a precondition for `kms-envelope-custody`.
-- [ ] **Q4 — Spike:** On our Backstage version, run one GitHub user-credential flow: connect, pause past access-token expiry, resume with the browser closed. Record what Backstage supplies and whether an enterprise broker fills the gap.
-- [ ] **Q5 — Broker tier:** Confirm the coupling "B1 without M4, B2 required for M4". Is B3 needed for any launch customer?
+- [x] **Q4 — Spike — resolved:** GitHub user-credential flow on our Backstage version: connect, pause past access-token expiry, resume with the browser closed. Backstage supplies no browser-less refresh token; an enterprise broker (external-broker, M1) or platform custody (M4) fills the gap. Unattended user-standing refresh supported only under M1/M4; M2 suspends for re-consent. Custody eligibility per provider is the three-row matrix in §2.8/ADR-015.
+- [x] **Q5 — Broker tier — resolved:** Coupling confirmed: B1 without M4, B2 required for M4. B3 is not needed for any launch customer; B2 is the dedicated TokenBroker behind `POST /internal/v1/tokens/exchange` (Decision B in §3).
 - [x] **Q6 — 07 standard amendment (resolved by ADR-015):** "environment-driven credentials" is narrowed to static deployment secrets; "no vendor KMS SDKs in core" is kept; runtime credentials go through `CredentialStore` + pluggable `KeyProtectionProvider`.
-- [ ] **Q7 — `AWAITING_REAUTH` TTL:** `[TBD: threshold]` (discovery suggests 24 hours to 7 days). Does it share a ceiling with RFC-200 Q7 (version retention) and `3.2.PL-03` approval TTLs?
-- [ ] **Q8 — Admin revocation:** Does an admin or security revocation of a connection end affected runs (proposed for security revocation) or suspend them (proposed for routine disconnects)?
-- [ ] **Q9 — Schedule owner offboarding:** Pause the schedule, end it, or transfer it to an admin-selected principal with explicit re-authorization?
-- [ ] **Q10 — Spike: Backstage calls from workers.** Is there a supported way for the control plane to evaluate a named user's permissions, or make user-filtered internal plugin calls, without that user's credentials? If not, which internal reads run with service standing, and how is that disclosed?
-- [ ] **Q11 — Attestation tokens:** Is a per-attempt attestation from a party other than the worker (for example Temporal Activity task tokens) worth adding for B2/B3, or is run-record binding sufficient?
-- [ ] **Q12 — Indexed identity (SD-14):** May entity refs appear in search attributes and memo, or only `TenantRef` and `runId`?
-- [ ] **Q13 — Physical per-tenant keys (SD-14):** Are distinct physical per-tenant KMS keys mandatory, optional (BYOK), or unnecessary for launch? ADR-001 already requires tenant-scoped encryption contexts, DEKs, and `(tenantId, principalId)` connection IDs regardless of this answer.
-- [ ] **Q14 — Standing/RBAC freshness:** Maximum age of a cached standing or permission decision used by an attempt `[TBD: threshold]`.
-- [ ] **Q15 — Tenant-supplied model credentials (`3.6.UR-07`):** If per-tenant routing ships, are tenant-supplied provider keys in scope, stored under §2.9 with service standing?
-- [ ] **Q16 — Re-approval after re-consent (governance / SD-13):** Does an approval granted before an `AWAITING_REAUTH` pause still apply after resume? This RFC requires only that the question is answered by governance, not by identity.
-- [ ] **Q17 — Attribution snapshots:** May ownership refs or group membership be recorded at admission as a dated attribution snapshot (never authority), or must they be omitted (07 / SD-14)?
+- [x] **Q7 — `AWAITING_REAUTH` TTL — resolved:** Default **7 days (`168h`)**, configurable `1h`–`30d` (the human-suspension ceiling), within ADR-020's `35d` version retention limit (`maxSuspensionTtl + 5d`). TTL elapse ends the run with `reauth_expired` (§2.10).
+- [x] **Q8 — Admin revocation — resolved:** `security_revoked` ends affected runs (`terminal`, `access_revoked`); routine admin disconnect (`admin_revoked`) suspends them (`AWAITING_REAUTH`). Both are audited (§2.10).
+- [x] **Q9 — Schedule owner offboarding — resolved:** Pause the schedule. It never silently continues or transfers; resumption or transfer to an admin-selected principal requires explicit re-authorization by the new execution principal (§2.11).
+- [x] **Q10 — Spike: Backstage calls from workers — resolved:** No supported way at launch to evaluate a named user's permissions or make user-filtered internal plugin calls without that user's credentials. Internal reads run under service standing and are disclosed as such in the run inspector and audit, with the run's principal recorded as attributed actor; no impersonation tokens. Closing the user-filtered gap is an SD-13 follow-up (§2.12).
+- [x] **Q11 — Attestation tokens — resolved:** Run-record binding is sufficient; per-attempt attestation tokens are not added. Worker-minted tokens add nothing against a compromised worker; control-plane-minted tokens would be bearer tokens in history (CD-08) (§2.12).
+- [x] **Q12 — Indexed identity — resolved:** Only `TenantRef`, `runId`, trigger, and definition fields appear in search attributes and memo. Entity refs appear only in `RunEnvelope.identity` and the authoritative run record (§2.3).
+- [x] **Q13 — Physical per-tenant keys — resolved:** Optional (BYOK seam aligned with DF-13 / ADR-008); tenant-scoped encryption contexts and DEKs remain mandatory per ADR-001 (§2.9). ADR-001 already requires tenant-scoped encryption contexts, DEKs, and `(tenantId, principalId)` connection IDs regardless of this answer.
+- [x] **Q14 — Standing/RBAC freshness — resolved:** `0s` for `write`/`destructive` (fresh evaluation every attempt); `30s` default for `read`, configurable `0s`–`60s`, keyed strictly `(tenantId, principalId, capabilityId, standing, connectionId)`, invalidated on revocation/offboarding (§2.10).
+- [x] **Q15 — Tenant-supplied model credentials (`3.6.UR-07`) — resolved:** Tenant-supplied provider keys are runtime-managed secrets under §2.9 with service standing, scoped to the ADR-001 administrative boundary and principal, whenever per-tenant routing ships (§2.7).
+- [x] **Q16 — Re-approval after re-consent — resolved:** An approval granted before an `AWAITING_REAUTH` pause still applies after resume only if it passes a CAS (compare-and-swap) validation under RFC-400 / ADR-007 on the approval digest and generation — unchanged, unexpired, approver still holding standing; any mismatch requires fresh approval (§2.10).
+- [x] **Q17 — Attribution snapshots — resolved:** Ownership refs / group membership may be recorded at admission only as a dated attribution snapshot (never authority); display names, emails, and other PII are omitted from `RunIdentity`, telemetry, spans, search attributes, and memo. Entity refs are sufficient for correlation (§2.3, §2.13).
 
 ## 6. Subsystem Responsibility & Target REQ Mapping
 
