@@ -2089,6 +2089,7 @@ Modeled on `microsoft/vscode-copilot-chat`'s decoupling of `@vscode/prompt-tsx`,
 * **Forbidden Imports in `@internal/agent-core`:**
   * Zero imports from `@backstage/*` (backend or frontend packages), `express`, React, `@temporalio/*`, or raw database/Redis drivers (`knex`, `ioredis`, `pg`).
   * All external capabilities—model invocation (`ModelExecutor`), token counting (`TokenCounter`), capability execution (`CapabilityInvoker`), memory/artifact retrieval, and telemetry sinks—enter exclusively via **pure TypeScript interfaces** injected at runtime.
+  * The framework-agnostic core module list (`03 §Framework-Agnostic Reasoning Core`) includes the priority prompt compiler, pure turn-step runner, `cleanToolSchemaForProvider` sanitizer, state reducers, and `LoopDetector`, all interacting with hosts exclusively via those typed port interfaces, so headless suites using `createTestHarness` (`01-workflow-authoring-sdk.md:1398-1408`) and `ADR-013:22` trajectory replay can execute deterministic multi-turn benchmarks without booting Backstage backend, PostgreSQL, or Temporal server.
 * **CI Architecture Lint Gates (`eslint-plugin-boundaries` / `dependency-cruiser`):**
   * Automated CI lint rules fail the build immediately if any file inside `@internal/agent-core` imports a forbidden framework package or performs direct `fetch` / `fs` / `process.env` access.
 * **Sub-Millisecond Headless Testing & CI Evals:**
@@ -2139,7 +2140,7 @@ The following minimum end-to-end verification scenario is a launch test obligati
 * **Verified state & recovery:** UI reports only server-verified outcomes (which document changed, verified `toRevision`, untouched content) with recovery options; audit metadata `(actorId, runId, draftId, pageId, fromRevision, toRevision, timestamp, outcome)` is recorded.
 * **Governed publication:** any subsequent publication to TechDocs/Git PR/Ticket/Mem0 requires a separate, authorized, revision-bound approval (`3.5.UR-05.1`, `3.5.PL-07/08`); draft text/attachments pass pre-egress DLP (`3.5.PL-10`, `3.3.PL-05`) before egress.
 
-  * Because `@internal/agent-core` has zero host-runtime dependencies, Vitest unit suites and Promptfoo / DeepEval trajectory benchmarks execute in milliseconds in headless CI pipelines without booting a Backstage backend, PostgreSQL instance, or Temporal server.
+  * Because `@internal/agent-core` has zero host-runtime dependencies, Vitest unit suites and Promptfoo / DeepEval trajectory benchmarks execute in milliseconds in headless CI pipelines without booting a Backstage backend, PostgreSQL instance, or Temporal server. Multi-turn trajectory replay benchmarks run the pure turn-step runner through `createTestHarness` (`01-workflow-authoring-sdk.md:1398-1408`) and the `ADR-013:22` offline CI evaluation contract against scrubbed fixtures.
 
 ### Ephemeral Hosted Sandbox Isolation & Verification (normative, `SD-10`, `SD-11`, `3.4.UR-07`, `P4`, `P9`)
 

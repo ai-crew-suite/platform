@@ -12,15 +12,6 @@ The strongest ideas to carry forward are:
 4. **Give users a coherent activity hierarchy.** Expandable child-agent and tool activity, outcome states, explicit partial results, and access-aware continuation would complement, not replace, our run inspector and workflow DAG.
 5. **Expose context and authorization changes honestly.** Project revisions, file readiness, prompt version resolution, schedule preflight, and connection status reveal design details that should be explicit in our run and session contracts.
 
-These are recommendations for the subsequent requirements work, **not approved launch-scope changes**. The [capability map](../requirements/RELEASE-SCOPE.md) mixes proposals with later discussions and contains stale caveats about whether Mem0 ships. The user has decided to use Mem0; managed versus self-hosted behavior and the governance contract still need verification. This review does not recommend replacing Mem0, Temporal, the Vercel AI SDK, Backstage authorization, or `CapabilityGateway`.
-
-## Review basis and limits
-
-- Source inspection used the local LibreChat clone at commit [`4700c44eb77c142b4f9f8b87476924f22890eb39`](https://github.com/danny-avila/LibreChat/tree/4700c44eb77c142b4f9f8b87476924f22890eb39) (`v0.8.9` in its package manifest). Pinned source links below point to that revision; the [live documentation](https://www.librechat.ai/docs) may describe a different revision. Documentation-only observations are labeled as such.
-- This is a targeted architecture and product review, not a complete security audit, deployment exercise, benchmark, or claim that all advertised guarantees have been independently tested. A feature's behavior depends on configuration, role permissions, and backend capabilities.
-- The main repository's [license](https://github.com/danny-avila/LibreChat/blob/4700c44eb77c142b4f9f8b87476924f22890eb39/LICENSE) is MIT and requires retaining its notice when copying substantial portions. Check individual packages, assets, dependencies, and any separate service before reuse; use the findings as design inspiration rather than assuming every dependency shares that license.
-- Existing platform analysis is in the [Oracle RAG review](ANALYSIS_ORACLE_RAG_ARTICLE.md) and [Workflow Builder review](ANALYSIS_WORKFLOW_BUILDER_ANALYSIS.md). This document builds on them rather than treating established recommendations as new discoveries.
-
 ## 1. Architecture: what is comparable?
 
 | Concern | LibreChat | Our direction | Implication |

@@ -305,6 +305,7 @@ Rather than splitting conversation turns and internal reasoning steps across sep
 #### Memory & Context Diff Snapshots
 
 - To distinguish retrieval drift from prompt or tool failures, each reasoning turn records a **context diff snapshot** capturing the exact Mem0 memory IDs, RAG document chunk IDs, Backstage Catalog `entityRefs` injected into the prompt, and pre/post-compaction token counts.
+- **Active occupancy vs. cumulative spend (normative, additive):** the context-diff snapshot records active prompt occupancy (`currentContextTokens / maxPromptTokens`) separately from cumulative `RFC-005` run token/cost spend; the Backstage session UI renders the two as distinct figures, and a compaction marker records pre/post-compaction `currentContextTokens` alongside the cumulative spend to date.
 
 ### Three-Tier Memory Hierarchy, Multi-Tenant Mem0 Scoping & Poisoning Write-Gates
 <!-- Source: incoming/WRITING_AN_AGENT.md (Section 10: Cross-Session Memory Hygiene) -->
@@ -851,6 +852,7 @@ The platform leverages Backstage's native **Cache Service** (`coreServices.cache
   2. **Canonical IDP Grounding:** Verified Backstage Software Catalog entity metadata (`kind:namespace/name`, owner, lifecycle, relations) and approved Mem0 project facts.
   3. **Recent Turn & Summarized History:** Compacted turn history and pre-compaction memory flush checkpoints.
   4. **Historical Operational Tool Outputs (Lowest Priority / Truncatable):** Raw logs, large JSON payloads, and prior step tool traces, which are truncated or summarized first under token pressure.
+* **Active Working-Set Promotion in Eviction Order:** Active working-set entity metadata (entities in `workingSet` / `stateSlots[resourceKey]` currently under active triage, edit, or staged change) ranks in Tier 2 above cleared one-off exploration reads (Tier 4) during compaction/eviction; cleared exploration payloads remain recoverable via `ArtifactRef` and obey `requireCompleteEvidence: true` fail-closed rules (`03:760`).
 
 ### Lazy Catalog Runbook & Skill Hydration (`backstage.io/techdocs-ref` & `agent.io/skills`)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 4: Lazy "Agent Skills" & Glob-Scoped Instructions) -->
@@ -935,7 +937,7 @@ Rather than storing all facts in a single flat vector collection, the memory arc
 ### Content-Addressed Tool Output Handles in `SessionStore`
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 28: Per-Turn Tool Result Deduplication & Reference Handles) -->
 
-* **Lossless Replay with Compact Active History:** While `SessionStore` renders compact stub pointers in the active LLM prompt window for superseded polling turns, the underlying full tool outputs (or `ArtifactSink` references for large payloads) remain indexed by `(runId, toolCallId, contentHash)` so Temporal replay, `/troubleshoot`, and compliance audits retain complete historical visibility. Projection-only fading/compaction patches only a derived outbound model-request copy — never canonical `SessionStore`/`RunStore` history or executable tool-call arguments — validates replacements atomically (rejecting the entire replacement plan on any `ArtifactRef`/`contentSha256` or marker mismatch), and freezes memoized block replacements keyed by `(contentSha256, transformVersion, queryDigest)` across turns so prompt-cache prefixes remain byte-stable.
+* **Lossless Replay with Compact Active History:** While `SessionStore` renders compact stub pointers in the active LLM prompt window for superseded polling turns, the underlying full tool outputs (or `ArtifactSink` references for large payloads) remain indexed by `(runId, toolCallId, contentHash)` so Temporal replay, `/troubleshoot`, and compliance audits retain complete historical visibility. Projection-only fading/compaction patches only a derived outbound model-request copy — never canonical `SessionStore`/`RunStore` history or executable tool-call arguments — validates replacements atomically (rejecting the entire replacement plan on any `ArtifactRef`/`contentSha256` or marker mismatch), and freezes memoized block replacements keyed by `(contentSha256, transformVersion, queryDigest)` across turns so prompt-cache prefixes remain byte-stable. Identical-output stubs carry the referenced `toolCallId` and `ArtifactRef` handle alongside turn/digest metadata; when `requireCompleteEvidence: true` is active, lossy stubbing is bypassed per `RFC-500:311` Protected Payload Classes (lossless `ArtifactRef` projection or fail closed only), and canonical `SessionStore` history remains immutable.
 
 ### Content-Addressed RAG Indexing & Merkle/SHA Incremental Sync
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 31: Content-Addressed Workspace Indexing & Merkle Tree Sync) -->
@@ -984,7 +986,7 @@ Enterprise Backstage deployments track thousands of `catalog-info.yaml` descript
 ### Pinned Working Set Persistence in `SessionStore`
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 41: Multi-Turn Prompt Compression via "Working Set" Pinning) -->
 
-* **Structured Working-Set Registry:** `SessionStore` maintains a bounded `workingSet: Record<EntityRef, PinnedEntityState>` map (`pinnedAt`, `reason`, `artifactRefs[]`) alongside `stateSlots` and `todoList`. When a service is unpinned or cleared during triage, its raw diagnostic payloads remain archived in `ArtifactSink` / `AuditLogSink` for compliance traceability while being dropped from the active prompt hydration set.
+* **Structured Working-Set Registry:** `SessionStore` maintains a bounded `workingSet: Record<EntityRef, PinnedEntityState>` map (`pinnedAt`, `reason`, `artifactRefs[]`) alongside `stateSlots` and `todoList`. Promotion of an active target entity into `workingSet` (keyed in `stateSlots[resourceKey]`) ranks its entity metadata above cleared one-off exploration reads in the priority-budgeted eviction order (`03:757-761`); when a service is unpinned or cleared during triage, its raw diagnostic payloads remain archived in `ArtifactSink` / `AuditLogSink` for compliance traceability — recoverable via `ArtifactRef` — while being dropped from the active prompt hydration set, subject to `requireCompleteEvidence: true` fail-closed rules.
 
 ### Versioned Session Transcript Serialization & Forward Upcasters (`schemaVersion`)
 <!-- Source: incoming/COPILOT_CHAT_LESSONS.md (Section 45: Session Transcript Serialization & Versioned Schema Migration) -->

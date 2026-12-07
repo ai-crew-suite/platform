@@ -141,6 +141,8 @@ function parseCursor(header: string | undefined): { lastDurableSeq: number; from
 
 A client reconnecting with a composite cursor replays from the anchor `baseSeq`; already-rendered deltas are deduplicated client-side by `cursor`. Reconnecting while the run is terminal flushes remaining durable events and closes.
 
+**Atomic snapshot+cursor reconciliation (normative, additive):** when `Last-Event-ID` falls outside the retention window and the endpoint emits `CURSOR_EXPIRED` / `run.resync`, it MUST carry an atomic `(snapshotSeq, snapshotState)` pair plus monotonic tail events (`seq > snapshotSeq`). `snapshotSeq` anchors the snapshot so clients deduplicate by `(runId, seq)` across snapshot and tail — never missing or duplicating the terminal state. A snapshot MUST NOT be delivered without its tail, nor a tail without its anchoring `snapshotSeq`; the pair is one atomic unit.
+
 
 ### 2.5 Anti-IDOR stream authorization flow (`3.6.PL-02`, `3.7.PL-06`, CD-07)
 
