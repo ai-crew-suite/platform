@@ -195,8 +195,9 @@ The cascade evaluates in strict order; each layer may only narrow:
 1. **Kill switches (top of cascade, `3.4.PL-09`)** — admin-controlled global/tenant/category/capability disable flags and safe-mode. Always re-evaluated immediately before every `commit` / `invoke`, overriding cached permissions and prior HITL approvals. Fail-closed when the flag source is unreadable.
 2. **Central platform policy (mandatory floor)** — organization-wide baselines from `PermissionsService` + `app-config` rules (e.g., production change control, regulated data rules). Cannot be weakened by any lower layer.
 3. **Tenant / data-class policy** — may only add restrictions or approvals.
-4. **Workflow / agent manifest requirements** — declared capability allow-lists and policy tags; may only add restrictions.
-5. **Run / sub-agent scope** — the monotonically narrowed delegation scope (§2.8).
+4. **Catalog-entity policy** — entity-scoped policy bound to the target catalog entity (entity ownership, `kind`/`namespace`/`name` ABAC attributes, and entity-attached policy annotations), resolved via `PermissionsService` for the verified `(tenantId, principalId)`; may only add restrictions or approvals, and an entity-ownership or entity-annotation grant never widens the central platform or tenant/data-class floors above it.
+5. **Workflow / agent manifest requirements** — declared capability allow-lists and policy tags; may only add restrictions.
+6. **Run / sub-agent scope** — the monotonically narrowed delegation scope (§2.8).
 
 A `requireApproval` verdict from any layer wins over `allow` from all lower layers; `deny` anywhere wins over everything except an earlier kill-switch `deny` (which short-circuits).
 
