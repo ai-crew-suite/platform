@@ -152,6 +152,8 @@ Every candidate memory write passes two mandatory platform gates and one policy-
 
 Write status (`active`, `provisional`, `quarantined`) is computed internally by the Memory Manager — never caller-supplied — and deduplication uses `(contentHash, scopeTuple)`. The full trade-off analysis against blunt taint blocking and user-toggled gates is in §3 (Option set D) and is binding.
 
+**Provenance-scoped extraction input & truncation guard (`3.5.UR-05.1` / `3.5.UR-05.3`; normative):** Mem0 extraction candidates MUST be assembled strictly from typed, provenance-tagged source segments (`USER_EXPLICIT` / verified internal context) carrying source `eventSeq` / `ArtifactRef` provenance — excluding synthetic skill-prime instructions, `<untrusted_data>` external tool/issue/log payloads, and unverified assistant claims. Extraction logic receives explicit window-truncation metadata and fails closed (never promoting truncated fragments where leading qualifiers or negations may have been clipped) into durable Mem0 entries.
+
 ### 2.9 Temporal-backed asynchronous erasure (`3.6.PL-08`, `3.5.PL-08`)
 
 User-initiated memory deletion ("Manage My Memory") executes as:
@@ -163,6 +165,8 @@ User-initiated memory deletion ("Manage My Memory") executes as:
 The same workflow family propagates erasure to artifact bytes and derived data whose classification requires it, honoring `legalHold`.
 
 **Complete memory-forget lineage (additive refinement; ID and scope unchanged):** user-initiated memory deletion/forget under this section MUST cascade across the full versioned lineage of the memory being forgotten — purging the current **and** historical memory versions, their associated vector/lexical index chunks, and any derived/recovery `ArtifactRef` records (including cached recovery payloads) — and MUST never delete only the latest version ID while leaving prior versions or cached recovery payloads active. `legalHold` handling is unchanged: a held record blocks purge as before and the skip is recorded with provenance.
+
+**Policy-redacted memory read projection (`3.5.PL-07` / `3.5.PL-08` / `3.6.PL-08`; normative):** `GET /memories` reads re-apply current `RedactionEngine` / classification policy: when a previously stored entry violates tightened policy, its text fields are masked and the entry is tagged `content_restricted` while its opaque `memoryId` is preserved so an authorized owner/admin (re-verified via `(tenantId, principalId)` + `PermissionsService`) can inspect metadata and execute `PATCH` or `DELETE` (erasure) by `memoryId`. `content_restricted` text MUST NOT leak in list snippets, search matches, notifications, logs, or error payloads, and `memoryId` is never a bearer credential.
 
 
 ### 2.10 Startup-validated upcaster registry (`3.5.PL-02`)

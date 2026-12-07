@@ -140,7 +140,7 @@ export interface FinOpsLedgerEntry {
 }
 ```
 
-Persistence guarantees (subsystem 05): append-only `agent_finops_ledger` in the plugin PostgreSQL database, `BEFORE UPDATE OR DELETE` trigger raising an exception, `UPDATE`/`DELETE` revoked from the application role, `UNIQUE (reservation_key)`, Row-Level Security on `tenant_id`, indexes on `(tenant_id, recorded_at)` and `(tenant_id, run_id)`, and separation from `RunStore` projections (RFC-501) — the ledger is financial record, not a run-state column.
+Persistence guarantees (subsystem 05): append-only `agent_finops_ledger` in the plugin PostgreSQL database, `BEFORE UPDATE OR DELETE` trigger raising an exception, `UPDATE`/`DELETE` revoked from the application role, `UNIQUE (reservation_key)`, Row-Level Security on `tenant_id`, indexes on `(tenant_id, recorded_at)` and `(tenant_id, run_id)`, and separation from `RunStore` projections (RFC-501) — the ledger is financial record, not a run-state column. The ledger is durable across both `RunStore` and `SessionStore` retention/deletion: deleting or expiring a session/conversation MUST NEVER delete, mutate, or retroactively alter historical FinOps token/cost totals, including detached subagent runs (`rootRunId`) and failed/aborted compaction attempts.
 
   readonly rateCardVersion: string;
   readonly currency: ISOCurrencyCode;

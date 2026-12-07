@@ -30,14 +30,14 @@ This staging file collects all raw research and design notes related to short-te
 ### Memory Tier Separation, Curation & Eviction Policies
 <!-- Source: incoming/AGENT_COMMON_DESIGN_FLAWS.md (State & Memory Design Flaws) -->
 
-* **Separate Raw Transcripts from Curated Memory:** Never dump raw conversation logs or unedited tool outputs straight into long-term vector/semantic storage (Mem0), which pollutes semantic retrieval with noise. Maintain a strict boundary between raw run transcripts (audit/replay logs) and curated, structured working/long-term memory (extracted facts, entity relationships, and user/team profiles) that is deliberately updated and pruned.
+* **Separate Raw Transcripts from Curated Memory:** Never dump raw conversation logs or unedited tool outputs straight into long-term vector/semantic storage (Mem0), which pollutes semantic retrieval with noise. Maintain a strict boundary between raw run transcripts (audit/replay logs) and curated, structured working/long-term memory (extracted facts, entity relationships, and user/team profiles) that is deliberately updated and pruned. Mem0 extraction candidates MUST be assembled strictly from typed, provenance-tagged source segments (`USER_EXPLICIT` / verified internal context, RFC-501 §2.8) carrying source `eventSeq` / `ArtifactRef` provenance — excluding synthetic skill-prime instructions, `<untrusted_data>` external tool/issue/log payloads, and unverified assistant claims. Extraction logic receives explicit window-truncation metadata and fails closed (never promoting truncated fragments where leading qualifiers or negations may have been clipped) into durable Mem0 entries.
 * **Bounded Memory Injection Budgets:** Long-term memory retrieval must inject only a bounded, relevance-ranked summary into the active prompt so historical context never crowds out the current task instructions.
 * **Retention Windows, Compaction & Eviction:** Every memory store and namespace must enforce explicit retention policies (TTLs), deduplication, and periodic compaction/archival rules to prevent unbounded growth and stale-fact drift over time.
 
 ### Mutable Preferences vs. Locked Agent Instructions
 <!-- Source: incoming/AGENT_COMMON_DESIGN_FLAWS.md (Prompt & Context Contamination) -->
 
-* **Strict Boundary Between Memory and System Prompts:** Long-term memory updates (via Mem0 or user preference stores) may only write to scoped user/team preference namespaces—never to the agent's core instruction template. Injected memory must be delimited as untrusted/advisory context data rather than system-level directives.
+* **Strict Boundary Between Memory and System Prompts:** Long-term memory updates (via Mem0 or user preference stores) may only write to scoped user/team preference namespaces—never to the agent's core instruction template. Injected memory must be delimited as untrusted/advisory context data rather than system-level directives. The same boundary applies at extraction input: synthetic skill-prime instructions and unverified assistant claims are never Mem0 extraction sources (RFC-501 §2.8), and extraction failures on window truncation fail closed rather than promoting clipped fragments.
 
 ### Strict Mem0 Scoping & Non-Authoritative Context Guardrails
 <!-- Source: incoming/AGENT_RECONCILIATION_CONTROLLER_KAZI.md -->
