@@ -264,6 +264,24 @@ export interface ArtifactRef {
   /** Optional issuer hints, verified against authoritative artifact metadata. */
   readonly mediaType?: string;
   readonly contentSha256?: string;
+  /**
+   * WB11 — versioned multi-artifact result/preview contract. Declared by the
+   * producer and verified against authoritative `ArtifactSink` metadata
+   * (RFC-501 §2.6) at fetch; preview rendering is selected from declared
+   * metadata, never by heuristic content sniffing. `producerOccurrenceId`
+   * identifies the producing step occurrence `(nodeId, executionPath,
+   * iteration, attempt)` so multi-result steps never share one implicit
+   * renderer. V1 preview kinds stay within `3.6.PL-15` (text, code/diff,
+   * bounded JSON, safe Markdown, sanitized static Mermaid); chart/PNG/SVG
+   * export and live iframes remain deferred (`SD-16`/`DF-27`).
+   */
+  readonly previewKind?: 'text' | 'code' | 'diff' | 'json' | 'markdown' | 'mermaid';
+  readonly schemaVersion?: number;
+  readonly byteSize?: number;
+  readonly sha256?: string;
+  readonly producerOccurrenceId?: string;
+  readonly classification?: string;
+  readonly redactionStatus?: 'unredacted' | 'redacted' | 'restricted';
 }
 
 export interface LargeOutputInspectionBase {
@@ -302,6 +320,8 @@ export interface LargeOutputInspectionResult {
 The two source variants are mutually exclusive. `ArtifactRef` contains no authoritative tenant or principal claim. The Activity obtains scope from `VectorOperationContext`, resolves the handle through the ArtifactStore reader, and applies RFC-201's tenant-first resource check and run/principal authorization before reading any bytes. Optional media type and digest hints are checked against authoritative metadata; they never authorize access or replace integrity validation.
 
 Inline text, the task, chunker options, `topK`, each returned chunk, and the aggregate result MUST be bounded by configuration `[TBD: threshold]`. The producer MUST apply the inline/offload threshold before scheduling the Activity. An oversized inline Temporal input is rejected as a non-retryable contract error; the Activity MUST NOT pretend that offloading after receipt protects history. Threshold selection, producer offload, ArtifactRef issuance, storage encryption, blob metadata, TTL/retention, and garbage collection are owned by Proposed RFC #5.
+
+**Declared preview metadata, export hygiene & CSV neutralization (WB11, additive; `3.6.PL-05` / `3.6.PL-15`):** a step may return several `ArtifactRef` results (summary, patch, test report, provenance links) — each carries its own declared `{ mediaType, previewKind, schemaVersion, byteSize, sha256, producerOccurrenceId, classification, redactionStatus }` verified against authoritative `ArtifactSink` metadata at the separately authorized fetch; renderer selection follows declared metadata, never content sniffing, and a missing/untrusted declaration falls back to escaped text. V1 rendering is limited to safe plain text, bounded JSON, sanitized Markdown (raw HTML disabled), and sanitized static Mermaid (`securityLevel: 'strict'`); chart/PNG/SVG export and live executable iframes remain deferred under `SD-16`/`DF-27`, `dangerouslySetInnerHTML` MUST never render unreviewed SVG, and tabular downloads/clipboard neutralize spreadsheet formula injection (leading `=`, `+`, `-`, `@` escaped) under safe `Content-Disposition`/MIME rules (`06 §Artifact Preview Execution`).
 
 The result contains only selected top-k chunks and compact source/provenance references. It MUST NOT contain the complete source, unselected chunks, embedding vectors, driver response payloads, signed URLs, or ArtifactStore credentials. The returned `artifactRef` MAY be used for a separately authorized bounded window read; it is not a bypass for that reader's policy.
 

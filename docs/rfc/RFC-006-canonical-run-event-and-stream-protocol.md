@@ -88,7 +88,7 @@ export const agentStreamPartSchema = z.discriminatedUnion('type', [
 export type AgentStreamPart = z.infer<typeof agentStreamPartSchema>;
 ```
 
-Rules: producers validate against the union before emission; parts failing validation or carrying an unknown `type` fail closed and are never forwarded. New variants extend the union under the same `schemaVersion` (additive only); breaking changes bump `schemaVersion` with an upcaster per ADR-006's upcaster-registry discipline. Raw reasoning/thinking content has **no variant** — it can never be represented on the wire.
+Rules: producers validate against the union before emission; parts failing validation or carrying an unknown `type` fail closed and are never forwarded. New variants extend the union under the same `schemaVersion` (additive only); breaking changes bump `schemaVersion` with an upcaster per ADR-006's upcaster-registry discipline. Raw reasoning/thinking content has **no variant** — it can never be represented on the wire. **Forward-compatible unknown-segment fallback (WB15, additive; wire vs. projection split):** wire validation still rejects malformed or unauthorized envelopes and never forwards an unknown `type` as a trusted part; the *projection/UI* layer, however, MUST render an unknown additive future event/node/artifact segment as a safe generic fallback card carrying `type`, `schemaVersion`, and `"projection segment cannot be rendered"` (see `06 §Curated Model Controls`, WB15) rather than crashing the run view or dropping known facts — the fallback is a display concern only and never authorizes the unknown segment.
 
 ### 2.2 SSE wire framing (`text/event-stream`)
 
