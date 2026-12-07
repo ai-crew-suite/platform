@@ -89,9 +89,18 @@ export interface CapabilityDescriptor {
   readonly twoPhase?: TwoPhaseContract;
   /** Governed organization-registered extension attributes (§2.1.2). */
   readonly policyAttributes?: Readonly<Record<string, string>>;
-  readonly inputSchema: unknown;   // Zod schema
+  readonly inputSchema: unknown;   // Zod schema — canonical, un-relaxed (§2.1.4)
   readonly outputSchema: unknown;  // Zod schema
 }
+
+/** Canonical schema invariant (§2.1.4): `inputSchema` above is the canonical,
+    un-relaxed Zod contract. Provider-specific wire normalization
+    (`cleanToolSchemaForProvider`, `03 §Provider-Specific Tool JSON Schema
+    Sanitization` and `04 §Provider-Specific JSON Schema Sanitization`) is
+    strictly a model-facing formatting adaptation; `CapabilityGateway` MUST
+    always validate incoming arguments against this canonical `inputSchema`
+    (see §2.3). Any normalization that cannot preserve required semantic
+    constraints fails closed at adapter registration. */
 
 export interface ArgumentSlot {
   /** Who may supply the value. 'runContext' values come only from the trusted
@@ -113,6 +122,10 @@ export interface TwoPhaseContract {
   readonly compensateCapabilityId?: string;
 }
 ```
+
+#### 2.1.4 Canonical un-relaxed `inputSchema` & provider wire-normalization boundary (C14, additive)
+
+`CapabilityDescriptor.inputSchema` is the canonical, un-relaxed Zod contract and the single validation authority for capability arguments. Provider-specific JSON Schema normalization (`cleanToolSchemaForProvider` — OpenAI Strict Mode, Anthropic, Gemini wire limits; see `03 §Provider-Specific Tool JSON Schema Sanitization (cleanToolSchemaForProvider)` and `04 §Provider-Specific JSON Schema Sanitization (cleanToolSchemaForProvider)`) is strictly a model-facing formatting adaptation inside the provider adapter boundary: it MUST NOT redefine, relax, or replace the canonical schema. `CapabilityGateway` (§2.3) MUST always validate incoming arguments against the canonical un-relaxed `inputSchema` before policy/driver execution, returning structured Zod validation error feedback so the model self-corrects without failing the workflow (existing `ValidationError` `toolResult` loop, `04`). Any provider wire normalization that cannot preserve required semantic constraints (e.g., `required`, `additionalProperties`, enum/format constraints the canonical schema mandates) MUST fail closed at adapter registration — the capability is not exposed to that provider family until a constraint-preserving normalization exists. This codifies, without changing, the existing `03`/`04` behaviour (e.g., normalization may relax wire facets such as `minLength`/`pattern`, but gateway validation against the canonical schema still applies) and adds the missing registration-time fail-closed gate.
 
 #### 2.1.1 Standing and fallback rules
 
@@ -212,7 +225,12 @@ export interface CapabilityGateway {
 
   /** Phase 1 of a two-phase write: validate args against slotProvenance,
       evaluate policy, and produce a preview/dry-run artifact (ArtifactRef)
-      plus baseline concurrency token. Performs no external mutation. */
+      plus baseline concurrency token. Performs no external mutation.
+      `stage()` also executes inline schema and policy pre-validation on
+      staged declarative artifacts (`catalog-info.yaml`, GitOps manifests,
+      Scaffolder outputs) and returns structured validation diagnostics in
+      `StageResult` so the agent can self-correct invalid drafts before
+      surfacing a human approval card or invoking `commit()`. */
   /** `stage()` records the baseline concurrency token (`etag` / Git `baseSha` / K8s `resourceVersion`) and, where reversible compensation is supported, a pre-mutation baseline snapshot `ArtifactRef` captured before mutation, so `compensate()` can execute deterministic workflow-level compensation on post-condition verification failure or reviewer rejection/revert — without rewinding Temporal execution (`RFC-501` / `ADR-006`: standalone `CheckpointStore` retired, `.checkpoint()` never rewinds). */
 
   stage(context: GatewayContext, request: StageRequest): Promise<StageResult>;
@@ -250,6 +268,8 @@ export interface PreflightReport {
   }>>;
 }
 ```
+
+**Canonical schema validation (C14, additive):** Before policy/driver execution, `CapabilityGateway` MUST validate incoming arguments against the canonical un-relaxed `CapabilityDescriptor.inputSchema` (§2.1.4), never against a provider-normalized wire schema. Provider wire normalization (`cleanToolSchemaForProvider`, `03:938-948` / `04:1199-1206`) is a model-facing formatting adaptation only; malformed arguments return the existing structured, sanitized Zod `ValidationError` `toolResult` (capped consecutive validation retries per turn) so the model self-corrects. This invariant applies identically on the `stage()` pre-validation path (C13) and the `invoke()` / `commit()` paths — no path executes against a relaxed schema.
 
 Anti-IDOR (`3.7.PL-06`): before any execution, the gateway verifies the target resource belongs to the verified `(tenantId, principalId)` scope and that the run binding is authoritative (loading the `RunStore` record rather than trusting activity inputs), returning a non-enumerating denial on mismatch. Rate limits are normalized per capability/tenant with `Retry-After`-aware classification. Outputs pass the projection/redaction handoff (policy internals: Proposed RFC #7), and oversized outputs are offloaded to `ArtifactSink` before scheduling downstream Activities, crossing back only as `ArtifactRef` (ADR-006 / RFC-501; inspection consumer: RFC-500).
 
