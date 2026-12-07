@@ -39,6 +39,9 @@ const streamPartBase = z.object({
   cursor: z.string().regex(/^\d+(\.\d+)?$/),
   stepId: z.string().optional(),
   timestamp: z.string(), // ISO-8601
+  /** Causality metadata (WB24, additive): wall-clock `timestamp` and deterministic `seq` are retained separately; `parentOccurrenceId`/`causeEventSeq` record causal provenance and never feed the deterministic `seq` assignment. */
+  parentOccurrenceId: z.string().optional(),
+  causeEventSeq: z.number().int().positive().optional(),
 });
 
 export const agentStreamPartSchema = z.discriminatedUnion('type', [
@@ -113,7 +116,7 @@ data: <JSON part>       # the full Zod-validated AgentStreamPart
 | **Durable milestones** | `run.started`, `step.started`, `step.completed`, `tool.call`, `tool.result`, `checkpoint.recorded`, `approval.requested`, `approval.resolved`, `message.completed`, `usage.recorded`, `run.error`, `run.terminal` | PostgreSQL `run_events` (RunStore-aligned, RFC-501) | Strictly monotonic per-`runId` integer `seq` (`1, 2, 3…`), assigned atomically at insert |
 | **Ephemeral deltas** | `text.delta`, `status.progress` | None (live fan-out only) | Composite `<baseSeq>.<deltaIndex>` anchored to the enclosing step's durable `baseSeq` |
 
-- `run_events` columns: `(tenant_id, run_id, seq, type, part_json, recorded_at)` with `UNIQUE (run_id, seq)` and RLS on `tenant_id` — writes are append-only and idempotent. Stable event identity is `(runId, seq)` / `cursor`; stream snapshots are bounded in size, keeping ephemeral token deltas (`text.delta`) separate from durable operational records.
+- `run_events` columns: `(tenant_id, run_id, seq, type, part_json, recorded_at)` with `UNIQUE (run_id, seq)` and RLS on `tenant_id` — writes are append-only and idempotent. Stable event identity is `(runId, seq)` / `cursor`; stream snapshots are bounded in size, keeping ephemeral token deltas (`text.delta`) separate from durable operational records. **Ordered commit visibility (WB24, additive):** sequence assignment order, database commit visibility order, and post-commit `NOTIFY` order are three distinct, separately ordered steps — `pg_notify` MUST never fire before transaction commit, and sequence generation MUST never use `MAX(seq) + 1`. Committed sequences are contiguous per logical-run cursor scope (including across `continueAsNew` segments); any unavoidable gap is persisted as an explicit `sequence_abandoned` record, never a silent hole. Wall-clock `recorded_at` / `timestamp` are retained separately from deterministic `seq`, alongside `parentOccurrenceId` and `causeEventSeq`.
 - **Live fan-out transport:** Redis Pub/Sub (or Redis Streams used strictly as an ephemeral buffer) when Redis is configured; an in-process event bus in single-node/dev deployments. Loss of Redis never loses durable events and never breaks `Last-Event-ID` recovery (ADR-006: Redis is best-effort only). Temporal histories stay lean: only consolidated step outcomes cross the gRPC wire (02 §Out-of-Band Stream Relay).
 
 ### 2.4 Connection sequence: race-free replay-to-live & `Last-Event-ID` resume
@@ -121,7 +124,7 @@ data: <JSON part>       # the full Zod-validated AgentStreamPart
 1. **Authorize first (§2.5).** No subscription, query, or header is written before authorization succeeds.
 2. **Subscribe live first.** Attach to the fan-out channel for `(tenantId, runId)` and buffer incoming parts in memory.
 3. **Replay durable events.** Query `run_events WHERE tenant_id = $1 AND run_id = $2 AND seq > $lastDurableSeq ORDER BY seq ASC` and flush rows through the redaction gate to the client.
-4. **Hand over.** Deduplicate buffered live parts whose `seq` ≤ the highest replayed `seq`, verify gapless continuity (`N+1` follows `N`; a gap fails the stream with a typed `run.error`, never silent skipping), then switch to live streaming with `: keepalive` frames.
+4. **Hand over.** Deduplicate buffered live parts whose `seq` ≤ the highest replayed `seq`, verify gapless continuity (`N+1` follows `N`; a gap fails the stream with a typed `run.error`, never silent skipping), then switch to live streaming with `: keepalive` frames. **WB24 (additive):** contiguity is evaluated per logical-run cursor scope across `continueAsNew` segments; persisted `sequence_abandoned` records satisfy the gap check (a declared abandonment is not an unaccounted gap), and post-commit `NOTIFY` carries `(runId, seq, parentOccurrenceId, causeEventSeq)` so consumers retain causality without re-deriving it from `seq` order.
 
 **Cursor parsing (`Last-Event-ID`):**
 
@@ -184,7 +187,7 @@ async function streamRunEvents(req: Request, res: Response): Promise<void> {
 ### 2.7 Asynchronous errors & the mandatory redaction gate
 
 - Once the stream opens (`HTTP 200`), any runtime, activity, FinOps, or policy failure emits `run.error` before closing or state transition; silent disconnects violate the contract. `code` is a stable machine code (`FINOPS_*` per ADR-009, canonical `ErrorCode` taxonomy per RFC-002), `messageKey` an i18next UI key, `retryable` drives client reconnect-vs-terminal behavior.
-- Every outbound part — replay rows and live parts alike — passes through the ADR-008 `EventBroker` SSE stream gate (`fast-redact` hot path + full `RedactionEngine`, before any workflow transformer hooks) **before** SSE serialization. Redaction applies on resume/replay too: stored parts are re-scanned at emission so policy tightening applies to history.
+- Every outbound part — replay rows and live parts alike — passes through the ADR-008 `EventBroker` SSE stream gate (`fast-redact` hot path + full `RedactionEngine`, before any workflow transformer hooks) **before** SSE serialization. Redaction applies on resume/replay too: stored parts are re-scanned at emission so policy tightening applies to history. **WB26 (additive):** `run.error` parts carry only the versioned shape-based error envelope (code/disposition/messageKey) — raw stacks and secrets are stripped before serialization, and the Temporal side encodes failures via `DefaultFailureConverter({ encodeCommonAttributes: true })` (02:754).
 
 
 ## 3. Alternatives Considered & Trade-offs

@@ -133,7 +133,7 @@ Each failure class has **exactly one** owning retry layer. Lower layers may *red
 
 ### 2.3 Failure disposition contract (`3.2.PL-09`, OWN-10 retryability dimension)
 
-Every failure is classified **once**, at the Activity boundary, into a `ClassifiedFailure`. Transport mappings (Temporal, SSE, HTTP) derive from it. No layer re-classifies a failure.
+Every failure is classified **once**, at the Activity boundary, into a `ClassifiedFailure`. Transport mappings (Temporal, SSE, HTTP) derive from it. No layer re-classifies a failure. **WB26 (additive):** failures are transported as a **versioned plain-data error envelope** (`{ version, brand, code, disposition, … }`) and classified by shape — never by `instanceof` alone, which is unreliable across V8 bundles or duplicate package copies. `Error.cause` chains are traversed with a strict depth bound (`MAX_CAUSE_DEPTH`) so a cyclic chain cannot spin deterministic workflow replay; only the bounded, deepest useful message is surfaced via `safeMessage`.
 
 ```typescript
 /** What the platform should do next. Orthogonal to the ErrorCode name, which OWN-10 owns. */
@@ -174,7 +174,7 @@ export interface ClassifiedFailure {
 **Classification rules:**
 
 1. **Default disposition per `ErrorCode`.** OWN-10 publishes a static table. Subsystems map raw errors into codes and don't choose dispositions ad hoc.
-2. **Unknown errors.** An unclassified error **before dispatch**, or on a read, is `retry` (bounded by L1). An unclassified error **after a write may have reached the provider** is `reconcile`, never `retry`. This is the only effect-aware override.
+2. **Unknown errors.** An unclassified error **before dispatch**, or on a read, is `retry` (bounded by L1). An unclassified error **after a write may have reached the provider** is `reconcile`, never `retry`. This is the only effect-aware override. **WB26 (additive):** an unclassified failure on any capability-bearing (mutating) step MUST NOT default to automatic retry — it is `reconcile` or `terminal` under this rule, never `retry`.
 3. **Principal vs. platform credentials (resolves C6):**
    - `401/403` on a **platform-owned model credential profile** is a dependency failure. L0 rotates to another profile, and the profile enters cooldown.
    - `401/403` or revoked standing on a **principal's delegated grant** is `suspend` (re-consent) or `terminal` (revoked/offboarded), per BD-05. It never triggers failover or a cooldown, because it says nothing about dependency health.
@@ -201,7 +201,7 @@ export interface WorkflowResilienceConfig {
 }
 ```
 
-- Compiled into the Graph IR. Invalid or unclampable values fail `.compile()` (CD-14 spirit).
+- Compiled into the Graph IR. Invalid or unclampable values fail `.compile()` (CD-14 spirit). **WB25 (additive):** `StepRetryPolicy` values derive only from the whole, frozen, boot-validated Activity profile (complete timeout suite + finite `maximumAttempts` + `nonRetryableErrorTypes`) shared via a single constant between worker setup (`Worker.create`) and the workflow sandbox; partial overrides, zero/sub-nanosecond durations, and unknown keys are rejected at worker boot.
 - **The discovered `circuitBreakers` field is removed** from author config (Q12). Cooldown thresholds govern **shared** dependencies across all workflows on a worker, so they are operator/deployment configuration validated at boot. One workflow author can't loosen or tighten them for everyone else.
 - Per-step overrides (`StepOptions.retryPolicy`) use the same `StepRetryPolicy` shape and clamping.
 
@@ -576,7 +576,7 @@ Time-skipping test environments (02 §Virtual Time Advancement) cover backoff, c
   - *After `applied`, before Activity completion:* the next attempt returns the recorded result.
 - **Uncertain outcomes are visible, never silent.** No success-shaped event or terminal status is emitted for an `uncertain` step. BD-06 must carry an "outcome uncertain" event and status, and 06 must surface reconciliation to an authorized operator.
 - **Retry storms:**
-  - Bounded `maximumAttempts` and finite `scheduleToCloseTimeout` are mandatory.
+  - Bounded `maximumAttempts` and finite `scheduleToCloseTimeout` are mandatory. **WB25 (additive):** these derive only from the complete, frozen, boot-validated Activity profile (full timeout suite) shared between `Worker.create` and the workflow sandbox; partial overrides, zero durations, and unknown keys fail boot.
   - `Retry-After` delays use Temporal timers, not in-process sleep.
   - Recovery probes are jittered single probes.
   - Quota and budget exhaustion are terminal.
@@ -588,7 +588,7 @@ Time-skipping test environments (02 §Virtual Time Advancement) cover backoff, c
   - Operation keys are hashes of non-secret identifiers.
   - `argsFingerprint` hashes canonical, secret-free arguments (secret references, not values).
   - Ledger results are compact and redacted, or claim-checked to `ArtifactSink`.
-  - `safeMessage` and the Temporal `FailureConverter` scrub upstream text and stack traces.
+  - `safeMessage` and the Temporal `FailureConverter` scrub upstream text and stack traces. **WB26 (additive):** the converter is `DefaultFailureConverter({ encodeCommonAttributes: true })` configured alongside the Payload Codec, and `run.error` SSE events strip raw stacks/secrets.
 - **Compliance and ZDR:** Failover candidates are pre-filtered by data class and tenant policy. Exhausting compliant candidates never falls back to a non-compliant model.
 - **Tenancy:** Ledger entries are tenant-scoped. Dependency cooldowns are not, because provider outages are global. Tenant-specific throttling is a classification, not a cooldown. Under [ADR-001](../adr/ADR-001-single-organization-tenancy.md), tenant-scoped keys and policy use the verified administrative boundary even when its value is `"default"`; tenant-supplied provider credentials remain scoped to `(tenantId, principalId)` and do not imply multi-organization hosting.
 - **Budgets (OWN-02):** Every billed attempt settles exactly once. `unknown` usage is never `0`. Uncertain write outcomes leave related reservations pending until reconciled. The policy belongs to OWN-02.

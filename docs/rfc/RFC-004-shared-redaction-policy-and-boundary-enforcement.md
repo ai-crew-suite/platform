@@ -172,7 +172,7 @@ Adapters are thin, seam-specific interceptors that call the shared engine. Each 
 
 #### 2.4.1 `CapabilityGateway` output & argument gate (`3.4.PL-02`)
 
-Evaluates the driver's `structuredPaths` + global rules on raw tool responses **before** they enter Temporal workflow history or offload to `ArtifactSink`, and validates/scrubs outbound tool arguments (`tool-argument`) before dispatch — defense-in-depth against agents echoing secrets into external systems. Workflow inputs MUST be redacted/claim-checked **before** entering Temporal workflow start history (WB9). This is the redaction handoff named in ADR-007's gateway pipeline; the gateway supplies the manifest of the invoked driver.
+Evaluates the driver's `structuredPaths` + global rules on raw tool responses **before** they enter Temporal workflow history or offload to `ArtifactSink`, and validates/scrubs outbound tool arguments (`tool-argument`) before dispatch — defense-in-depth against agents echoing secrets into external systems. Workflow inputs MUST be redacted/claim-checked **before** entering Temporal workflow start history (WB9). This is the redaction handoff named in ADR-007's gateway pipeline; the gateway supplies the manifest of the invoked driver. **WB29 (additive):** before any schema parsing, every untrusted JSON ingress boundary iteratively (non-recursively) rejects own `__proto__`, `prototype`, and `constructor` keys; external-string lookups use `Object.hasOwn` / `Map` (no prototype-less dictionaries); payload byte/depth/node-edge/string limits are enforced; raw stored revisions are preserved verbatim and read paths never silently inject unapproved defaults.
 
 #### 2.4.2 `ModelExecutor` egress & ingress gate (`3.3.PL-05`)
 
