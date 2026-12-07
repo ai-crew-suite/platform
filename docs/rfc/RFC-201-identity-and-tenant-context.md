@@ -267,7 +267,7 @@ CF-05 compresses three different seams. This RFC keeps them separate:
 
 **Per-tenant key domains.** `KeyContext` always carries `TenantRef`, and KMS encryption contexts, DEKs, and OAuth/PAT connection IDs are scoped to `(tenantId, principalId)` as required by ADR-001. Adapters may map the boundary to a per-tenant key (BYOK, if SD-14 includes it) or derive per-tenant keys from a shared root. Whether distinct physical per-tenant keys are mandatory depends only on SD-14 (Q13), not on the resolved tenancy model. Encryption complements, never replaces, query-level tenant predicates (07 §Regulatory Data Governance, Cryptographic Tenant Isolation).
 
-**Consent and persistence ownership (resolves I5).** The control plane (06) owns the consent UI, the authorize and callback routes, and callback binding (§2.10). At callback it hands the authorization code and PKCE verifier to the broker over the internal API and never persists or decrypts credentials itself. The broker exchanges the code, pins the account, and stores the result. "Encrypted grant persistence" moves from 06 to 04.
+**Consent and persistence ownership (resolves I5).** The control plane (06) owns the consent UI, the authorize and callback routes, and callback binding (§2.10). At callback it hands the authorization code and PKCE verifier to the broker over the internal API and never persists or decrypts credentials itself. The broker exchanges the code, pins the account, and stores the result. "Encrypted grant persistence" moves from 06 to 04. **OAuth/re-consent callback revision pinning (normative, additive; ID and scope unchanged):** every pending OAuth/re-consent flow MUST be bound to `(tenantId, principalId, connectorId, connectorRevisionDigest, requestedScopes, callbackNonce, expiresAt)`. On callback — and again on workflow resume — the broker/control plane MUST re-verify current `PermissionsService` access for that principal against that connector, and reject the callback/resume with `flow_mismatch` (nonce/principal binding no longer matches the pending flow), `connector_changed` (the connector definition or endpoint changed mid-flow, i.e. `connectorRevisionDigest` no longer matches), or `expired` (`expiresAt` passed) if the connector definition/endpoint or principal access changed mid-flow. A rejected callback/resume MUST NOT mint or refresh credentials and MUST NOT resume the suspended run.
 
 ### 2.10 Access loss, revocation, and re-consent (`3.2.PL-17`, `3.6.PL-20`)
 
@@ -287,7 +287,7 @@ CF-05 compresses three different seams. This RFC keeps them separate:
 
 **Verified resume (resolves I9).** The resume signal is untrusted input; it only says "go and check".
 
-1. The user reconnects through the connection flow (06). The broker verifies the callback resolves to the **same tenant, principal, `providerInstanceId`, and pinned `providerAccountId`**. A different account is rejected with `ACCOUNT_MISMATCH_ON_RECONNECT` and the run stays suspended (04 §Account-Pinned Reconnection Guard).
+1. The user reconnects through the connection flow (06). The broker verifies the callback resolves to the **same tenant, principal, `providerInstanceId`, and pinned `providerAccountId`**, and that the pending flow's revision pin `(tenantId, principalId, connectorId, connectorRevisionDigest, requestedScopes, callbackNonce, expiresAt)` still matches the current connector definition and the principal's current `PermissionsService` access — rejecting with `flow_mismatch`, `connector_changed`, or `expired` otherwise. A different account is rejected with `ACCOUNT_MISMATCH_ON_RECONNECT` and the run stays suspended (04 §Account-Pinned Reconnection Guard).
 2. The broker updates the existing connection in place (`generation` + 1). The `connectionId` doesn't change, so the run's binding doesn't change.
 3. The control plane signals the run with `{ connectionId, consentRef }` — references only.
 4. The workflow runs a **verification Activity** that re-reads the connection from the broker and re-checks the principal's standing and run-level authorization. Only `verified` resumes execution. Any other result keeps the run suspended or ends it per the table above.
@@ -431,6 +431,15 @@ export interface CredentialStore {
   readSecret(tenantRef: TenantRef, connectionId: string): Promise<EncryptedCredentialRecord | undefined>;
   /** Optimistic concurrency on `generation` for single-use refresh rotation. */
   compareAndSwapSecret(record: EncryptedCredentialRecord, expectedGeneration: number): Promise<'ok' | 'conflict'>;
+  /**
+   * Cross-replica connector credential generation fence (normative, additive).
+   * Credential rotation/revocation MUST advance the connector-wide fence
+   * generation before any replica may mint from the new state; fence
+   * publication failure retries durably (never silently dropped). Local
+   * refusal of use is immediate; confirmed upstream token revocation is a
+   * distinct, later-verified outcome — never conflated.
+   */
+  advanceCredentialGenerationFence?(tenantRef: TenantRef, connectorId: string, fenceGeneration: number): Promise<'ok' | 'conflict'>;
   setStatus(tenantRef: TenantRef, connectionId: string, status: ConnectionStatus): Promise<void>;
   purge(tenantRef: TenantRef, connectionId: string): Promise<void>;
 }
@@ -600,7 +609,7 @@ All options use the same intent-bound `TokenBroker` port (§2.6). They differ in
 | :-- | :-- | :-- |
 | Workflow started directly against Temporal with a forged envelope | No run record → run-binding check fails closed → `terminal` + security audit | Namespace access itself must be restricted (07) |
 | Header or Activity-input tampering to substitute another user's connection | Gateway and broker verify `connectionId` against the run record and connection owner | — |
-| OAuth callback substitution / CSRF | Single-use `state` bound to tenant, initiating user, provider instance, and optional paused `runId`; caller must match at callback; PKCE (06 §Connection Settings UI, OAuth Callback Binding & Recovery State Machine; 06 §OAuth Callback Binding & CSRF / Substitution Protection) | — |
+| OAuth callback substitution / CSRF | Single-use `state` bound to tenant, initiating user, provider instance, and optional paused `runId`; caller must match at callback; PKCE (06 §Connection Settings UI, OAuth Callback Binding & Recovery State Machine; 06 §OAuth Callback Binding & CSRF / Substitution Protection). **Revision pinning (additive):** pending flows are additionally bound to `(tenantId, principalId, connectorId, connectorRevisionDigest, requestedScopes, callbackNonce, expiresAt)` and re-verified on callback/resume — rejecting with `flow_mismatch` / `connector_changed` / `expired` on mid-flow connector-definition or principal-access change | — |
 | Reconnect to a different upstream account | Pinned `providerAccountId`; `ACCOUNT_MISMATCH_ON_RECONNECT` | — |
 | Silent escalation to service credentials | Standing chosen by declaration and policy only; access loss never falls back | Misconfigured policy granting service standing broadly (governance) |
 | Concurrent refresh with single-use rotating tokens | Broker-internal lock, double-checked read, compare-and-swap on `generation`; `invalid_grant` after a crash → `reconnect_required` | User must reconnect after a crash in the rotation window |

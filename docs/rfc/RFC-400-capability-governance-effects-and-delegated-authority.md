@@ -564,7 +564,7 @@ All REQ IDs are `TBD` until their SUBSYSTEM passes assign IDs from the blocks in
 | `3.4.PL-09` | **Owns** top-of-cascade kill switches | 06 admin API |
 | `3.4.UR-01` | **Owns and resolves** side-effect taxonomy (CF-09) | ADR-007 |
 | `3.6.PL-03` | **Owns** queue routing + CAS settlement contract | 06 surfaces; quorum chains → DF-09 |
-| `3.6.PL-07` | **Owns** `preflight()` contract | 06 UI; OAuth/CSRF → RFC-201 (SD-08 resolved by ADR-015) |
+| `3.6.PL-07` | **Owns** `preflight()` contract — multi-axis connector readiness (Configuration / Authorization / Transport·Probe with `observedAt` / Operation Readiness, additive refinement; ID and scope unchanged) | 06 UI; OAuth/CSRF → RFC-201 (SD-08 resolved by ADR-015) |
 | `3.7.PL-05` | **Owns** governance audit event schema + emission points | Proposed RFC #7 (WORM, SD-14) |
 | `3.7.PL-06` | **Owns** gateway-side anti-IDOR re-check | 06 ingress (RFC-201) |
 | `3.7.PL-07` | **Owns** SoD enforcement point and verification | 07 standard |

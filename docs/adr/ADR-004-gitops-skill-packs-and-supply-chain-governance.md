@@ -68,7 +68,7 @@ The platform CLI that enforces `SKILL.md` metadata linting, immutable pinning, a
 - Agent-authored skill changes remain branch-and-PR only (never direct `main` commits), with the taint guard from 01 §Immutable Control Plane unchanged.
 - The recommended convention for where skills live inside a Backstage agent backend plugin is **top-level package `skills/<skill-name>/` exported as package assets** (RFC-003 §6 trade-off analysis); centralized `src/skills/` and workflow-colocated layouts are evaluated there with their trade-offs.
 - Skill version metadata flows into telemetry only as span attributes (ADR-003); no runtime component may treat an observability backend as a prompt or skill store.
-- The CLI deliverables in RFC-003 §8 are required before skill packs can be admitted; until then, only first-party, platform-bundled skills verified by the same checks may ship.
+- The CLI deliverables in RFC-003 §8 are required before skill packs can be admitted; until then, only first-party, platform-bundled skills verified by the same checks may ship. **Atomic required-dependency & guard validation (additive refinement; ID and scope unchanged):** pack admission and boot hydration validate the pack's complete declared dependency and policy-guard set atomically — failing closed (refusing the entire pack) if any required policy guard, validator, or companion capability is missing, disabled, name-collided, or digest-mismatched — with independent failure isolation only for components explicitly declared `optional: true` in the manifest; mandatory policy enforcement remains inside `CapabilityGateway` (`RFC-400`).
 - Any future adoption of a runtime prompt CMS requires a recorded product-owner decision replacing `OOS-05`.
 
 ## Sources

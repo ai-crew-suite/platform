@@ -100,6 +100,18 @@ export interface SettledUsage {
   /** Null iff status is 'UNKNOWN' — never coerced to 0. */
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
+  /**
+   * Provider-aware cache/reasoning fields (additive refinement).
+   * Null iff status is 'UNKNOWN' — never coerced to 0.
+   * `cacheReadTokens`/`cacheCreationTokens` are the provider-reported
+   * cache read/creation counts; `reasoningTokens` is the provider-reported
+   * reasoning count when present; `totalTokens` is the provider-reported
+   * total when present. Normalization uses the provider family (see §2.3a).
+   */
+  readonly cacheReadTokens: number | null;
+  readonly cacheCreationTokens: number | null;
+  readonly reasoningTokens: number | null;
+  readonly totalTokens: number | null;
   readonly finishReason?: string;
 }
 ```
@@ -107,6 +119,16 @@ export interface SettledUsage {
 1. **Reserve.** Before dispatching, `ModelExecutor` executes `reserve(reservationKey, maxEstimatedCost, maxTokens)`. The reservation decrements the run's available budget headroom and answers `allowed` or `denied` (`FINOPS_BUDGET_EXCEEDED`, non-retryable).
 2. **Settle.** Upon completion, error, or mid-stream cutoff, `settle(reservationKey, settledUsage)` atomically (single transaction): (a) writes the immutable `FinOpsLedgerEntry`, and (b) releases the unconsumed reservation delta back to the run.
 3. **Retry idempotency.** Temporal Activity retries reuse the same `reservationKey`. `reserve` on an already-reserved key returns the existing reservation; `settle` uses `ON CONFLICT (reservation_key) DO NOTHING` semantics, so retries never double-charge and never reset accumulated run spend. This is the concrete form of RFC-002 §2.9's `AttemptSettlement` contract (`operationKey` + `attempt` maps to `stepId` + `logicalAttemptId`).
+4. **Parallel fan-out pre-reservation (normative, additive; `3.2.PL-06`):** before parallel child/model fan-out, the caller MUST atomically reserve bounded budget allocations keyed by `(runId, attemptId)` for every concurrent child/model call (via `FinOpsLedgerStore.reserveMany`, §2.5) — a single atomic PostgreSQL transaction that either reserves all allocations or denies the fan-out (`FINOPS_BUDGET_EXCEEDED`) — never dispatching parallel calls against unsynchronized headroom. Each parallel reservation settles against actual reported usage, including failed/cancelled calls; `UNKNOWN` usage is never collapsed into zero (§2.6).
+
+### 2.3a Provider-aware cache/reasoning token normalization (normative, additive)
+
+`ModelExecutor` MUST normalize provider-reported usage into `SettledUsage` / `FinOpsLedgerEntry` (`cacheReadTokens`, `cacheCreationTokens`, `reasoningTokens`, `totalTokens`) by provider family before pricing:
+
+- **Cache-subset providers (Anthropic, OpenAI, Google):** `inputTokens` already includes cached tokens. Compute uncached `inputOnlyTokens = inputTokens - cacheReadTokens - cacheCreationTokens` (treating absent cache counts as `0`) so cache tokens are never double-counted in input pricing; `cacheReadTokens`/`cacheCreationTokens` are priced separately via `cacheReadTokenPricePerMillion` / `cacheWriteTokenPricePerMillion` (§2.2).
+- **Cache-additive providers (AWS Bedrock):** cache tokens sit **outside** `inputTokens`. Keep `cacheReadTokens`/`cacheCreationTokens` additive — never subtract them from `inputTokens` and never add them into it.
+- **Reasoning reconciliation:** when `reasoningTokens` is omitted but `totalTokens > inputTokens + outputTokens + cacheAdjustment` (where `cacheAdjustment` is `cacheReadTokens + cacheCreationTokens` for cache-subset providers and `0` for cache-additive providers), recover the omitted reasoning count as `totalTokens - inputTokens - outputTokens - cacheAdjustment`. Additive cache tokens MUST NOT be misclassified as reasoning (the `cacheAdjustment` term is applied first, on the correct family basis).
+- All normalized fields are `null` iff `status` is `'UNKNOWN'` — never coerced to `0` (§2.6).
 
 ### 2.4 Immutable `FinOpsLedgerEntry` schema (owned by 07)
 
@@ -127,6 +149,11 @@ export interface FinOpsLedgerEntry {
   readonly usageStatus: UsageStatus;
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
+  /** Provider-aware normalized cache/reasoning fields (additive; §2.3a). Null iff usageStatus is 'UNKNOWN'. */
+  readonly cacheReadTokens: number | null;
+  readonly cacheCreationTokens: number | null;
+  readonly reasoningTokens: number | null;
+  readonly totalTokens: number | null;
   /** Null iff usageStatus is 'UNKNOWN'. Platform estimate; never the provider invoice. */
   readonly estimatedCost: Money | null;
   /** Execution-time pricing snapshot — historical rows never reprice. */
@@ -204,6 +231,12 @@ export interface RunSpendSnapshot {
 export interface FinOpsLedgerStore {
   /** Idempotent per reservationKey. */
   reserve(key: ReservationKey, maxEstimatedCost: Money, maxTokens: number): Promise<ReservationResult>;
+  /**
+   * Atomic bounded pre-reservations for parallel fan-out (additive; §2.3 item 4).
+   * Single transaction keyed by (runId, attemptId) per child/model call:
+   * reserves all allocations or denies the entire fan-out — never partial.
+   */
+  reserveMany(keys: readonly ReservationKey[], maxEstimatedCostPerKey: Money, maxTokensPerKey: number): Promise<readonly ReservationResult[]>;
   /** Atomic ledger write + delta release; idempotent per reservationKey. */
   settle(key: ReservationKey, usage: SettledUsage, context: {
     readonly allocationType: FinOpsLedgerEntry['allocationType'];
