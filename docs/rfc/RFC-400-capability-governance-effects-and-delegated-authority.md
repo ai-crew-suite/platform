@@ -251,6 +251,8 @@ export interface PreflightReport {
 
 Anti-IDOR (`3.7.PL-06`): before any execution, the gateway verifies the target resource belongs to the verified `(tenantId, principalId)` scope and that the run binding is authoritative (loading the `RunStore` record rather than trusting activity inputs), returning a non-enumerating denial on mismatch. Rate limits are normalized per capability/tenant with `Retry-After`-aware classification. Outputs pass the projection/redaction handoff (policy internals: Proposed RFC #7), and oversized outputs are offloaded to `ArtifactSink` before scheduling downstream Activities, crossing back only as `ArtifactRef` (ADR-006 / RFC-501; inspection consumer: RFC-500).
 
+**Separate pre-egress read authorization for attachment preview:** Reading or previewing attachment bytes prior to staging or approving an outbound/egress capability requires a separate, explicit read/preview authorization check (RFC-201 / RFC-500). Approval of an egress/transmit capability is bound to the canonicalized `ArtifactRef` ID(s) and `contentSha256` digest(s) in the approval envelope (§2.5) — never granting implicit permission to read arbitrary unapproved files or modified artifact bytes.
+
 ### 2.4 Two-phase execution and declarative idempotency (`3.4.PL-06`, `3.2.PL-10`)
 
 Mutating capabilities declare `twoPhase` and execute as `stage` → (optional approval) → `commit`, with `compensate` as the reverse path. Every write declares one `IdempotencyStrategy`:
@@ -279,7 +281,7 @@ export function computeApprovalDigest(input: {
 }): string; // 'sha256:'-prefixed hex digest
 ```
 
-When the Temporal approval signal arrives, the gateway recomputes the digest over the payload it is about to execute and rejects execution (`APPROVAL_DIGEST_MISMATCH`, non-retryable) if any material parameter or target changed — including reviewer `modify` payloads, which require re-`stage` and a fresh digest — or if the approval TTL expired. The digest is what binds an approval to an exact action; the approval payload itself carries only `approvalId`, references, and the digest — never raw credentials or full argument echoes (CD-08).
+When the Temporal approval signal arrives, the gateway recomputes the digest over the payload it is about to execute and rejects execution (`APPROVAL_DIGEST_MISMATCH`, non-retryable) if any material parameter or target changed — including reviewer `modify` payloads, which require re-`stage` and a fresh digest — or if the approval TTL expired. The digest is what binds an approval to an exact action; the approval payload itself carries only `approvalId`, references, and the digest — never raw credentials or full argument echoes (CD-08). For egress/transmit capabilities, the approval envelope binds the canonicalized `ArtifactRef` ID(s) and `contentSha256` digest(s); approval does not implicitly authorize reading arbitrary unapproved files or modified artifact bytes — reading/previewing attachment bytes requires the separate read/preview authorization described in §2.3 (RFC-201 / RFC-500).
 
 ### 2.6 HITL approval state machine, routing, and single-responder settlement (OWN-04, `3.2.PL-03`, `3.6.PL-03`, `3.7.PL-07`)
 

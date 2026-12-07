@@ -113,11 +113,12 @@ Invariants from the retired contract are preserved on their new homes: append-on
 
 `ArtifactSink` splits artifact metadata from artifact bytes (claim-check). The combined contract — PostgreSQL metadata registry plus a pluggable bytes driver — is the "ArtifactStore" capability referenced by RFC-500 and `docs/PLANNING.md`; this RFC owns its issuance, resolution, offload thresholds, TTL/retention, and cleanup.
 
-- **Metadata (PostgreSQL, tenant-first composite keys + RLS):** `artifactId`, `tenantId`, `runId`, `sessionId`, `sha256`, `contentType`, `byteSize`, `classification`, `retentionUntil`, `legalHold`, `storageUri`, `createdAt`, `schemaVersion`.
+- **Metadata (PostgreSQL, tenant-first composite keys + RLS):** `artifactId`, `tenantId`, `runId`, `sessionId`, `sha256`, `contentType`, `byteSize`, `classification`, `retentionUntil`, `legalHold`, `storageUri`, `createdAt`, `schemaVersion`, `lifecycleState` (`'staged' | 'published' | 'expired' | 'unavailable'`).
 - **Bytes (pluggable driver):** object storage (S3 / GCS / Azure Blob) in production, behind a driver interface bound in the worker composition root. A local filesystem / PostgreSQL dev driver MAY be used for development and test only and MUST NOT be a production fallback. Deployments MAY configure inline SQL (`bytea`) storage for small artifacts below a configured byte threshold `[TBD: threshold]`; at or above the threshold, bytes MUST go to the object driver. `storageUri` records the driver-relative location and is never exposed to workflows or models as a fetchable URL.
-- **`ArtifactRef` envelope:** the opaque handle defined by RFC-500 §2.6 (`artifactId`, optional `mediaType`, optional `contentSha256`) is the canonical claim-check reference. It carries no tenant or principal claim; every resolution re-verifies scope against authoritative metadata (anti-IDOR), integrity against `sha256`, and `retentionUntil` / `legalHold` state before any bytes are read.
+- **`ArtifactRef` envelope:** the opaque handle defined by RFC-500 §2.6 (`artifactId`, optional `mediaType`, optional `contentSha256`) is the canonical claim-check reference. It carries no tenant or principal claim; every resolution re-verifies scope against authoritative metadata (anti-IDOR), integrity against `sha256`, and `retentionUntil` / `legalHold` / `lifecycleState` before any bytes are read.
 - **Offload discipline:** producers (`CapabilityGateway` output offload, large Activity results, `.checkpoint()` snapshots) MUST offload oversized values before scheduling a Temporal Activity; receiving an oversized inline payload inside an Activity is already too late to protect history (RFC-500 §2.6, ADR-002 Decision 5).
 - **Payload treatment:** bytes are encrypted at rest per deployment policy (KMS/envelope seam, `3.7.PL-13`) and pass the pre-persistence redaction gate (`3.5.PL-10`; policy internals owned by Proposed RFC #7). Logs, traces, and metrics record artifact IDs, sizes, classifications, and outcomes — never content.
+- **Lifecycle states:** authoritative metadata carries `lifecycleState: 'staged' | 'published' | 'expired' | 'unavailable'`. Artifacts written during an active or suspended attempt start in `staged` (provisional) state and transition to `published` only upon explicit commit; surfaced to authorized callers/UI as `provisional` (`staged`), `published`, `expired`, or `unavailable`. Cross-tenant or unauthorized callers receive a single sanitized non-enumerating denial (RFC-201), never the specific `lifecycleState`.
 - **Lifecycle:** `retentionUntil` is enforced by the retention sweepers (§2.11); `legalHold: true` blocks purge; run/session linkage supports erasure propagation (§2.9) and session lineage (§2.3).
 
 ### 2.7 Orthogonal memory taxonomy (CF-07, `3.5.UR-03`)
@@ -173,6 +174,8 @@ Scheduled Temporal sweeper workflows (single-scheduler discipline, `3.2.PL-18`) 
 
 - Every record carries its retention class (`retentionUntil` / `expiresAt`); sweepers evaluate plaintext metadata only, never decrypted payloads.
 - `legalHold` (artifacts) and active-session linkage block purge; every hold and skip is recorded with provenance.
+- **Fail-Closed Scan Completeness:** Before purging any candidate artifact, the sweeper MUST verify that the authoritative reference inventory scan (active/suspended runs, pending publications, active sessions, and `legalHold` records) completed without error, timeout, or pagination truncation. If the reference scan is incomplete, degraded, or unavailable, the sweeper MUST halt or quarantine candidates (`empty scan result ≠ unreferenced`) and never delete on a failed scan.
+- **In-Flight / Staged Run Protection:** `staged` artifacts owned by any active or suspended run (`status IN ('pending', 'running', 'suspended')`, including runs paused on human-in-the-loop approval or long retries beyond the orphan grace window) MUST be exempted from age-based cleanup until the owning run publishes them or reaches a terminal failed/cancelled state.
 - Purges are hard deletes — tenant-scoped, batched, and idempotent — and every purge emits an `AuditLogSink` event. Sweepers are isolated background workflows, never coupled into run orchestration loops.
 - Sweepers also collect expired claim-check bytes, orphaned artifacts (metadata without bytes or bytes without metadata), and `.checkpoint()` snapshot payloads past retention.
 
@@ -280,7 +283,9 @@ Scheduled Temporal sweeper workflows (single-scheduler discipline, `3.2.PL-18`) 
 | Redis unavailable or entries evicted | Degrade to PostgreSQL reads; runs never fail over cache loss; cache contents are never treated as durable. |
 | Pre-persistence redaction failure on a memory candidate | Candidate dropped or quarantined; the Mem0 write is not attempted; audit event emitted. |
 | Mem0 backend failure during erasure | Row stays `PENDING_DELETION` (still excluded from prompts); `deleteUserMemoryWorkflow` retries with operator alerting; completion is never reported prematurely. |
+| Sweeper reference scan incomplete, degraded, or unavailable | Halt or quarantine all purge candidates; never delete on a failed scan (`empty scan result ≠ unreferenced`); record `AuditLogSink` event. |
 | Sweeper encounters `legalHold` or active-session linkage | Record skipped with provenance; held data is never purged. |
+| `staged` artifact owned by an active/suspended run | Exempt from age-based cleanup until publish or terminal failed/cancelled state; skip recorded with provenance. |
 | Unknown `schemaVersion` encountered at read | Fail closed; boot chain validation should have prevented this, so it is treated and alerted as a data-corruption signal. |
 
 ### 4.2 Security and data governance
