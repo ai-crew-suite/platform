@@ -108,7 +108,7 @@ flowchart LR
     Client["Browser / API client"]
     subgraph CP["Backstage backend — composition root: control plane"]
         Ingress["httpAuth → PermissionsService → admission<br/>→ Revision Catalog → advisory input validation"]
-        TC["@temporalio/client<br/>start · signal · update · query · cancel"]
+        TC["@temporalio/client<br/>start · signal · update · query · cancel<br/>(shared NativeConnection/TLS contract, WB39)"]
         SSE["SSE endpoints"]
         Internal["Internal service API<br/>(worker callbacks; auth per BD-05)"]
     end
@@ -146,7 +146,7 @@ flowchart LR
 
 **Consequences:**
 
-- **The control plane never imports handler code** (resolves T4). It receives manifests, not `WorkflowBuilder` instances. Option B2 keeps `agentWorkflowExtensionPointRef` as a *manifest* registration path. B1, the recommended option, removes the need for it (Q4). **WB30 (additive):** `@temporalio/worker` native binaries are never present in Backstage HTTP control-plane packages; only the `@temporalio/client` and data manifests cross into the control plane, at a single `@temporalio/*` version.
+- **The control plane never imports handler code** (resolves T4). It receives manifests, not `WorkflowBuilder` instances. Option B2 keeps `agentWorkflowExtensionPointRef` as a *manifest* registration path. B1, the recommended option, removes the need for it (Q4). **WB30 (additive):** `@temporalio/worker` native binaries are never present in Backstage HTTP control-plane packages; only the `@temporalio/client` and data manifests cross into the control plane, at a single `@temporalio/*` version. **Shared Temporal connection/TLS validator (WB39, additive):** one validated Temporal connection/TLS/mTLS/namespace configuration contract is consumed by both `@temporalio/client` (control plane) and `@temporalio/worker` (`NativeConnection`, workers). Boot fails on contradictory or incomplete TLS settings (address, TLS certificates, mTLS identity, namespace); failed connection attempts are closed cleanly; silent TLS downgrade to plaintext is prohibited; and the verification suite exercises real TLS/mTLS handshakes across both transports.
 - **One path in every environment** (resolves T3). Every dedicated worker loads the same worker artifact through the same bootstrap, including local development. Backstage never reads a live in-memory handler registry populated by Backstage modules.
 - **Control-plane validation is advisory; worker validation is authoritative.** The control plane validates input against the manifest's JSON Schema for a fast `400`. The worker re-validates with the authoritative schema (for example Zod) in the first Activity, because two schema representations can drift. A worker-side rejection is a terminal, user-visible failure; the error code is OWN-10's.
 - **Revision identity must cover code, not only IR.** Two builds can produce the same IR with different handler code. The manifest therefore carries a `handlersDigest` alongside the IR `revision` (Q5, with `3.1.PL-05`).
