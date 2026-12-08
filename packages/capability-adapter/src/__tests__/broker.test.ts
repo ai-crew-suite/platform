@@ -16,10 +16,12 @@
 import { describe, expect, it } from 'vitest';
 import { createTenantRef, createSecretEnvelope } from '@ai-crew-suite/workflow-core';
 import type {
+  AuditLogSink,
   CredentialIntent,
   CredentialStore,
   RunRecord,
   RunStore,
+  SecretFreeAuditLogEntry,
 } from '@ai-crew-suite/workflow-core';
 import {
   DeterministicFakeCredentialExchangeAdapter,
@@ -135,5 +137,64 @@ describe('B2 TokenBroker', () => {
       'raw-secret',
     );
     expect(JSON.stringify(envelope)).not.toContain('raw-secret');
+  });
+
+  it('maps security and routine admin revocations to distinct connection states', async () => {
+    const statuses: string[] = [];
+    const auditEntries: SecretFreeAuditLogEntry[] = [];
+    const store: CredentialStore = {
+      ...credentialStore(),
+      setStatus: async (_tenantRef, _connectionId, status) => {
+        statuses.push(status);
+      },
+    };
+    const auditLogSink: AuditLogSink = {
+      append: async entry => {
+        auditEntries.push(entry);
+        return { durableRecordedAt: entry.occurredAt };
+      },
+    };
+    const tenantRef = createTenantRef('tenant-a');
+    const record: RunRecord = {
+      applicationOwned: {
+        tenantRef,
+        runId: 'run-a',
+        principalRef: 'user:a',
+        admissionIdempotencyKey: 'idem-a',
+        requestPayloadDigest: 'digest',
+        runIdentity: {
+          identityVersion: 1,
+          tenantRef,
+          initiator: { kind: 'user', entityRef: 'user:a' },
+          connectionBindings: [],
+        },
+        approvalState: {},
+        policySnapshot: {},
+        pinnedManifestRef: 'walking-skeleton',
+      },
+      temporalProjection: { status: 'running', lastEventSeq: 0 },
+    };
+    const engine = new TokenBrokerEngine({
+      runStore: runStore(record),
+      credentialStore: store,
+      exchangeAdapter: new DeterministicFakeCredentialExchangeAdapter(),
+      auditLogSink,
+    });
+
+    await engine.revokeConnection({
+      tenantRef,
+      connectionId: 'synthetic-read-connection',
+      reason: 'security_revoked',
+    });
+    await engine.revokeConnection({
+      tenantRef,
+      connectionId: 'synthetic-read-connection',
+      reason: 'admin_revoked',
+    });
+
+    expect(statuses).toEqual(['revoked', 'reconnect_required']);
+    expect(auditEntries).toHaveLength(2);
+    expect(auditEntries.every(entry => entry.eventType === 'TOKEN_GRANT_REVOKED')).toBe(true);
+    expect(JSON.stringify(auditEntries)).not.toContain('raw-secret');
   });
 });

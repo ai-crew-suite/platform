@@ -13,41 +13,125 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { randomUUID } from 'node:crypto';
 import {
   assertValidCredentialIntent,
   createSecretEnvelope,
   standingKind,
+  createAuditLogEntry,
   type CredentialExchangeAdapter,
   type CredentialIntent,
   type CredentialLease,
   type CredentialStore,
   type RunStore,
   type TokenBroker,
+  type PrincipalRef,
+  type AuditLogSink,
+  type TenantRef,
 } from '@ai-crew-suite/workflow-core';
 import type { RunBindingStore } from '../index.js';
+
+export * from './local-node-crypto-key-provider.js';
 
 /** Broker-side engine options. */
 export interface TokenBrokerEngineOptions {
   readonly runStore: RunStore & Partial<RunBindingStore>;
   readonly credentialStore: CredentialStore;
   readonly exchangeAdapter: CredentialExchangeAdapter;
+  readonly auditLogSink?: AuditLogSink;
   readonly leaseMs?: number;
+}
+
+function samePrincipal(left: PrincipalRef, right: PrincipalRef): boolean {
+  return left.kind === right.kind &&
+    (left.kind === 'user'
+      ? right.kind === 'user' && left.entityRef === right.entityRef
+      : right.kind === 'service' &&
+        left.servicePrincipalId === right.servicePrincipalId);
+}
+
+function principalRef(principal: PrincipalRef): string {
+  return principal.kind === 'user'
+    ? `user:${principal.entityRef}`
+    : `service:${principal.servicePrincipalId}`;
+}
+
+function matchesPrincipalRef(reference: string, principal: PrincipalRef): boolean {
+  const identifier = principal.kind === 'user'
+    ? principal.entityRef
+    : principal.servicePrincipalId;
+  return reference === identifier || reference === principalRef(principal);
 }
 
 /** Provider-agnostic B2 broker engine with deterministic fake exchange support. */
 export class TokenBrokerEngine implements TokenBroker {
   public constructor(private readonly options: TokenBrokerEngineOptions) {}
 
+  /** Applies a break-glass revocation and emits secret-free audit evidence. */
+  public async revokeConnection(input: {
+    readonly tenantRef: TenantRef;
+    readonly connectionId: string;
+    readonly reason: 'security_revoked' | 'admin_revoked';
+  }): Promise<void> {
+    const auditLogSink = this.options.auditLogSink;
+    if (!auditLogSink) {
+      throw new TypeError('TOKEN_BROKER_AUDIT_UNAVAILABLE');
+    }
+    const metadata = await this.options.credentialStore.getMetadata(
+      input.tenantRef,
+      input.connectionId,
+    );
+    if (!metadata) {
+      throw new TypeError('CONNECTION_NOT_FOUND');
+    }
+    const status = input.reason === 'security_revoked' ? 'revoked' : 'reconnect_required';
+    await this.options.credentialStore.setStatus(
+      input.tenantRef,
+      input.connectionId,
+      status,
+    );
+    await auditLogSink.append(createAuditLogEntry({
+      tenantRef: input.tenantRef,
+      eventId: randomUUID(),
+      eventType: 'TOKEN_GRANT_REVOKED',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        connectionId: input.connectionId,
+        providerInstanceId: metadata.providerInstanceId,
+        reason: input.reason,
+        status,
+      },
+    }));
+  }
+
   /** Acquires a bound, short-lived credential after verifying tenant/run/connection. */
   public async acquire(intent: CredentialIntent, signal: AbortSignal): Promise<CredentialLease> {
     assertValidCredentialIntent(intent);
-    if (this.options.runStore.findRun) {
-      const record = await this.options.runStore.findRun(intent.tenantRef, intent.runId);
-      if (!record ||
-          record.applicationOwned.runId !== intent.runId ||
-          record.applicationOwned.tenantRef !== intent.tenantRef) {
-        return { status: 'denied', reason: 'binding_mismatch' };
-      }
+    const lookupRun = this.options.runStore.findRun
+      ? (tenantRef: CredentialIntent['tenantRef'], runId: string) =>
+          this.options.runStore.findRun!(tenantRef, runId)
+      : this.options.runStore.getRun
+        ? (tenantRef: CredentialIntent['tenantRef'], runId: string) =>
+            this.options.runStore.getRun!(tenantRef, runId)
+        : undefined;
+    if (!lookupRun) {
+      return { status: 'denied', reason: 'binding_mismatch' };
+    }
+    const record = await lookupRun(intent.tenantRef, intent.runId);
+    if (
+      !record ||
+      record.applicationOwned.runId !== intent.runId ||
+      record.applicationOwned.tenantRef !== intent.tenantRef ||
+      !matchesPrincipalRef(record.applicationOwned.principalRef, intent.principal) ||
+      record.applicationOwned.runIdentity.tenantRef !== intent.tenantRef ||
+      (!samePrincipal(record.applicationOwned.runIdentity.initiator, intent.principal) &&
+        !samePrincipal(
+          record.applicationOwned.runIdentity.attributedActor ??
+            record.applicationOwned.runIdentity.initiator,
+          intent.principal,
+        ))
+    ) {
+      return { status: 'denied', reason: 'binding_mismatch' };
     }
     const metadata = intent.connectionId
       ? await this.options.credentialStore.getMetadata(intent.tenantRef, intent.connectionId)
@@ -57,9 +141,19 @@ export class TokenBrokerEngine implements TokenBroker {
     }
     if (metadata &&
         (metadata.tenantRef !== intent.tenantRef ||
+         !samePrincipal(metadata.principal, intent.principal) ||
          metadata.providerInstanceId !== intent.destination.providerInstanceId ||
-         metadata.status !== 'connected')) {
+         metadata.status !== 'connected' ||
+         !intent.requiredPermissions.every(permission =>
+           metadata.grantedPermissions.includes(permission),
+         ))) {
       return { status: 'denied', reason: 'binding_mismatch' };
+    }
+    if (
+      intent.allowedOrigins &&
+      !intent.allowedOrigins.includes(intent.destination.origin)
+    ) {
+      return { status: 'denied', reason: 'destination_not_bound' };
     }
     const exchanged = await this.options.exchangeAdapter.exchange(intent, signal);
     if (exchanged.status !== 'granted') {
