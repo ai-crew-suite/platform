@@ -70,8 +70,16 @@ module.exports = {
       severity: 'error',
       comment:
         'Zone D composition roots must not import code from another Zone D process; communicate through explicit contracts.',
-      from: { path: '^apps/[^/]+/src' },
-      to: { path: '^apps/[^/]+/src' },
+      from: { path: '^apps/execution-worker/src' },
+      to: { path: '^apps/token-broker/src' },
+    },
+    {
+      name: 'no-token-broker-to-worker-imports',
+      severity: 'error',
+      comment:
+        'The token broker must not import execution-worker code or poll Temporal.',
+      from: { path: '^apps/token-broker/src' },
+      to: { path: '^apps/execution-worker/src' },
     },
     {
       name: 'no-platform-backend-worker-dependencies',

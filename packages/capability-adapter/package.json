@@ -7,10 +7,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./broker": {
+      "types": "./dist/broker/index.d.ts",
+      "import": "./dist/broker/index.js"
     }
   },
   "dependencies": {
-    "@ai-crew-suite/workflow-core": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*",
+    "express": "^4.22.1"
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",
@@ -18,5 +23,8 @@
     "lint": "node ../../node_modules/eslint/bin/eslint.js src",
     "test:unit": "node ../../node_modules/vitest/vitest.mjs run --passWithNoTests --config ../../vitest.config.ts",
     "test:unit:coverage": "node ../../node_modules/vitest/vitest.mjs run --passWithNoTests --coverage --config ../../vitest.config.ts"
+  },
+  "devDependencies": {
+    "@types/express": "^4"
   }
 }

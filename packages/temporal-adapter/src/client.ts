@@ -1,0 +1,122 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { createHash } from 'node:crypto';
+import { Client, Connection } from '@temporalio/client';
+import { VersioningBehavior } from '@temporalio/common';
+import type { RunIdentity, RunStore } from '@ai-crew-suite/workflow-core';
+import type { DefinitionRef } from '@ai-crew-suite/workflow-core';
+import type { ValidatedTemporalConnection } from './connection.js';
+import { toClientConnectionOptions } from './connection.js';
+
+/** Inputs for admission and pinned dispatch of one run. */
+export interface StartRunInput {
+  readonly tenantId: string;
+  readonly idempotencyKey: string;
+  readonly runId: string;
+  readonly identity: RunIdentity;
+  readonly definitionRef: DefinitionRef;
+  readonly taskQueue: string;
+  readonly args: readonly unknown[];
+}
+
+/** Backstage-safe gateway for Temporal run control. */
+export class TemporalRunGateway {
+  private readonly client: Client;
+  private readonly runStore: RunStore;
+  private readonly namespace: string;
+
+  private constructor(client: Client, runStore: RunStore, namespace: string) {
+    this.client = client;
+    this.runStore = runStore;
+    this.namespace = namespace;
+  }
+
+  /** Creates a gateway after validating and opening the shared connection. */
+  public static async create(
+    connection: ValidatedTemporalConnection,
+    runStore: RunStore,
+  ): Promise<TemporalRunGateway> {
+    const native = await Connection.connect(toClientConnectionOptions(connection));
+    return new TemporalRunGateway(
+      new Client({ connection: native, namespace: connection.namespace }),
+      runStore,
+      connection.namespace,
+    );
+  }
+
+  /** Starts or reconciles a run, with a deterministic workflow ID. */
+  public async startRun(input: StartRunInput): Promise<{ readonly workflowId: string; readonly runId: string }> {
+    const workflowId = deriveWorkflowId(input.tenantId, input.idempotencyKey);
+    await this.runStore.transitionDispatch(
+      input.tenantId,
+      input.runId,
+      { from: 'accepted_locally', to: 'dispatching' },
+    );
+    try {
+      await this.client.workflow.start('executeGraphWorkflow', {
+        taskQueue: input.taskQueue,
+        workflowId,
+        args: [{ definitionRef: input.definitionRef, identity: input.identity, runId: input.runId, args: input.args }],
+        versioningBehavior: VersioningBehavior.PINNED,
+      } as unknown as Parameters<typeof this.client.workflow.start>[1]);
+      await this.runStore.transitionDispatch(
+        input.tenantId,
+        input.runId,
+        { from: 'dispatching', to: 'dispatch_confirmed' },
+      );
+      return { workflowId, runId: input.runId };
+    } catch (error) {
+      await this.runStore.transitionDispatch(
+        input.tenantId,
+        input.runId,
+        { from: 'dispatching', to: 'dispatch_outcome_unknown' },
+      );
+      throw error;
+    }
+  }
+
+  /** Sends a data-only signal to a workflow. */
+  public async signalRun(workflowId: string, signalName: string, args: readonly unknown[] = []): Promise<void> {
+    await this.client.workflow.getHandle(workflowId).signal(signalName, ...args);
+  }
+
+  /** Queries a workflow by handle. */
+  public async queryRun<TResult>(workflowId: string, queryName: string): Promise<TResult> {
+    return await this.client.workflow.getHandle(workflowId).query(queryName) as TResult;
+  }
+
+  /** Requests workflow cancellation. */
+  public async cancelRun(workflowId: string): Promise<void> {
+    await this.client.workflow.getHandle(workflowId).cancel();
+  }
+
+  /** Exposes the namespace for operational diagnostics only. */
+  public getNamespace(): string {
+    return this.namespace;
+  }
+}
+
+/** Derives an RFC-501-style deterministic workflow ID from tenant and idempotency key. */
+export function deriveWorkflowId(tenantId: string, idempotencyKey: string): string {
+  if (!tenantId.trim() || !idempotencyKey.trim()) {
+    throw new TypeError('tenantId and idempotencyKey are required');
+  }
+  const digest = createHash('sha256')
+    .update(JSON.stringify([tenantId, idempotencyKey]))
+    .digest('hex')
+    .slice(0, 32);
+  return `run-${digest}`;
+}

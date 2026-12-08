@@ -14,7 +14,13 @@
     "@ai-crew-suite/model-adapter": "workspace:*",
     "@ai-crew-suite/reasoning-core": "workspace:*",
     "@ai-crew-suite/temporal-adapter": "workspace:*",
-    "@ai-crew-suite/workflow-core": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*",
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.208.0",
+    "@opentelemetry/resources": "^2.2.0",
+    "@opentelemetry/sdk-node": "^0.208.0",
+    "@opentelemetry/semantic-conventions": "^1.38.0",
+    "@temporalio/common": "1.12.0"
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",

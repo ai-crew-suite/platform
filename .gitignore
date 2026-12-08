@@ -61,6 +61,9 @@ node_modules/
 # Ignore the transient path installation state cache file
 .yarn/install-state.gz
 
+# Needs Git Large File Storage - https://git-lfs.github.com
+.yarn/cache/
+
 # Ignores for enableImmutableCache: true
 .yarn/unplugged/
 .yarn/build-state.yml
@@ -68,7 +71,6 @@ node_modules/
 .yarn/cache/*.virtual.*
 
 # NEVER ignore these critical Yarn orchestration and development files
-!.yarn/cache/
 !.yarn/patches/
 !.yarn/plugins/
 !.yarn/releases/
