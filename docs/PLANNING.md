@@ -141,3 +141,55 @@ ai-crew-suite/platform/
             └── health.ts
 ```
 
+
+
+```markdown
+MODE: IMPLEMENT (LAYER 0 — STEP L0.1)
+WRITE FILES: YES
+
+You are implementing **Layer 0, Step L0.1** of **AI Crew Suite** (`docs/implementation/00-IMPLEMENTATION-PLAN.md` §1 & §2 `L0.1`), grounded strictly in:
+- `docs/implementation/00-IMPLEMENTATION-PLAN.md` (§1 Workspace layout & dependency gates; §2 `L0.1`)
+- `docs/adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md`
+- `docs/adr/ADR-019-portable-core-and-controlled-middleware.md`
+- `docs/adr/ADR-020-control-plane-and-worker-topology.md`
+- `docs/requirements/01-workflow-authoring-sdk.md` (`REQ-108`, `REQ-109`, `REQ-135`, `REQ-136`) and `07-nfrs-security-observability.md` (`REQ-001`, `REQ-010`, `REQ-028`)
+
+Do NOT modify any files under `docs/`.
+
+### 1. Inspect Existing Repo Root & Scaffold `CF-12` Workspace + Composite TypeScript References
+- First inspect the existing root `package.json`, `tsconfig.json`, and lockfile in this checkout so existing scripts/conventions are preserved.
+- Register the `CF-12` workspaces (`packages/*`, `plugins/*`, `apps/*`) and composite TypeScript project references (`tsconfig.base.json` + root `tsconfig.json` with `verbatimModuleSyntax: true`, `strict: true`, `noUncheckedIndexedAccess: true`), scaffolding minimal valid `package.json` / `tsconfig.json` / `src/index.ts` stubs for the workspace targets (`packages/workflow-core`, `packages/reasoning-core`, `packages/temporal-adapter`, `packages/storage-postgres`, `packages/memory-adapter`, `packages/model-adapter`, `packages/capability-adapter`, `plugins/platform-backend`, `plugins/platform`, `apps/execution-worker`, `apps/token-broker`) so `yarn install` / `tsc --build` resolves cleanly.
+- Configure Vitest (`vitest.config.ts`) at the workspace root so unit/contract tests run deterministically in milliseconds with zero network/DB/Temporal dependencies.
+
+### 2. Implement `3.7.PL-17` Architecture Zone Lint Gates (`ADR-019` & `REQ-010`)
+- Configure `eslint.config.mjs` (`eslint-plugin-boundaries`, `@typescript-eslint/consistent-type-imports`, `no-restricted-globals` / `no-restricted-imports` banning `fetch`, `fs`, `net`, `child_process`, `process.env` in Zones A & B) and `.dependency-cruiser.cjs` enforcing:
+  - **Zone A (`packages/workflow-core`):** Allows ONLY `@opentelemetry/api` and internal schema validation (Zod kept internal, Standard Schema / JSON Schema at public `.d.ts` boundaries per `ADR-018`); forbids all runtime AND `import type` imports of `@backstage/*`, `@temporalio/*`, `ai`, `@ai-sdk/*`, `express`, React, and storage drivers, plus upward imports to Zones B/C/D.
+  - **Zone B (`packages/reasoning-core`):** Imports Zone A plus provider-neutral `import type` from `ai` and `@ai-sdk/provider` ONLY; forbids runtime value imports of `ai`/`@ai-sdk/*`, vendor provider SDKs, frameworks, and upward imports to Zones C/D.
+  - **Zone C (`packages/*-adapter`, `plugins/*`):** Downward imports only; `plugins/platform-backend` may import only the Temporal client surface (`@temporalio/client`), never `@temporalio/worker` or handler bundles (`WB30`).
+  - **Zone D (`apps/execution-worker`, `apps/token-broker`):** Composition roots; no D-to-D code imports.
+- Add automated lint/boundary fixture tests (both **must-fail** invalid import/global fixtures and **must-pass** legitimate adapter fixtures) verifying that violations fail with diagnostics naming the allowed destination.
+
+### 3. Implement `L0.1` Portable Contracts & Pure Structural Validation in `packages/workflow-core`
+- **`src/ports/determinism.ts`:** Portable `Clock` (`nowMs()`, `nowIso()`) and `IdGenerator` (`nextId()`) ports (`ADR-019` Q12); ambient `Date.now()` / `Math.random()` / `crypto.randomUUID()` must never write into `graphIR` or `manifestDigest`.
+- **`src/ir/schema.ts` & `src/ir/canonical.ts`:**
+  - Versioned `SerializedGraphIR` (`irVersion: 1`), node types (`step`, `choice`, `parallel_for_each`, `approval`, `subflow`), closed exclusive branch descriptors (`otherwise` explicit; `no_branch_matched` semantics), `ExtensionManifestEntry` (`name`, `version`, `hookCategories`, `uiBadge?`), `DefinitionManifest` (`manifestVersion: 1`, `definitionId`, `revision` / `manifestDigest`, `handlersDigest`, `graphIR`, `inputJsonSchema`, `outputJsonSchema?`, `stateSchemaVersion`, `requiredCapabilities`, `extensions`, `ui`), and `DefinitionRef`.
+  - Iterative (non-recursive) pre-parse prototype-key rejection (`Object.hasOwn` check rejecting `__proto__`, `prototype`, `constructor` at any depth per `WB29` / `REQ-010`) and deterministic canonical JSON serialization (`canonicalJsonStringify`) + SHA-256 `computeManifestDigest` / `verifyDefinitionManifestDigest`.
+  - Ensure public exports in `packages/workflow-core/src/index.ts` expose Standard Schema / JSON Schema interfaces rather than raw Zod types (`ADR-018`).
+- **`src/ir/validate.ts`:**
+  - Pure structural graph validator (`validateGraphIR(ir, options?)`) returning structured diagnostics (`PlatformDiagnostic[]` with stable codes & JSON-pointer paths) that deterministically rejects:
+    - Unsupported `irVersion` or unimplemented V1 features (`WB28`),
+    - Duplicate node IDs, missing entry node, or dangling edge source/target IDs,
+    - Unreachable nodes or cycles lacking an explicit bounded exit condition,
+    - Exclusive `choice` nodes configured with `errorPolicy: 'continue'` when no explicit error route is declared (`WB27`),
+    - Non-serializable/function values or invalid prototype keys inside `graphIR` / `DefinitionManifest`,
+    - `DefinitionManifest` digest mismatches (`verifyDefinitionManifestDigest`).
+
+### 4. Verification & Exit Evidence (`L0.1`)
+- Run `yarn install` (if dependencies were added), `yarn typecheck`, `yarn lint`, `yarn depcruise` (or equivalent script), and `yarn test` in `packages/workflow-core`.
+- Verify with unit and fixture tests that:
+  1. Identical definitions + extension entries produce byte-identical canonical JSON and identical `manifestDigest`, while changing a handler digest, extension version, or node structure mints a new `(definitionId, manifestDigest, handlersDigest)` identity.
+  2. Public `.d.ts` output of `packages/workflow-core` contains zero leaked framework, vendor, or raw Zod types.
+  3. All structural negative cases (duplicate nodes, dangling edges, unguarded cycles, prototype keys, unsupported features, digest mismatch) and zone-boundary lint fixtures pass as expected.
+
+```
+
