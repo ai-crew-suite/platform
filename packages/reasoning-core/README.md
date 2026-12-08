@@ -9,17 +9,17 @@ Designed for millisecond headless unit testing with zero network, database, or v
 
 ## Responsibilities
 
-- **Pure 3-Layer System Prompt Renderer (`src/prompt/` — `OC4` / `OC5` / `OC6`):**
+- **Pure 3-Layer System Prompt Renderer (`src/prompt-renderer.ts` — `OC4` / `OC5` / `OC6`):**
   - Implements the side-effect-free `buildAgentSystemPrompt` pipeline separating an immutable, cache-friendly prefix above the prompt-cache boundary from a typed volatile suffix below it.
-  - Supports `full`, `minimal`, and `none` prompt modes, enforces bootstrap section ceilings (`20,000` chars per file / `60,000` chars total), escapes untrusted inbound delimiters with per-turn randomized `<external_data_...>` boundaries, attaches uniform `projectionVersion` headers, and locks immutable system invariants against self-editing drift (`CDF`).
-  - Instructs the model on `PermissionsService` / `CapabilityGateway` denials not to attempt shell/exec or alternate-tool workarounds and to surface only `PolicyEvaluator`-verified recovery pathways (`OC6`).
-- **Bounded Model / Tool-Call Loop & Retry-Chain Pruning (`src/loop/` — `CDF2` / `ADR-009`):**
+  - Supports `full`, `minimal`, and `none` prompt modes, enforces bootstrap section ceilings (`20,000` chars per file / `60,000` chars total), escapes untrusted inbound delimiters with per-turn IDs supplied by the caller, attaches `projectionVersion` provenance headers, and includes immutable system invariants.
+  - Makes policy-verified recovery paths explicit and tells the model to stop and explain denials when no verified recovery path is available (`OC6`).
+- **Bounded Model / Tool-Call Loop & Retry-Chain Pruning (`src/loop.ts` — `CDF2` / `ADR-009`):**
   - Orchestrates iterative reasoning turns, parallel read-only tool batches (`maxConcurrentReads = 8`), structured clarifications, and auxiliary inference within multiplicative logical-run budgets (`maxSteps`, `maxTotalTokens`, `maxSpend`, `maxWallClockMs`).
   - Enforces a `3`-attempt tool argument/validation repair circuit breaker (`1` initial + up to `2` retries) and prunes resolved intermediate failed tool-call/error turns from the **active model prompt projection** upon recovery to prevent few-shot error imitation while preserving every individual failed attempt in canonical `SessionStore`, `RunStore`, and `AuditLogSink` records.
-  - Emits Zod-validated pre-compaction memory flush candidates routed through `RedactionEngine` and `provisional` staging (`OC2`).
-- **Logical Model Selection & Endpoint Cooldown State Machine (`src/routing/` — `ADR-014`):**
+  - Emits Zod-validated pre-compaction memory flush candidates with provisional status (`OC2`).
+- **Logical Model Selection & Endpoint Cooldown State Machine (`src/routing.ts` — `ADR-014`):**
   - Evaluates logical model eligibility against `TenantRef` and data-sensitivity policies (`3.1.PL-06`) and manages per-worker endpoint cooldown state (`[5s, 60s]`, default `15s`) and ordered failover candidates—never placing endpoints on cooldown for principal auth or policy denials.
-- **Provider-Neutral Stream Mapping & Offline Evaluation (`src/stream/` — `ADR-010` / `ADR-013`):**
+- **Provider-Neutral Stream Mapping & Offline Evaluation (`src/stream-and-eval.ts` — `ADR-010` / `ADR-013`):**
   - Transforms model stream events into canonical `AgentStreamPart` projections (`ADR-010`), suppresses private reasoning tokens from unauthorized egress, and supports deterministic offline evaluation trajectories (`ADR-013`).
 
 ## Boundary Rules

@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "@ai-crew-suite/reasoning-core": "workspace:*",
-    "@ai-crew-suite/workflow-core": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*",
+    "@opentelemetry/api": "^1.9.0",
+    "ai": "^7.1.1"
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",

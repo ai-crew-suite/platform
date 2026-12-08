@@ -7,17 +7,17 @@
 
 ## Responsibilities
 
-- **Sole Runtime AI SDK & Provider Execution Site (`src/executor.ts` — `CD-06` / `ADR-019`):**
-  - Implements the Zone A/B `ModelExecutor` port using `generateText`, `streamText`, and `embed` from `ai` and registered `@ai-sdk/<vendor>` provider adapters.
-  - Translates vendor responses, tool calls, and streaming chunks into canonical platform-owned `AgentStreamPart` events (`ADR-010`) while suppressing raw private-reasoning traces from unauthorized egress.
+- **Sole Runtime AI SDK & Provider Execution Site (`src/index.ts` — `CD-06` / `ADR-019`):**
+  - Implements the `ModelExecutor` port using `generateText`, `streamText`, and `embedMany` from `ai`. A resolver supplies eligible provider models and tenant credentials; this package owns the SDK dispatch boundary.
+  - Projects generation, tool proposals, and buffered stream results into the provider-neutral `ModelResponse` contract. Canonical `AgentStreamPart` mapping and private-reasoning suppression are implemented in `@ai-crew-suite/reasoning-core`.
   - Preserves canonical tool/parameter schemas (`@ai-crew-suite/workflow-core`) as authoritative so provider-specific schema re-sanitization never alters platform tool contracts (`OC6`).
 - **Logical Model Routing, Auth Profile Rotation & Failover (`ADR-014` / `ADR-021`):**
   - Resolves logical model aliases (`reasoning`, `fast`, `embedding`, etc.) against verified `TenantRef` eligibility, data-sensitivity policies (`3.1.PL-06`), and optional admin-registered per-tenant provider credentials (`3.6.UR-07`).
   - Rotates provider auth profiles and executes ordered secondary-model failover on transient `429`/`5xx`/quota errors, coordinating with `@ai-crew-suite/reasoning-core` per-worker endpoint cooldowns (`[5s, 60s]`) without applying cooldowns to principal auth or policy denials.
 - **FinOps Token & Cost Metering (`ADR-009` / `RFC-005`):**
-  - Captures exact input/output/cached token counts from every model call and records settlement entries to `FinOpsLedgerStore`—explicitly flagging `UNKNOWN` usage/cost entries rather than treating missing vendor usage telemetry as zero (`WB40`).
+  - Records reported input/output token usage and estimated cost to `FinOpsLedgerStore`, explicitly flagging `UNKNOWN` usage/cost rather than treating missing provider telemetry as zero (`WB40`).
 - **OpenTelemetry GenAI Instrumentation & Pre-Ingestion Redaction (`ADR-003` / `ADR-008`):**
-  - Emits standard OTel GenAI semantic attributes (`gen_ai.*`) on model spans with raw prompt/completion capture disabled by default unless permitted by `RedactionEngine` policy (`ADR-003`).
+  - Emits OTel GenAI semantic attributes (`gen_ai.*`) through the required strict span-redaction port; raw prompt/completion content is not captured.
 
 ## Boundary Rules
 

@@ -14,8 +14,14 @@
  * limitations under the License.
  */
 import type { LanguageModel } from 'ai';
+import type { ToolSet } from 'ai';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
-import type { RunIdentity, TenantRef } from '@ai-crew-suite/workflow-core';
+import type { DataSensitivity } from './routing.js';
+import type {
+  BudgetLimits,
+  RunIdentity,
+  TenantRef,
+} from '@ai-crew-suite/workflow-core';
 
 /** Provider-neutral logical model reference used for routing. */
 export interface LogicalModelConfig {
@@ -31,6 +37,8 @@ export interface ModelUsage {
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   readonly totalTokens?: number;
+  readonly costMicros?: string;
+  readonly currency?: string;
   readonly unknownUsage: boolean;
   readonly usageDetails?: Readonly<Record<string, number | undefined>>;
 }
@@ -48,14 +56,29 @@ export function createModelUsage(
 /** A provider-neutral request crossing the reasoning/model boundary. */
 export interface ModelRequest {
   readonly runId: string;
+  readonly logicalRunId?: string;
+  readonly stepId?: string;
+  readonly logicalAttemptId?: string;
+  readonly callOrdinal?: number;
   readonly tenantRef: TenantRef;
   readonly identity: RunIdentity;
   readonly logicalModel: LogicalModelConfig;
   readonly messages: readonly unknown[];
-  readonly tools?: Readonly<Record<string, unknown>>;
+  readonly tools?: ToolSet;
   readonly temperature?: number;
   readonly maxOutputTokens?: number;
   readonly signal?: AbortSignal;
+  readonly promptVersion?: string;
+  readonly dataSensitivity?: DataSensitivity;
+  readonly metering?: {
+    readonly limits: BudgetLimits;
+    readonly estimatedCost: {
+      readonly amountMicros: string;
+      readonly currency: string;
+    };
+    readonly maxTokens: number;
+    readonly maxUnknownUsageCalls: number;
+  };
 }
 
 /** Platform-owned model response projection. */
@@ -69,6 +92,7 @@ export interface ModelResponse {
   readonly finishReason?: string;
   readonly usage: ModelUsage;
   readonly responseId?: string;
+  readonly traceId?: string;
 }
 
 /** Port implemented by the Zone C model runtime adapter. */
