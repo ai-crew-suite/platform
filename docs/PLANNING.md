@@ -60,7 +60,7 @@ docs/
 
 ```markdown
 MODE: SUBSYSTEM
-PRIMARY: docs/discovery/02-durable-execution-engine.md
+PRIMARY: docs/discovery/04-tool-and-capability-registry.md
 WRITE FILES: YES
 
 You are specifying **AI Crew Suite**, a greenfield agentic workflow platform for Backstage. Follow the precedence rules and instructions below strictly.
@@ -82,7 +82,7 @@ All 11 RFCs (`RFC-001`–`RFC-501`) are now **Accepted** and backed by 21 **Acce
 
 ## MODE: SUBSYSTEM
 
-Create or update **ONLY** the target requirements file corresponding to `PRIMARY` (e.g., `docs/requirements/02-durable-execution-engine.md`). Do NOT edit `docs/adr/*`, `docs/rfc/*`, or other `docs/requirements/*` files in this pass.
+Create or update **ONLY** the target requirements file corresponding to `PRIMARY` (e.g., `docs/requirements/04-tool-and-capability-registry.md`). Do NOT edit `docs/adr/*`, `docs/rfc/*`, or other `docs/requirements/*` files in this pass.
 
 1. **Read & Ground:**
    - Read `PRIMARY` in bounded sections.
@@ -116,8 +116,6 @@ Create or update **ONLY** the target requirements file corresponding to `PRIMARY
 ## Execution Order Recommendation
 
 1. Run `MODE: SUBSYSTEM` in **dependency order** so lower-level contracts are already written when higher-level consumers reference them:
-   - **`02-durable-execution-engine.md`** (Temporal interpreter, Worker Versioning, Activity profiles, dispatch reconciliation, `continueAsNew`)
-   - **`03-agent-reasoning-runtime.md`** (Zone B reasoning core, 3-layer prompt renderer, cache boundary, retry-chain pruning, multiplicative step/turn budgets)
    - **`04-tool-and-capability-registry.md`** (`CapabilityGateway` `stage/invoke/commit`, OCC baseline tokens, `TokenBroker` `B2`, `CredentialStore`/`KeyProtectionProvider`)
    - **`05-context-memory-and-rag.md`** (`SessionStore`, `CheckpointStore`, `Mem0` lifecycle, pre-compaction staging, `projectionVersion`)
    - **`06-backstage-control-plane.md`** (Client-only control plane, Revision Catalog, `POST /runs` & keyset `GET /runs`, SSE protocol, Run Inspector UI projections, closed 3-endpoint internal API)
