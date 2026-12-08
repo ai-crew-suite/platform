@@ -10,7 +10,9 @@
     }
   },
   "dependencies": {
-    "@ai-crew-suite/workflow-core": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*",
+    "@ai-sdk/provider": "^4.0.40",
+    "ai": "^7.1.1"
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",

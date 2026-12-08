@@ -21,3 +21,6 @@ export * from './builder/workflow-builder.js';
 export * from './errors/taxonomy.js';
 export * from './errors/platform-error.js';
 export * from './errors/node-error-envelope.js';
+export * from './identity/contracts.js';
+export * from './governance/capability-contracts.js';
+export * from './governance/broker-contracts.js';
