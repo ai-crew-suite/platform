@@ -1,0 +1,290 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import type {
+  ConnectionMetadata,
+  ConnectionStatus,
+  CredentialStore,
+  EncryptedCredentialRecord,
+} from '@ai-crew-suite/workflow-core';
+import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import { fromJson, inTenantTransaction, toJson } from './database.js';
+import type { PgPool } from './database.js';
+
+interface CiphertextEnvelope {
+  readonly ciphertext: string;
+  readonly nonce: string;
+  readonly authTag: string;
+}
+
+interface WrappedDekEnvelope {
+  readonly wrappedDek: string;
+  readonly kekId: string;
+  readonly kekVersion: string;
+}
+
+class GenerationConflict extends Error {}
+
+function decodeEnvelope<T extends object>(
+  serialized: string,
+  fields: readonly string[],
+): T {
+  const parsed = fromJson<Record<string, unknown>>(serialized);
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    fields.some(field => typeof parsed[field] !== 'string')
+  ) {
+    throw new TypeError('Credential ciphertext envelope is malformed');
+  }
+  return parsed as T;
+}
+
+function connectionMetadata(row: Record<string, unknown>): ConnectionMetadata {
+  const principalId = String(row['principal_id']);
+  return {
+    connectionId: String(row['connection_id']),
+    tenantRef: createTenantRef(String(row['tenant_id'])),
+    principal:
+      row['principal_kind'] === 'service'
+        ? { kind: 'service', servicePrincipalId: principalId }
+        : { kind: 'user', entityRef: principalId },
+    providerInstanceId: String(row['provider_instance_id']),
+    providerAccountId: String(row['provider_account_id']),
+    status: row['status'] as ConnectionStatus,
+    generation: Number(row['generation']),
+    grantedPermissions: fromJson<readonly string[]>(row['granted_permissions']),
+  };
+}
+
+/** Broker-only PostgreSQL implementation of credential custody. */
+export class PostgresCredentialStore implements CredentialStore {
+  constructor(private readonly pool: PgPool) {}
+
+  async getMetadata(
+    tenantRef: string,
+    connectionId: string,
+  ): Promise<ConnectionMetadata | undefined> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `SELECT connection_id, tenant_id, principal_kind, principal_id, provider_instance_id,
+                provider_account_id, status, granted_permissions, generation
+         FROM public.connections
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [tenantRef, connectionId],
+      );
+      return result.rows[0] === undefined
+        ? undefined
+        : connectionMetadata(result.rows[0]);
+    });
+  }
+
+  async readSecret(
+    tenantRef: string,
+    connectionId: string,
+  ): Promise<EncryptedCredentialRecord | undefined> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `SELECT ciphertext, nonce, auth_tag, wrapped_dek, kek_id, kek_version, generation
+         FROM public.credential_payloads
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [tenantRef, connectionId],
+      );
+      const row = result.rows[0];
+      if (row === undefined) {
+        return undefined;
+      }
+      const ciphertext: CiphertextEnvelope = {
+        ciphertext: Buffer.from(row['ciphertext'] as Uint8Array).toString('base64'),
+        nonce: Buffer.from(row['nonce'] as Uint8Array).toString('base64'),
+        authTag: Buffer.from(row['auth_tag'] as Uint8Array).toString('base64'),
+      };
+      const wrapped: WrappedDekEnvelope = {
+        wrappedDek: Buffer.from(row['wrapped_dek'] as Uint8Array).toString('base64'),
+        kekId: String(row['kek_id']),
+        kekVersion: String(row['kek_version']),
+      };
+      return {
+        connectionId,
+        tenantRef: createTenantRef(tenantRef),
+        ciphertext: toJson(ciphertext),
+        generation: Number(row['generation']),
+        wrappedKeyRef: toJson(wrapped),
+      };
+    });
+  }
+
+  async compareAndSwapSecret(
+    record: EncryptedCredentialRecord,
+    expectedGeneration: number,
+  ): Promise<'ok' | 'conflict'> {
+    const ciphertext = decodeEnvelope<CiphertextEnvelope>(
+      record.ciphertext,
+      ['ciphertext', 'nonce', 'authTag'],
+    );
+    const wrapped = decodeEnvelope<WrappedDekEnvelope>(
+      record.wrappedKeyRef,
+      ['wrappedDek', 'kekId', 'kekVersion'],
+    );
+    if (record.generation !== expectedGeneration + 1) {
+      throw new TypeError('Credential generation must advance by exactly one');
+    }
+
+    try {
+      await inTenantTransaction(this.pool, record.tenantRef, async client => {
+        const connection = await client.query(
+          `SELECT generation FROM public.connections
+           WHERE tenant_id = $1 AND connection_id = $2 FOR UPDATE`,
+          [record.tenantRef, record.connectionId],
+        );
+        if (
+          connection.rows[0] === undefined ||
+          Number(connection.rows[0]['generation']) !== expectedGeneration
+        ) {
+          throw new GenerationConflict();
+        }
+
+        const updated = await client.query(
+          `UPDATE public.credential_payloads
+           SET ciphertext = $3, nonce = $4, auth_tag = $5, wrapped_dek = $6,
+               kek_id = $7, kek_version = $8, generation = $9,
+               updated_at_utc = clock_timestamp()
+           WHERE tenant_id = $1 AND connection_id = $2 AND generation = $10`,
+          [
+            record.tenantRef,
+            record.connectionId,
+            Buffer.from(ciphertext.ciphertext, 'base64'),
+            Buffer.from(ciphertext.nonce, 'base64'),
+            Buffer.from(ciphertext.authTag, 'base64'),
+            Buffer.from(wrapped.wrappedDek, 'base64'),
+            wrapped.kekId,
+            wrapped.kekVersion,
+            record.generation,
+            expectedGeneration,
+          ],
+        );
+        if (updated.rowCount === 0 && expectedGeneration === 0) {
+          const inserted = await client.query(
+            `INSERT INTO public.credential_payloads (
+               tenant_id, connection_id, ciphertext, nonce, auth_tag, wrapped_dek,
+               kek_id, kek_version, generation
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (tenant_id, connection_id) DO NOTHING`,
+            [
+              record.tenantRef,
+              record.connectionId,
+              Buffer.from(ciphertext.ciphertext, 'base64'),
+              Buffer.from(ciphertext.nonce, 'base64'),
+              Buffer.from(ciphertext.authTag, 'base64'),
+              Buffer.from(wrapped.wrappedDek, 'base64'),
+              wrapped.kekId,
+              wrapped.kekVersion,
+              record.generation,
+            ],
+          );
+          if (inserted.rowCount !== 1) {
+            throw new GenerationConflict();
+          }
+        } else if (updated.rowCount !== 1) {
+          throw new GenerationConflict();
+        }
+
+        const advanced = await client.query(
+          `UPDATE public.connections
+           SET generation = $3, updated_at_utc = clock_timestamp()
+           WHERE tenant_id = $1 AND connection_id = $2 AND generation = $4`,
+          [
+            record.tenantRef,
+            record.connectionId,
+            record.generation,
+            expectedGeneration,
+          ],
+        );
+        if (advanced.rowCount !== 1) {
+          throw new GenerationConflict();
+        }
+      });
+      return 'ok';
+    } catch (error) {
+      if (error instanceof GenerationConflict) {
+        return 'conflict';
+      }
+      throw error;
+    }
+  }
+
+  async advanceCredentialGenerationFence(
+    tenantRef: string,
+    connectorId: string,
+    fenceGeneration: number,
+  ): Promise<'ok' | 'conflict'> {
+    const updated = await inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `INSERT INTO public.connector_generation_fences (
+           tenant_id, connector_id, fence_generation
+         ) VALUES ($1, $2, $3)
+         ON CONFLICT (tenant_id, connector_id) DO UPDATE
+           SET fence_generation = EXCLUDED.fence_generation,
+               updated_at_utc = clock_timestamp()
+           WHERE public.connector_generation_fences.fence_generation < EXCLUDED.fence_generation
+         RETURNING fence_generation`,
+        [tenantRef, connectorId, fenceGeneration],
+      );
+      if (result.rowCount === 1) {
+        return true;
+      }
+      const existing = await client.query(
+        `SELECT fence_generation FROM public.connector_generation_fences
+         WHERE tenant_id = $1 AND connector_id = $2`,
+        [tenantRef, connectorId],
+      );
+      return Number(existing.rows[0]?.['fence_generation']) === fenceGeneration;
+    });
+    return updated ? 'ok' : 'conflict';
+  }
+
+  async setStatus(
+    tenantRef: string,
+    connectionId: string,
+    status: ConnectionStatus,
+  ): Promise<void> {
+    await inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `UPDATE public.connections
+         SET status = $3, updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [tenantRef, connectionId, status],
+      );
+      if (result.rowCount !== 1) {
+        throw new Error('Cannot update status for a missing connection');
+      }
+    });
+  }
+
+  async purge(tenantRef: string, connectionId: string): Promise<void> {
+    await inTenantTransaction(this.pool, tenantRef, async client => {
+      await client.query(
+        `DELETE FROM public.credential_payloads
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [tenantRef, connectionId],
+      );
+      await client.query(
+        `DELETE FROM public.connections
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [tenantRef, connectionId],
+      );
+    });
+  }
+}
