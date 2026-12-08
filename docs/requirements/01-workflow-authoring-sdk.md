@@ -222,7 +222,7 @@ This area delivers typed Zod input/state contracts, deterministic code nodes, ch
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** A `.checkpoint()` node shall record an append-only, idempotent business milestone and shall not act as a resume cursor or restore point.
+- **Statement:** A `.checkpoint()` node shall record an append-only, idempotent business milestone that is never used as a resume cursor or restore point.
 - **Verification:**
   - **Scenario:** Execute a checkpoint with and without optional schema-validated data, retry its Activity, and attempt to resume/rewind from the checkpoint.
   - **Expected Result:** Compilation performs no I/O; unique checkpoint names are enforced; execution appends an idempotent `RunStore` milestone and optional encrypted, versioned `ArtifactRef` snapshot; only Temporal owns execution/resume position.
@@ -376,7 +376,7 @@ This area delivers declarative budget, throttling, resilience, storage, and comp
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** A terminal-outcome handler shall represent a named, statically reachable workflow exit and shall not mutate final workflow state.
+- **Statement:** A terminal-outcome handler shall represent a named, statically reachable workflow exit that leaves final workflow state unmodified.
 - **Verification:**
   - **Scenario:** Compile reachable and unreachable terminal outcomes and handlers returning `void` or a state delta.
   - **Expected Result:** Targets resolve to declared steps/gates/outcomes; terminal handlers receive immutable final state and may emit governed artifacts/notifications/attestations.
@@ -608,11 +608,11 @@ This area delivers GitOps-managed skill bundles and agent-authored pull requests
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved → REQ-###`) |
 | :--- | :--- | :--- | :--- |
-| `02-durable-execution-engine` | Dedicated worker Activity execution for author closures; pinned revisions; run-admission and worker-drift validation; durable signal/approval suspension; logical-run budget and retry semantics; Temporal-only resume. | REQ-102, REQ-106–REQ-115, REQ-118, REQ-121–REQ-125, REQ-127–REQ-130, REQ-135 | Open |
-| `03-agent-reasoning-runtime` | Server resolution of logical model roles and curated option IDs; `supportedParameters` enforcement, data-class eligibility, and provider-neutral prompt compilation. | REQ-100, REQ-101, REQ-118, REQ-125, REQ-134 | Open |
-| `04-tool-and-capability-registry` | Canonical capability schema validation, binding roles, effect policy, gateway preflight/dispatch, approval digest, and vector/skill capabilities. | REQ-103–REQ-104, REQ-111, REQ-125–REQ-127, REQ-129–REQ-133, REQ-135, REQ-137 | Open |
-| `05-context-memory-and-rag` | `RunStore` milestone append, `ArtifactSink` claim-check and encrypted snapshot, skill/context provenance, and vector-store contracts. | REQ-102, REQ-104, REQ-113–REQ-114, REQ-121, REQ-125–REQ-131, REQ-135, REQ-137 | Open |
-| `06-backstage-control-plane` | Revision Catalog registration/servability, profile action permissions, promotion and review, schedule activation, and typed admission diagnostics. | REQ-102–REQ-105, REQ-111–REQ-112, REQ-124–REQ-125, REQ-127, REQ-132, REQ-135 | Open |
+| `02-durable-execution-engine` | Dedicated worker Activity execution for author closures; pinned revisions; run-admission and worker-drift validation; durable signal/approval suspension; logical-run budget and retry semantics; Temporal-only resume. | REQ-102, REQ-106–REQ-115, REQ-118, REQ-121–REQ-125, REQ-127–REQ-130, REQ-135 | Resolved → REQ-200, REQ-202, REQ-203, REQ-207, REQ-215, REQ-219, REQ-230, REQ-231, REQ-234 |
+| `03-agent-reasoning-runtime` | Server resolution of logical model roles and curated option IDs; `supportedParameters` enforcement, data-class eligibility, and provider-neutral prompt compilation. | REQ-100, REQ-101, REQ-118, REQ-125, REQ-134 | Resolved → REQ-301, REQ-302, REQ-303, REQ-305 |
+| `04-tool-and-capability-registry` | Canonical capability schema validation, binding roles, effect policy, gateway preflight/dispatch, approval digest, and vector/skill capabilities. | REQ-103–REQ-104, REQ-111, REQ-125–REQ-127, REQ-129–REQ-133, REQ-135, REQ-137 | Resolved → REQ-400, REQ-402, REQ-405, REQ-408, REQ-410, REQ-418, REQ-419 |
+| `05-context-memory-and-rag` | `RunStore` milestone append, `ArtifactSink` claim-check and encrypted snapshot, skill/context provenance, and vector-store contracts. | REQ-102, REQ-104, REQ-113–REQ-114, REQ-121, REQ-125–REQ-131, REQ-135, REQ-137 | Resolved → REQ-502, REQ-509, REQ-511, REQ-528, REQ-529, REQ-533 |
+| `06-backstage-control-plane` | Revision Catalog registration/servability, profile action permissions, promotion and review, schedule activation, and typed admission diagnostics. | REQ-102–REQ-105, REQ-111–REQ-112, REQ-124–REQ-125, REQ-127, REQ-132, REQ-135 | Resolved → REQ-603, REQ-606, REQ-619, REQ-620, REQ-639 |
 | `07-nfrs-security-observability` | Canonical redaction/error/identity/prototype-key/secret guarantees and release verification, resolved by existing REQ-001, REQ-004, REQ-007–REQ-011, REQ-014–REQ-018, REQ-022, REQ-024, REQ-028–REQ-036, REQ-039–REQ-046, and REQ-050–REQ-051. | REQ-105–REQ-107, REQ-116, REQ-118–REQ-122, REQ-125, REQ-129, REQ-131, REQ-135, REQ-137 | Resolved → REQ-001, REQ-004, REQ-007–REQ-011, REQ-014–REQ-018, REQ-022, REQ-024, REQ-028–REQ-036, REQ-039–REQ-046, REQ-050–REQ-051 |
 
 ## 4. Open Questions

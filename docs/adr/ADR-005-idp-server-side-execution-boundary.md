@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 07 NFRs/Security/Observability
 - **Source RFCs:** None (direct decision)
 - **Related Candidates:** SD-10 (resolved by this ADR); governs `3.2.UR-02`, `3.3.UR-04.1`, `3.4.UR-06`; drops Conditional Proposed RFC #12 (*Hybrid cloud / local execution*)
-- **Dependent REQ IDs:** None yet (`TBD`)
+- **Dependent REQ IDs:** REQ-301, REQ-423
 - **Supersedes:** None
 
 ## Context

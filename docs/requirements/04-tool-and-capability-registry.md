@@ -23,7 +23,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Every registered `CapabilityDescriptor` shall declare the orthogonal immutable fields `effect`, `reversibility`, `mode`, `riskFloor`, `standing`, `slotProvenance`, `dataClass`, `trustTier`, `idempotency`, and `inputSchema`/`outputSchema`, and policy shall derive execution disposition from those fields plus verified invocation context.
+- **Statement:** Every registered `CapabilityDescriptor` shall declare the orthogonal immutable fields `effect`, `reversibility`, `mode`, `riskFloor`, `standing`, `slotProvenance`, `dataClass`, `trustTier`, `idempotency`, and `inputSchema`/`outputSchema` as the sole descriptor inputs from which policy, together with verified invocation context, derives execution disposition.
 - **Verification:**
   - **Scenario:** Register descriptors for read, reversible write, irreversible write, unknown-reversibility write, and external-trust operations; attempt to omit, lower, or incorrectly type a mandatory field or extension attribute.
   - **Expected Result:** The catalog validates at boot, `effect: 'write'` with irreversible or unknown reversibility is policy-elevatable but never lowers a mandatory floor, and the legacy labels `READ`/`REVERSIBLE_STAGE`/`DESTRUCTIVE_MUTATION` resolve only to derived dispositions.
@@ -68,14 +68,16 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Capability modules shall register provider-neutral capability IDs and normalized category contracts, while vendor-specific operations shall remain namespaced and adapt through argument/shape translation only.
+- **Statement:** Capability modules shall register provider-neutral capability IDs and normalized category contracts, with:
+  - vendor-specific operations kept namespaced; and
+  - provider adaptation limited to argument/shape translation.
 - **Verification:**
   - **Scenario:** Bind the same capability contract to two provider installations and to a provider with no mapped operation.
   - **Expected Result:** Agent-facing capability IDs remain unchanged, resolved entities carry `providerId`, and unmapped provider operations return determinate `not_served`.
   - **Failure Behavior:** Cross-brand namespace collisions fail boot; ambiguous or missing provider targets never silently select a provider.
   - **Method:** Contract Test
 - **Source:** `docs/discovery/04-tool-and-capability-registry.md` — §Provider-Independent Tool IDs & Effect Classification; §Semantic Equivalence, Brand Namespace Isolation & Centralized Outbound Gateway
-- **Links:** ADR-007, ADR-015, RFC-400, CD-12, 3.4.UR-02, 3.4.UR-04
+- **Links:** ADR-007, ADR-015, RFC-400, CD-12, 3.4.PL-12, 3.4.UR-02, 3.4.UR-04
 - **Notes:** Provider IDs are open strings; core must not switch on vendor identity.
 
 ### REQ-404: Deterministic Provider and Target Resolution
@@ -83,7 +85,10 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** A capability invocation shall resolve the target provider instance using explicit call `providerId`, agent default, or module default in that order, shall validate the target through policy, and shall never guess among ambiguous instances.
+- **Statement:** A capability invocation shall resolve its target provider instance deterministically:
+  - by explicit call `providerId`, then agent default, then module default, in that order;
+  - with the resolved target validated through policy; and
+  - never by guessing among ambiguous instances.
 - **Verification:**
   - **Scenario:** Exercise explicit, defaulted, module-defaulted, ambiguous, and revoked provider targets, including GitHub.com and GHES-style hostnames.
   - **Expected Result:** The first explicit valid target wins; otherwise the documented lower precedence is used deterministically and target readiness is reported without provider guessing.
@@ -98,7 +103,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** `CapabilityGateway` shall validate every invocation against the canonical, un-relaxed descriptor input schema and shall return structured, redacted schema-diff feedback for validation failures.
+- **Statement:** `CapabilityGateway` shall validate every invocation against the canonical, un-relaxed descriptor input schema, returning structured, redacted schema-diff feedback for validation failures.
 - **Verification:**
   - **Scenario:** Submit malformed nested objects, prototype-key payloads, unknown fields, invalid enums, missing required fields, and provider-normalized schemas.
   - **Expected Result:** The gateway rejects invalid payloads with stable field paths and domain diagnostics, permits only the retry/correction behavior configured by policy, and never exposes raw secret values.
@@ -113,7 +118,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Discovery shall return only capabilities eligible for the verified tenant, principal, active policy, workflow allow-list, channel, and model tool limit, and shall present determinate availability rather than an unfiltered catalog.
+- **Statement:** Discovery shall return only capabilities eligible for the verified tenant, principal, active policy, workflow allow-list, channel, and model tool limit, presented with determinate availability rather than as an unfiltered catalog.
 - **Verification:**
   - **Scenario:** Negotiate capabilities for authorized, unauthorized, kill-switched, disconnected, degraded, and model-limited callers.
   - **Expected Result:** Unauthorized capabilities are omitted, statuses are `ready`, `connect_account`, `not_served`, `denied`, or the equivalent normative availability set, and the negotiated set is pinned for the session or attempt as applicable.
@@ -128,7 +133,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Mutating capabilities shall expose `stage`/`commit`/`compensate` contracts as applicable and shall use a stable logical operation key derived from workflow/run/step/arguments rather than a retry attempt number.
+- **Statement:** Mutating capabilities shall expose `stage`/`commit`/`compensate` contracts as applicable, keyed by a stable logical operation key derived from workflow/run/step/arguments rather than a retry attempt number.
 - **Verification:**
   - **Scenario:** Stage a write, change state or arguments, retry an uncertain external result, and compensate a partially successful staged sequence.
   - **Expected Result:** Only `commit` performs external mutation, baseline concurrency state is captured, uncertain outcomes reconcile by the declared idempotency strategy, and compensation executes reverse-order with durable partial-success records.
@@ -143,7 +148,9 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Risk-gated writes shall bind every approval grant to canonical arguments, target resource, capability version, run/step, and bounded TTL, and shall re-verify the exact action immediately before execution.
+- **Statement:** Risk-gated writes shall execute only under an approval grant that is:
+  - bound to canonical arguments, target resource, capability version, run/step, and a bounded TTL; and
+  - re-verified against the exact action immediately before execution.
 - **Verification:**
   - **Scenario:** Approve an action, mutate arguments or target, let TTL expire, activate a kill switch, change policy, or attempt to reuse a read approval for a write.
   - **Expected Result:** The approval remains valid only for the exact unchanged action before TTL expiry and only after live authorization/policy re-check.
@@ -158,14 +165,14 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** `CapabilityGateway` shall evaluate the central-first narrowing policy and top-of-cascade kill switches immediately before every commit or invoke and shall fail closed on unreadable policy or kill-switch sources.
+- **Statement:** `CapabilityGateway` shall evaluate the central-first narrowing policy and top-of-cascade kill switches immediately before every commit or invoke, failing closed on unreadable policy or kill-switch sources.
 - **Verification:**
   - **Scenario:** Grant approval and permission, then revoke policy/kill-switch state before commit; submit conflicting lower-level policy and malformed unknown attribute data.
   - **Expected Result:** The live check wins, a kill switch overrides cached permission and prior approval, and lower layers may only add restrictions.
   - **Failure Behavior:** Evaluation or flag-source failure denies or elevates as policy requires and emits `POLICY_DISABLED_BY_ADMIN`/typed policy-denied audit data.
   - **Method:** Fault-Injection Test
 - **Source:** `docs/discovery/04-tool-and-capability-registry.md` — §Two Distinct Configuration Mechanisms
-- **Links:** ADR-007, RFC-400, 3.4.PL-09
+- **Links:** ADR-007, RFC-400, 3.4.PL-09, 3.4.UR-05.1
 - **Notes:** All entry points and restored historical revisions use the live policy rather than admitted historical permission state.
 
 ### REQ-410: Deterministic Preflight and Missing-Requirement Failure
@@ -173,7 +180,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Preflight shall deterministically report capability readiness across configuration, authorization, transport/probe, and standing for each requested capability and shall fail fast for unsupported required capabilities.
+- **Statement:** Preflight shall deterministically report capability readiness across configuration, authorization, transport/probe, and standing for each requested capability, failing fast for unsupported required capabilities.
 - **Verification:**
   - **Scenario:** Preflight ready, missing credential, missing provider, denied, stale probe, and unsupported-required capability combinations.
   - **Expected Result:** The report is LLM-free, non-executing, status-bearing, and required missing capabilities use `blocked_missing_required` rather than silent omission.
@@ -203,7 +210,10 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** `CapabilityDescriptor` slot provenance shall classify every argument as `runContext`, `user`, or `model`, shall ignore or reject model-supplied `runContext` values, and shall apply trusted constraints before dispatch.
+- **Statement:** `CapabilityDescriptor` slot provenance shall govern every argument as follows:
+  - each argument is classified as `runContext`, `user`, or `model`;
+  - model-supplied `runContext` values are ignored or rejected; and
+  - trusted constraints are applied before dispatch.
 - **Verification:**
   - **Scenario:** Call a capability with a model-supplied repository/tenant/target value for a `runContext` slot and a user-suggested constrained slot.
   - **Expected Result:** Trusted context supplies `runContext`; constrained values validate against trusted allow-lists; model-only values remain ordinary free-form data.
@@ -220,7 +230,9 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** The `TokenBroker` shall acquire live credentials just in time from a verified run, capability, tenant, principal, standing, connection, and destination intent, and shall never expose or serialize a raw credential or accept a raw-token retrieval API.
+- **Statement:** The `TokenBroker` shall acquire live credentials just in time from a verified run, capability, tenant, principal, standing, connection, and destination intent, with:
+  - no raw credential ever exposed or serialized; and
+  - no raw-token retrieval API offered.
 - **Verification:**
   - **Scenario:** Acquire credentials for a matching run, mismatched tenant/principal, missing connection, wrong origin, revoked standing, and replayed stale activity input.
   - **Expected Result:** Only an in-memory, origin-bound, short-lived credential envelope is usable by the gateway egress executor for the matching attempt.
@@ -235,7 +247,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Credential standing shall be selected per capability and policy without privilege substitution, and expired or revoked user standing shall suspend for verified reauthorization rather than fall back to service credentials.
+- **Statement:** Credential standing shall be selected per capability and policy without privilege substitution, so that expired or revoked user standing suspends for verified reauthorization rather than falling back to service credentials.
 - **Verification:**
   - **Scenario:** Exercise expired, revoked, insufficient-scope, insufficient-permission, and reconnect-required user-standing operations; attempt service fallback.
   - **Expected Result:** The run suspends on `reauth_required` or denies with access-loss classification and requires the same tenant, principal, provider instance, and pinned provider account on verified resume.
@@ -280,7 +292,10 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Rotating refresh credentials shall serialize through PostgreSQL-linearizable generation/cas fencing, shall recheck current connection state after waiting, and shall reject reconnection to a different provider account or instance.
+- **Statement:** Rotating refresh credentials shall follow a linearizable refresh contract:
+  - refreshes serialize through PostgreSQL-linearizable generation/CAS fencing;
+  - current connection state is rechecked after waiting; and
+  - reconnection to a different provider account or instance is rejected.
 - **Verification:**
   - **Scenario:** Refresh concurrently across replicas, crash after provider rotation before local commit, encounter `invalid_grant`, revoke upstream authorization, and reconnect under a different account.
   - **Expected Result:** Only the current generation rotates, concurrent replicas converge on persisted state, and reconnect remains pinned to the original `providerAccountId` and `providerInstanceId`.
@@ -297,7 +312,10 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Skill packs shall be discovered only from immutable Git commit SHAs or OCI digests, shall carry SHA-256 directory hashes and mandatory frontmatter, and shall be fail closed on hash mismatch or incomplete required dependencies.
+- **Statement:** Skill-pack admission shall accept only skill packs that:
+  - are discovered from immutable Git commit SHAs or OCI digests;
+  - carry SHA-256 directory hashes and mandatory frontmatter; and
+  - pass hash and required-dependency completeness checks, failing closed otherwise.
 - **Verification:**
   - **Scenario:** Admit a valid pack, mutate a linked file or companion, add a missing guard, use a floating branch/tag, or attempt a direct agent commit to the main branch.
   - **Expected Result:** Valid packs pass scanner-neutral CI gates and catalog admission; runtime hydration verifies the exact pinned digest and required dependency/guard set before mounting.
@@ -312,7 +330,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** `load_skill` shall load bounded digest-pinned skill slices only for an authorized caller and shall revalidate tenant/principal authorization and revocation before every read.
+- **Statement:** `load_skill` shall load bounded digest-pinned skill slices only for an authorized caller, revalidating tenant/principal authorization and revocation before every read.
 - **Verification:**
   - **Scenario:** Load a skill, revoke RBAC, change tenant scope, request a large slice, search references, and execute a capability requested by `allowed-tools`.
   - **Expected Result:** Each slice is bounded and paged, the admitted digest stays pinned for the run, `allowed-tools` activates no undeclared capability, and each tool call independently passes `CapabilityGateway`.
@@ -327,37 +345,39 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Capability catalogs shall use the canonical 30-category taxonomy and shall expose category contracts and intents for which every registered provider or synthetic/fake adapter passes deterministic contract tests.
+- **Statement:** Capability catalogs shall use the canonical 30-category taxonomy, exposing category contracts and intents for which every registered provider or synthetic/fake adapter passes deterministic contract tests.
 - **Verification:**
   - **Scenario:** Register each of the 30 categories and run contract, replay, and canary-secret tests against fake/in-memory and external driver implementations.
   - **Expected Result:** Categories and common intents are provider-neutral, vendor-specific capabilities remain namespaced, and contract/egress hygiene tests pass before registration.
   - **Failure Behavior:** Unknown canonical IDs, namespace collisions, or contract/egress-hygiene failures reject registration and emit boot diagnostics.
   - **Method:** Contract Test
 - **Source:** `docs/discovery/04-tool-and-capability-registry.md` — §Canonical Capability Category Taxonomy & `approval` Category Contract
-- **Links:** ADR-007, ADR-011, RFC-400, CD-16, 3.4.UR-02
+- **Links:** ADR-007, ADR-011, RFC-400, CD-16, 3.4.PL-11, 3.4.UR-02
 - **Notes:** Platform repositories ship no concrete first-party vendor drivers at launch; external vendor drivers live in the separate drivers repository.
 
-### REQ-421: Backstage Extension-Point Driver Registration
+### REQ-421: Boot-Frozen CapabilityRegistry Driver Registration
 
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Backstage backend modules shall register capability descriptors, `CredentialExchangeAdapter`s, and redaction manifests through fixed typed extension points and shall not provide runtime code/configuration escape hatches.
+- **Statement:** Capability driver packages shall register their capability descriptors, `CredentialExchangeAdapter`s, and redaction rule manifests only through the typed `CapabilityRegistry` registration contract bound in the worker composition root (Zone D), which validates every registration at boot and freezes the registry before any worker polls or HTTP discovery starts, with:
+  - no additional Backstage backend extension point beyond the fixed `runtimeStoreExtensionPoint` and `AuditLogSink` set; and
+  - no runtime code, UI, or configuration path that defines, adds, or mutates registrations after boot.
 - **Verification:**
-  - **Scenario:** Register valid and invalid descriptors/adapters/manifests at startup, then attempt runtime UI/config mutation or unresolved namespace registration.
-  - **Expected Result:** Valid modules compile, publish immutable mappings, and no runtime mutation or dynamic code loading changes executable behavior.
-  - **Failure Behavior:** Invalid registration or post-boot mutation fails closed and no ambient credentials or executable closure are exposed.
+  - **Scenario:** Bind valid and invalid descriptors/adapters/manifests in a worker composition root at startup, then attempt post-boot registration, runtime UI/config mutation, unresolved namespace registration, and a module that declares a new driver extension point.
+  - **Expected Result:** Valid registrations compile into an immutable mapping before polling begins; post-boot and config-driven mutations are rejected; the Backstage backend exposes only `runtimeStoreExtensionPoint` and `AuditLogSink` as extension points.
+  - **Failure Behavior:** Invalid registration fails boot ("fail boot, not first run"); post-boot mutation fails closed and no ambient credentials or executable closure are exposed.
   - **Method:** Integration Test
 - **Source:** `docs/discovery/04-tool-and-capability-registry.md` — §Backstage Extension Points & Blueprints for Pluggable Drivers
-- **Links:** ADR-007, ADR-011, ADR-015, RFC-400, 3.4.PL-10
-- **Notes:** Installed plugins are organization-vetted; the platform does not sandbox malicious plugin code.
+- **Links:** REQ-401, ADR-007, ADR-011, ADR-015, ADR-019, ADR-020, RFC-001, RFC-200, RFC-400, CD-13, CD-14, 3.4.PL-10
+- **Notes:** Discovery's per-driver Backstage extension points/blueprints are superseded by ADR-019 / ADR-020, which keep the Backstage extension-point set fixed to `runtimeStoreExtensionPoint` and `AuditLogSink` (CD-13); drivers execute in dedicated out-of-process workers, so registration happens in the worker composition root. Installed plugins are organization-vetted; the platform does not sandbox malicious plugin code.
 
 ### REQ-423: Server-Side and Hosted Execution Boundary
 
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** The capability registry shall admit only server-side typed operations and shall reject workstation, local companion, browser automation, and local-private-model capabilities.
+- **Statement:** The capability registry shall admit only server-side typed operations, rejecting workstation, local companion, browser automation, and local-private-model capabilities.
 - **Verification:**
   - **Scenario:** Register or invoke workstation, Playwright, local Ollama, local-node queue, or browser profile capabilities.
   - **Expected Result:** Descriptors are absent or registration fails; HTTP/API/catalog/typed operations remain available.
@@ -372,7 +392,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Repository build, test, and script execution shall run outside the Backstage control plane in delegated hardened containers or organization-approved isolated runners and shall record an immutable `EnvironmentProfile`.
+- **Statement:** Repository build, test, and script execution shall run outside the Backstage control plane in delegated hardened containers or organization-approved isolated runners that record an immutable `EnvironmentProfile`.
 - **Verification:**
   - **Scenario:** Execute repository code, mutate candidate files, run a verifier, and attempt to access host credentials or uncontrolled egress.
   - **Expected Result:** Execution receives a no-ambient-credential profile, hardened filesystem/cgroup/network properties, candidate/verified digests, and an immutable image/resource/network/base-revision profile.
@@ -387,7 +407,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Predicate verification shall return typed evidence bound to candidate and verifier digests/environment, and passing verification shall never authorize publication or mutation of external state.
+- **Statement:** Predicate verification shall return typed evidence bound to candidate and verifier digests/environment that never, even when passing, authorizes publication or mutation of external state.
 - **Verification:**
   - **Scenario:** Verify a candidate in an isolated runner, then attempt to publish or merge through a separate capability.
   - **Expected Result:** Evidence contains `pass|fail|error|unknown`, candidate digest, verifier version, environment profile, and observation; publication requires separately authorized gateway dispatch.
@@ -409,7 +429,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
   - **Failure Behavior:** Arbitrary/private/disallowed destinations and secret/destination mismatches return typed denials and emit audit evidence; no credential crosses origins.
   - **Method:** Fault-Injection Test
 - **Source:** `docs/discovery/04-tool-and-capability-registry.md` — §Outbound Egress Domain Allowlists & Taint-Aware Gate Enforcement
-- **Links:** ADR-008, ADR-015, RFC-004, RFC-201, 3.4.PL-03
+- **Links:** ADR-008, ADR-015, RFC-004, RFC-201, 3.4.PL-03, 3.4.PL-12
 - **Notes:** Drivers have zero ambient credentials and perform no unmediated network calls.
 
 ### REQ-427: Output Redaction and RBAC-Scoped Caching
@@ -417,7 +437,9 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Capability arguments and results shall pass the shared redaction engine and capability caches shall key on tenant, caller RBAC scope, capability version, and normalized arguments with bounded TTL.
+- **Statement:** Capability data handling shall enforce redaction and RBAC-scoped caching:
+  - capability arguments and results pass the shared redaction engine; and
+  - capability caches key on tenant, caller RBAC scope, capability version, and normalized arguments with a bounded TTL.
 - **Verification:**
   - **Scenario:** Cache a lookup for user A, attempt it as user B and tenant B, change capability version or data class, and return regulated or secret-bearing output.
   - **Expected Result:** Cross-scope cache hits are absent, `regulated` responses use no shared/insecure cache, and raw tool responses are redacted before history or LLM delivery.
@@ -432,7 +454,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Every capability execution context shall carry a non-null `AbortSignal`, shall propagate cancellation to HTTP and process transports, and shall perform bounded teardown and cleanup.
+- **Statement:** Every capability execution context shall carry a non-null `AbortSignal` that propagates cancellation to HTTP and process transports and triggers bounded teardown and cleanup.
 - **Verification:**
   - **Scenario:** Cancel an HTTP operation, delegated process, streamed operation, and capability waiting for approval.
   - **Expected Result:** In-flight work receives abort promptly, HTTP/process transport tears down cooperatively, and sandbox cleanup remains deterministic.
@@ -447,7 +469,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Model-facing tool assembly shall project only schema-only, policy-eligible capability descriptors with description and canonical input schema and shall omit executable closures or vendor clients.
+- **Statement:** Model-facing tool assembly shall project only schema-only, policy-eligible capability descriptors with description and canonical input schema, omitting executable closures and vendor clients.
 - **Verification:**
   - **Scenario:** Assemble tools for one turn and compare provider-normalized schemas against the canonical catalog input schema.
   - **Expected Result:** Only eligible capabilities appear, provider wire normalization preserves required semantics, and no executable closure or raw credential travels into model inputs.
@@ -461,12 +483,12 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved → REQ-###`) |
 | :--- | :--- | :--- | :--- |
-| `01-workflow-authoring-sdk` | Authoring shall map declared capabilities and `.requireApproval()` requirements to gateway preflight and the four-role skill/capability binding model without granting execution authority. | REQ-400, REQ-407, REQ-418 | Open |
-| `02-durable-execution-engine` | Workflow Activities shall execute gateway calls, suspend/resume approvals, re-mint credentials, apply idempotency, and carry only opaque references plus `AbortSignal` coordination. | REQ-402, REQ-407, REQ-413, REQ-428 | Open |
-| `03-agent-reasoning-runtime` | Model turn assembly shall consume schema-only projections and structured capability outcomes while performing no inline tool or policy execution. | REQ-405, REQ-406, REQ-429 | Open |
-| `05-context-memory-and-rag` | Oversize capability payloads shall claim-check to `ArtifactSink`, and capability caches/memory scope shall enforce tenant/principal/resource authorization and redaction. | REQ-411, REQ-427 | Open |
-| `06-backstage-control-plane` | Approval, queue, catalog-target, connection, and kill-switch surfaces shall call the gateway and CAS endpoints rather than dispatching drivers directly. | REQ-408, REQ-409, REQ-418 | Open |
-| `07-nfrs-security-observability` | Canonical `PlatformError`, audit, redaction, secret-leak, OTel, and verification guarantees shall be emitted for all gateway denials and credential/approval outcomes. | REQ-400–REQ-429 | Open |
+| `01-workflow-authoring-sdk` | Authoring shall map declared capabilities and `.requireApproval()` requirements to gateway preflight and the four-role skill/capability binding model without granting execution authority. | REQ-400, REQ-407, REQ-418 | Resolved → REQ-103, REQ-104, REQ-111 |
+| `02-durable-execution-engine` | Workflow Activities shall execute gateway calls, suspend/resume approvals, re-mint credentials, apply idempotency, and carry only opaque references plus `AbortSignal` coordination. | REQ-402, REQ-407, REQ-413, REQ-428 | Resolved → REQ-202, REQ-214, REQ-215, REQ-218, REQ-222 |
+| `03-agent-reasoning-runtime` | Model turn assembly shall consume schema-only projections and structured capability outcomes while performing no inline tool or policy execution. | REQ-405, REQ-406, REQ-429 | Resolved → REQ-300, REQ-310, REQ-313 |
+| `05-context-memory-and-rag` | Oversize capability payloads shall claim-check to `ArtifactSink`, and capability caches/memory scope shall enforce tenant/principal/resource authorization and redaction. | REQ-411, REQ-427 | Resolved → REQ-511, REQ-515, REQ-534, REQ-538 |
+| `06-backstage-control-plane` | Approval, queue, catalog-target, connection, and kill-switch surfaces shall call the gateway and CAS endpoints rather than dispatching drivers directly. | REQ-408, REQ-409, REQ-418 | Resolved → REQ-608, REQ-613, REQ-626 |
+| `07-nfrs-security-observability` | Canonical `PlatformError`, audit, redaction, secret-leak, OTel, and verification guarantees shall be emitted for all gateway denials and credential/approval outcomes. | REQ-400–REQ-421, REQ-423–REQ-429 | Resolved → REQ-001, REQ-008, REQ-009, REQ-012, REQ-022, REQ-039 |
 
 ## 4. Open Questions
 
@@ -613,7 +635,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 | 131 | §Allowlisted Internal Plugin Discovery & SSRF Guardrails | L1382 | REQ | REQ-426 | — |
 | 132 | §SSRF Host Allowlisting & Tenant Credential Isolation for `UrlReader` | L1388 | REQ | REQ-426, REQ-413 | — |
 | 133 | §Capability Response Caching via Backstage `CacheService` | L1394 | REQ | REQ-427 | — |
-| 134 | §Backstage Extension Points & Blueprints for Pluggable Drivers | L1400 | REQ | REQ-421 | — |
+| 134 | §Backstage Extension Points & Blueprints for Pluggable Drivers | L1400 | REQ | REQ-421 | Per-driver Backstage extension points/blueprints are superseded by ADR-019 / ADR-020; drivers register through the boot-frozen `CapabilityRegistry` in the worker composition root. |
 | 135 | §Reconciling `AgentContext` Primitives into Governed Capabilities | L1410 | REQ | REQ-400, REQ-402 | — |
 | 136 | §In-Memory `SecretEnvelope` & Driver-Scoped Credential Unwrapping | L1423 | REQ | REQ-413 | — |
 | 137 | ↳ §Reconciliations & Hardening Notes | L1431 | Governed by ADR-015 / ADR-021 | ADR-015, ADR-021, REQ-413 | Prototype reconciliations are superseded by accepted custody and identity contracts. |

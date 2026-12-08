@@ -11,7 +11,7 @@
   - `3.6.PL-12` `AuditLogSink` and `runtimeStoreExtensionPoint` extension points (constrains where port contracts live; does not define store semantics)
   - `3.7.PL-17` Data-retention purge standard. Architecture lint gates - core package boundary, driver network imports (owns the architecture lint gate portion only; retention purge is out of scope)
   - `3.7.UR-02` Langfuse as a launch dependency (constrains how Langfuse integrates: OTel-only and outside the core; launch role resolved by SD-12 → [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md))
-- **Dependent REQ IDs:** `TBD`
+- **Dependent REQ IDs:** REQ-022–REQ-023, REQ-106–REQ-107, REQ-116–REQ-117, REQ-132, REQ-134–REQ-135, REQ-305, REQ-323, REQ-330–REQ-331, REQ-639
 - **Target ADR(s):** [ADR-003](../adr/ADR-003-otel-genai-observability-and-optional-langfuse.md) (Decision C), [ADR-019](../adr/ADR-019-portable-core-and-controlled-middleware.md)
 
 ## 1. Problem Statement & Constraints

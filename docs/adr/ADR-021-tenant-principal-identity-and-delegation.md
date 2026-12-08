@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md)
 - **Related Candidates:** `BD-05` (resolves); `OWN-12` (resolves); `CF-05`, `SD-08`, `3.4.UR-03` (resolved by [ADR-015](./ADR-015-token-broker-custody-and-pluggable-credential-exchange.md)); `SD-01` (tenancy by [ADR-001](./ADR-001-single-organization-tenancy.md)); `3.6.UR-07`; `3.2.PL-17`; `3.6.PL-20`; `3.4.PL-08`; `3.7.PL-06`; `3.7.PL-12`; `3.6.PL-07`; `3.6.PL-11`; P14
-- **Dependent REQ IDs:** None yet (`TBD`)
+- **Dependent REQ IDs:** REQ-003, REQ-009, REQ-012, REQ-014, REQ-016–REQ-018, REQ-047, REQ-100, REQ-102–REQ-105, REQ-111–REQ-112, REQ-124–REQ-125, REQ-129, REQ-131, REQ-210, REQ-215, REQ-217–REQ-218, REQ-220, REQ-225–REQ-226, REQ-240, REQ-301, REQ-306, REQ-308, REQ-315, REQ-317, REQ-322, REQ-325, REQ-327–REQ-330, REQ-402, REQ-406, REQ-412–REQ-415, REQ-417, REQ-503, REQ-506, REQ-510, REQ-515, REQ-523–REQ-524, REQ-527, REQ-601–REQ-602, REQ-605–REQ-608, REQ-613, REQ-617–REQ-618, REQ-620–REQ-621, REQ-623–REQ-624, REQ-626, REQ-628–REQ-631, REQ-633, REQ-635, REQ-641
 - **Supersedes:** None
 
 ## Context

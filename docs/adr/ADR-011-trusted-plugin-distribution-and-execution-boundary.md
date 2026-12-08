@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 04 Tool & Capability Registry, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** None (direct decision)
 - **Related Candidates:** SD-11 (resolved); `3.4.UR-07` (resolved); retires `DF-03`; drops Conditional Proposed RFC #11 (*Sandbox and verification isolation*); constrains `3.7.PL-15` (test-harness interpretation only)
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-040, REQ-044, REQ-129, REQ-401, REQ-420–REQ-421, REQ-423–REQ-425, REQ-621, REQ-635
 - **Supersedes:** None
 
 ## Context

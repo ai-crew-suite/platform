@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 04 (capability adapters on workers) and 05 (store bindings on workers) consume the worker composition contract but don't define it.
 - **Related Candidates:** BD-04 (resolves). CF-01 and SD-02 (resolved: dedicated out-of-process Temporal worker pools connected to an external Temporal service only; no embedded worker or bundled server fallback). Answers RFC-002 Q15 (revision pinning per attempt). Consumes CD-03, CD-04, CD-05, CD-07, CD-08, CD-09, CD-13, CD-14, CD-15 and ADR-001 (single-organization tenancy and administrative boundaries). Coordinates with BD-05 (identity crossing the boundary), BD-02 (stores and run state), BD-06 (event transport), SD-10 (local task queues), SD-11 (sandbox fleet), SD-19 (resolved → [ADR-018](../adr/ADR-018-public-stable-surfaces-and-upgrade-evidence-bar.md); Tier 2 `DefinitionManifest`/`graphIR`, `RunEnvelope` `@internal`), SD-21 (product rollout governance).
 - **Related Capability Map IDs:** `3.1.PL-01` (`.compile` output split only), `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01` (worker-topology half only), `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`
-- **Dependent REQ IDs:** `TBD`
+- **Dependent REQ IDs:** REQ-011, REQ-026, REQ-040, REQ-044, REQ-046, REQ-048, REQ-101–REQ-104, REQ-106, REQ-112, REQ-121, REQ-124–REQ-126, REQ-132, REQ-135–REQ-136, REQ-200–REQ-201, REQ-203, REQ-226, REQ-232–REQ-234, REQ-239–REQ-240, REQ-300, REQ-303, REQ-305, REQ-307, REQ-309, REQ-313, REQ-316–REQ-317, REQ-332, REQ-528, REQ-600–REQ-604, REQ-612, REQ-616–REQ-622, REQ-627, REQ-631, REQ-638–REQ-639
 - **Target ADR(s):** [ADR-020](../adr/ADR-020-control-plane-and-worker-topology.md)
 
 ## 1. Problem Statement & Constraints
@@ -53,7 +53,7 @@ These choices change deployment artifacts, scaling signals, failure blast radius
 | CD-15 | A representative upgrade must preserve workflow definitions and **in-flight runs**. |
 | 06 §Lightweight `@temporalio/client` Gateway | The control plane talks to Temporal through `@temporalio/client` and returns `202 Accepted`. |
 | RFC-001 §2.2 / [ADR-019](../adr/ADR-019-portable-core-and-controlled-middleware.md) (`Accepted`) | Zones A–D. The Backstage backend and each worker process are separate **composition roots** (Zone D) that bind the same Zone A ports. |
-| RFC-002 §2.1 (Draft) | Only platform interpreter code runs in the workflow isolate. The Graph IR is pinned at run start and never re-read live during replay. All attempts of an Activity run the same handler revision. |
+| RFC-002 §2.1 (Accepted) | Only platform interpreter code runs in the workflow isolate. The Graph IR is pinned at run start and never re-read live during replay. All attempts of an Activity run the same handler revision. |
 
 RFC-001 is `Accepted → ADR-019` ([ADR-019](../adr/ADR-019-portable-core-and-controlled-middleware.md)). This RFC builds on its proposals. If it changes, §2.3 and §2.5 must be re-checked.
 

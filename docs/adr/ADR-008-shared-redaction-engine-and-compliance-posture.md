@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** [RFC-004](../rfc/RFC-004-shared-redaction-policy-and-boundary-enforcement.md)
 - **Related Candidates:** **BD-09** (resolves); **CF-02** (resolves); **OWN-03** (resolves); **SD-14** (resolves); adds **DF-10** (reversible/ephemeral tokenization), **DF-11** (DSSE attestation), **DF-12** (automated PITR/DR drill orchestration), **DF-13** (customer-managed BYOK key-rotation workflows)
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-004, REQ-007–REQ-013, REQ-019–REQ-020, REQ-024, REQ-027, REQ-045, REQ-051, REQ-100–REQ-105, REQ-114, REQ-119, REQ-125, REQ-127–REQ-128, REQ-131, REQ-134, REQ-210, REQ-238, REQ-301–REQ-304, REQ-306–REQ-310, REQ-316–REQ-320, REQ-322–REQ-323, REQ-325–REQ-330, REQ-333, REQ-405, REQ-411–REQ-412, REQ-416, REQ-426–REQ-427, REQ-509, REQ-512–REQ-513, REQ-516–REQ-518, REQ-520–REQ-523, REQ-533–REQ-534, REQ-540, REQ-604, REQ-606, REQ-610, REQ-616, REQ-621, REQ-623–REQ-624, REQ-626, REQ-628, REQ-630–REQ-633, REQ-635
 - **Supersedes:** None
 
 ## Context

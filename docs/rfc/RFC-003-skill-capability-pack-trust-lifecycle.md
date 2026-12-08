@@ -8,7 +8,7 @@
 - **Related Capability Map IDs:**
   - `3.1.UR-03` GitOps skill bundles and agent-authored skill PRs (owns)
   - `3.7.UR-05` Tool-poisoning semantic CI audit and agent-authored skill PR gates (owns)
-- **Dependent REQ IDs:** `TBD`
+- **Dependent REQ IDs:** REQ-043, REQ-051, REQ-131, REQ-133, REQ-306–REQ-307, REQ-418–REQ-419
 - **Target ADR(s):** [ADR-004](../adr/ADR-004-gitops-skill-packs-and-supply-chain-governance.md)
 
 ## 1. Problem Statement & Constraints

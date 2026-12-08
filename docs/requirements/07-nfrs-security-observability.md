@@ -66,7 +66,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** HTTP, SSE, and webhook transport boundaries shall route unexpected exceptions through centralized sanitization and shall never serialize raw exception text or stack traces.
+- **Statement:** HTTP, SSE, and webhook transport boundaries shall route unexpected exceptions through centralized sanitization so that raw exception text and stack traces are never serialized.
 - **Verification:**
   - **Scenario:** Inject exceptions containing secrets, provider payloads, and internal paths.
   - **Expected Result:** Callers receive registered sanitized error metadata only.
@@ -81,7 +81,9 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Product-owned UI text shall use BCP 47/Backstage i18next translation resources while locale selection shall remain display-only and shall not alter routing, policy, identity, audit, schedule, or currency semantics.
+- **Statement:** Product-owned UI text shall be localized under a display-only contract:
+  - UI strings use BCP 47/Backstage i18next translation resources; and
+  - locale selection alters only display, never routing, policy, identity, audit, schedule, or currency semantics.
 - **Verification:**
   - **Scenario:** Run core journeys with missing translations, pseudo-localization, RTL locale, and different languages.
   - **Expected Result:** Missing keys never render raw key paths; layout and placeholders remain usable; all policy and business decisions remain identical.
@@ -113,7 +115,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The launch `RedactionEngine` shall enforce irreversible `STRICT_REDACT` behavior and shall reject every non-`STRICT_REDACT` mode at boot and call time.
+- **Statement:** The launch `RedactionEngine` shall enforce irreversible `STRICT_REDACT` behavior, rejecting every non-`STRICT_REDACT` mode at boot and call time.
 - **Verification:**
   - **Scenario:** Configure `EPHEMERAL_TOKENIZE` or call the engine in any unsupported mode.
   - **Expected Result:** Boot or call fails closed with no plaintext transformation or re-identification mapping.
@@ -158,12 +160,14 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** JSON ingresses shall reject prototype-pollution keys `__proto__`, `prototype`, and `constructor` iteratively and shall enforce payload depth, node count, and byte limits before schema parsing.
+- **Statement:** JSON ingresses shall apply the following guards before schema parsing:
+  - prototype-pollution keys `__proto__`, `prototype`, and `constructor` are rejected iteratively; and
+  - payload depth, node count, and byte limits are enforced.
 - **Verification:**
   - **Scenario:** Submit nested JSON and repeated prototype-shaped keys, including in streamed tool/model payloads.
   - **Expected Result:** Payload is rejected non-leakingly before parsing or storage.
   - **Failure Behavior:** Raw revisions remain unchanged; no default injection or prototype mutation occurs.
-  - **Method:** Security Test
+  - **Method:** Contract Test
 - **Source:** `docs/discovery/07-nfrs-security-observability.md` - §Schema Sanitization Security & Compatibility Telemetry
 - **Links:** ADR-008, RFC-004
 - **Notes:** External string lookups shall use `Object.hasOwn` or `Map`, not prototype-less assumptions.
@@ -190,7 +194,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** `AuditLogSink` shall be append-only and shall reject unattributed writes that lack a cryptographically verified non-null `UserRef` or service principal.
+- **Statement:** `AuditLogSink` shall be an append-only sink that rejects unattributed writes lacking a cryptographically verified non-null `UserRef` or service principal.
 - **Verification:**
   - **Scenario:** Attempt an anonymous write and a write/update/delete operation.
   - **Expected Result:** Anonymous and mutation operations are rejected; append produces a durable audit record.
@@ -205,7 +209,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Audit ingestion shall expose distinct `durably_recorded` and `worm_protected` acknowledgment states and shall never report durable intake as WORM-complete.
+- **Statement:** Audit ingestion shall expose distinct `durably_recorded` and `worm_protected` acknowledgment states, never reporting durable intake as WORM-complete.
 - **Verification:**
   - **Scenario:** Drain PostgreSQL intake while WORM archive delivery is unavailable, then restore delivery.
   - **Expected Result:** Outbox retains the event and state remains explicitly pending/unknown until archive receipt is reconciled.
@@ -225,7 +229,7 @@
   - **Scenario:** Submit caller-supplied tenant IDs, cross-tenant run/checkpoint/artifact IDs, and spoofed direct-object references.
   - **Expected Result:** Cross-boundary resources are denied; the server uses the verified run/resolver binding.
   - **Failure Behavior:** Empty or unresolved tenant context fails closed with a typed non-leaking denial.
-  - **Method:** Security Test
+  - **Method:** Integration Test
 - **Source:** `docs/discovery/07-nfrs-security-observability.md` - §Anti-IDOR Resource-Scoped Access Control Standard
 - **Links:** ADR-001, ADR-007, ADR-021, RFC-201, RFC-400, 3.7.PL-06
 - **Notes:** Standard installations use `"default"` but may not omit `tenantId`.
@@ -265,7 +269,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Credential resolution shall preserve declared standing and shall never substitute broader service credentials or author credentials after user standing, grant, or credential expiry.
+- **Statement:** Credential resolution shall preserve declared standing, never substituting broader service credentials or author credentials after user standing, grant, or credential expiry.
 - **Verification:**
   - **Scenario:** Approve a capability, revoke or expire delegated OAuth, and resume or retry.
   - **Expected Result:** Execution fails as `reauth_required` or `blocked_missing_required` and no fallback dispatch occurs.
@@ -280,7 +284,9 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Static deployment credentials shall use environment/plugin configuration while runtime per-user credentials shall be held by `CredentialStore` and a pluggable `KeyProtectionProvider`.
+- **Statement:** Credential storage shall separate static and runtime credentials:
+  - static deployment credentials use environment/plugin configuration; and
+  - runtime per-user credentials are held by `CredentialStore` and a pluggable `KeyProtectionProvider`.
 - **Verification:**
   - **Scenario:** Configure development, local-production, or KMS-backed custody.
   - **Expected Result:** Local key use defaults only in dev/test; production requires explicit opt-in; custody and artifact encryption use distinct keys and purposes.
@@ -310,7 +316,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Launch documentation and UI shall describe the posture only as "Designed-For Regulated Deployments" and shall not claim platform certification.
+- **Statement:** Launch documentation and UI shall describe the compliance posture only as "Designed-For Regulated Deployments", without any claim of platform certification.
 - **Verification:**
   - **Scenario:** Scan release docs/UI for regulatory certification language.
   - **Expected Result:** No formal certification claim is emitted; technical control status is deployment-specific.
@@ -357,7 +363,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Langfuse shall be an optional OTLP/Otel exporter target with zero core runtime SDK dependency, and its outage shall neither block nor retry Temporal activities.
+- **Statement:** Langfuse shall be an optional OTLP/OTel exporter target with zero core runtime SDK dependency, whose outage neither blocks nor retries Temporal activities.
 - **Verification:**
   - **Scenario:** Stop a configured collector/Langfuse endpoint during active runs.
   - **Expected Result:** Runs continue; export uses bounded queues and records dropped-span metrics; UI falls back to trace ID or Temporal UI.
@@ -434,7 +440,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Budget, rate-card, and ledger arithmetic shall use integer micro-unit `Money` with an explicit ISO 4217 currency and shall prohibit float/locale money forms.
+- **Statement:** Budget, rate-card, and ledger arithmetic shall use only integer micro-unit `Money` with an explicit ISO 4217 currency, excluding float/locale money forms.
 - **Verification:**
   - **Scenario:** Import or author a float amount or mismatched currency.
   - **Expected Result:** Type or boot validation rejects the value; persisted/serialized values remain exact.
@@ -464,7 +470,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Missing provider usage shall be recorded as `usageStatus: 'UNKNOWN'` with null token/cost fields and shall count toward a hard policy-configurable unknown-use cap.
+- **Statement:** Missing provider usage shall be recorded as `usageStatus: 'UNKNOWN'` with null token/cost fields that count toward a hard policy-configurable unknown-use cap.
 - **Verification:**
   - **Scenario:** Provider omits usage or aborts mid-stream.
   - **Expected Result:** Ledger reports unknown values, never zero; unknown count increments and UI/API exposes partial coverage.
@@ -494,7 +500,9 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Ledger cost shall be settled against an immutable execution-time rate-card snapshot and query-time repricing shall be read-only and explicitly simulated.
+- **Statement:** Ledger costing shall follow an immutable pricing contract:
+  - cost is settled against an immutable execution-time rate-card snapshot; and
+  - query-time repricing is read-only and explicitly simulated.
 - **Verification:**
   - **Scenario:** Change rate cards after a run and query historical usage.
   - **Expected Result:** Recorded cost remains unchanged; `repriceWithCurrentRates` produces a simulated response only.
@@ -509,7 +517,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Parent workflows shall reserve monotonic narrower child sub-allocations and shall roll all consumption and unspent budget back to the root run.
+- **Statement:** Parent workflows shall reserve monotonic narrower child sub-allocations and roll all consumption and unspent budget back to the root run.
 - **Verification:**
   - **Scenario:** Start child runs within parallel and nested delegation.
   - **Expected Result:** Child cannot exceed its parent sub-allocation and ledger rolls up to `rootRunId`.
@@ -526,7 +534,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Temporal shall own same-target retries and L0 executor logic shall redirect to eligible targets or release slots rather than sleeping and retrying the same target.
+- **Statement:** Temporal shall be the sole owner of same-target retries, with L0 executor logic limited to redirecting to eligible targets or releasing slots rather than sleeping and retrying the same target.
 - **Verification:**
   - **Scenario:** Inject 429, timeout, malformed response, and provider failover.
   - **Expected Result:** Bound retries use Temporal backoff; upstream `429` honors `Retry-After`; the worst upstream call count remains bounded by maximum attempts times candidate limit.
@@ -556,7 +564,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Write capabilities shall reconcile uncertain external outcomes from the `OperationLedgerEntry` before retry and shall never blindly duplicate a write.
+- **Statement:** Write capabilities shall reconcile uncertain external outcomes from the `OperationLedgerEntry` before retry so that a write is never blindly duplicated.
 - **Verification:**
   - **Scenario:** Crash after provider commit but before ledger finalization; make the reconciliation probe unavailable.
   - **Expected Result:** Unavailable reconciliation suspends as uncertain; queryable commit reconciles to applied/not-applied and then retries or compensates correctly.
@@ -571,7 +579,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Core replay suites shall execute only deterministic fixtures/fakes and shall reproduce byte-identical state and events for a recorded baseline before continuation.
+- **Statement:** Core replay suites shall execute only deterministic fixtures/fakes and reproduce byte-identical state and events for a recorded baseline before continuation.
 - **Verification:**
   - **Scenario:** Replay Temporal histories across midnight, RBAC changes, and attachment revocation.
   - **Expected Result:** State/event bytes match baseline and replay does not read wall-clock or live provider state.
@@ -586,7 +594,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** SSE subscribers shall reconnect across replicas with ordered durable events and shall disclose cursor or delivery gaps explicitly.
+- **Statement:** SSE subscribers shall reconnect across replicas with ordered durable events, with cursor or delivery gaps disclosed explicitly.
 - **Verification:**
   - **Scenario:** Replay/live handover, cross-replica reconnect, expired cursor, fan-out loss, or mid-token worker kill.
   - **Expected Result:** Received events have monotonic `seq`, zero duplicates/drops within retained window, and `CURSOR_EXPIRED`/`run.resync` for unavailable spans.
@@ -678,7 +686,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Repository/build/test execution shall use organization-approved isolated runners with no ambient credentials and shall record an immutable `EnvironmentProfile`.
+- **Statement:** Repository/build/test execution shall use organization-approved isolated runners with no ambient credentials that record an immutable `EnvironmentProfile`.
 - **Verification:**
   - **Scenario:** Run candidate code with an attempted network, credential, or verifier tampering action.
   - **Expected Result:** Network/credential escalation is denied; evidence records image digest, resource/network policy, base revision, and degraded-isolation status.
@@ -710,7 +718,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Control-plane and worker Temporal transports shall consume one validated namespace/TLS/mTLS contract and shall prohibit silent plaintext downgrade.
+- **Statement:** Control-plane and worker Temporal transports shall consume one validated namespace/TLS/mTLS contract that prohibits silent plaintext downgrade.
 - **Verification:**
   - **Scenario:** Configure conflicting addresses, incomplete certificates, or incompatible namespace settings.
   - **Expected Result:** Real client/worker TLS/mTLS handshakes succeed only with validated settings and both processes fail boot on contradiction.
@@ -740,7 +748,9 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Critical PostgreSQL, Temporal, and persistence readiness shall be verified at boot and replica readiness shall fail closed while optional providers and collectors degrade without crash-looping.
+- **Statement:** Boot and readiness shall distinguish critical from optional dependencies:
+  - critical PostgreSQL, Temporal, and persistence readiness is verified at boot, and replica readiness fails closed when it is not met; and
+  - optional providers and collectors degrade without crash-looping.
 - **Verification:**
   - **Scenario:** Restart Redis, PostgreSQL, object storage, model provider, or collector independently.
   - **Expected Result:** Critical mutation dependencies make `/readyz` not-ready; Redis/model/collector outage degrades function safely and preserves authorized read-only views.
@@ -799,11 +809,11 @@
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved -> REQ-###`) |
 | :-- | :-- | :-- | :-- |
-| `02-durable-execution-engine` | Identity/run binding, retry disposition mapping, typed suspension, and worker topology health | REQ-001, REQ-016, REQ-026, REQ-034, REQ-036 | Open |
-| `03-agent-reasoning-runtime` | Model ingress/egress redaction, usage normalization, and pre-call budget reserve/settle | REQ-008, REQ-028, REQ-029, REQ-034 | Open |
-| `04-tool-and-capability-registry` | Capability arg/result redaction, policy cascade, anti-IDOR, and uncertain-outcome reconciliation | REQ-008, REQ-015, REQ-016, REQ-036 | Open |
-| `05-context-memory-and-rag` | Pre-persistence redaction, append-only ledger/audit storage, retention, and authoritative replay state | REQ-012, REQ-029, REQ-045, REQ-047 | Open |
-| `06-backstage-control-plane` | REST/SSE error mapping, anti-IDOR stream authorization, and i18n/admin surfaces | REQ-001, REQ-003, REQ-005, REQ-038 | Open |
+| `02-durable-execution-engine` | Identity/run binding, retry disposition mapping, typed suspension, and worker topology health | REQ-001, REQ-016, REQ-026, REQ-034, REQ-036 | Resolved → REQ-217, REQ-219, REQ-220, REQ-232, REQ-240 |
+| `03-agent-reasoning-runtime` | Model ingress/egress redaction, usage normalization, and pre-call budget reserve/settle | REQ-008, REQ-028, REQ-029, REQ-034 | Resolved → REQ-320, REQ-321 |
+| `04-tool-and-capability-registry` | Capability arg/result redaction, policy cascade, anti-IDOR, and uncertain-outcome reconciliation | REQ-008, REQ-015, REQ-016, REQ-036 | Resolved → REQ-402, REQ-407, REQ-409, REQ-427 |
+| `05-context-memory-and-rag` | Pre-persistence redaction, append-only ledger/audit storage, retention, and authoritative replay state | REQ-012, REQ-029, REQ-045, REQ-047 | Resolved → REQ-501, REQ-534, REQ-536 |
+| `06-backstage-control-plane` | REST/SSE error mapping, anti-IDOR stream authorization, and i18n/admin surfaces | REQ-001, REQ-003, REQ-005, REQ-038 | Resolved → REQ-610, REQ-611, REQ-615, REQ-637 |
 
 ## 4. Open Questions
 

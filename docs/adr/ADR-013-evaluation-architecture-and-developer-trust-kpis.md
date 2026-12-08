@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 03 Agent Reasoning Runtime, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** None (direct decision)
 - **Related Candidates:** SD-20 (resolved); OWN-09 (resolved); `3.7.PL-16`, `3.7.UR-03` (resolved); `3.7.UR-06` (pre-scale gate distinguished); OOS-06 (honored); adds DF-17. Consumes [ADR-003](./ADR-003-otel-genai-observability-and-optional-langfuse.md), [ADR-006](./ADR-006-state-resume-and-memory-lifecycle.md)/RFC-501, [ADR-007](./ADR-007-capability-governance-and-approval-authority.md)/RFC-400, [ADR-008](./ADR-008-shared-redaction-engine-and-compliance-posture.md)/RFC-004, [ADR-012](./ADR-012-opt-in-goal-reconciliation-architecture.md)/RFC-007
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-037, REQ-041–REQ-042, REQ-049–REQ-050, REQ-301, REQ-322–REQ-323, REQ-629
 - **Supersedes:** None
 
 ## Context

@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 03 Agent Reasoning & Inference Runtime, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Related Candidates:** SD-05
 - **Related Capability Map IDs:** `3.2.UR-03`, `3.3.UR-03`, `3.6.UR-03`
-- **Dependent REQ IDs:** TBD
+- **Dependent REQ IDs:** REQ-238, REQ-324, REQ-326, REQ-634
 - **Target ADR(s):** ADR-016
 
 ## 1. Problem Statement & Constraints

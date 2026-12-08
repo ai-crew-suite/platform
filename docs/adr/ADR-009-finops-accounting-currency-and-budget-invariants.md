@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** [RFC-005](../rfc/RFC-005-budgets-and-finops-accounting.md)
 - **Related Candidates:** **OWN-02** (resolves); **OWN-06** (resolves the budget roll-up & child lifecycle portion; the authority/security portion was resolved by [ADR-007](./ADR-007-capability-governance-and-approval-authority.md)); adds **DF-14** (multi-currency FX rate-card conversion). Consumes the retry/settlement identity contract of [RFC-002](../rfc/RFC-002-determinism-retries-and-resilience.md) (BD-01), the identity contract of [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) (BD-05), [ADR-001](./ADR-001-single-organization-tenancy.md) tenancy, and the storage ownership of [ADR-006](./ADR-006-state-resume-and-memory-lifecycle.md) / [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md). SD-20 (online evaluations) remains a separate scope decision.
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-001–REQ-002, REQ-005, REQ-028–REQ-033, REQ-101, REQ-118, REQ-127, REQ-130, REQ-229–REQ-231, REQ-237, REQ-301–REQ-302, REQ-309, REQ-311, REQ-314, REQ-317–REQ-318, REQ-321–REQ-322, REQ-327–REQ-328, REQ-330, REQ-604, REQ-615, REQ-625, REQ-630, REQ-636
 - **Supersedes:** None
 
 ## Context

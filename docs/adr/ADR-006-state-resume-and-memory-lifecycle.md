@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md)
 - **Related Candidates:** **BD-02** (resolves the remaining state/memory lifecycle boundary; the vector-backend dimension was resolved separately by ADR-002 / RFC-500); **CF-11** (resolves); **CF-07** (resolves); **OWN-01** (resolves); `3.2.UR-01` (checkpoint-authority half; the worker-topology half was resolved by SD-02 / RFC-200); `3.5.UR-03`; `3.5.UR-04`; **SD-03** (consumed as resolved Mem0 launch scope); **SD-14** (WORM archival, acknowledgement modes, and launch compliance posture explicitly deferred to Proposed RFC #7)
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-012, REQ-045, REQ-047–REQ-048, REQ-107, REQ-113, REQ-115, REQ-121, REQ-125, REQ-127, REQ-207–REQ-209, REQ-211–REQ-212, REQ-218, REQ-222, REQ-226, REQ-308–REQ-310, REQ-316, REQ-318, REQ-325, REQ-411, REQ-500–REQ-522, REQ-524, REQ-531, REQ-533, REQ-535–REQ-541, REQ-611–REQ-612, REQ-617, REQ-628, REQ-630, REQ-636
 - **Supersedes:** None
 
 ## Context

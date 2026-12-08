@@ -23,7 +23,7 @@ Plain-English capability context: The engine executes compiled workflows in dedi
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The durable execution engine shall run workflow and Activity code only in dedicated out-of-process Temporal worker pools connected to an external Temporal service, while the Backstage backend shall act only as a Temporal client.
+- **Statement:** The durable execution engine shall run workflow and Activity code only in dedicated out-of-process Temporal worker pools connected to an external Temporal service, with the Backstage backend acting solely as a Temporal client.
 - **Verification:**
   - **Scenario:** Inspect composition roots and deploy Backstage, worker, and Temporal processes separately.
   - **Expected Result:** Backstage exposes no worker module or in-process execution path, and workflows/Activities execute only in dedicated workers against the external Temporal service.
@@ -38,7 +38,7 @@ Plain-English capability context: The engine executes compiled workflows in dedi
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** A workflow execution shall traverse the pinned data-only Graph IR through one deterministic Temporal workflow interpreter and shall dispatch each LLM, memory, catalog, capability, or other I/O operation through a discrete Temporal Activity.
+- **Statement:** A workflow execution shall traverse the pinned data-only Graph IR through one deterministic Temporal workflow interpreter that dispatches each LLM, memory, catalog, capability, or other I/O operation through a discrete Temporal Activity.
 - **Verification:**
   - **Scenario:** Replay a representative graph with steps, choices, approvals, retries, child runs, and `continueAsNew`.
   - **Expected Result:** Replay reconstructs the same orchestration decisions without I/O or wall-clock reads in workflow code.
@@ -68,7 +68,7 @@ Plain-English capability context: The engine executes compiled workflows in dedi
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Each run shall pin `(definitionId, manifestDigest, handlersDigest)` and shall not mutate that pin for the lifetime of the run, including across `continueAsNew` and child runs.
+- **Statement:** Each run shall pin `(definitionId, manifestDigest, handlersDigest)` immutably for the lifetime of the run, including across `continueAsNew` and child runs.
 - **Verification:**
   - **Scenario:** Start a run, change the live active revision, and resume or spawn a child.
   - **Expected Result:** The existing run continues on its pinned manifest and handler bundle; only future runs use the changed active revision unless explicitly migrated.
@@ -83,7 +83,7 @@ Plain-English capability context: The engine executes compiled workflows in dedi
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** The interpreter shall initiate `continueAsNew` before Temporal history payload limits are reached and shall drain pending signal handlers before rollover.
+- **Statement:** The interpreter shall initiate `continueAsNew` before Temporal history payload limits are reached, after first draining pending signal handlers.
 - **Verification:**
   - **Scenario:** Run a graph that approaches configured history length or byte ceilings and has a pending signal.
   - **Expected Result:** The current segment drains handlers, proactively rolls over at the default `8 MiB` history-byte or `8,000` history-event watermark, and never exceeds the `10 MiB` / `10,240` warn limits or `50 MiB` / `51,200` hard limits.
@@ -98,7 +98,9 @@ Plain-English capability context: The engine executes compiled workflows in dedi
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Behavioral workflow changes shall use `patched()` / `getVersion()` markers or compatible Worker Versioning, while persisted JSON state migrations shall execute only through Activity-hosted, boot-validated upcasters.
+- **Statement:** Workflow evolution shall follow a two-lane versioning contract:
+  - behavioral workflow changes use `patched()` / `getVersion()` markers or compatible Worker Versioning; and
+  - persisted JSON state migrations execute only through Activity-hosted, boot-validated upcasters.
 - **Verification:**
   - **Scenario:** Replay archived histories, then roll a worker upgrade through draining and current versions.
   - **Expected Result:** Replay has zero determinism violations and state payloads migrate deterministically without mutating pinned workflow semantics.
@@ -113,7 +115,9 @@ Plain-English capability context: The engine executes compiled workflows in dedi
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Cyclic graph transitions shall require an explicit bounded primitive clamped to a maximum of `50` iterations per loop node (`10` default) and shall fail closed when an exclusive choice has no matching branch and no explicit `otherwise` branch.
+- **Statement:** The interpreter shall bound graph control flow as follows:
+  - cyclic transitions require an explicit bounded primitive clamped to a maximum of `50` iterations per loop node (`10` default); and
+  - an exclusive choice with no matching branch and no explicit `otherwise` branch fails closed.
 - **Verification:**
   - **Scenario:** Compile a graph containing `.repeatUntil()` without a cap or an exclusive choice with no matching branch.
   - **Expected Result:** Compilation fails; at runtime, bounded loops return a terminal limit outcome rather than grow history indefinitely.
@@ -132,7 +136,7 @@ Plain-English capability context: Temporal owns execution/resume authority, whil
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Temporal workflow state and event history shall be the sole execution/resume cursor, and no SQL, Redis, or memory record shall reconstruct or fork workflow position.
+- **Statement:** Temporal workflow state and event history shall be the sole execution/resume cursor, with no SQL, Redis, or memory record used to reconstruct or fork workflow position.
 - **Verification:**
   - **Scenario:** Suspend and resume a run after a worker restart and after SQL projection divergence.
   - **Expected Result:** Resume dispatches only through Temporal; the reconciler updates SQL projection columns without changing execution position.
@@ -147,7 +151,7 @@ Plain-English capability context: Temporal owns execution/resume authority, whil
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The `.checkpoint(name, data?)` primitive shall append an evidence milestone to `RunStore` and shall never rewind Temporal execution or undo external mutations.
+- **Statement:** The `.checkpoint(name, data?)` primitive shall append an evidence milestone to `RunStore` without ever rewinding Temporal execution or undoing external mutations.
 - **Verification:**
   - **Scenario:** Append two checkpoint milestones and supply optional payload data.
   - **Expected Result:** The engine records monotonically sequenced `(runId, seq)` milestones and offloads optional serialized payload data to `ArtifactSink`.
@@ -177,7 +181,9 @@ Plain-English capability context: Temporal owns execution/resume authority, whil
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Temporal inputs, state, outputs, and signals shall contain no raw credentials or live secrets, and every Temporal client and worker shall use a fail-closed KMS-backed PayloadCodec with a DefaultFailureConverter.
+- **Statement:** Every Temporal payload boundary shall be secret-free and codec-protected:
+  - Temporal inputs, state, outputs, and signals contain no raw credentials or live secrets; and
+  - every Temporal client and worker uses a fail-closed KMS-backed PayloadCodec with a DefaultFailureConverter.
 - **Verification:**
   - **Scenario:** Execute a step using a refresh token, API key, and a failure containing a secret-bearing stack.
   - **Expected Result:** Temporal history contains only opaque references and encrypted or redacted payload/error metadata.
@@ -226,7 +232,7 @@ Plain-English capability context: Mid-run control, approval, clarification, and 
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The engine shall keep steering signals, follow-up queue entries, and cancellation requests as distinct durable actions with their own lifecycle and shall never convert a follow-up into a steer or a steer acceptance into execution.
+- **Statement:** The engine shall keep steering signals, follow-up queue entries, and cancellation requests as distinct durable actions with their own lifecycle, never converting a follow-up into a steer or a steer acceptance into execution.
 - **Verification:**
   - **Scenario:** Submit a follow-up, a steer, and a stop while a run is active or terminal.
   - **Expected Result:** Follow-up reaches `queued/started/withdrawn/failed`; steer reaches `applied/rejected_too_late`; cancel reaches `requested → stopping → cancelled|completed|unknown`.
@@ -241,7 +247,7 @@ Plain-English capability context: Mid-run control, approval, clarification, and 
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Cancellation shall propagate through `CancellationScope` to Activity cancellation, `AbortSignal`, upstream streams, and child processes, and a run shall report `unknown/reconciliation_required` if cleanup or external outcome cannot be confirmed.
+- **Statement:** The engine shall propagate cancellation through `CancellationScope` to Activity cancellation, `AbortSignal`, upstream streams, and child processes, reporting the run as `unknown/reconciliation_required` whenever cleanup or external outcome cannot be confirmed.
 - **Verification:**
   - **Scenario:** Cancel during an LLM stream, a tool call, and a just-dispatched write.
   - **Expected Result:** Cleanups drain within the grace window; pending tool calls receive synthetic cancelled tool results; committed side effects reconcile before final status.
@@ -320,7 +326,12 @@ Plain-English capability context: Temporal owns Activity retry, capability write
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Temporal `L1` Activity retry policy shall own same-target retries within `maximumAttempts` `[1, 5]` (default `2`, or `3` for transient model/provider failures), `backoffCoefficient` `[1.0, 4.0]` (default `2.0`), `maximumInterval` `60s` (or `300s` for rate-limited connectors), positive `startToCloseTimeout` and `scheduleToCloseTimeout` values capped at `24h`, while in-call execution shall only redirect or fail over and shall never sleep and retry the same target.
+- **Statement:** Temporal `L1` Activity retry policy shall be the sole owner of same-target retries, within these bounds:
+  - `maximumAttempts` `[1, 5]` (default `2`, or `3` for transient model/provider failures);
+  - `backoffCoefficient` `[1.0, 4.0]` (default `2.0`);
+  - `maximumInterval` `60s` (or `300s` for rate-limited connectors);
+  - positive `startToCloseTimeout` and `scheduleToCloseTimeout` values capped at `24h`; and
+  - in-call execution only redirects or fails over and never sleeps and retries the same target.
 - **Verification:**
   - **Scenario:** Inject repeated rate limits and retryable provider failures.
   - **Expected Result:** Temporal or `nextRetryDelay` releases worker slots; retries use clamped limits, default `10m` `startToCloseTimeout` (or `30m` reasoning), and honor `300s` maximum intervals for rate-limited connectors.
@@ -365,7 +376,7 @@ Plain-English capability context: Temporal owns Activity retry, capability write
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Every capability write shall derive `operationKey = H(tenantId, logicalRunId, stepPath, callOrdinal, capabilityId)` and shall persist or reconcile its outcome in PostgreSQL before retrying uncertain external state.
+- **Statement:** Every capability write shall derive `operationKey = H(tenantId, logicalRunId, stepPath, callOrdinal, capabilityId)` and persist or reconcile its outcome in PostgreSQL before retrying uncertain external state.
 - **Verification:**
   - **Scenario:** Crash after dispatch, retry an Activity, resume after approval, and `continueAsNew`.
   - **Expected Result:** The same logical key reconciles exactly once and modified arguments cannot reuse an existing key.
@@ -414,7 +425,9 @@ Plain-English capability context: Temporal Schedules are the sole fleet schedule
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** User and workflow recurrence shall use native Temporal Schedule APIs with explicit IANA timezone, overlap, jitter, catch-up, and pause-on-failure policies, and every scheduled run shall require non-null `maxSpend`, `maxTotalTokens`, `maxSteps`, `maxWallClockMs`, `maxFanOutWidth`, `maxConcurrentCalls`, and `maxTotalAttempts` logical-run limits.
+- **Statement:** User and workflow recurrence shall use native Temporal Schedule APIs under the following contract:
+  - every schedule declares explicit IANA timezone, overlap, jitter, catch-up, and pause-on-failure policies; and
+  - every scheduled run carries non-null `maxSpend`, `maxTotalTokens`, `maxSteps`, `maxWallClockMs`, `maxFanOutWidth`, `maxConcurrentCalls`, and `maxTotalAttempts` logical-run limits.
 - **Verification:**
   - **Scenario:** Create, pause, resume, update, delete, overlap, and fail a recurring schedule across DST and worker outage.
   - **Expected Result:** Native schedule state drives future triggers exactly once per deterministic occurrence ID; occurrence status records scheduled/queued/running/completed/failed/skipped correctly, and default limits are `maxSteps: 50`, `maxWallClockMs: 15m`, `maxFanOutWidth: 10`, `maxConcurrentCalls: 8`, and `maxTotalAttempts: 100` with mandatory configured `maxSpend` and `maxTotalTokens`.
@@ -444,7 +457,7 @@ Plain-English capability context: Temporal Schedules are the sole fleet schedule
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Every scheduled or proactive workflow shall execute a deterministic zero-LLM gatekeeper before model inference and shall terminate before LLM cost if no actionable anomaly or state change exists.
+- **Statement:** Every scheduled or proactive workflow shall execute a deterministic zero-LLM gatekeeper before model inference that terminates the run before any LLM cost when no actionable anomaly or state change exists.
 - **Verification:**
   - **Scenario:** Run a schedule against an unchanged external state and against a changed state.
   - **Expected Result:** Unchanged state terminates at zero LLM cost; changed state proceeds with a fresh isolated session.
@@ -493,7 +506,7 @@ Plain-English capability context: Child workflows are bounded, isolated, monoton
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** A parent shall carve a bounded sub-allocation for each child and shall roll child spend to `rootRunId`, returning unspent budget only on definitive child completion.
+- **Statement:** A parent shall carve a bounded sub-allocation for each child and roll child spend up to `rootRunId`, returning unspent budget only on definitive child completion.
 - **Verification:**
   - **Scenario:** Run a child with partial spend and Activity retries, then complete or cancel it.
   - **Expected Result:** Each executed attempt settles once; child spend decrements its sub-allocation and rolls up to the logical root; remaining sub-allocation returns.
@@ -508,7 +521,7 @@ Plain-English capability context: Child workflows are bounded, isolated, monoton
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The workflow engine shall durably enforce monetary, token, step/call, and wall-clock run limits and shall make `FINOPS_BUDGET_EXCEEDED` non-retryable.
+- **Statement:** The workflow engine shall durably enforce monetary, token, step/call, and wall-clock run limits, surfacing breaches as non-retryable `FINOPS_BUDGET_EXCEEDED`.
 - **Verification:**
   - **Scenario:** Retry Activities across worker restart and `continueAsNew` while approaching and exceeding each hard limit.
   - **Expected Result:** Logical counters survive; hard limits halt with typed budget exhaustion and LIFO compensation.
@@ -523,7 +536,7 @@ Plain-English capability context: Child workflows are bounded, isolated, monoton
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Worker fleet capacity shall scale by Temporal task-queue backlog and schedule-to-start latency and shall enforce separate tenant admission, task-queue concurrency, and per-destination connection budgets.
+- **Statement:** Worker fleet capacity shall scale by Temporal task-queue backlog and schedule-to-start latency while enforcing separate tenant admission, task-queue concurrency, and per-destination connection budgets.
 - **Verification:**
   - **Scenario:** Saturate interactive and background queues and scale API/worker replicas across an `N/N+1` rollout.
   - **Expected Result:** Tenant fair admission and queue-specific limits remain enforced without connection exhaustion or interactive starvation.
@@ -538,7 +551,10 @@ Plain-English capability context: Child workflows are bounded, isolated, monoton
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Draining workers shall retain at least `1` poller replica per required queue class while `drainageStatus !== 'DRAINED'`, and shutdown shall stop polling and drain in-flight Activities within `25s` default grace strictly less than a `30s` pod `terminationGracePeriodSeconds`, while relying on durable state after hard kill.
+- **Statement:** Worker draining and shutdown shall follow this contract:
+  - draining workers retain at least `1` poller replica per required queue class while `drainageStatus !== 'DRAINED'`;
+  - shutdown stops polling and drains in-flight Activities within a `25s` default grace strictly less than a `30s` pod `terminationGracePeriodSeconds`; and
+  - recovery after a hard kill relies only on durable state.
 - **Verification:**
   - **Scenario:** Send SIGTERM and SIGKILL at grace boundaries while Activities hold writes or heartbeats.
   - **Expected Result:** Draining versions keep one poller per required queue class, SIGTERM queues no new tasks and completes/bounds cleanup within `25s`, and SIGKILL recovers via Temporal/PostgreSQL ledgers without shutdown-hook-only state.
@@ -553,7 +569,7 @@ Plain-English capability context: Child workflows are bounded, isolated, monoton
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Pinned workflows and every attempt of an Activity shall route to the same `definitionRef` / `handlersDigest` deployment version and shall reject missing or mismatched handler bundles without fallback.
+- **Statement:** Pinned workflows and every attempt of an Activity shall route to the same `definitionRef` / `handlersDigest` deployment version, rejecting missing or mismatched handler bundles without fallback.
 - **Verification:**
   - **Scenario:** Start a Pinned workflow, roll a deployment, and omit a handler on a draining/pinned version.
   - **Expected Result:** The workflow and all attempts remain on the pinned deployment; mismatches terminate as `revision_unavailable`.
@@ -572,7 +588,7 @@ Plain-English capability context: Opt-in reconciliation is a bounded Temporal ou
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** When `.withGoalReconciliation()` is active, the Temporal outer loop shall be the sole repair-loop owner and shall enforce an approved immutable `GoalRevision` digest at start and resume.
+- **Statement:** When `.withGoalReconciliation()` is active, the Temporal outer loop shall be the sole repair-loop owner, enforcing an approved immutable `GoalRevision` digest at start and resume.
 - **Verification:**
   - **Scenario:** Start reconciliation, edit the goal contract mid-run, and resume from pause.
   - **Expected Result:** Material goal changes mint a new revision requiring fresh approval; inner stop-hook repair loops remain disabled.
@@ -602,7 +618,7 @@ Plain-English capability context: Opt-in reconciliation is a bounded Temporal ou
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The reconciliation outer loop shall terminate only as `converged`, `stuck`, `over_budget`, `error`, or `cancelled`, and shall keep hard budgets separate from deterministic no-progress detection.
+- **Statement:** The reconciliation outer loop shall terminate only as `converged`, `stuck`, `over_budget`, `error`, or `cancelled`, with hard budgets evaluated separately from deterministic no-progress detection.
 - **Verification:**
   - **Scenario:** Repeat identical predicate failures, exceed each hard cap, encounter provider error, and cancel.
   - **Expected Result:** Logical-run counters remain monotonic across retries/restarts and produce the exact honest stop reason.
@@ -619,7 +635,7 @@ Plain-English capability context: Opt-in reconciliation is a bounded Temporal ou
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The execution engine shall receive only finalized, DLP-scrubbed voice text/control intents and shall map them to idempotent Temporal `steer` or `abort` signals dispatched through the control plane.
+- **Statement:** The execution engine shall accept only finalized, DLP-scrubbed voice text/control intents, mapped to idempotent Temporal `steer` or `abort` signals dispatched through the control plane.
 - **Verification:**
   - **Scenario:** Send barge-in text and stop intent with a signed voice session.
   - **Expected Result:** Control plane authorization/redaction/audit complete before a `steer` or `abort` signal is dispatched.
@@ -636,7 +652,7 @@ Plain-English capability context: Opt-in reconciliation is a bounded Temporal ou
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The engine shall propagate W3C `traceparent`/`tracestate` context across control plane, workflow, Activity, capability, and storage boundaries and shall use OTel Span Links across HITL, retries, `continueAsNew`, and child runs.
+- **Statement:** The engine shall propagate W3C `traceparent`/`tracestate` context across control plane, workflow, Activity, capability, and storage boundaries, using OTel Span Links across HITL, retries, `continueAsNew`, and child runs.
 - **Verification:**
   - **Scenario:** Trace one interactive run across pause, resumption, retry, and child-workflow completion.
   - **Expected Result:** No multi-day open span exists; each segment and link reconstructs the same run/tenant/principal trace lineage.
@@ -651,7 +667,7 @@ Plain-English capability context: Opt-in reconciliation is a bounded Temporal ou
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Every workflow start and child/scheduled run shall carry immutable non-null `tenantId`, verified principal/initiator identity, and logical `runId`; caller-supplied authority fields shall be ignored.
+- **Statement:** Every workflow start and child/scheduled run shall carry immutable non-null `tenantId`, verified principal/initiator identity, and logical `runId`, ignoring any caller-supplied authority fields.
 - **Verification:**
   - **Scenario:** Start directly against Temporal, via a schedule, webhook, or child workflow with missing/spoofed identity.
   - **Expected Result:** Direct start without a run record fails closed; server-resolved identity binds to the run record; schedule/webhook identity revalidates trigger authority.
@@ -665,11 +681,11 @@ Plain-English capability context: Opt-in reconciliation is a bounded Temporal ou
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved → REQ-###`) |
 | :--- | :--- | :--- | :--- |
-| `05-context-memory-and-rag` | `RunStore`, `ArtifactSink`, `ArtifactRef`, session and memory scope contracts usable by engine Activities | REQ-208, REQ-211 | Open |
-| `04-tool-and-capability-registry` | `CapabilityGateway`, capability write idempotency profiles, approvals, standing and credential references | REQ-202, REQ-220, REQ-222 | Open |
-| `06-backstage-control-plane` | Run/steer/cancel signal endpoints, schedule/UI lifecycle, and monotonic canonical event projection | REQ-213, REQ-225 | Open |
-| `03-agent-reasoning-runtime` | One-turn model Activity contract and deterministic prompt/state refresh seams | REQ-202, REQ-227 | Open |
-| `07-nfrs-security-observability` | Canonical `PlatformError` taxonomy, OTel resource/metric standards, redaction and PayloadCodec operational checks | REQ-210, REQ-220, REQ-239 | Open |
+| `05-context-memory-and-rag` | `RunStore`, `ArtifactSink`, `ArtifactRef`, session and memory scope contracts usable by engine Activities | REQ-208, REQ-211 | Resolved → REQ-500, REQ-502, REQ-503, REQ-510, REQ-511, REQ-515 |
+| `04-tool-and-capability-registry` | `CapabilityGateway`, capability write idempotency profiles, approvals, standing and credential references | REQ-202, REQ-220, REQ-222 | Resolved → REQ-402, REQ-407, REQ-408, REQ-413, REQ-414 |
+| `06-backstage-control-plane` | Run/steer/cancel signal endpoints, schedule/UI lifecycle, and monotonic canonical event projection | REQ-213, REQ-225 | Resolved → REQ-601, REQ-602, REQ-610, REQ-611, REQ-620 |
+| `03-agent-reasoning-runtime` | One-turn model Activity contract and deterministic prompt/state refresh seams | REQ-202, REQ-227 | Resolved → REQ-300, REQ-304, REQ-305, REQ-308 |
+| `07-nfrs-security-observability` | Canonical `PlatformError` taxonomy, OTel resource/metric standards, redaction and PayloadCodec operational checks | REQ-210, REQ-220, REQ-239 | Resolved → REQ-001, REQ-008, REQ-009, REQ-022, REQ-025, REQ-026 |
 
 ## 4. Open Questions
 

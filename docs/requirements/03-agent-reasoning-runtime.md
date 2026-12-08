@@ -120,7 +120,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
   - **Scenario:** Supply prompt-injection text, spoofed delimiters, hidden Unicode, HTML comments, untrusted attachments, and values containing apparent role/system messages.
   - **Expected Result:** Authenticated principal, tenant, and Catalog facts are resolved server-side; data is normalized and source-tagged, wrapped in escaped per-turn boundaries where applicable, and kept out of privileged instructions. External readers/extractors receive isolated tool-free contexts with schema-validated output; attachment provenance records artifact reference, digest/version, processing path, completeness, and omissions. Required complete extraction cannot be satisfied by partial content. Every consumed artifact is reauthorized for `(tenantId, principalId)` and classification before inference.
   - **Failure Behavior:** Missing, revoked, incomplete-required, untrusted, or uninspectable content is blocked, quarantined, or explicitly omitted; it is never promoted to trusted instructions or silently treated as complete. Prompt text or group labels never grant RBAC.
-  - **Method:** Security Test
+  - **Method:** Contract Test
 - **Source:** `docs/discovery/03-agent-reasoning-runtime.md` — §Typed Input Contract, Single-Pass Prompt Composition & Deterministic Time Anchors; §Indirect Prompt Injection Containment: Dual-LLM Quarantine & Boundary Sanitization; §Quarantined Attachment Extraction & Mandatory Taint Promotion; §Explicit Provenance Trust Boundaries & Untrusted External Data Wrapping
 - **Links:** ADR-001, ADR-004, ADR-007, ADR-008, ADR-021, RFC-003, RFC-004, RFC-201, RFC-400, RFC-501, 3.3.PL-10, 3.3.UR-04.2, [CONTRACT-STUB: 04-tool-and-capability-registry], [CONTRACT-STUB: 05-context-memory-and-rag]
 - **Notes:** Capability authorization and approval are enforced by `CapabilityGateway`, not by prompt wording.
@@ -160,7 +160,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Context compaction shall update only a complete, schema-validated, compare-and-swap checkpoint and shall preserve mandatory instructions, the latest user turn, and required evidence.
+- **Statement:** Context compaction shall update only a complete, schema-validated, compare-and-swap checkpoint that preserves mandatory instructions, the latest user turn, and required evidence.
 - **Verification:**
   - **Scenario:** Trigger automatic compaction and user-initiated compaction for idle and active sessions, concurrent message appends, schema-invalid or empty summarizer output, aborted generation, provider context overflow, and an oversized historical tool result.
   - **Expected Result:** A compaction summary includes exact required identifiers, references, constraints, and pending approvals; manual compaction is accepted only for an idle session and retains the configured verbatim tail; the full original transcript remains visible and immutable; summarize attempts are metered; only a completed summary advances `(sessionId, coveredThroughEventSeq, expectedCompactionRevision)`; concurrent events remain; prompt projection/fading is atomic and never mutates canonical stores. Emergency shrinking stays on the active model and preserves system instructions, compliance rules, active tools, and the latest user turn.
@@ -441,7 +441,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
   - **Scenario:** Diagnose an authorized and unauthorized run using run records, normalized errors, diagnostics, and artifact pointers.
   - **Expected Result:** Reads are bound to `(tenantId, principalId)`, redacted, and metered under a distinct diagnostic run ID; the profile does not recursively invoke itself; output distinguishes observed facts from recommendations.
   - **Failure Behavior:** Any mutating capability is absent and denied; cross-principal/tenant evidence is not disclosed; unavailable evidence is reported rather than inferred.
-  - **Method:** Security Test
+  - **Method:** Integration Test
 - **Source:** `docs/discovery/03-agent-reasoning-runtime.md` — §Read-Only Diagnostic Meta-Agent (`/troubleshoot` Runtime Profile)
 - **Links:** ADR-007, ADR-008, ADR-009, ADR-021, RFC-004, RFC-005, RFC-201, RFC-400, RFC-501, 3.3.UR-05, 3.4.PL-04, [CONTRACT-STUB: 04-tool-and-capability-registry], [CONTRACT-STUB: 05-context-memory-and-rag]
 - **Notes:** This runtime contract does not create a separate diagnostics API or grant broader administrative access.
@@ -471,7 +471,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
   - **Scenario:** Submit valid, invalid, unauthorized, cross-tenant, and external-system references using supported `@` and `#` forms.
   - **Expected Result:** Catalog entity and `#run:<runId>` references resolve to compact, redacted metadata; authorization is checked before retrieval; references are resolved once at ingress or a deterministic ingress Activity; external live-system data remains on-demand through governed capabilities.
   - **Failure Behavior:** Unauthorized, unresolved, or invalid targets return uniform non-leaking errors; no unrestricted external fetch or unbounded source expansion occurs.
-  - **Method:** Security Test
+  - **Method:** Integration Test
 - **Source:** `docs/discovery/03-agent-reasoning-runtime.md` — §Pre-Turn Contextual Reference Expansion (`#` / `@` Mention Resolver Pipeline)
 - **Links:** ADR-001, ADR-008, ADR-021, RFC-002, RFC-004, RFC-201, RFC-400, RFC-500, RFC-501, 3.3.UR-06.2, [CONTRACT-STUB: 05-context-memory-and-rag], [CONTRACT-STUB: 06-backstage-control-plane]
 - **Notes:** V1 supports Catalog entities and workflow runs; broader references are not implied.
@@ -481,7 +481,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Pre-loop intent routing shall default to explicit routing and shall not select a mutating workflow through an ambiguous or low-confidence automatic classification.
+- **Statement:** Pre-loop intent routing shall default to explicit routing, never selecting a mutating workflow through an ambiguous or low-confidence automatic classification.
 - **Verification:**
   - **Scenario:** Route explicit mentions, exact rules, ambiguous requests, and model-classified requests under available and revoked authorization.
   - **Expected Result:** Strategy is one of `explicit | rule | model-classifier | general-loop`, with platform default `explicit`; automatic rule/model fast paths are restricted to `read` effects; rule match consumes the entire request; model classification runs in an Activity, is redacted and metered; ambiguity falls through to the read-only General Assistant or `ask_questions`.
@@ -540,11 +540,11 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved → REQ-###`) |
 | :--- | :--- | :--- | :--- |
-| `02-durable-execution-engine` | One model call per durable Activity; replay-safe model-input snapshots; Temporal-owned step loop, signal/resume/cancellation lifecycle, and retry boundary | `REQ-300`, `REQ-304`, `REQ-309`, `REQ-311`, `REQ-314`, `REQ-315`, `REQ-316`, `REQ-321`, `REQ-324`, `REQ-326`, `REQ-332` | Open |
-| `04-tool-and-capability-registry` | Canonical capability schema and effect descriptors; live authorization/kill-switch rechecks; gateway-verified receipts; clarification and delegated-call authority | `REQ-300`, `REQ-302`, `REQ-306`, `REQ-311`, `REQ-312`, `REQ-313`, `REQ-314`, `REQ-315`, `REQ-316`, `REQ-317`, `REQ-327`, `REQ-330`, `REQ-333` | Open |
-| `05-context-memory-and-rag` | Session/run history, redacted memory retrieval, compaction CAS, scoped artifact/attachment resolution, and immutable per-turn provenance | `REQ-303`, `REQ-304`, `REQ-306`, `REQ-308`, `REQ-309`, `REQ-310`, `REQ-312`, `REQ-316`, `REQ-321`, `REQ-322`, `REQ-325`, `REQ-329` | Open |
-| `06-backstage-control-plane` | Presentation of effective model provenance, omissions, canonical stream parts, clarification, voice summaries, follow-up chips, and resolved references | `REQ-303`, `REQ-315`, `REQ-318`, `REQ-326`, `REQ-328`, `REQ-329` | Open |
-| `07-nfrs-security-observability` | Canonical error codes, redaction engine and baseline rules, audit/identity, OTel semantics, and cross-cutting FinOps policy | `REQ-302`, `REQ-320`, `REQ-321`, `REQ-322`, `REQ-323` | Open |
+| `02-durable-execution-engine` | One model call per durable Activity; replay-safe model-input snapshots; Temporal-owned step loop, signal/resume/cancellation lifecycle, and retry boundary | `REQ-300`, `REQ-304`, `REQ-309`, `REQ-311`, `REQ-314`, `REQ-315`, `REQ-316`, `REQ-321`, `REQ-324`, `REQ-326`, `REQ-332` | Resolved → REQ-201, REQ-202, REQ-205, REQ-207, REQ-213, REQ-214, REQ-216, REQ-219 |
+| `04-tool-and-capability-registry` | Canonical capability schema and effect descriptors; live authorization/kill-switch rechecks; gateway-verified receipts; clarification and delegated-call authority | `REQ-300`, `REQ-302`, `REQ-306`, `REQ-311`, `REQ-312`, `REQ-313`, `REQ-314`, `REQ-315`, `REQ-316`, `REQ-317`, `REQ-327`, `REQ-330`, `REQ-333` | Resolved → REQ-400, REQ-405, REQ-409, REQ-411, REQ-413, REQ-414, REQ-429 |
+| `05-context-memory-and-rag` | Session/run history, redacted memory retrieval, compaction CAS, scoped artifact/attachment resolution, and immutable per-turn provenance | `REQ-303`, `REQ-304`, `REQ-306`, `REQ-308`, `REQ-309`, `REQ-310`, `REQ-312`, `REQ-316`, `REQ-321`, `REQ-322`, `REQ-325`, `REQ-329` | Resolved → REQ-503, REQ-504, REQ-507, REQ-510, REQ-518, REQ-533 |
+| `06-backstage-control-plane` | Presentation of effective model provenance, omissions, canonical stream parts, clarification, voice summaries, follow-up chips, and resolved references | `REQ-303`, `REQ-315`, `REQ-318`, `REQ-326`, `REQ-328`, `REQ-329` | Resolved → REQ-610, REQ-614, REQ-631, REQ-632, REQ-633, REQ-634 |
+| `07-nfrs-security-observability` | Canonical error codes, redaction engine and baseline rules, audit/identity, OTel semantics, and cross-cutting FinOps policy | `REQ-302`, `REQ-320`, `REQ-321`, `REQ-322`, `REQ-323` | Resolved → REQ-001, REQ-008, REQ-012, REQ-022, REQ-029 |
 
 ## 4. Open Questions
 

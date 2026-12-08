@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Related Candidates:** **BD-06** (resolves); **CF-08** (resolves); `3.6.UR-01` (resolves). Registers planning **Proposed RFC #9** from `docs/PLANNING.md` (grouping number, not an RFC ID). Consumes [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) / [RFC-501](./RFC-501-execution-state-resume-and-memory-lifecycle.md) (PostgreSQL system of record; Redis ephemeral-only), [ADR-008](../adr/ADR-008-shared-redaction-engine-and-compliance-posture.md) / [RFC-004](./RFC-004-shared-redaction-policy-and-boundary-enforcement.md) (`EventBroker` SSE stream gate), [RFC-201](./RFC-201-identity-and-tenant-context.md) (verified identity), [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (tenancy), and [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) (typed FinOps error codes).
 - **Related Capability Map IDs:** `3.3.PL-16`, `3.6.PL-02`, `3.6.UR-01` (resolves); `3.7.PL-06` (anti-IDOR authorization consumed)
-- **Dependent REQ IDs:** `TBD`
+- **Dependent REQ IDs:** REQ-004, REQ-038, REQ-114–REQ-116, REQ-137, REQ-209, REQ-213, REQ-216, REQ-224, REQ-239, REQ-315, REQ-318–REQ-319, REQ-323–REQ-324, REQ-326, REQ-328, REQ-610–REQ-612, REQ-614–REQ-617, REQ-632–REQ-633, REQ-637
 - **Target ADR(s):** [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md)
 
 ## 1. Problem Statement & Constraints

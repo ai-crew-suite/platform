@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** [RFC-500](../rfc/RFC-500-vector-stores-and-large-output-inspection.md)
 - **Related Candidates:** **CF-06** (resolves); **BD-02** (vector-backend dimension only; the remaining state and memory lifecycle boundary stays open); **SD-03** (consumed as resolved Mem0 launch scope); **SD-17** (source-code / AST / code-graph indexing dimension only, deferred by **DF-08**; SD-17 itself resolved 2026-12-04 via DF-23 / DF-24 / DF-25)
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-126, REQ-308, REQ-525–REQ-532, REQ-539, REQ-541
 - **Supersedes:** None
 
 ## Context

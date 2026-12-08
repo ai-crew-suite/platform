@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 07 NFRs/Security/Observability
 - **Source RFCs:** [RFC-003](../rfc/RFC-003-skill-capability-pack-trust-lifecycle.md)
 - **Related Candidates:** SD-18 (resolved by this ADR); OWN-08 (ownership assigned by this ADR); governs `3.1.UR-03` and `3.7.UR-05`
-- **Dependent REQ IDs:** None yet (`TBD`)
+- **Dependent REQ IDs:** REQ-043, REQ-051, REQ-102, REQ-104, REQ-131, REQ-133, REQ-306–REQ-307, REQ-418–REQ-419, REQ-603
 - **Supersedes:** None
 
 ## Context

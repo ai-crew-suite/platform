@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** [RFC-400](../rfc/RFC-400-capability-governance-effects-and-delegated-authority.md)
 - **Related Candidates:** **BD-07** (resolves); **CF-09** (resolves); **CF-13** (resolves); **SD-13** (resolves); **OWN-04** (resolves); **OWN-06** (authority/security portion only — lifecycle orchestration and budget roll-up resolved by [ADR-009](./ADR-009-finops-accounting-currency-and-budget-invariants.md) / RFC-005); `3.4.UR-01` (resolves); adds **DF-09** (multi-approver / multi-stage quorum chains)
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-014–REQ-016, REQ-033, REQ-103–REQ-105, REQ-110–REQ-111, REQ-120, REQ-125, REQ-127, REQ-129–REQ-130, REQ-133, REQ-202, REQ-215, REQ-218, REQ-223, REQ-229, REQ-300, REQ-302, REQ-304, REQ-306, REQ-312–REQ-314, REQ-316–REQ-317, REQ-327, REQ-330, REQ-333, REQ-400–REQ-403, REQ-405–REQ-410, REQ-419–REQ-421, REQ-425, REQ-428–REQ-429, REQ-606–REQ-607, REQ-609, REQ-613–REQ-614, REQ-626, REQ-630, REQ-635
 - **Supersedes:** None
 
 ## Context

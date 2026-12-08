@@ -16,7 +16,7 @@
   - `3.2.UR-02` Hybrid cloud / local routing and local-node heartbeat failover (SD-10 — resolved as a permanent non-goal by [ADR-005](../adr/ADR-005-idp-server-side-execution-boundary.md) / `OOS-07`; removed from this RFC's scope, no local retry/failover contract is needed)
   - `3.4.PL-07 `Write idempotency keys, with external-outcome reconciliation before retrying uncertain side effects (P4)
   - `3.7.PL-15` Deterministic test fixtures, byte-identical replay, boundary fault-injection standard, secret-leak assertions in harnesses, and driver contract tests (replay and fault-injection portions only)
-- **Dependent REQ IDs:** `TBD`
+- **Dependent REQ IDs:** REQ-001–REQ-002, REQ-029, REQ-034–REQ-037, REQ-039, REQ-106–REQ-115, REQ-122–REQ-123, REQ-126, REQ-130, REQ-135–REQ-137, REQ-201, REQ-205–REQ-206, REQ-213–REQ-214, REQ-216, REQ-219–REQ-222, REQ-227–REQ-228, REQ-230, REQ-234, REQ-238, REQ-300–REQ-301, REQ-303–REQ-305, REQ-308–REQ-311, REQ-313–REQ-317, REQ-321, REQ-324, REQ-329–REQ-330, REQ-332, REQ-407, REQ-428, REQ-529, REQ-601–REQ-602, REQ-615–REQ-616, REQ-621–REQ-622, REQ-631, REQ-633
 - **Target ADR(s):** [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md)
 
 ## 1. Problem Statement & Constraints

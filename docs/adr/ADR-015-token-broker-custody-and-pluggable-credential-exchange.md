@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 04 Tool & Capability Registry, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md)
 - **Related Candidates:** **SD-08** (resolves); **CF-05** (resolves); `3.4.UR-03` (resolves); **BD-05** (credential-delegation dimension; tenancy resolved by [ADR-001](./ADR-001-single-organization-tenancy.md)); aligns **DF-06** and **DF-13**; **P14**; **CD-08**, **CD-12**
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-017–REQ-019, REQ-217, REQ-403–REQ-404, REQ-410, REQ-413–REQ-417, REQ-421, REQ-426, REQ-607–REQ-609, REQ-638, REQ-640
 - **Supersedes:** None
 
 ## Context

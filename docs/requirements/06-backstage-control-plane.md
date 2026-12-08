@@ -715,191 +715,191 @@ Subsystem 06 delivers the control-plane contracts in RELEASE-SCOPE §3.6: **3.6.
 
 Disposition rationale: a source heading is mapped to the requirement(s) that preserve its accepted Launch contract; any rejected mechanism is explicitly superseded; Deferred/OOS items are not promoted to Launch. Heading text is reproduced exactly as authored in `PRIMARY`.
 
-| PRIMARY heading | Disposition | Rationale |
-| :--- | :--- | :--- |
-| Discovery: 06 - Backstage Control Plane & Surface Layer | Non-Normative Note | Document title identifies the source subsystem; it does not state a normative contract. |
-| Two Distinct Configuration Mechanisms, Run-Lifecycle Re-Evaluation & Effective-Configuration View (`3.3.PL-02`, `3.3.PL-03`, `ADR-008`, `RFC-005`, `RFC-400`, `RFC-501`) | REQ-604 | Effective policy view and non-overridable bounds. |
-| Curated Model Controls, Scope Pinning & Honest Dispatch Provenance in Run Inspector (`3.6.PL-05`, `RFC-200`, `ADR-008`, `RFC-501`) | REQ-616, REQ-631 | Pinned execution and honest resolved model provenance. |
-| Auxiliary Egress, Failover & Reopened-Context Isolation Surfacing (normative, `3.6.PL-05`, `3.1.PL-06`, `3.3.PL-02`, `ADR-008`, `3.3.PL-05`, `RFC-201`, `RFC-501`) | Governed by ADR-008 / RFC-201 / RFC-501 | Egress, failover, and context isolation are owned by runtime/capability contracts; inspector displays their resolved provenance. |
-| Revision Promotion/Rollback — Pre-Activation Validation, Optimistic Concurrency & Non-Rewind Semantics (`3.6.UR-05`, `SD-21`, `RFC-200`, `RFC-201`, `RFC-002`, `RFC-501`) | REQ-603, REQ-629 | Immutable revision changes and feedback are explicit surfaces. |
-| Catalog & Inspector History Separation — Configuration History vs. Run Audit Evidence (`3.1.PL-05`, `RFC-200`, `RFC-501`) | REQ-603, REQ-616 | Catalog revision history remains separate from run evidence. |
-| Working Draft Editor & Proposal Surfacing (Backstage UI, `3.6.PL-05`) | Non-Normative Note | The concept does not define an accepted Launch capability; PL-05 is a read-only inspector, not an editor. |
-| Observability Plugin Surface & Usage Read API | REQ-625, REQ-627 | Usage reads and telemetry links are retained; canonical telemetry is owned by 07. |
-| Metering Population, Coverage States, Point-in-Time Attribution & Role-Tiered Views (`Administration Finding #1`; `3.6.PL-10`, `3.6.PL-09.1`, `3.7.PL-08`, `3.7.PL-09`; normative, no renumbering) | REQ-625 | Scope- and permission-aware ledger views preserve unknown coverage and attribution. |
-| Analytics Grain, Duration & Saved-View Guardrails (`3.6.PL-10`, `DF-22`; `Roadmap Finding #4`, normative, no renumbering) | REQ-625 | Canonical grain, bounded queries and no duplicated cost; advanced widgets remain deferred. |
-| Backstage Configuration Surface for Redaction (`ai.redaction.*`) | Governed by ADR-008 / RFC-004 | Redaction policy is centrally owned by 07; UI does not weaken mandatory redaction. |
-| Capability Category Extensibility (The Module Contract Pattern) | Governed by ADR-011 / RFC-400 | Driver registration and execution governance belong to capability/plugin contracts. |
-| Inert Drafts, Isolated Validation & Digest-Bound Admission in the Control Plane (`3.1.PL-11`, `SD-18`, `SD-11`, `CD-14`) | Governed by ADR-018 / RFC-200 | The control plane exposes validation/admission; authored manifest semantics are owned by 01. |
-| Skill Bundle Visibility in Backstage (normative, Extensibility Finding #8; `SD-18`, `3.1.PL-11`; no new ADR/RFC, no renumbering; launch scope unchanged) | Governed by ADR-018 / RFC-200 | Registry discovery is permission-filtered; skill authoring and integrity are owned elsewhere. |
-| Operator Config Overrides for Agent Provider Policies | REQ-604, REQ-631 | Preferences cannot override mandatory model/provider policy. |
-| Backstage App-Config Surface for Model Pricing | REQ-625 | Pricing reads use canonical ledger and immutable rate-card snapshots. |
-| Non-Blocking Webhook/API Gateway & Duplicate Ingestion Guard | REQ-621 | Signed ingress, delivery deduplication and dispatch separation. |
-| Transparent Execution Streaming & Approval APIs | REQ-610, REQ-613 | Typed stream and authorized approval projection. |
-| Backstage Governance, Approval UI & Catalog Resolution | REQ-606, REQ-613 | Permission and approval actions remain server-enforced. |
-| HTTP Boundary Error Mapping (`@backstage/errors`) | REQ-615 | Canonical error codes map to HTTP/API semantics. |
-| Backstage Error Middleware Integrity (`MiddlewareFactory`) | REQ-615 | No middleware swallow or success-shaped error response. |
-| SSE Asynchronous Error Propagation (`AgentEvent` v2) | Superseded by ADR-010 | `AgentEvent` v2 is superseded by canonical `AgentStreamPart`/RFC-006. |
-| Backstage Frontend `ErrorApi` Discipline & Stream Drop Handling | REQ-615 | Stream drops use regional status and reconnect, not fatal global error toasts. |
-| SSE Reconnection (`Last-Event-ID`) & Live-Tail Handover | REQ-611, REQ-612 | Durable replay, atomic resync, bounded fan-out. |
-| Mandatory `httpAuth` Identity Resolution & Zero Anonymous Fallbacks | REQ-605; Superseded by ADR-001 | Non-empty server-resolved `tenantId` replaces `tenant_id IS NULL`; anonymous and client-derived identity patterns are rejected. |
-| Backstage `PermissionsService` Integration & Separation of Duties | REQ-606, REQ-607 | Authorization and separation of duties are checked at the action boundary. |
-| Five-Layer Auth Separation & Host Identity Reuse (`CD-07`, `RFC-201`; Auth & Access Finding #1) | REQ-605, REQ-606, REQ-607 | Identity, provisioning, authorization, downstream authority and assurance remain distinct. |
-| Deployment Auth Contract & Fail-Closed Policy Guard (`CD-07`, `RFC-201`; Auth & Access Finding #1) | REQ-605, REQ-606, REQ-638 | Explicit deployment contract and fail-closed boot/request behavior. |
-| Step-Up Authentication Assurance & Recency (Auth & Access Finding #5; `CD-07`, `3.6.PL-03`, `SD-13`, `OOS-20`) | REQ-607 | Host IdP supplies evidence; protected operations fail closed when required evidence is absent. |
-| Granular Profile Permissions, Monotonic Narrowing & Prompt Secrecy (`3.6.UR-05`, `SD-21`, `SD-13`, `ADR-008`, `RFC-201`, `RFC-400`) | REQ-606, REQ-607 | Distinct permissions, deny precedence and non-escalation. |
-| PostgreSQL Migration Serialization & Expand/Migrate/Contract (Deploy Anywhere Finding #6; `CD-14`, `CD-15`, `ADR-018`) | Governed by ADR-018 / RFC-501 | Schema migration mechanism and storage contract are owned by persistence subsystem. |
-| Directory Sync Freshness, Outage Semantics & Deprovisioning Lifecycle (Auth & Access Finding #4; `CD-07`, `BD-05`, `ADR-015`, `3.2.PL-18`, `3.5.PL-08`, `3.5.PL-09`, `3.5.PL-11`, `OOS-19`) | Governed by ADR-015 / RFC-201 | Host identity/directory owns provisioning; control plane consumes verified current standing. |
-| Service Principals, External Caller Credentials & Revocation Windows (`Auth & Access Finding #6`; `CD-07`, `3.2.PL-18`, `3.4.PL-08`, `ADR-015`, `OOS-21`) | REQ-605, REQ-608 | Explicit service principal and credential revocation; no anonymous/shared default. |
-| Modern Backstage `PermissionsService` DI & Decision Parsing | REQ-606 | Permission service result is parsed as deny unless explicitly allowed. |
-| SSE Stream Authorization & Anti-IDOR Control (`streamRunEvents`) | REQ-610, REQ-611 | Authorization precedes subscription, replay and emission. |
-| Per-Action Session/Stream Authorization, Bounded SSE Re-Checks & Shared Provenance (`Auth & Access Finding #8`; `3.6.PL-02`, `3.6.PL-15`, `3.6.PL-19`, `DF-31`) | REQ-606, REQ-610, REQ-617 | Recheck access per action and stream; DF-31 not elevated to Launch scope. |
-| Backstage `LoggerService` Structured Metadata Usage | Governed by ADR-003 | Structured logging belongs to cross-cutting 07. |
-| No Custom APM/Tracing Extension Points | Superseded by ADR-003 | OTel is canonical; no custom tracing extension point is required. |
-| Strict `config.d.ts` Schema & Boot-Blocking Initialization Probes | REQ-638 | Strict declared configuration and fail-fast required-dependency checks. |
-| Backstage App-Config Surface for Data Retention | Governed by ADR-006 / RFC-501 | Durable retention semantics are owned by store/execution contracts. |
-| Pluggable `AuditLogSink` Extension Point & Identity Binding | Governed by ADR-008 / RFC-004 | Audit schema, custody and integrity are owned by 07. |
-| v1 Operational Gaps: Run Lifecycle Control & Dispatcher APIs | REQ-601, REQ-602 | Resolved through authenticated dispatch and control contracts. |
-| Goal Revision Approval Provenance & Mid-Run Change Governance (P0) | REQ-630 | Digest-bound review and fresh approval on material revision change. |
-| Post-`202 Accepted` Run Lifecycle Control Plane & Notifications (P3) | REQ-602, REQ-627 | Scoped status/control and auditable escalation surface. |
-| Operator-Visible Iteration Timeline & Evidence Inspection Surface (P5) | REQ-616, REQ-630 | Timeline separates convergence from landed/accepted work. |
-| Governed Reactive Event & Webhook Triggers (P6) | REQ-621 | Verified ingress, approved goal binding and idempotent admission. |
-| Artifact Preview Execution & Data-Egress Boundary (`ArtifactSink`, `3.6.PL-05` / `3.6.PL-15`) | REQ-623, REQ-624 | Safe static preview; executable previews remain DF-27. |
-| Manual Context Compaction Endpoint (P15) | REQ-636 | CAS compaction boundary and metering. |
-| Governed Task Session APIs & Cross-Surface Re-Authorization (P7) | REQ-601, REQ-602, REQ-617 | Idempotent admission, status, follow-up, and per-action authorization. |
-| Policy-Constrained `/model` Autocomplete, Composer Selector & Mid-Run / Follow-Up Switching (`3.6.UR-06` / `3.6.UR-07`) | REQ-631 | Server-filtered selection and honest run provenance. |
-| Workflow Discovery & Multi-Surface Workflow Selection (`3.6.UR-06` / `3.5.PL-06` / `3.6.PL-20`) | REQ-618 | Permission-filtered manifest discovery and explicit entity handoff. |
-| Session History Sidebar & Multi-Run Session Thread UI (`list`, `reopen`, `replay-to-live`, `follow-up turn`) (P7, `3.6.PL-19`) | REQ-617 | Session history, search and replay-to-live. |
-| Schema-Driven Launch & Composer Parameter Controls (P7, `3.6.PL-19`) | REQ-619 | Schema is projected for UI but validated semantically by server. |
-| Plugin Slash Prompts — Form Rendering, Pre-Submission Preview & Server-Side Enforcement (`defineSlashPrompt`, Extensibility Finding #9; `3.1.PL-12`/`3.6.UR-06.1`) | REQ-619 | Admitted commands, preview and server-side reference/field validation. |
-| Live Run Supervision Feed & Durable Intervention API (P8) | REQ-602, REQ-610, REQ-616 | Durable run feed and policy-protected interventions. |
-| User-Managed Schedules & Automation History Surface (P11) | REQ-620 | User-managed schedule activation; execution semantics remain with 02. |
-| Staged Agent Release Rollouts, Rollbacks & Operator Feedback API (P12) | REQ-603, REQ-629 | Audited revision rollback and run-linked feedback; auto-canary is DF-26. |
-| Authenticated Provider Callback Ingress for Async Operations (P13) | REQ-622 | Server-bound, signed callback-to-signal bridge. |
-| Mid-Run User Reauthorization Flow & Distinct Audit Facts (P14) | REQ-608 | Re-consent, current RBAC and distinct audit events. |
-| Operator Fleet Health & Administrative Recovery Controls (P16) | REQ-627 | Temporal/OTel health and audited recovery controls. |
-| Schedule Occurrence Transparency & Policy Configuration API (P17) | REQ-620 | Schedule surface exposes occurrence state and authorized policy. |
-| Built-In Read-Only Default General Assistant / Triage Workflow (`default-general-assistant`) | REQ-618 | Registry/discovery and fallback surface; authoring/runtime are owned by 01/03. |
-| Backstage `rootConfig` Secret Resolution & Router Factory DI Wiring | REQ-640 | Static config and brokered runtime credentials remain separate. |
-| `runtimeStoreExtensionPoint` & Per-Contract Registration Guards | Governed by ADR-006 / RFC-501 | Store contracts and ownership are specified by 05; startup must reject duplicate registrations if an extension seam is used. |
-| Stateless `BackstageTemporalBridge` & Commercial Licensing Posture | REQ-600, REQ-605 | Stateless request-scoped identity into the external Temporal client; licensing note is non-normative. |
-| Lightweight Backstage `@temporalio/client` Gateway Configuration | REQ-600 | Client-only control-plane boundary. |
-| Schedule Backfill, Immediate Trigger & Visibility Consistency Handling | REQ-620 | Authorized run-now/backfill UI where supported; metadata remains authoritative over visibility lag. |
-| Non-Circular Extension Collection & Boot Freezing (`plugin.ts`) | REQ-639 | Freeze validated registrations before serving routes; package-level implementation is not mandated. |
-| Backstage Frontend Capability Preflight Endpoint | REQ-609 | Four independent readiness axes and no secret disclosure. |
-| OAuth Callback Binding & CSRF / Substitution Protection | REQ-608 | Single-use state is bound to caller/provider instance. |
-| Two-Sided Backstage RBAC, Capability Report API & Token Broker Endpoints | REQ-606, REQ-608, REQ-609, REQ-613 | Permission intersection, broker custody and exact-intent approval are governed. |
-| Backstage RBAC Permissions, OBO Identity Extraction & HITL Approval Surfaces | REQ-605, REQ-606, REQ-613 | Verified caller and governed approval. |
-| UI Markdown Exfiltration Hardening | REQ-624, REQ-635 | Safe Markdown/links apply equally to user and admin-authored notices. |
-| SSE Step-Progress Streaming & Speculative Context Pre-Fetching | REQ-610 | Typed progress is retained; speculative prefetch is not authority and is not required. |
-| Unified Multi-Channel Ingress Gateway, Identity Resolution & Egress Renderers | Explicitly Deferred (DF-19) / Explicitly Excluded (OOS-15) | First-party Slack/Teams bot UI is deferred; email ingress is excluded. Supported REST/SSE and signed webhook are covered by REQ-621/635. |
-| Event Broker Debouncing, Cooldowns & Notification Hand-Off | Explicitly Deferred (OOS-18) | Platform-side aggregation/quiet-hours orchestration is permanently excluded. |
-| Stateless SSE Reconnection & Mid-Stream Recovery | REQ-611 | Durable replay and authorized recovery. |
-| Auth-Wall Notification Hand-Off & Manual Unblock Endpoints | Governed by ADR-015 / RFC-201 | No browser automation; credential reauthorization is covered by REQ-608. |
-| Interactive Memory Citations & User "Forget / Mark Outdated" Controls | REQ-628 | User-scoped memory inspection and erasure state. |
-| Background Jobs Health Dashboard & One-Click Retry Endpoint | REQ-627 | Operator health and audited authorized retry. |
-| Real-Time Streaming Bridge, `<500ms` Acknowledgment & Channel Egress Chunking | REQ-601, REQ-610 | `202` acknowledges admission only; discovery-only latency/channel-specific values not adopted. |
-| Active View Context Forwarding & Interactive Clarification Chips | REQ-614, REQ-633 | Explicit entity handoff and schema-validated clarification; ambient context is OOS-16. |
-| Notification Triage Engine, Alert Deduplication & Quiet-Hours Governance | Explicitly Deferred (OOS-18) | Aggregator/cooldown and quiet-hour workflow is permanently excluded. |
-| Notification & Attention Management (normative, `3.2.PL-05`) | REQ-635 | Assigned approvals are never muted; previews are disclosure destinations. |
-| Shared Workspace Scope & Non-Goals (normative, `3.5.PL-11`, `3.6.PL-19`, `3.6.UR-02`, `SD-04`) | REQ-635 | Backstage focuses on sessions/runs/approvals, not general-purpose team chat. |
-| Shared-Channel Control-Plane Surface (`3.5.PL-11`, `3.6.PL-19`, `3.6.UR-02`, `SD-04`) (normative) | REQ-635 | Shared-channel controls preserve identity, audience gates and durable callback state. |
-| Multi-Party Visibility Scopes, Deterministic Trigger Gates & Per-Turn Speaker Auth | REQ-635 | Shared-channel dispatch requires explicit trigger and per-turn identity. |
-| Dual Local + UTC Timestamp Echo in Schedule & HITL Confirmations | REQ-620, REQ-637 | Schedule/deadline display is accessible and unambiguous. |
-| Deterministic UI Verification Proof Cards | REQ-616 | Proof is sourced from verified activity outputs, not model prose. |
-| Authenticated `/stop` & `/steer` Control Endpoints with `<100ms` SSE Feedback | REQ-602 | Authorized control states are explicit; `<100ms` discovery target is not accepted. |
-| Idempotent Approval Card Lifecycle & Expired-Link UX | REQ-613, REQ-614 | Atomic approval and clarification lifecycle; quorum remains DF-09. |
-| Stateless Multi-Surface Thin Clients & Cross-Tab UI Synchronization | REQ-617 | Server-side session authority; no client history/token as canonical state. |
-| Passive Connectivity Banner & Chat Error-Spam Suppression | REQ-615 | Transient errors are regional status; 15-minute alert trigger is not adopted. |
-| Streaming Attachment Quarantine Ingress | REQ-623 | Pre-storage bounds, quarantine, scanning, digest and reauthorization. |
-| Break-Glass Admin Endpoints, Slack Freeze Command & Safe-Boot Flags | REQ-626 | Governed recovery is covered; Slack command and ad hoc environment flags are not promoted. |
-| Two-Plane Voice Architecture, Sub-Second Barge-In & Visual Offloading | REQ-634 | Control-plane voice interface ships; concrete adapter/media edge is DF-20/DF-21. |
-| "Save to Service Runbook" UI Confirmation Action | Governed by ADR-007 / RFC-400 | This is a capability action; execution/approval belongs to capability governance. |
-| Per-Turn Developer Feedback Endpoint & PR Outcome Webhook Ingestion | REQ-629 | Feedback is run/revision linked; external outcomes are not assumed from model statements. |
-| Expert Review Queue & Adjudication Architecture (DF-17 Post-Launch Extension) | Explicitly Deferred (DF-17) | Expert-review queue remains post-launch and cannot affect approvals/revisions. |
-| Token Broker OAuth / GitHub App Consent & Callback Endpoints | REQ-608 | Consent endpoint is a UI/control-plane surface; token custody is ADR-015. |
-| Connection Settings UI, OAuth Callback Binding & Recovery State Machine | REQ-608, REQ-609 | Connection state and callback verification. |
-| Backstage Module Extension Points, Package Exports & Principal-Filtered Discovery | REQ-639, REQ-618 | Frozen data-only registrations and permission-filtered discovery; package path is not a requirement. |
-| Backstage New Backend System RBAC Wiring (`coreServices.httpAuth` & `coreServices.permissions`) | REQ-605, REQ-606 | Host identity and permission interfaces. |
-| Backstage Kubernetes & `API` Entity Capability Wiring | Governed by ADR-007 / RFC-400 | Capability integration and entity authorization belong to Subsystem 04. |
-| Backstage React Drawer Typed UI Stream Parts (`useChat` / SSE Adapter) | REQ-610 | Public stream follows canonical RFC-006 parts, not a bespoke UI protocol. |
-| Frontend/Backend AI SDK Package Split & UI Message Stream Protocol | Superseded by ADR-010 | Raw UI Message Stream Protocol is not the public wire format. |
-| Backstage Frontend `ContextCollectorProvider` & Reactive Event Router | Superseded by ADR-001 / OOS-16 | Identity is server-derived; global ambient context collection is excluded. |
-| "Manage My Memory" Backstage UI & Control Plane API | REQ-628 | Owner/scope-authorized memory management. |
-| 1. Backstage UI/UX Structure | REQ-628 | Category, ordering, edit/delete, add and provenance views. |
-| 2. Control Plane REST Endpoints & Security Enforcement | REQ-628 | Server API enforces ownership, redaction, CAS and deletion semantics. |
-| Mem0 Governance UI Across Backend Modes | REQ-628 | Backstage remains governed surface in OSS and hosted modes. |
-| Memory Feedback Endpoint (`POST /api/<plugin>/memories/:memoryId/feedback`) | REQ-628 | Feedback remains advisory and principal-scoped. |
-| Backstage Auth Provider Delegation for Downstream Capabilities | REQ-608; Superseded by ADR-015 | Brokered opaque references are used; the B1 in-process TokenBroker option is retired and raw tokens never enter workflow history. |
-| Backstage Trace Deep-Linking for Workflow Runs | REQ-616, REQ-627 | In-Backstage inspector is core; external trace viewer is optional. |
-| Cross-Cutting UI Accessibility & Interaction Standards (`WCAG 2.2 AA`, `3.7.UR-01`, `3.6.PL-02/03/05`) | REQ-637 | Accessibility and keyboard/text alternatives are required. |
-| Internationalization (i18n) & BiDi Architecture (`3.7.PL-01`, `3.2.PL-18`, `3.3.PL-04`) | REQ-637 | Locale affects display only; RTL/BiDi boundaries are preserved. |
-| Core Orchestrator Plugin Registry & Unified Control Plane Routes | REQ-639 | Route and registry surface; package boundaries remain provisional. |
-| 1. Backstage New Backend System Workflow Registration | REQ-639 | Workflow metadata registration only; handler execution is external. |
-| 2. Standardized Orchestrator HTTP Routes (`/api/agent-orchestrator/v1`) | REQ-601, REQ-602, REQ-617 | Stable REST surfaces for run/session operations. |
-| Backstage Extension Point Packaging (`-node` + `createBackendModule`) & Hardened `/execute` Flow | Superseded by ADR-018 / ADR-020 | The proposed `agentWorkflowExtensionPointRef` and executable blueprint registration are retired; launch discovery uses data-only `DefinitionManifest` entries. |
-| 1. Canonical Plugin & Module Topology | Superseded by ADR-020 | Historical package topology does not override data-only client topology. |
-| 2. Hardened `POST /v1/workflows/:workflowId/execute` Handler | REQ-601 | Request boundary behavior is captured without prescribing ID generation implementation. |
-| Control-Plane Isolation & Dedicated Worker Configuration | Superseded by ADR-020 | Embedded Backstage workers and bundled SQLite Temporal servers are rejected; REQ-600 records the accepted external client/worker topology. |
-| Authenticated SSE Stream Endpoint & Live Markdown UI Card | REQ-610, REQ-611 | Authenticated stream projection and replay. |
-| Dynamic Branch Highlighting in the Backstage DAG Visualizer | REQ-616 | Runtime-recorded branch routes only. |
-| Loop Container & Iteration Telemetry in the Backstage DAG UI | REQ-616 | Loop projection is bounded and expandable. |
-| Concurrent Track Grid Visualization in the Backstage UI | REQ-616 | Branch/activity data is displayed from authoritative execution records. |
-| Comparative Simulation Lanes in the Backstage DAG Visualizer | Explicitly Deferred (DF-22) | Dedicated side-by-side simulation widget is deferred. |
-| Backstage HITL Action Hub Panel & Signed Signal Validation | REQ-613 | Server validation and verified approver signal. |
-| Dynamic Webhook Callback Ingress & Listening Pulse UI State | REQ-622 | Server-bound callback record before signal. |
-| Milestone Progress Bar in the Backstage Workflow Inspector | REQ-616 | Milestone projection uses compiled graph/runtime records. |
-| Middleware Extension Badges in the Backstage Run Inspector | Governed by ADR-018 / RFC-200 | Only registered, non-secret manifest metadata can be presented. |
-| Live Billing Tracker Widget & Cost-Center Attribution | Explicitly Deferred (DF-22) | Interactive breakdown widget is deferred; compact budget header is Launch under REQ-625. |
-| Security Compliance Hub & Redaction Counter Badge in Backstage UI | Governed by ADR-008 / RFC-004 | Redaction evidence display is permitted; plaintext is never exposed. |
-| Quota Optimization Monitor Widget in the Backstage Run Inspector | Explicitly Deferred (DF-22) | Interactive provider quota/cooldown gauges are deferred. |
-| History Compaction Timeline Marker in the Backstage UI | REQ-636 | Compaction marker and preserved source history are exposed. |
-| In-Flight Workflow Upgrade Banner in the Backstage Run Inspector | REQ-616 | Permitted migration status is shown as informational provenance. |
-| Outbound SSE Event Shaping & Mandatory Platform Interceptors | Superseded by ADR-008 / ADR-010 | `.addInterceptor()` and workflow-controlled mandatory redaction are rejected; redaction-before-transform and canonical event protocol apply. |
-| Circuit Breaker Status Alerting in the Backstage Run Inspector | Governed by ADR-007 / RFC-400 | Capability health and kill-switch state originate from the governed capability plane. |
-| Terminal Outcome Badges in the Backstage DAG Visualizer | REQ-616 | Outcome is rendered distinctly from engine completion. |
-| Registering & Introspecting `CompiledWorkflowBlueprint` in Backstage | Superseded by ADR-018 / ADR-020 | Runtime blueprint/handler registration is replaced by data-only `DefinitionManifest` catalog. |
-| Dynamic Child-Node Expansion in the React Flow DAG Visualizer | Explicitly Deferred (DF-22) | Advanced dynamic graph expansion is not required for Launch. |
-| Emergency Triage Alert Banner in the Backstage Run Inspector | REQ-616 | Lightweight intervention banners are Launch under UR-04; authored claim text is not trusted proof. |
-| Control-Plane Notification Relay & Tenant Target Fencing | REQ-635 | Notification routing is tenant-fenced and deep links reauthorize. |
-| Operational Notices, Live Service State & Audited Policy Acknowledgments (`Administration Finding #5`; `3.6.UR-04`, `3.6.PL-09.1`, `3.6.PL-09.2`, `3.6.PL-15`, `3.7.PL-05`, `OOS-24`) | REQ-626, REQ-635 | Runtime state is authoritative, acknowledgments are audited; announcement CMS is OOS-24. |
-| Backstage Inbox Action Card Projection & Atomic Single-Responder Resolution | REQ-613 | Server-side schema validation and atomic single responder. |
-| Notifications, Webhooks & External Callback Boundaries (`Administration Finding #7`; `3.6.PL-18`, `3.1.PL-09`, `3.4.PL-03`, `3.4.PL-07`, `SD-04`, `OOS-25`) | REQ-621, REQ-622, REQ-635 | Distinguishes inbound signed triggers, callbacks, notifications and governed egress. |
-| Internal Backstage Policy Evaluation Bridge for Remote Workers | Governed by ADR-007 / RFC-400 | Capability and remote-worker authorization interface belongs to policy/capability contracts. |
-| Schedule Management & Static Control-Plane Housekeeping Split | REQ-620 | 06 owns activation UI; 02 owns Temporal lifecycle; 07 owns quotas/audit. |
-| Related Context Documents Sidebar in the Backstage Run Inspector | REQ-632 | Links only authorized cited source records. |
-| Ingress Principal Extraction & Internal Identity Resolution Endpoint | REQ-605, REQ-641 | Verified caller and trusted-proxy boundary. |
-| Control Plane `coreServices.cache` Dependency Wiring | Non-Normative Note | Cache selection is an implementation detail; cache never becomes durable authority. |
-| Voice Ingress & Turn-Detection Architecture (Backstage Frontend to Control Plane) | REQ-634 | Voice handshake/control interface is Launch; media adapters are deferred. |
-| Reference Monorepo Package & Dual-Runtime Topology (Non-Normative Iteration) | Non-Normative Note | Provisional package layout is not a requirement under CD-03. |
-| Three-Tier Global System Architecture & Live SSE Control Plane | REQ-600, REQ-610 | Control plane, workers and stream boundaries. |
-| Control-Plane RBAC Guard Activity & Event Emission Contract | REQ-606, REQ-610 | Authorization results precede event emission. |
-| Real-Time SSE Event Broker & Pre-Wire Egress Pipeline (`HardenedEventBroker`) | REQ-610, REQ-611, REQ-612 | Mandatory redaction, durable replay and bounded fanout supersede prototype assumptions. |
-| Reconciliations & Hardening Notes (Prototype vs. Target Standard) | REQ-612 | Limits, shedding order and durable resume behavior retained; unsupported numeric limits are TBD. |
-| Mediated UI Actions & Event-Driven Execution (normative, Extensibility Finding #6; `3.6`, `RFC-400`, `RFC-200`; no new ADR/RFC, no renumbering; launch scope unchanged) | REQ-602, REQ-606 | UI/event callbacks only admit work through governed Temporal/capability paths. |
-| Headless Control-Plane vs. Worker Pod Separation | REQ-600 | Worker pods are external and have no HTTP ingress role. |
-| Frontend Curated Handoff Actions & Transition Authorization | REQ-602 | Handoffs are explicit, authorized and bound to the reviewed plan. |
-| Control-Plane Pre-Dispatch Intent & Entity Routing | Governed by ADR-007 / RFC-400 | Fast-path intent remains subject to identity, policy, redaction and metering. |
-| Webhook & External Event Provenance Gatekeeping | REQ-621 | Verified service identity and untrusted-event treatment. |
-| Control-Plane Step Rollback Endpoint & UI Trigger | REQ-602 | Rollback is authorized/audited and exposes compensation state. |
-| Transport-Agnostic Client / Agent Host Architecture | REQ-600, REQ-617 | Server-owned sessions persist independently of client connections. |
-| Built-In Workflow Self-Troubleshooting (`Diagnose Workflow` / `/troubleshoot`) | REQ-618, REQ-616 | Read-only diagnostic discovery and run inspection; no mutating diagnostic authority. |
-| Reconciliations & Hardening Notes (Prototype vs. Target Standard) | REQ-616 | Diagnostics are ownership-checked and redacted before any explanation. |
-| Control-Plane Outcome Webhook Reconciliation (`RunStore` Survival Updates) | Governed by ADR-020 / RFC-200 | External outcome projection requires verified provider event and is not a control-plane execution authority. |
-| Normalized `ErrorCode` Mapping for Quota vs. Throttling Failures | REQ-615 | Canonical code/disposition mapping; no retry/quota conflation. |
-| Backstage UI Clarification Card & Authenticated Resume Endpoint | REQ-614 | Clarification validates and resumes only through authorized signal. |
-| Versioned Agent Capability Packs (`@internal/agent-pack-*`) via New Backend System | Superseded by ADR-011 / ADR-018 | Package-level agent-pack bundling is not the control-plane contract; accepted manifest/plugin boundary governs. |
-| Live Checklist Progress Streaming to Backstage UI — Live UI updates | Governed by ADR-010 / RFC-006 | Advisory checklist updates use typed events and never replace authoritative run state. |
-| Multi-Channel Approval Gates (Backstage UI & third-party chat plugins) with Owner RBAC | REQ-613, REQ-635 | Authorized approver and atomic decision; third-party clients use the same API. |
-| Catalog & TechDocs Incremental Re-Index Event Hooks | Explicitly Deferred (DF-07) | Semantic re-indexing is deferred; no Launch requirement. |
-| Typed Discriminated-Union SSE Protocol (`AgentStreamPart` / `ChatResponsePart` Pattern) | REQ-610 | `AgentStreamPart` is canonical; illustrative older variants are not wire requirements. |
-| Explicit Stop Endpoint (`POST /runs/:runId/cancel`) vs. Browser Disconnect | REQ-602 | Explicit cancellation is separate from passive disconnect. |
-| Pluggable Model Provider Registry & Per-Tenant Routing Configuration | REQ-631 | Provider routes remain under common policy/redaction/budget/audit. |
-| Backstage Mention Autocomplete & RBAC-Checked Reference Expansion | REQ-633 | Mention targets are validated per caller at ingress. |
-| Interactive Follow-Up Action Chips in Backstage UI (`followup_suggestions` SSE Part) | REQ-633 | Suggestions are ordinary user turns, never speculative execution. |
-| Frontend Capability Manifest & Graceful UI Degradation | REQ-609 | Unsupported features are explicit and cannot bypass server validation. |
-| Dynamic Enterprise Policy & Admin Kill-Switch Hooks | REQ-626 | Monotonic, fail-closed and audited policy mutation. |
-| Administrative Separation, Fail-Closed Audit & Operational Recovery (`Auth & Access Finding #9`; `3.6.PL-09.2`, `3.7.PL-05`, `3.7.PL-07`) | REQ-607, REQ-626 | Independent roles and audited recovery; no unaudited bypass. |
-| Thin Host Adapter Layer Between Backstage and `@internal/agent-core` | Non-Normative Note | Package and adapter layout is provisional under CD-03. |
-| Four-State Source Provenance Visibility (`3.6.PL-05` / `3.6.PL-19`) | REQ-632 | Durable stage/source details are rendered without client inference. |
-| External Knowledge Store Federation — Surface Contract (`3.5.PL-05`) | Non-Normative Note | Not a Subsystem 06 Launch capability; baseline uses Backstage Search and governed direct capabilities. |
-| Sandbox & Preview Surfacing: No Workstation Surface, Static Artifacts by Default (normative, `SD-10`, `SD-11`, `3.5.PL-03`, `3.6.PL-05`, `3.6.PL-15`) | Governed by ADR-011 / ADR-008 | No workstation sandbox; static artifact preview is covered by REQ-624. |
+| # | Discovery Heading | Line | Disposition | Mapped IDs | Rationale |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| 1 | §Discovery: 06 - Backstage Control Plane & Surface Layer | L1 | Non-Normative Note | — | Document title identifies the source subsystem; it does not state a normative contract. |
+| 2 | §Two Distinct Configuration Mechanisms, Run-Lifecycle Re-Evaluation & Effective-Configuration View (`3.3.PL-02`, `3.3.PL-03`, `ADR-008`, `RFC-005`, `RFC-400`, `RFC-501`) | L23 | REQ | REQ-604 | Effective policy view and non-overridable bounds. |
+| 3 | §Curated Model Controls, Scope Pinning & Honest Dispatch Provenance in Run Inspector (`3.6.PL-05`, `RFC-200`, `ADR-008`, `RFC-501`) | L42 | REQ | REQ-616, REQ-631 | Pinned execution and honest resolved model provenance. |
+| 4 | §Auxiliary Egress, Failover & Reopened-Context Isolation Surfacing (normative, `3.6.PL-05`, `3.1.PL-06`, `3.3.PL-02`, `ADR-008`, `3.3.PL-05`, `RFC-201`, `RFC-501`) | L60 | ADR | ADR-008, RFC-201, RFC-501 | Egress, failover, and context isolation are owned by runtime/capability contracts; inspector displays their resolved provenance. |
+| 5 | §Revision Promotion/Rollback — Pre-Activation Validation, Optimistic Concurrency & Non-Rewind Semantics (`3.6.UR-05`, `SD-21`, `RFC-200`, `RFC-201`, `RFC-002`, `RFC-501`) | L67 | REQ | REQ-603, REQ-629 | Immutable revision changes and feedback are explicit surfaces. |
+| 6 | §Catalog & Inspector History Separation — Configuration History vs. Run Audit Evidence (`3.1.PL-05`, `RFC-200`, `RFC-501`) | L80 | REQ | REQ-603, REQ-616 | Catalog revision history remains separate from run evidence. |
+| 7 | §Working Draft Editor & Proposal Surfacing (Backstage UI, `3.6.PL-05`) | L93 | Non-Normative Note | — | The concept does not define an accepted Launch capability; PL-05 is a read-only inspector, not an editor. |
+| 8 | §Observability Plugin Surface & Usage Read API | L103 | REQ | REQ-625, REQ-627 | Usage reads and telemetry links are retained; canonical telemetry is owned by 07. |
+| 9 | §Metering Population, Coverage States, Point-in-Time Attribution & Role-Tiered Views (`Administration Finding #1`; `3.6.PL-10`, `3.6.PL-09.1`, `3.7.PL-08`, `3.7.PL-09`; normative, no renumbering) | L109 | REQ | REQ-625 | Scope- and permission-aware ledger views preserve unknown coverage and attribution. |
+| 10 | §Analytics Grain, Duration & Saved-View Guardrails (`3.6.PL-10`, `DF-22`; `Roadmap Finding #4`, normative, no renumbering) | L119 | REQ | REQ-625 | Canonical grain, bounded queries and no duplicated cost; advanced widgets remain deferred. |
+| 11 | §Backstage Configuration Surface for Redaction (`ai.redaction.*`) | L129 | ADR | ADR-008, RFC-004 | Redaction policy is centrally owned by 07; UI does not weaken mandatory redaction. |
+| 12 | §Capability Category Extensibility (The Module Contract Pattern) | L136 | ADR | ADR-011, RFC-400 | Driver registration and execution governance belong to capability/plugin contracts. |
+| 13 | §Inert Drafts, Isolated Validation & Digest-Bound Admission in the Control Plane (`3.1.PL-11`, `SD-18`, `SD-11`, `CD-14`) | L151 | ADR | ADR-018, RFC-200 | The control plane exposes validation/admission; authored manifest semantics are owned by 01. |
+| 14 | §Skill Bundle Visibility in Backstage (normative, Extensibility Finding #8; `SD-18`, `3.1.PL-11`; no new ADR/RFC, no renumbering; launch scope unchanged) | L159 | ADR | ADR-018, RFC-200 | Registry discovery is permission-filtered; skill authoring and integrity are owned elsewhere. |
+| 15 | §Operator Config Overrides for Agent Provider Policies | L167 | REQ | REQ-604, REQ-631 | Preferences cannot override mandatory model/provider policy. |
+| 16 | §Backstage App-Config Surface for Model Pricing | L172 | REQ | REQ-625 | Pricing reads use canonical ledger and immutable rate-card snapshots. |
+| 17 | §Non-Blocking Webhook/API Gateway & Duplicate Ingestion Guard | L177 | REQ | REQ-621 | Signed ingress, delivery deduplication and dispatch separation. |
+| 18 | §Transparent Execution Streaming & Approval APIs | L183 | REQ | REQ-610, REQ-613 | Typed stream and authorized approval projection. |
+| 19 | §Backstage Governance, Approval UI & Catalog Resolution | L189 | REQ | REQ-606, REQ-613 | Permission and approval actions remain server-enforced. |
+| 20 | §HTTP Boundary Error Mapping (`@backstage/errors`) | L201 | REQ | REQ-615 | Canonical error codes map to HTTP/API semantics. |
+| 21 | §Backstage Error Middleware Integrity (`MiddlewareFactory`) | L212 | REQ | REQ-615 | No middleware swallow or success-shaped error response. |
+| 22 | §SSE Asynchronous Error Propagation (`AgentEvent` v2) | L218 | Superseded by ADR-010 | — | `AgentEvent` v2 is superseded by canonical `AgentStreamPart`/RFC-006. |
+| 23 | §Backstage Frontend `ErrorApi` Discipline & Stream Drop Handling | L226 | REQ | REQ-615 | Stream drops use regional status and reconnect, not fatal global error toasts. |
+| 24 | §SSE Reconnection (`Last-Event-ID`) & Live-Tail Handover | L232 | REQ | REQ-611, REQ-612 | Durable replay, atomic resync, bounded fan-out. |
+| 25 | §Mandatory `httpAuth` Identity Resolution & Zero Anonymous Fallbacks | L242 | REQ | REQ-605, ADR-001 | Rejected alternative superseded by ADR-001. Non-empty server-resolved `tenantId` replaces `tenant_id IS NULL`; anonymous and client-derived identity patterns are rejected. |
+| 26 | §Backstage `PermissionsService` Integration & Separation of Duties | L249 | REQ | REQ-606, REQ-607 | Authorization and separation of duties are checked at the action boundary. |
+| 27 | §Five-Layer Auth Separation & Host Identity Reuse (`CD-07`, `RFC-201`; Auth & Access Finding #1) | L258 | REQ | REQ-605, REQ-606, REQ-607 | Identity, provisioning, authorization, downstream authority and assurance remain distinct. |
+| 28 | §Deployment Auth Contract & Fail-Closed Policy Guard (`CD-07`, `RFC-201`; Auth & Access Finding #1) | L268 | REQ | REQ-605, REQ-606, REQ-638 | Explicit deployment contract and fail-closed boot/request behavior. |
+| 29 | §Step-Up Authentication Assurance & Recency (Auth & Access Finding #5; `CD-07`, `3.6.PL-03`, `SD-13`, `OOS-20`) | L278 | REQ | REQ-607 | Host IdP supplies evidence; protected operations fail closed when required evidence is absent. |
+| 30 | §Granular Profile Permissions, Monotonic Narrowing & Prompt Secrecy (`3.6.UR-05`, `SD-21`, `SD-13`, `ADR-008`, `RFC-201`, `RFC-400`) | L288 | REQ | REQ-606, REQ-607 | Distinct permissions, deny precedence and non-escalation. |
+| 31 | §PostgreSQL Migration Serialization & Expand/Migrate/Contract (Deploy Anywhere Finding #6; `CD-14`, `CD-15`, `ADR-018`) | L313 | ADR | ADR-018, RFC-501 | Schema migration mechanism and storage contract are owned by persistence subsystem. |
+| 32 | §Directory Sync Freshness, Outage Semantics & Deprovisioning Lifecycle (Auth & Access Finding #4; `CD-07`, `BD-05`, `ADR-015`, `3.2.PL-18`, `3.5.PL-08`, `3.5.PL-09`, `3.5.PL-11`, `OOS-19`) | L317 | ADR | ADR-015, RFC-201 | Host identity/directory owns provisioning; control plane consumes verified current standing. |
+| 33 | §Service Principals, External Caller Credentials & Revocation Windows (`Auth & Access Finding #6`; `CD-07`, `3.2.PL-18`, `3.4.PL-08`, `ADR-015`, `OOS-21`) | L333 | REQ | REQ-605, REQ-608 | Explicit service principal and credential revocation; no anonymous/shared default. |
+| 34 | §Modern Backstage `PermissionsService` DI & Decision Parsing | L346 | REQ | REQ-606 | Permission service result is parsed as deny unless explicitly allowed. |
+| 35 | §SSE Stream Authorization & Anti-IDOR Control (`streamRunEvents`) | L354 | REQ | REQ-610, REQ-611 | Authorization precedes subscription, replay and emission. |
+| 36 | §Per-Action Session/Stream Authorization, Bounded SSE Re-Checks & Shared Provenance (`Auth & Access Finding #8`; `3.6.PL-02`, `3.6.PL-15`, `3.6.PL-19`, `DF-31`) | L363 | REQ | REQ-606, REQ-610, REQ-617 | Recheck access per action and stream; DF-31 not elevated to Launch scope. |
+| 37 | §Backstage `LoggerService` Structured Metadata Usage | L375 | ADR | ADR-003 | Structured logging belongs to cross-cutting 07. |
+| 38 | §No Custom APM/Tracing Extension Points | L380 | Superseded by ADR-003 | — | OTel is canonical; no custom tracing extension point is required. |
+| 39 | §Strict `config.d.ts` Schema & Boot-Blocking Initialization Probes | L385 | REQ | REQ-638 | Strict declared configuration and fail-fast required-dependency checks. |
+| 40 | §Backstage App-Config Surface for Data Retention | L400 | ADR | ADR-006, RFC-501 | Durable retention semantics are owned by store/execution contracts. |
+| 41 | §Pluggable `AuditLogSink` Extension Point & Identity Binding | L405 | ADR | ADR-008, RFC-004 | Audit schema, custody and integrity are owned by 07. |
+| 42 | §v1 Operational Gaps: Run Lifecycle Control & Dispatcher APIs | L411 | REQ | REQ-601, REQ-602 | Resolved through authenticated dispatch and control contracts. |
+| 43 | §Goal Revision Approval Provenance & Mid-Run Change Governance (P0) | L417 | REQ | REQ-630 | Digest-bound review and fresh approval on material revision change. |
+| 44 | §Post-`202 Accepted` Run Lifecycle Control Plane & Notifications (P3) | L424 | REQ | REQ-602, REQ-627 | Scoped status/control and auditable escalation surface. |
+| 45 | §Operator-Visible Iteration Timeline & Evidence Inspection Surface (P5) | L437 | REQ | REQ-616, REQ-630 | Timeline separates convergence from landed/accepted work. |
+| 46 | §Governed Reactive Event & Webhook Triggers (P6) | L451 | REQ | REQ-621 | Verified ingress, approved goal binding and idempotent admission. |
+| 47 | §Artifact Preview Execution & Data-Egress Boundary (`ArtifactSink`, `3.6.PL-05` / `3.6.PL-15`) | L461 | REQ | REQ-623, REQ-624 | Safe static preview; executable previews remain DF-27. |
+| 48 | §Manual Context Compaction Endpoint (P15) | L467 | REQ | REQ-636 | CAS compaction boundary and metering. |
+| 49 | §Governed Task Session APIs & Cross-Surface Re-Authorization (P7) | L472 | REQ | REQ-601, REQ-602, REQ-617 | Idempotent admission, status, follow-up, and per-action authorization. |
+| 50 | §Policy-Constrained `/model` Autocomplete, Composer Selector & Mid-Run / Follow-Up Switching (`3.6.UR-06` / `3.6.UR-07`) | L492 | REQ | REQ-631 | Server-filtered selection and honest run provenance. |
+| 51 | §Workflow Discovery & Multi-Surface Workflow Selection (`3.6.UR-06` / `3.5.PL-06` / `3.6.PL-20`) | L500 | REQ | REQ-618 | Permission-filtered manifest discovery and explicit entity handoff. |
+| 52 | §Session History Sidebar & Multi-Run Session Thread UI (`list`, `reopen`, `replay-to-live`, `follow-up turn`) (P7, `3.6.PL-19`) | L508 | REQ | REQ-617 | Session history, search and replay-to-live. |
+| 53 | §Schema-Driven Launch & Composer Parameter Controls (P7, `3.6.PL-19`) | L515 | REQ | REQ-619 | Schema is projected for UI but validated semantically by server. |
+| 54 | §Plugin Slash Prompts — Form Rendering, Pre-Submission Preview & Server-Side Enforcement (`defineSlashPrompt`, Extensibility Finding #9; `3.1.PL-12`/`3.6.UR-06.1`) | L518 | REQ | REQ-619 | Admitted commands, preview and server-side reference/field validation. |
+| 55 | §Live Run Supervision Feed & Durable Intervention API (P8) | L528 | REQ | REQ-602, REQ-610, REQ-616 | Durable run feed and policy-protected interventions. |
+| 56 | §User-Managed Schedules & Automation History Surface (P11) | L539 | REQ | REQ-620 | User-managed schedule activation; execution semantics remain with 02. |
+| 57 | §Staged Agent Release Rollouts, Rollbacks & Operator Feedback API (P12) | L550 | REQ | REQ-603, REQ-629 | Audited revision rollback and run-linked feedback; auto-canary is DF-26. |
+| 58 | §Authenticated Provider Callback Ingress for Async Operations (P13) | L558 | REQ | REQ-622 | Server-bound, signed callback-to-signal bridge. |
+| 59 | §Mid-Run User Reauthorization Flow & Distinct Audit Facts (P14) | L563 | REQ | REQ-608 | Re-consent, current RBAC and distinct audit events. |
+| 60 | §Operator Fleet Health & Administrative Recovery Controls (P16) | L569 | REQ | REQ-627 | Temporal/OTel health and audited recovery controls. |
+| 61 | §Schedule Occurrence Transparency & Policy Configuration API (P17) | L574 | REQ | REQ-620 | Schedule surface exposes occurrence state and authorized policy. |
+| 62 | §Built-In Read-Only Default General Assistant / Triage Workflow (`default-general-assistant`) | L581 | REQ | REQ-618 | Registry/discovery and fallback surface; authoring/runtime are owned by 01/03. |
+| 63 | §Backstage `rootConfig` Secret Resolution & Router Factory DI Wiring | L592 | REQ | REQ-640 | Static config and brokered runtime credentials remain separate. |
+| 64 | §`runtimeStoreExtensionPoint` & Per-Contract Registration Guards | L599 | ADR | ADR-006, RFC-501 | Store contracts and ownership are specified by 05; startup must reject duplicate registrations if an extension seam is used. |
+| 65 | §Stateless `BackstageTemporalBridge` & Commercial Licensing Posture | L606 | REQ | REQ-600, REQ-605 | Stateless request-scoped identity into the external Temporal client; licensing note is non-normative. |
+| 66 | §Lightweight Backstage `@temporalio/client` Gateway Configuration | L612 | REQ | REQ-600 | Client-only control-plane boundary. |
+| 67 | §Schedule Backfill, Immediate Trigger & Visibility Consistency Handling | L617 | REQ | REQ-620 | Authorized run-now/backfill UI where supported; metadata remains authoritative over visibility lag. |
+| 68 | §Non-Circular Extension Collection & Boot Freezing (`plugin.ts`) | L623 | REQ | REQ-639 | Freeze validated registrations before serving routes; package-level implementation is not mandated. |
+| 69 | §Backstage Frontend Capability Preflight Endpoint | L630 | REQ | REQ-609 | Four independent readiness axes and no secret disclosure. |
+| 70 | §OAuth Callback Binding & CSRF / Substitution Protection | L636 | REQ | REQ-608 | Single-use state is bound to caller/provider instance. |
+| 71 | §Two-Sided Backstage RBAC, Capability Report API & Token Broker Endpoints | L641 | REQ | REQ-606, REQ-608, REQ-609, REQ-613 | Permission intersection, broker custody and exact-intent approval are governed. |
+| 72 | §Backstage RBAC Permissions, OBO Identity Extraction & HITL Approval Surfaces | L650 | REQ | REQ-605, REQ-606, REQ-613 | Verified caller and governed approval. |
+| 73 | §UI Markdown Exfiltration Hardening | L662 | REQ | REQ-624, REQ-635 | Safe Markdown/links apply equally to user and admin-authored notices. |
+| 74 | §SSE Step-Progress Streaming & Speculative Context Pre-Fetching | L671 | REQ | REQ-610 | Typed progress is retained; speculative prefetch is not authority and is not required. |
+| 75 | §Unified Multi-Channel Ingress Gateway, Identity Resolution & Egress Renderers | L679 | Explicitly Deferred | DF-19, OOS-15 | First-party Slack/Teams bot UI is deferred; email ingress is excluded. Supported REST/SSE and signed webhook are covered by REQ-621/635. Deferred portion maps to DF-19; permanently excluded portion maps to OOS-15. |
+| 76 | §Event Broker Debouncing, Cooldowns & Notification Hand-Off | L705 | Out of Scope | OOS-18 | Platform-side aggregation/quiet-hours orchestration is permanently excluded. |
+| 77 | §Stateless SSE Reconnection & Mid-Stream Recovery | L717 | REQ | REQ-611 | Durable replay and authorized recovery. |
+| 78 | §Auth-Wall Notification Hand-Off & Manual Unblock Endpoints | L725 | ADR | ADR-015, RFC-201 | No browser automation; credential reauthorization is covered by REQ-608. |
+| 79 | §Interactive Memory Citations & User "Forget / Mark Outdated" Controls | L733 | REQ | REQ-628 | User-scoped memory inspection and erasure state. |
+| 80 | §Background Jobs Health Dashboard & One-Click Retry Endpoint | L741 | REQ | REQ-627 | Operator health and audited authorized retry. |
+| 81 | §Real-Time Streaming Bridge, `<500ms` Acknowledgment & Channel Egress Chunking | L749 | REQ | REQ-601, REQ-610 | `202` acknowledges admission only; discovery-only latency/channel-specific values not adopted. |
+| 82 | §Active View Context Forwarding & Interactive Clarification Chips | L763 | REQ | REQ-614, REQ-633 | Explicit entity handoff and schema-validated clarification; ambient context is OOS-16. |
+| 83 | §Notification Triage Engine, Alert Deduplication & Quiet-Hours Governance | L771 | Out of Scope | OOS-18 | Aggregator/cooldown and quiet-hour workflow is permanently excluded. |
+| 84 | §Notification & Attention Management (normative, `3.2.PL-05`) | L788 | REQ | REQ-635 | Assigned approvals are never muted; previews are disclosure destinations. |
+| 85 | §Shared Workspace Scope & Non-Goals (normative, `3.5.PL-11`, `3.6.PL-19`, `3.6.UR-02`, `SD-04`) | L792 | REQ | REQ-635 | Backstage focuses on sessions/runs/approvals, not general-purpose team chat. |
+| 86 | §Shared-Channel Control-Plane Surface (`3.5.PL-11`, `3.6.PL-19`, `3.6.UR-02`, `SD-04`) (normative) | L798 | REQ | REQ-635 | Shared-channel controls preserve identity, audience gates and durable callback state. |
+| 87 | §Multi-Party Visibility Scopes, Deterministic Trigger Gates & Per-Turn Speaker Auth | L809 | REQ | REQ-635 | Shared-channel dispatch requires explicit trigger and per-turn identity. |
+| 88 | §Dual Local + UTC Timestamp Echo in Schedule & HITL Confirmations | L825 | REQ | REQ-620, REQ-637 | Schedule/deadline display is accessible and unambiguous. |
+| 89 | §Deterministic UI Verification Proof Cards | L830 | REQ | REQ-616 | Proof is sourced from verified activity outputs, not model prose. |
+| 90 | §Authenticated `/stop` & `/steer` Control Endpoints with `<100ms` SSE Feedback | L835 | REQ | REQ-602 | Authorized control states are explicit; `<100ms` discovery target is not accepted. |
+| 91 | §Idempotent Approval Card Lifecycle & Expired-Link UX | L841 | REQ | REQ-613, REQ-614 | Atomic approval and clarification lifecycle; quorum remains DF-09. |
+| 92 | §Stateless Multi-Surface Thin Clients & Cross-Tab UI Synchronization | L854 | REQ | REQ-617 | Server-side session authority; no client history/token as canonical state. |
+| 93 | §Passive Connectivity Banner & Chat Error-Spam Suppression | L860 | REQ | REQ-615 | Transient errors are regional status; 15-minute alert trigger is not adopted. |
+| 94 | §Streaming Attachment Quarantine Ingress | L865 | REQ | REQ-623 | Pre-storage bounds, quarantine, scanning, digest and reauthorization. |
+| 95 | §Break-Glass Admin Endpoints, Slack Freeze Command & Safe-Boot Flags | L875 | REQ | REQ-626 | Governed recovery is covered; Slack command and ad hoc environment flags are not promoted. |
+| 96 | §Two-Plane Voice Architecture, Sub-Second Barge-In & Visual Offloading | L881 | REQ | REQ-634 | Control-plane voice interface ships; concrete adapter/media edge is DF-20/DF-21. |
+| 97 | §"Save to Service Runbook" UI Confirmation Action | L897 | ADR | ADR-007, RFC-400 | This is a capability action; execution/approval belongs to capability governance. |
+| 98 | §Per-Turn Developer Feedback Endpoint & PR Outcome Webhook Ingestion | L902 | REQ | REQ-629 | Feedback is run/revision linked; external outcomes are not assumed from model statements. |
+| 99 | ↳ §Expert Review Queue & Adjudication Architecture (DF-17 Post-Launch Extension) | L911 | Explicitly Deferred | DF-17 | Expert-review queue remains post-launch and cannot affect approvals/revisions. |
+| 100 | §Token Broker OAuth / GitHub App Consent & Callback Endpoints | L920 | REQ | REQ-608 | Consent endpoint is a UI/control-plane surface; token custody is ADR-015. |
+| 101 | §Connection Settings UI, OAuth Callback Binding & Recovery State Machine | L926 | REQ | REQ-608, REQ-609 | Connection state and callback verification. |
+| 102 | §Backstage Module Extension Points, Package Exports & Principal-Filtered Discovery | L949 | REQ | REQ-639, REQ-618 | Frozen data-only registrations and permission-filtered discovery; package path is not a requirement. |
+| 103 | §Backstage New Backend System RBAC Wiring (`coreServices.httpAuth` & `coreServices.permissions`) | L956 | REQ | REQ-605, REQ-606 | Host identity and permission interfaces. |
+| 104 | §Backstage Kubernetes & `API` Entity Capability Wiring | L962 | ADR | ADR-007, RFC-400 | Capability integration and entity authorization belong to Subsystem 04. |
+| 105 | §Backstage React Drawer Typed UI Stream Parts (`useChat` / SSE Adapter) | L967 | REQ | REQ-610 | Public stream follows canonical RFC-006 parts, not a bespoke UI protocol. |
+| 106 | §Frontend/Backend AI SDK Package Split & UI Message Stream Protocol | L972 | Superseded by ADR-010 | — | Raw UI Message Stream Protocol is not the public wire format. |
+| 107 | §Backstage Frontend `ContextCollectorProvider` & Reactive Event Router | L980 | Superseded by ADR-001 | OOS-16 | Identity is server-derived; global ambient context collection is excluded. |
+| 108 | §"Manage My Memory" Backstage UI & Control Plane API | L987 | REQ | REQ-628 | Owner/scope-authorized memory management. |
+| 109 | ↳ §1. Backstage UI/UX Structure | L992 | REQ | REQ-628 | Category, ordering, edit/delete, add and provenance views. |
+| 110 | ↳ §2. Control Plane REST Endpoints & Security Enforcement | L998 | REQ | REQ-628 | Server API enforces ownership, redaction, CAS and deletion semantics. |
+| 111 | §Mem0 Governance UI Across Backend Modes | L1010 | REQ | REQ-628 | Backstage remains governed surface in OSS and hosted modes. |
+| 112 | §Memory Feedback Endpoint (`POST /api/<plugin>/memories/:memoryId/feedback`) | L1018 | REQ | REQ-628 | Feedback remains advisory and principal-scoped. |
+| 113 | §Backstage Auth Provider Delegation for Downstream Capabilities | L1026 | REQ | REQ-608, ADR-015 | Rejected alternative superseded by ADR-015. Brokered opaque references are used; the B1 in-process TokenBroker option is retired and raw tokens never enter workflow history. |
+| 114 | §Backstage Trace Deep-Linking for Workflow Runs | L1033 | REQ | REQ-616, REQ-627 | In-Backstage inspector is core; external trace viewer is optional. |
+| 115 | §Cross-Cutting UI Accessibility & Interaction Standards (`WCAG 2.2 AA`, `3.7.UR-01`, `3.6.PL-02/03/05`) | L1040 | REQ | REQ-637 | Accessibility and keyboard/text alternatives are required. |
+| 116 | §Internationalization (i18n) & BiDi Architecture (`3.7.PL-01`, `3.2.PL-18`, `3.3.PL-04`) | L1050 | REQ | REQ-637 | Locale affects display only; RTL/BiDi boundaries are preserved. |
+| 117 | §Core Orchestrator Plugin Registry & Unified Control Plane Routes | L1061 | REQ | REQ-639 | Route and registry surface; package boundaries remain provisional. |
+| 118 | ↳ §1. Backstage New Backend System Workflow Registration | L1066 | REQ | REQ-639 | Workflow metadata registration only; handler execution is external. |
+| 119 | ↳ §2. Standardized Orchestrator HTTP Routes (`/api/agent-orchestrator/v1`) | L1099 | REQ | REQ-601, REQ-602, REQ-617 | Stable REST surfaces for run/session operations. |
+| 120 | §Backstage Extension Point Packaging (`-node` + `createBackendModule`) & Hardened `/execute` Flow | L1109 | Superseded by ADR-018 / ADR-020 | — | The proposed `agentWorkflowExtensionPointRef` and executable blueprint registration are retired; launch discovery uses data-only `DefinitionManifest` entries. |
+| 121 | ↳ §1. Canonical Plugin & Module Topology | L1112 | Superseded by ADR-020 | — | Historical package topology does not override data-only client topology. |
+| 122 | ↳ §2. Hardened `POST /v1/workflows/:workflowId/execute` Handler | L1152 | REQ | REQ-601 | Request boundary behavior is captured without prescribing ID generation implementation. |
+| 123 | §Control-Plane Isolation & Dedicated Worker Configuration | L1159 | Superseded by ADR-020 | — | Embedded Backstage workers and bundled SQLite Temporal servers are rejected; REQ-600 records the accepted external client/worker topology. |
+| 124 | §Authenticated SSE Stream Endpoint & Live Markdown UI Card | L1168 | REQ | REQ-610, REQ-611 | Authenticated stream projection and replay. |
+| 125 | §Dynamic Branch Highlighting in the Backstage DAG Visualizer | L1174 | REQ | REQ-616 | Runtime-recorded branch routes only. |
+| 126 | §Loop Container & Iteration Telemetry in the Backstage DAG UI | L1184 | REQ | REQ-616 | Loop projection is bounded and expandable. |
+| 127 | §Concurrent Track Grid Visualization in the Backstage UI | L1190 | REQ | REQ-616 | Branch/activity data is displayed from authoritative execution records. |
+| 128 | §Comparative Simulation Lanes in the Backstage DAG Visualizer | L1196 | Explicitly Deferred | DF-22 | Dedicated side-by-side simulation widget is deferred. |
+| 129 | §Backstage HITL Action Hub Panel & Signed Signal Validation | L1204 | REQ | REQ-613 | Server validation and verified approver signal. |
+| 130 | §Dynamic Webhook Callback Ingress & Listening Pulse UI State | L1213 | REQ | REQ-622 | Server-bound callback record before signal. |
+| 131 | §Milestone Progress Bar in the Backstage Workflow Inspector | L1222 | REQ | REQ-616 | Milestone projection uses compiled graph/runtime records. |
+| 132 | §Middleware Extension Badges in the Backstage Run Inspector | L1228 | ADR | ADR-018, RFC-200 | Only registered, non-secret manifest metadata can be presented. |
+| 133 | §Live Billing Tracker Widget & Cost-Center Attribution | L1234 | Explicitly Deferred | DF-22 | Interactive breakdown widget is deferred; compact budget header is Launch under REQ-625. |
+| 134 | §Security Compliance Hub & Redaction Counter Badge in Backstage UI | L1242 | ADR | ADR-008, RFC-004 | Redaction evidence display is permitted; plaintext is never exposed. |
+| 135 | §Quota Optimization Monitor Widget in the Backstage Run Inspector | L1248 | Explicitly Deferred | DF-22 | Interactive provider quota/cooldown gauges are deferred. |
+| 136 | §History Compaction Timeline Marker in the Backstage UI | L1254 | REQ | REQ-636 | Compaction marker and preserved source history are exposed. |
+| 137 | §In-Flight Workflow Upgrade Banner in the Backstage Run Inspector | L1260 | REQ | REQ-616 | Permitted migration status is shown as informational provenance. |
+| 138 | §Outbound SSE Event Shaping & Mandatory Platform Interceptors | L1266 | Superseded by ADR-008 / ADR-010 | — | `.addInterceptor()` and workflow-controlled mandatory redaction are rejected; redaction-before-transform and canonical event protocol apply. |
+| 139 | §Circuit Breaker Status Alerting in the Backstage Run Inspector | L1272 | ADR | ADR-007, RFC-400 | Capability health and kill-switch state originate from the governed capability plane. |
+| 140 | §Terminal Outcome Badges in the Backstage DAG Visualizer | L1278 | REQ | REQ-616 | Outcome is rendered distinctly from engine completion. |
+| 141 | §Registering & Introspecting `CompiledWorkflowBlueprint` in Backstage | L1284 | Superseded by ADR-018 / ADR-020 | — | Runtime blueprint/handler registration is replaced by data-only `DefinitionManifest` catalog. |
+| 142 | §Dynamic Child-Node Expansion in the React Flow DAG Visualizer | L1290 | Explicitly Deferred | DF-22 | Advanced dynamic graph expansion is not required for Launch. |
+| 143 | §Emergency Triage Alert Banner in the Backstage Run Inspector | L1295 | REQ | REQ-616 | Lightweight intervention banners are Launch under UR-04; authored claim text is not trusted proof. |
+| 144 | §Control-Plane Notification Relay & Tenant Target Fencing | L1301 | REQ | REQ-635 | Notification routing is tenant-fenced and deep links reauthorize. |
+| 145 | §Operational Notices, Live Service State & Audited Policy Acknowledgments (`Administration Finding #5`; `3.6.UR-04`, `3.6.PL-09.1`, `3.6.PL-09.2`, `3.6.PL-15`, `3.7.PL-05`, `OOS-24`) | L1308 | REQ | REQ-626, REQ-635 | Runtime state is authoritative, acknowledgments are audited; announcement CMS is OOS-24. |
+| 146 | §Backstage Inbox Action Card Projection & Atomic Single-Responder Resolution | L1316 | REQ | REQ-613 | Server-side schema validation and atomic single responder. |
+| 147 | §Notifications, Webhooks & External Callback Boundaries (`Administration Finding #7`; `3.6.PL-18`, `3.1.PL-09`, `3.4.PL-03`, `3.4.PL-07`, `SD-04`, `OOS-25`) | L1325 | REQ | REQ-621, REQ-622, REQ-635 | Distinguishes inbound signed triggers, callbacks, notifications and governed egress. |
+| 148 | §Internal Backstage Policy Evaluation Bridge for Remote Workers | L1333 | ADR | ADR-007, RFC-400 | Capability and remote-worker authorization interface belongs to policy/capability contracts. |
+| 149 | §Schedule Management & Static Control-Plane Housekeeping Split | L1338 | REQ | REQ-620 | 06 owns activation UI; 02 owns Temporal lifecycle; 07 owns quotas/audit. |
+| 150 | §Related Context Documents Sidebar in the Backstage Run Inspector | L1346 | REQ | REQ-632 | Links only authorized cited source records. |
+| 151 | §Ingress Principal Extraction & Internal Identity Resolution Endpoint | L1351 | REQ | REQ-605, REQ-641 | Verified caller and trusted-proxy boundary. |
+| 152 | §Control Plane `coreServices.cache` Dependency Wiring | L1358 | Non-Normative Note | — | Cache selection is an implementation detail; cache never becomes durable authority. |
+| 153 | §Voice Ingress & Turn-Detection Architecture (Backstage Frontend to Control Plane) | L1363 | REQ | REQ-634 | Voice handshake/control interface is Launch; media adapters are deferred. |
+| 154 | §Reference Monorepo Package & Dual-Runtime Topology (Non-Normative Iteration) | L1375 | Non-Normative Note | — | Provisional package layout is not a requirement under CD-03. |
+| 155 | §Three-Tier Global System Architecture & Live SSE Control Plane | L1393 | REQ | REQ-600, REQ-610 | Control plane, workers and stream boundaries. |
+| 156 | §Control-Plane RBAC Guard Activity & Event Emission Contract | L1409 | REQ | REQ-606, REQ-610 | Authorization results precede event emission. |
+| 157 | §Real-Time SSE Event Broker & Pre-Wire Egress Pipeline (`HardenedEventBroker`) | L1415 | REQ | REQ-610, REQ-611, REQ-612 | Mandatory redaction, durable replay and bounded fanout supersede prototype assumptions. |
+| 158 | ↳ §Reconciliations & Hardening Notes (Prototype vs. Target Standard) | L1427 | REQ | REQ-612 | Limits, shedding order and durable resume behavior retained; unsupported numeric limits are TBD. |
+| 159 | §Mediated UI Actions & Event-Driven Execution (normative, Extensibility Finding #6; `3.6`, `RFC-400`, `RFC-200`; no new ADR/RFC, no renumbering; launch scope unchanged) | L1437 | REQ | REQ-602, REQ-606 | UI/event callbacks only admit work through governed Temporal/capability paths. |
+| 160 | §Headless Control-Plane vs. Worker Pod Separation | L1441 | REQ | REQ-600 | Worker pods are external and have no HTTP ingress role. |
+| 161 | §Frontend Curated Handoff Actions & Transition Authorization | L1446 | REQ | REQ-602 | Handoffs are explicit, authorized and bound to the reviewed plan. |
+| 162 | §Control-Plane Pre-Dispatch Intent & Entity Routing | L1452 | ADR | ADR-007, RFC-400 | Fast-path intent remains subject to identity, policy, redaction and metering. |
+| 163 | §Webhook & External Event Provenance Gatekeeping | L1461 | REQ | REQ-621 | Verified service identity and untrusted-event treatment. |
+| 164 | §Control-Plane Step Rollback Endpoint & UI Trigger | L1466 | REQ | REQ-602 | Rollback is authorized/audited and exposes compensation state. |
+| 165 | §Transport-Agnostic Client / Agent Host Architecture | L1471 | REQ | REQ-600, REQ-617 | Server-owned sessions persist independently of client connections. |
+| 166 | §Built-In Workflow Self-Troubleshooting (`Diagnose Workflow` / `/troubleshoot`) | L1485 | REQ | REQ-618, REQ-616 | Read-only diagnostic discovery and run inspection; no mutating diagnostic authority. |
+| 167 | ↳ §Reconciliations & Hardening Notes (Prototype vs. Target Standard) | L1498 | REQ | REQ-616 | Diagnostics are ownership-checked and redacted before any explanation. |
+| 168 | §Control-Plane Outcome Webhook Reconciliation (`RunStore` Survival Updates) | L1502 | ADR | ADR-020, RFC-200 | External outcome projection requires verified provider event and is not a control-plane execution authority. |
+| 169 | §Normalized `ErrorCode` Mapping for Quota vs. Throttling Failures | L1507 | REQ | REQ-615 | Canonical code/disposition mapping; no retry/quota conflation. |
+| 170 | §Backstage UI Clarification Card & Authenticated Resume Endpoint | L1517 | REQ | REQ-614 | Clarification validates and resumes only through authorized signal. |
+| 171 | §Versioned Agent Capability Packs (`@internal/agent-pack-*`) via New Backend System | L1524 | Superseded by ADR-011 / ADR-018 | — | Package-level agent-pack bundling is not the control-plane contract; accepted manifest/plugin boundary governs. |
+| 172 | §Live Checklist Progress Streaming to Backstage UI — Live UI updates | L1538 | ADR | ADR-010, RFC-006 | Advisory checklist updates use typed events and never replace authoritative run state. |
+| 173 | §Multi-Channel Approval Gates (Backstage UI & third-party chat plugins) with Owner RBAC | L1546 | REQ | REQ-613, REQ-635 | Authorized approver and atomic decision; third-party clients use the same API. |
+| 174 | §Catalog & TechDocs Incremental Re-Index Event Hooks | L1552 | Explicitly Deferred | DF-07 | Semantic re-indexing is deferred; no Launch requirement. |
+| 175 | §Typed Discriminated-Union SSE Protocol (`AgentStreamPart` / `ChatResponsePart` Pattern) | L1560 | REQ | REQ-610 | `AgentStreamPart` is canonical; illustrative older variants are not wire requirements. |
+| 176 | §Explicit Stop Endpoint (`POST /runs/:runId/cancel`) vs. Browser Disconnect | L1579 | REQ | REQ-602 | Explicit cancellation is separate from passive disconnect. |
+| 177 | §Pluggable Model Provider Registry & Per-Tenant Routing Configuration | L1584 | REQ | REQ-631 | Provider routes remain under common policy/redaction/budget/audit. |
+| 178 | §Backstage Mention Autocomplete & RBAC-Checked Reference Expansion | L1590 | REQ | REQ-633 | Mention targets are validated per caller at ingress. |
+| 179 | §Interactive Follow-Up Action Chips in Backstage UI (`followup_suggestions` SSE Part) | L1599 | REQ | REQ-633 | Suggestions are ordinary user turns, never speculative execution. |
+| 180 | §Frontend Capability Manifest & Graceful UI Degradation | L1606 | REQ | REQ-609 | Unsupported features are explicit and cannot bypass server validation. |
+| 181 | §Dynamic Enterprise Policy & Admin Kill-Switch Hooks | L1611 | REQ | REQ-626 | Monotonic, fail-closed and audited policy mutation. |
+| 182 | §Administrative Separation, Fail-Closed Audit & Operational Recovery (`Auth & Access Finding #9`; `3.6.PL-09.2`, `3.7.PL-05`, `3.7.PL-07`) | L1631 | REQ | REQ-607, REQ-626 | Independent roles and audited recovery; no unaudited bypass. |
+| 183 | §Thin Host Adapter Layer Between Backstage and `@internal/agent-core` | L1639 | Non-Normative Note | — | Package and adapter layout is provisional under CD-03. |
+| 184 | §Four-State Source Provenance Visibility (`3.6.PL-05` / `3.6.PL-19`) | L1643 | REQ | REQ-632 | Durable stage/source details are rendered without client inference. |
+| 185 | §External Knowledge Store Federation — Surface Contract (`3.5.PL-05`) | L1653 | Non-Normative Note | — | Not a Subsystem 06 Launch capability; baseline uses Backstage Search and governed direct capabilities. |
+| 186 | §Sandbox & Preview Surfacing: No Workstation Surface, Static Artifacts by Default (normative, `SD-10`, `SD-11`, `3.5.PL-03`, `3.6.PL-05`, `3.6.PL-15`) | L1664 | ADR | ADR-011, ADR-008 | No workstation sandbox; static artifact preview is covered by REQ-624. |

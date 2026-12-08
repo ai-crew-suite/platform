@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** [RFC-200](../rfc/RFC-200-control-plane-worker-topology.md)
 - **Related Candidates:** `BD-04`, `CF-01` (with `SD-02`), `RFC-002` Q15 (revision pinning per attempt), `3.1.PL-01` (`.compile()` split), `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01` (worker-topology half), `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`
-- **Dependent REQ IDs:** None yet (`TBD`)
+- **Dependent REQ IDs:** REQ-011, REQ-026, REQ-040, REQ-046, REQ-048, REQ-102–REQ-103, REQ-106, REQ-112, REQ-121, REQ-124–REQ-125, REQ-132, REQ-135–REQ-136, REQ-200–REQ-201, REQ-203–REQ-205, REQ-212, REQ-225, REQ-232–REQ-234, REQ-239–REQ-240, REQ-300, REQ-303, REQ-305, REQ-313, REQ-332, REQ-528, REQ-600–REQ-603, REQ-616, REQ-618, REQ-620–REQ-622, REQ-627, REQ-638–REQ-639
 - **Supersedes:** None
 
 ## Context

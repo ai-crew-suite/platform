@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs/Security/Observability
 - **Source RFCs:** [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) (tenancy dimension only; its remaining identity and credential-delegation proposals stay open)
 - **Related Candidates:** [SD-01](../requirements/RELEASE-SCOPE.md#resolved--sd-01-tenancy-model) (resolves); BD-05 and OWN-12 (tenancy dimension only)
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-003, REQ-014, REQ-100, REQ-105, REQ-112, REQ-120, REQ-124–REQ-127, REQ-226, REQ-240, REQ-301, REQ-306, REQ-308, REQ-329, REQ-402, REQ-515, REQ-523–REQ-524, REQ-527, REQ-601, REQ-605, REQ-621, REQ-630, REQ-640–REQ-641
 - **Supersedes:** None
 
 ## Context

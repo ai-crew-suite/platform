@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** None (direct decision)
 - **Related Candidates:** SD-19; CD-15; RFC-001 (Q2, Q10), RFC-002, RFC-006, RFC-200 (Q5), RFC-400, RFC-501; CF-10; `3.1.PL-05`, `3.2.PL-08`
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-049, REQ-101–REQ-102, REQ-107–REQ-108, REQ-115, REQ-131–REQ-133, REQ-135–REQ-136, REQ-203–REQ-205, REQ-234, REQ-303–REQ-305, REQ-309, REQ-524, REQ-601, REQ-603–REQ-604, REQ-616–REQ-619, REQ-631, REQ-638–REQ-639
 - **Supersedes:** None
 
 ## Context

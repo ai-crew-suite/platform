@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 03 Agent Reasoning & Inference Runtime, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** RFC-008
 - **Related Candidates:** SD-05; `3.2.UR-03`; `3.3.UR-03`; `3.6.UR-03`
-- **Dependent REQ IDs:** TBD
+- **Dependent REQ IDs:** REQ-238, REQ-315, REQ-326, REQ-634
 - **Supersedes:** None
 
 ## Context

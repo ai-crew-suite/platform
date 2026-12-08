@@ -21,7 +21,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The launch runtime shall expose only `SessionStore`, `RunStore`, `ArtifactSink`, and `AuditLogSink` as its canonical persistence contracts and shall reject a standalone `CheckpointStore` registration at boot.
+- **Statement:** The launch runtime shall expose exactly `SessionStore`, `RunStore`, `ArtifactSink`, and `AuditLogSink` as its canonical persistence contracts, rejecting any standalone `CheckpointStore` registration at boot.
 - **Verification:**
   - **Scenario:** Register the four canonical contracts and attempt to register a legacy `CheckpointStore`.
   - **Expected Result:** The canonical contracts boot successfully and the legacy registration fails as an unsupported contract.
@@ -36,7 +36,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Temporal workflow state and event history shall be the sole execution and resume cursor and no session, run, Redis, or memory row shall reconstruct or fork workflow position.
+- **Statement:** Temporal workflow state and event history shall be the sole execution and resume cursor, with no session, run, Redis, or memory row used to reconstruct or fork workflow position.
 - **Verification:**
   - **Scenario:** Suspend a run, restart workers, and reconcile divergent SQL projection data.
   - **Expected Result:** Resume, steer, cancel, and approval resolution dispatch through Temporal; SQL reconciliation changes only Temporal-reconcilable projection columns.
@@ -51,7 +51,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** `RunStore` shall classify every column as either Temporal-reconcilable projection data or application-owned product data and shall permit reconciliation writes only to projection columns.
+- **Statement:** `RunStore` shall classify every column as either Temporal-reconcilable projection data or application-owned product data, permitting reconciliation writes only to projection columns.
 - **Verification:**
   - **Scenario:** Reconcile a run whose Temporal state conflicts with SQL status and whose SQL initiator/session/milestone values differ.
   - **Expected Result:** Temporal wins only on projection fields; PostgreSQL application-owned fields remain intact and every new column has an explicit authority classification.
@@ -96,7 +96,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** `SessionStore` and `RunStore` shall permit at most one active run in the canonical hierarchical session-key tuple and shall reject a concurrent second run with `SESSION_BUSY`.
+- **Statement:** `SessionStore` and `RunStore` shall permit at most one active run in the canonical hierarchical session-key tuple, rejecting a concurrent second run with `SESSION_BUSY`.
 - **Verification:**
   - **Scenario:** Start two follow-up submissions from separate tabs against the same tenant, entity, channel, thread, principal, and session.
   - **Expected Result:** One run becomes active and the loser receives canonical `SESSION_BUSY` (`httpStatus: 409`, `disposition: non_retryable`).
@@ -126,7 +126,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Session compaction shall produce bounded schema-validated `compaction_summary` entries that preserve lineage and shall promote only a completed summary at an atomic compare-and-swap checkpoint.
+- **Statement:** Session compaction shall produce bounded, schema-validated, lineage-preserving `compaction_summary` entries, promoting only a completed summary at an atomic compare-and-swap checkpoint.
 - **Verification:**
   - **Scenario:** Compact a session, append a concurrent approval or turn, and retry an empty or failed summarizer result.
   - **Expected Result:** The summary advances `coveredThroughEventSeq` atomically, preserves later events, and leaves prior context unchanged on failure.
@@ -141,7 +141,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** `RunStore` shall atomically guard monotonic status transitions and shall surface stale physical-run, terminal-state, and unreconciled-fact conflicts through structured diagnostics.
+- **Statement:** `RunStore` shall atomically guard monotonic status transitions, surfacing stale physical-run, terminal-state, and unreconciled-fact conflicts through structured diagnostics.
 - **Verification:**
   - **Scenario:** Submit late `running`/`waiting` writes after cancellation or terminal completion.
   - **Expected Result:** Zero rows change and the run inspector receives `already_terminal`, `stale_physical_run`, or `late_unreconciled_fact`.
@@ -158,7 +158,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** `.checkpoint(name, data?)` shall append a versioned append-only milestone to `RunStore` and shall persist optional snapshot data only through a redacted, encrypted `ArtifactSink` reference.
+- **Statement:** `.checkpoint(name, data?)` shall append a versioned append-only milestone to `RunStore`, persisting optional snapshot data only through a redacted, encrypted `ArtifactSink` reference.
 - **Verification:**
   - **Scenario:** Execute a checkpoint with and without snapshot data and retry the Activity.
   - **Expected Result:** `(runId, seq)` milestones are unique and optional snapshots produce one stable `ArtifactRef` with no secret-shaped content.
@@ -173,7 +173,9 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** `ArtifactSink` shall issue opaque `ArtifactRef` handles whose metadata remains staged until explicit publication and shall reauthorize scope, digest, retention, hold, and lifecycle before every byte read.
+- **Statement:** `ArtifactSink` shall issue opaque `ArtifactRef` handles under the following lifecycle contract:
+  - handle metadata remains staged until explicit publication; and
+  - scope, digest, retention, hold, and lifecycle are reauthorized before every byte read.
 - **Verification:**
   - **Scenario:** Resolve a staged, published, expired, missing, cross-tenant, digest-mismatched, or legal-held artifact.
   - **Expected Result:** Authorized callers see only `provisional`, `published`, `expired`, or `unavailable`; byte reads occur only for valid published or otherwise permitted resolved metadata.
@@ -188,7 +190,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Producers shall offload oversized or binary payloads before Temporal scheduling and shall not place an oversized inline payload into workflow or Activity history.
+- **Statement:** Producers shall offload oversized or binary payloads before Temporal scheduling so that no oversized inline payload enters workflow or Activity history.
 - **Verification:**
   - **Scenario:** Return an oversized capability/tool result and a binary snapshot.
   - **Expected Result:** Temporal history contains a bounded `ArtifactRef` with tenant, digest, and provenance metadata; object or inline bytes follow the configured threshold.
@@ -203,7 +205,9 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** A lossy context projection shall persist exact original bytes to `ArtifactSink` before emitting a shortened replacement and shall use only lossless `ArtifactRef` projection or fail closed for protected payload classes.
+- **Statement:** A lossy context projection shall preserve exact original bytes as follows:
+  - original bytes are persisted to `ArtifactSink` before a shortened replacement is emitted; and
+  - protected payload classes use only lossless `ArtifactRef` projection or fail closed.
 - **Verification:**
   - **Scenario:** Slice oversized tool output and inspect error, binary, executable-argument, approval, and `requireCompleteEvidence: true` payloads.
   - **Expected Result:** Protected payloads remain unmodified or are recovered through a digest-bound handle; lossy output carries a valid recovery reference.
@@ -218,7 +222,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Live sandbox files, immutable `ArtifactSink` captures, and published repository commits shall remain distinct lifecycle states and shall never present an ephemeral path as a reproducible snapshot.
+- **Statement:** Live sandbox files, immutable `ArtifactSink` captures, and published repository commits shall remain distinct lifecycle states, with an ephemeral path never presented as a reproducible snapshot.
 - **Verification:**
   - **Scenario:** Capture a sandbox file, mutate the live workspace, and fetch the captured and original revisions.
   - **Expected Result:** Reproducibility binds to an immutable digest-backed `ArtifactRef` and an edited artifact creates a new revision.
@@ -250,7 +254,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Every memory read and write shall apply the verified `tenantId` and applicable structural scope as hard pre-ranking predicates and shall never accept scope from model output or client parameters.
+- **Statement:** Every memory read and write shall apply the verified `tenantId` and applicable structural scope as hard pre-ranking predicates, never accepting scope from model output or client parameters.
 - **Verification:**
   - **Scenario:** Query memory with two tenants, a caller-supplied scope, a shared-channel audience, and an unauthorized entity.
   - **Expected Result:** Only resources passing server-side scope and authorization predicates are eligible; a null user ID is never treated as public tenant scope.
@@ -265,7 +269,9 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Every Mem0 candidate shall pass redaction and trusted provenance tagging before persistence, and shared or untrusted-external candidates shall require policy approval or quarantine rather than auto-promotion.
+- **Statement:** Every Mem0 candidate shall pass a pre-persistence write-gate in which:
+  - redaction and trusted provenance tagging complete before persistence; and
+  - shared or untrusted-external candidates require policy approval or quarantine rather than auto-promotion.
 - **Verification:**
   - **Scenario:** Submit `USER_EXPLICIT`, `AGENT_SYNTHESIZED_INTERNAL`, and `UNTRUSTED_EXTERNAL_DATA` candidates to principal, entity, and tenant scopes.
   - **Expected Result:** Redaction and provenance are enforced; principal `USER_EXPLICIT` may auto-admit after redaction; shared/external candidates are quarantined or await approval.
@@ -280,7 +286,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The MemoryStore adapter shall support only normalized shared operations across approved OSS and managed Mem0 modes and shall verify scope filtering, deterministic CRUD, suppression, and reconciliation before use.
+- **Statement:** The MemoryStore adapter shall support only normalized shared operations across approved OSS and managed Mem0 modes, admitted for use only after scope filtering, deterministic CRUD, suppression, and reconciliation are verified.
 - **Verification:**
   - **Scenario:** Configure each backend, execute add/search/update/delete and require an unsupported Platform-only operation.
   - **Expected Result:** Supported operations are normalized; backend-only capabilities return explicit unsupported preflight and no silent backend fallback occurs.
@@ -310,7 +316,9 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Per-scope memory quota admission shall serialize across manual, model-proposed, extraction, retry, and repair write paths and edits shall use stable memory IDs with optimistic revision CAS.
+- **Statement:** Memory writes shall preserve quota and identity integrity:
+  - per-scope memory quota admission serializes across manual, model-proposed, extraction, retry, and repair write paths; and
+  - edits use stable memory IDs with optimistic revision CAS.
 - **Verification:**
   - **Scenario:** Concurrently write and replace memories and exceed a configured per-scope quota.
   - **Expected Result:** Admission charges replacement delta usage, stale revisions return `409 Conflict`, and quota exhaustion fails with a typed error.
@@ -325,7 +333,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The platform shall accept `helpful`, `irrelevant`, or `inaccurate` memory feedback and shall persist authoritative PostgreSQL suppression for `inaccurate` memories so they are excluded immediately across concurrent and backend retrieval paths.
+- **Statement:** The platform shall accept `helpful`, `irrelevant`, or `inaccurate` memory feedback, persisting authoritative PostgreSQL suppression for `inaccurate` memories so they are excluded immediately across concurrent and backend retrieval paths.
 - **Verification:**
   - **Scenario:** Flag an active memory inaccurate while cached, OSS, and managed-backend retrieval requests are concurrently active.
   - **Expected Result:** The memory is excluded immediately and the feedback action is audited with before/after provenance.
@@ -340,7 +348,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Authorized memory create, patch, inspect, and delete operations shall pass through a canonical PostgreSQL Memory Manager and shall emit audit and synchronization evidence for every mutation.
+- **Statement:** Authorized memory create, patch, inspect, and delete operations shall pass through a canonical PostgreSQL Memory Manager that emits audit and synchronization evidence for every mutation.
 - **Verification:**
   - **Scenario:** Create a user memory, edit it, inspect it under tightened policy, and delete it.
   - **Expected Result:** Direct seeding preserves exact text with redaction and provenance, edits are CAS-bound and idempotently synchronized, and deletion starts erasure.
@@ -402,7 +410,9 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Document RAG, author-defined vector operations, and large-output inspection shall use `@vectorstores` collections distinct from Mem0 collections and shall use direct Catalog APIs for exact entity and relationship truth.
+- **Statement:** Retrieval sources shall remain separated as follows:
+  - document RAG, author-defined vector operations, and large-output inspection use `@vectorstores` collections distinct from Mem0 collections; and
+  - exact entity and relationship truth comes from direct Catalog APIs.
 - **Verification:**
   - **Scenario:** Index a document, mutate Mem0 memory, and perform exact and approximate Catalog lookups.
   - **Expected Result:** Each subsystem reads/writes only its owned collection; no `@vectorstores` operation mutates or reindexes Mem0 data.
@@ -417,7 +427,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** `@vectorstores/postgres` shall be the launch-default pgvector driver and alternative drivers shall implement the same tenant-scoped application and driver contracts without workflow vendor imports.
+- **Statement:** `@vectorstores/postgres` shall be the launch-default pgvector driver, with any alternative driver implementing the same tenant-scoped application and driver contracts without workflow vendor imports.
 - **Verification:**
   - **Scenario:** Run contract tests through the PostgreSQL driver and a fake alternative driver.
   - **Expected Result:** Both drivers pass search/upsert/idempotency/dimension/migration contract tests and workflow code names only logical store/profile references.
@@ -462,7 +472,9 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Vector search shall return at most configured bounded top-k chunks and vector upsert shall replace document chunks atomically under a stable operation key.
+- **Statement:** Vector operations shall be bounded and idempotent:
+  - vector search returns at most the configured bounded top-k chunks; and
+  - vector upsert replaces document chunks atomically under a stable operation key.
 - **Verification:**
   - **Scenario:** Retry upsert after uncertain outcome, mismatched dimensions, duplicate chunk IDs, or an over-limit search result.
   - **Expected Result:** Logical writes reconcile rather than duplicate; stale ordinals are removed; mismatches reject before I/O; search output satisfies bounds.
@@ -477,12 +489,12 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** A vector collection shall bind to an immutable embedding profile and dimensions and shall require a new collection/version and rebuild to change that embedding space.
+- **Statement:** A vector collection shall bind to an immutable embedding profile and dimensions, so that changing the embedding space requires a new collection/version and rebuild.
 - **Verification:**
   - **Scenario:** Store vectors under profile A, query with profile B, or change dimensions.
   - **Expected Result:** Mismatched profile/dimension input is rejected before vector I/O; rebuild preserves canonical text/provenance.
   - **Failure Behavior:** In-place embedding-profile/dimension mutation shall be rejected.
-  - **Method:** Migration Test
+  - **Method:** Integration Test
 - **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Vector Store Connection Sharing & Collection Isolation (Mem0 vs. RAG)
 - **Links:** ADR-002, RFC-500, 3.5.UR-02
 - **Notes:** Canonical source truth and deletion lineage are never lost by derived-index rebuild.
@@ -492,7 +504,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Large-output inspection shall accept only bounded inline text or an authorized `ArtifactRef` and shall return only bounded top-k chunks with provenance.
+- **Statement:** Large-output inspection shall accept only bounded inline text or an authorized `ArtifactRef`, returning only bounded top-k chunks with provenance.
 - **Verification:**
   - **Scenario:** Inspect inline text and an artifact, including missing, expired, cross-tenant, digest-mismatched, or oversized artifacts.
   - **Expected Result:** The Activity resolves and reauthorizes artifacts, chunks inside the Activity, and returns compact provenance/chunks only.
@@ -507,7 +519,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** A hybrid or reranked retrieval leg failure shall return explicit `partial_degraded` status and shall fail closed when complete evidence is required.
+- **Statement:** A hybrid or reranked retrieval leg failure shall return explicit `partial_degraded` status, failing closed when complete evidence is required.
 - **Verification:**
   - **Scenario:** Fail reranking or a retrieval leg while some authorized candidates remain and repeat with `requireCompleteEvidence: true`.
   - **Expected Result:** Normal mode discloses `partial_degraded`/degraded stage alongside authorized candidates; complete-evidence mode does not satisfy the evidence requirement.
@@ -537,7 +549,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The shared `RedactionEngine` shall run mandatory irreversibly before text reaches `SessionStore`, Mem0, embeddings, or `ArtifactSink`, and shall reject raw credentials.
+- **Statement:** The shared `RedactionEngine` shall run mandatory, irreversible redaction before text reaches `SessionStore`, Mem0, embeddings, or `ArtifactSink`, rejecting raw credentials.
 - **Verification:**
   - **Scenario:** Persist a secret-bearing session, memory, vector, or snapshot payload.
   - **Expected Result:** Text is redacted or write-rejected consistently and any non-`STRICT_REDACT` mode fails closed.
@@ -554,7 +566,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** `SessionStore`, `RunStore`, and `ArtifactSink` records shall carry explicit schema versions and shall boot only with complete pure deterministic upcast chains to the current version.
+- **Statement:** `SessionStore`, `RunStore`, and `ArtifactSink` records shall carry explicit schema versions, with boot permitted only when complete pure deterministic upcast chains to the current version exist.
 - **Verification:**
   - **Scenario:** Boot with missing, cyclic, or partial upcaster chains and read a golden prior-version record.
   - **Expected Result:** Boot fails for incomplete chains; valid records upcast at the store boundary and writes persist only the current version.
@@ -569,7 +581,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Scheduled Temporal sweeper workflows shall enforce per-class retention across artifacts, sessions, runs, and secondary writes and shall halt or quarantine purges unless the authoritative reference inventory scan completes without truncation or error.
+- **Statement:** Scheduled Temporal sweeper workflows shall enforce per-class retention across artifacts, sessions, runs, and secondary writes, halting or quarantining purges unless the authoritative reference inventory scan completes without truncation or error.
 - **Verification:**
   - **Scenario:** Sweep expired records with legal holds, active sessions, staged active-run artifacts, and an incomplete inventory scan.
   - **Expected Result:** Holds/staged active-run artifacts/active sessions are exempted; complete authoritative candidates purge hard and emit audit evidence.
@@ -584,7 +596,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Retention policy changes shall declare prospective or retroactively audited recalculation behavior and shall never bypass legal holds or minimum-retention floors.
+- **Statement:** Retention policy changes shall declare prospective or retroactively audited recalculation behavior without ever bypassing legal holds or minimum-retention floors.
 - **Verification:**
   - **Scenario:** Apply a shortening or extension policy to held, staged, expired, and active-run records.
   - **Expected Result:** Floors and holds win; recalculation events record policy version and before/after deadlines; staged active-run artifacts remain protected.
@@ -614,7 +626,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Canonical memory and document content shall remain PostgreSQL-backed truth and every vector index shall be derived, rebuildable, tenant-scoped, and re-indexable without loss of canonical source, provenance, or deletion lineage.
+- **Statement:** Canonical memory and document content shall remain PostgreSQL-backed truth from which every vector index is derived, rebuildable, tenant-scoped, and re-indexable without loss of canonical source, provenance, or deletion lineage.
 - **Verification:**
   - **Scenario:** Drop and rebuild derived embeddings and migrate an embedding model.
   - **Expected Result:** 100% of eligible canonical records re-index with validated recall/nDCG and current ACL/retention/tombstone eligibility; no cross-tenant row appears.
@@ -629,7 +641,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** `SessionStore` and `RunStore` shall maintain tenant/principal-scoped `search_tsv` indexes only for redacted user-facing session and run text and shall delete index entries atomically with session/run erasure.
+- **Statement:** `SessionStore` and `RunStore` shall maintain tenant/principal-scoped `search_tsv` indexes only for redacted user-facing session and run text, deleting index entries atomically with session/run erasure.
 - **Verification:**
   - **Scenario:** Index titles/messages/summaries/errors, search as one of two principals, and delete or erase the record.
   - **Expected Result:** Ranked search returns only authorized redacted text and the deleted index entry disappears atomically.
@@ -658,12 +670,12 @@
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved`) |
 | :-- | :-- | :-- | :-- |
-| `01-workflow-authoring-sdk` | Vector nodes, `.checkpoint()`, declarative context hydration, and session/attachment references shall compile as serializable Graph IR with no live storage/SDK closure. | REQ-509, REQ-523, REQ-528 | Open |
-| `02-durable-execution-engine` | Temporal shall schedule all vector/artifact/memory Activities and sweeper/erasure workflows without using SQL/cache records as resume state. | REQ-501, REQ-502, REQ-505, REQ-507, REQ-536 | Open |
-| `03-agent-reasoning-runtime` | Prompt assembly shall consume bounded memory/chunk/context provenance and emit explicit omissions, attachment completeness, and provider handoff notices. | REQ-518, REQ-524, REQ-533 | Open |
-| `04-tool-and-capability-registry` | Capability outputs shall offload large/binary payloads and return opaque `ArtifactRef`/window handles with digest and authorization metadata. | REQ-510, REQ-511, REQ-512, REQ-531 | Open |
-| `06-backstage-control-plane` | Session, memory, artifact, queue, and history APIs shall enforce anti-IDOR, CAS, follow-up, and user-visible lifecycle/disclosure behavior. | REQ-503, REQ-506, REQ-520, REQ-540 | Open |
-| `07-nfrs-security-observability` | Central redaction, audit, encryption, tenant isolation, canonical errors, telemetry cardinality, and verification standards shall be available to every persistence and retrieval boundary. | REQ-534, REQ-522, REQ-527 | Open |
+| `01-workflow-authoring-sdk` | Vector nodes, `.checkpoint()`, declarative context hydration, and session/attachment references shall compile as serializable Graph IR with no live storage/SDK closure. | REQ-509, REQ-523, REQ-528 | Resolved → REQ-113, REQ-126, REQ-135 |
+| `02-durable-execution-engine` | Temporal shall schedule all vector/artifact/memory Activities and sweeper/erasure workflows without using SQL/cache records as resume state. | REQ-501, REQ-502, REQ-505, REQ-507, REQ-536 | Resolved → REQ-207, REQ-208, REQ-225 |
+| `03-agent-reasoning-runtime` | Prompt assembly shall consume bounded memory/chunk/context provenance and emit explicit omissions, attachment completeness, and provider handoff notices. | REQ-518, REQ-524, REQ-533 | Resolved → REQ-308, REQ-325 |
+| `04-tool-and-capability-registry` | Capability outputs shall offload large/binary payloads and return opaque `ArtifactRef`/window handles with digest and authorization metadata. | REQ-510, REQ-511, REQ-512, REQ-531 | Resolved → REQ-411 |
+| `06-backstage-control-plane` | Session, memory, artifact, queue, and history APIs shall enforce anti-IDOR, CAS, follow-up, and user-visible lifecycle/disclosure behavior. | REQ-503, REQ-506, REQ-520, REQ-540 | Resolved → REQ-617, REQ-624, REQ-628 |
+| `07-nfrs-security-observability` | Central redaction, audit, encryption, tenant isolation, canonical errors, telemetry cardinality, and verification standards shall be available to every persistence and retrieval boundary. | REQ-534, REQ-522, REQ-527 | Resolved → REQ-001, REQ-008, REQ-012, REQ-014, REQ-019, REQ-025 |
 
 ## 4. Open Questions
 

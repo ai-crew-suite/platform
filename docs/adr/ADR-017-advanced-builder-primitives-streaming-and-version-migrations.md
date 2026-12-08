@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring & Graph Definition SDK, 02 Durable Execution Engine, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** None (direct decision)
 - **Related Candidates:** SD-15; `3.1.UR-01`; BD-03; RFC-001, RFC-002, RFC-004, RFC-006, RFC-400; ADR-007, ADR-008, ADR-010
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-037, REQ-108, REQ-110, REQ-114–REQ-115, REQ-137, REQ-205, REQ-318, REQ-610–REQ-611, REQ-616
 - **Supersedes:** None
 
 ## Context

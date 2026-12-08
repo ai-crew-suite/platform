@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md)
 - **Related Candidates:** `BD-08`, `BD-11`, `CF-04` (remaining middleware/extension portion of `3.1.UR-06`; tracing-hook portion resolved by `ADR-003`), `3.3.UR-07`, `3.6.PL-12` (zone placement constraint), `3.7.PL-17` (architecture lint gate rules)
-- **Dependent REQ IDs:** None yet (`TBD`)
+- **Dependent REQ IDs:** REQ-106, REQ-116, REQ-132, REQ-134–REQ-135, REQ-137, REQ-201, REQ-305, REQ-323, REQ-331
 - **Supersedes:** None
 
 ## Context

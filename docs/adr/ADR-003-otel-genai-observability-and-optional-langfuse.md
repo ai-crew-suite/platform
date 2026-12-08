@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 06 Backstage Control Plane, 07 NFRs/Security/Observability
 - **Source RFCs:** [RFC-001](../rfc/RFC-001-portable-core-and-middleware.md) (Decision C — Langfuse integration path only; RFC-001 remains `Draft` for the BD-08 portable-core boundary and the BD-11 `.extend()` / `.addInterceptor()` middleware mechanics)
 - **Related Candidates:** SD-12 (resolved by this ADR); CF-04 (tracing-hook portion of `3.1.UR-06` resolved by this ADR; the `.extend()` vs. `.addInterceptor()` consolidation remains open under BD-11 / RFC-001)
-- **Dependent REQ IDs:** None yet (`TBD`; governs `3.2.PL-15`, `3.3.PL-05`, `3.6.PL-16`, `3.7.PL-03`, `3.7.UR-02`)
+- **Dependent REQ IDs:** REQ-021–REQ-025, REQ-042, REQ-051, REQ-114, REQ-116, REQ-131, REQ-239, REQ-319–REQ-320, REQ-323, REQ-331, REQ-616, REQ-627
 - **Supersedes:** None
 
 ## Context

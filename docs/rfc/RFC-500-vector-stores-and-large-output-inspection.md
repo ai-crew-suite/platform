@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 01 Workflow Authoring SDK, 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs/Security/Observability
 - **Related Candidates:** **CF-06** (resolves); **BD-02** (vector-backend placement only; all other state/memory lifecycle questions remain open); **SD-03** (consumed as resolved); **SD-17** (source-code indexing dimension resolved to **DF-08** only); **SD-22** (tool-clustering dimension resolved to **OOS-04** only). Consumes **ADR-001**, **RFC-001**, **RFC-002**, **RFC-200**, and **RFC-201**. Does not resolve **CF-07**.
 - **Related Capability Map IDs:** `3.5.UR-02` (resolves), `3.5.PL-03`, `3.5.PL-04`, `3.5.PL-05` (defers through DF-07), `3.5.PL-06` (direct lookup boundary only), `3.5.UR-06` (defers through DF-08), `3.6.PL-17` (defers through DF-07), `3.4.UR-10` (excludes through OOS-04); constrains the vector-inspection portions of `3.2.PL-11` and `3.4.PL-02`.
-- **Dependent REQ IDs:** `TBD`
+- **Dependent REQ IDs:** REQ-126, REQ-211, REQ-308, REQ-310, REQ-329, REQ-510–REQ-512, REQ-523, REQ-525–REQ-532, REQ-539, REQ-541, REQ-633
 - **Target ADR(s):** [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md)
 
 ## 1. Problem Statement & Constraints

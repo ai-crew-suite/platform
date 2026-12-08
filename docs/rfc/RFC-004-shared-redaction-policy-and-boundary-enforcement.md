@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs/Security/Observability. 01 (authoring surface) consumes the compiled policy but doesn't define it.
 - **Related Candidates:** **BD-09** (resolves); **CF-02** (resolves); **OWN-03** (resolves); **SD-14** (resolves). Registers planning **Proposed RFC #7** from `docs/PLANNING.md` (grouping number, not an RFC ID). Adds **DF-10** (reversible/ephemeral tokenization), **DF-11** (DSSE attestation), **DF-12** (automated PITR/DR drill orchestration), **DF-13** (customer-managed BYOK key-rotation workflows). Consumes **ADR-003** (span-redaction gate already decided), **ADR-006 / RFC-501** (pre-persistence gate consumer, `AuditLogSink` interface boundary), and **ADR-007 / RFC-400** (output redaction handoff, governance audit events).
 - **Related Capability Map IDs:** `3.3.PL-05`, `3.3.UR-01`; `3.4.PL-02`; `3.5.PL-10`; `3.6.PL-02`, `3.6.PL-11`; `3.7.PL-04`, `3.7.PL-05`, `3.7.PL-13`, `3.7.UR-01`.
-- **Dependent REQ IDs:** `TBD`
+- **Dependent REQ IDs:** REQ-004, REQ-007–REQ-013, REQ-019–REQ-020, REQ-024, REQ-027, REQ-045, REQ-051, REQ-115, REQ-119, REQ-210, REQ-301–REQ-302, REQ-306, REQ-309–REQ-310, REQ-316–REQ-320, REQ-322–REQ-323, REQ-325–REQ-330, REQ-333, REQ-405, REQ-411, REQ-426–REQ-427, REQ-509, REQ-516, REQ-518, REQ-520–REQ-522, REQ-533–REQ-534, REQ-540, REQ-610, REQ-621, REQ-623–REQ-624, REQ-626, REQ-628, REQ-632–REQ-633, REQ-635
 - **Target ADR(s):** [ADR-008](../adr/ADR-008-shared-redaction-engine-and-compliance-posture.md)
 
 ## 1. Problem Statement & Constraints

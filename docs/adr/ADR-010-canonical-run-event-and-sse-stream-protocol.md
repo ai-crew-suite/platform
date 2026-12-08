@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 03 Agent Reasoning Runtime, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 NFRs / Security / Observability
 - **Source RFCs:** [RFC-006](../rfc/RFC-006-canonical-run-event-and-stream-protocol.md)
 - **Related Candidates:** **BD-06** (resolves); **CF-08** (resolves); `3.6.UR-01` (resolves). Consumes [ADR-006](./ADR-006-state-resume-and-memory-lifecycle.md) / [RFC-501](../rfc/RFC-501-execution-state-resume-and-memory-lifecycle.md) (PostgreSQL system of record; Redis ephemeral-only), [ADR-008](./ADR-008-shared-redaction-engine-and-compliance-posture.md) / [RFC-004](../rfc/RFC-004-shared-redaction-policy-and-boundary-enforcement.md) (`EventBroker` SSE stream gate), [RFC-201](../rfc/RFC-201-identity-and-tenant-context.md) (verified identity), [ADR-001](./ADR-001-single-organization-tenancy.md) (tenancy), and [ADR-009](./ADR-009-finops-accounting-currency-and-budget-invariants.md) (typed FinOps error codes).
-- **Dependent REQ IDs:** None yet
+- **Dependent REQ IDs:** REQ-003–REQ-004, REQ-038, REQ-114, REQ-209, REQ-213–REQ-214, REQ-216, REQ-224, REQ-228, REQ-318–REQ-319, REQ-324, REQ-326, REQ-328, REQ-610–REQ-612, REQ-614–REQ-615, REQ-617, REQ-632–REQ-633, REQ-637
 - **Supersedes:** None
 
 ## Context
