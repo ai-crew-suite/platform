@@ -109,6 +109,15 @@ export interface ArtifactMetadata {
   readonly contentType: string;
 }
 
+/** Opaque portable reference to claim-checked artifact bytes. */
+export interface ArtifactRef {
+  readonly sha256: string;
+  readonly byteLength: number;
+  readonly tenantRef: string;
+  readonly runId: string;
+  readonly contentType: string;
+}
+
 /** Artifact content and immutable metadata accepted by the artifact sink. */
 export interface ArtifactInput extends ArtifactMetadata {
   readonly bytes: Uint8Array;

@@ -230,8 +230,16 @@ export interface DefinitionManifest {
   readonly outputJsonSchema?: JsonSchema;
   readonly stateSchemaVersion: number;
   readonly requiredCapabilities: readonly string[];
+  readonly optionalCapabilities?: readonly string[];
   readonly extensions: readonly ExtensionManifestEntry[];
   readonly ui: JsonObject;
+  readonly promptPacks?: readonly JsonObject[];
+  readonly schedules?: readonly JsonObject[];
+  readonly agentDefinition?: JsonObject;
+  readonly goalReconciliation?: JsonObject;
+  readonly streaming?: readonly JsonObject[];
+  readonly migrations?: readonly JsonObject[];
+  readonly policies?: JsonObject;
 }
 
 /**

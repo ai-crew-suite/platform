@@ -23,8 +23,19 @@ import type {
   Clock,
   IdGenerator,
 } from '../ports/determinism.js';
+import type { AgentDefinition } from '../definition/authoring.js';
+import type { PromptPack } from '../prompt/packs.js';
+import { validatePromptPack, computePromptPackDigest } from '../prompt/packs.js';
+import type { ScheduleDeclaration } from '../schedules/templates.js';
+import { compileScheduleTemplate } from '../schedules/templates.js';
+import type { StreamingStepDeclaration } from '../streaming/streaming.js';
+import type { GoalReconciliationSpec } from '../goals/reconciliation.js';
+import { compileGoalRevision } from '../goals/reconciliation.js';
+import type { FinOpsConfig, ComplianceConfig, ThrottlingConfig } from '../policies/guardrails.js';
+import { compileFinOps, compileCompliance, compileThrottling } from '../policies/guardrails.js';
 import type {
   DefinitionManifest,
+  DefinitionRef,
   ExtensionManifestEntry,
   GraphEdge,
   GraphNode,
@@ -218,6 +229,10 @@ export interface WorkflowConfig<TInput, TState> {
     | StandardSchema<TState>
     | StandardSchema<TState, TState>;
   readonly requiredCapabilities?: readonly string[];
+  readonly optionalCapabilities?: readonly string[];
+  readonly agentDefinition?: AgentDefinition;
+  readonly promptPacks?: readonly PromptPack[];
+  readonly schedule?: ScheduleDeclaration;
   readonly ui?: JsonObject;
 }
 
@@ -251,6 +266,19 @@ interface MutableBuilderState {
   migrationRules: readonly MigrationSpec[];
   authoringExtensions: readonly WorkflowExtension[];
   readonly requiredCapabilities: Set<string>;
+  readonly optionalCapabilities: Set<string>;
+  agentDefinition?: AgentDefinition;
+  readonly promptPacks: PromptPack[];
+  readonly schedules: ScheduleDeclaration[];
+  readonly streaming: StreamingStepDeclaration[];
+  goalReconciliation?: GoalReconciliationSpec;
+  finOps?: FinOpsConfig;
+  compliance?: ComplianceConfig;
+  throttling?: ThrottlingConfig;
+  storage?: JsonObject;
+  resilience?: JsonObject;
+  readonly terminalOutcomes: Map<string, JsonObject>;
+  helpers: JsonObject;
   lastNodeId: string;
   sealed: boolean;
 }
@@ -410,6 +438,13 @@ export class WorkflowBuilder<TInput, TState> {
       migrationRules: [],
       authoringExtensions: [],
       requiredCapabilities: new Set(config.requiredCapabilities ?? []),
+      optionalCapabilities: new Set(config.optionalCapabilities ?? []),
+      promptPacks: [...(config.promptPacks ?? [])],
+      schedules: config.schedule ? [config.schedule] : [],
+      agentDefinition: config.agentDefinition,
+      streaming: [],
+      terminalOutcomes: new Map(),
+      helpers: {},
       lastNodeId: '',
       sealed: false,
     };
@@ -782,6 +817,418 @@ export class WorkflowBuilder<TInput, TState> {
   }
 
   /**
+   * Adds at least two isolated read-only hypothesis branches and a merge gate.
+   */
+  public addHypothesisFork(
+    id: string,
+    spec: {
+      readonly branches: readonly {
+        readonly id: string;
+        readonly handlerRef?: string;
+        readonly handler?: (state: DeepReadonly<TState>) => Partial<TState>;
+      }[];
+      readonly merge: (results: Readonly<Record<string, Partial<TState>>>) => Partial<TState>;
+      readonly mergeNodeId?: string;
+    },
+  ): this {
+    this.assertMutable();
+    if (spec.branches.length < 2 ||
+      spec.branches.some(branch => !branch.id.trim())) {
+      throw new TypeError('Hypothesis forks require at least two non-empty branches.');
+    }
+    const mergeNodeId = spec.mergeNodeId ?? `${id}:merge`;
+    const branchIds = spec.branches.map(branch => branch.id);
+    if (new Set(branchIds).size !== branchIds.length) {
+      throw new TypeError('Hypothesis branch IDs must be unique.');
+    }
+    for (const branch of spec.branches) {
+      if (branch.handler) {
+        this.state.stepHandlers[branch.handlerRef ?? `hypothesis:${id}:${branch.id}`] =
+          branch.handler as unknown as (...args: readonly never[]) => unknown;
+      }
+    }
+    this.state.stepHandlers[`hypothesis_merge:${id}`] =
+      spec.merge as unknown as (...args: readonly never[]) => unknown;
+    this.state.nodes.push({
+      id,
+      type: 'parallel_for_each',
+      itemPath: '/hypotheses',
+      joinNodeId: mergeNodeId,
+      config: {
+        hypothesisFork: true,
+        branchIds,
+        readOnly: true,
+      } as unknown as JsonObject,
+    });
+    this.state.nodes.push({
+      id: mergeNodeId,
+      type: 'step',
+      handlerRef: `hypothesis_merge:${id}`,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.addEdge(id, mergeNodeId, 'next');
+    this.state.lastNodeId = mergeNodeId;
+    return this;
+  }
+
+  /**
+   * Declares a hybrid or live-only streaming step.
+   */
+  public addStreamingStep<TDelta extends Partial<TState> = Partial<TState>>(
+    id: string,
+    handler: (input: DeepReadonly<TState>) => TDelta | Promise<TDelta>,
+    options: Partial<StreamingStepDeclaration<TDelta>> = {},
+  ): WorkflowBuilder<TInput, TState & TDelta> {
+    this.assertMutable();
+    if (!id || this.state.nodes.some(node => node.id === id)) {
+      throw new TypeError(`Streaming step ID "${id}" must be non-empty and unique.`);
+    }
+    const declaration: StreamingStepDeclaration<TDelta> = Object.freeze({
+      delivery: options.delivery ?? 'hybrid',
+      partialOnFailure: options.partialOnFailure ?? 'discard',
+      replayRetentionCeiling: options.replayRetentionCeiling,
+      finalResultSchema: options.finalResultSchema ?? this.stateSchema,
+      handlerRef: options.handlerRef ?? `stream:${id}`,
+      attempt: options.attempt ?? 1,
+      seq: options.seq ?? 1,
+    });
+    if (declaration.replayRetentionCeiling !== undefined &&
+      (!Number.isSafeInteger(declaration.replayRetentionCeiling) ||
+        declaration.replayRetentionCeiling < 1)) {
+      throw new RangeError('Replay retention ceiling must be positive.');
+    }
+    this.state.streaming.push(declaration);
+    this.state.stepHandlers[declaration.handlerRef] =
+      handler as unknown as (...args: readonly never[]) => unknown;
+    this.state.nodes.push({
+      id,
+      type: 'step',
+      handlerRef: declaration.handlerRef,
+      config: {
+        streaming: {
+          delivery: declaration.delivery,
+          partialOnFailure: declaration.partialOnFailure,
+          finalResultSchema: declaration.finalResultSchema,
+          handlerRef: declaration.handlerRef,
+          attempt: declaration.attempt,
+          seq: declaration.seq,
+          ...(declaration.replayRetentionCeiling === undefined
+            ? {}
+            : { replayRetentionCeiling: declaration.replayRetentionCeiling }),
+        } as unknown as JsonValue,
+      },
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this as unknown as WorkflowBuilder<TInput, TState & TDelta>;
+  }
+
+  /**
+   * Declares a durable human approval gate.
+   */
+  public requireApproval(
+    id: string,
+    spec: {
+      readonly responseSchema: JsonSchema;
+      readonly capabilityId: string;
+      readonly capabilityVersion: string;
+      readonly actionDigest: string;
+      readonly ttlMs: number;
+    },
+  ): this {
+    this.assertMutable();
+    if (!/^sha256:[0-9a-f]{64}$/.test(spec.actionDigest)) {
+      throw new TypeError('Approval action digest must be SHA-256 prefixed.');
+    }
+    if (!Number.isSafeInteger(spec.ttlMs) || spec.ttlMs < 1) {
+      throw new RangeError('Approval TTL must be positive.');
+    }
+    this.state.nodes.push({
+      id,
+      type: 'approval',
+      approvalRef: `approval:${id}`,
+      config: {
+        responseSchema: spec.responseSchema,
+        capabilityId: spec.capabilityId,
+        capabilityVersion: spec.capabilityVersion,
+        actionDigest: spec.actionDigest,
+        ttlMs: spec.ttlMs,
+      } as unknown as JsonObject,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this;
+  }
+
+  /** Declares a clarification suspension with a typed response schema. */
+  public requireClarification(
+    id: string,
+    spec: { readonly prompt: string; readonly responseSchema: JsonSchema; readonly ttlMs: number },
+  ): this {
+    this.assertMutable();
+    if (!spec.prompt.trim() || !Number.isSafeInteger(spec.ttlMs) || spec.ttlMs < 1) {
+      throw new TypeError('Clarification prompt and positive TTL are required.');
+    }
+    this.state.nodes.push({
+      id,
+      type: 'step',
+      handlerRef: `clarification:${id}`,
+      config: spec as unknown as JsonObject,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this;
+  }
+
+  /** Declares a re-consent suspension for lost standing or credentials. */
+  public requireReConsent(
+    id: string,
+    spec: {
+      readonly reason: 'reauth_required' | 'standing_expired';
+      readonly reverifiedTarget: string;
+      readonly ttlMs: number;
+    },
+  ): this {
+    this.assertMutable();
+    if (!spec.reverifiedTarget.trim() || !Number.isSafeInteger(spec.ttlMs) || spec.ttlMs < 1) {
+      throw new TypeError('Re-consent target and positive TTL are required.');
+    }
+    this.state.nodes.push({
+      id,
+      type: 'step',
+      handlerRef: `re_consent:${id}`,
+      config: spec as unknown as JsonObject,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this;
+  }
+
+  /**
+   * Declares a verification signal gate with schema and timeout metadata.
+   */
+  public addSignal(
+    id: string,
+    spec: {
+      readonly signalName: string;
+      readonly responseSchema: JsonSchema;
+      readonly timeoutMs: number;
+      readonly onTimeout: string;
+      readonly correlationKey: string;
+    },
+  ): this {
+    this.assertMutable();
+    if (!spec.signalName || !spec.correlationKey || spec.timeoutMs < 1) {
+      throw new TypeError('Signal name, correlation key, and positive timeout are required.');
+    }
+    this.state.nodes.push({
+      id,
+      type: 'step',
+      handlerRef: `signal:${spec.signalName}`,
+      config: spec as unknown as JsonObject,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this;
+  }
+
+  /**
+   * Declares a separately revisioned child workflow.
+   */
+  public addSubflow(
+    id: string,
+    definitionRef: DefinitionRef,
+  ): this {
+    this.assertMutable();
+    if (!definitionRef.definitionId || !definitionRef.manifestDigest || !definitionRef.handlersDigest) {
+      throw new TypeError('Subflow requires a complete pinned definitionRef.');
+    }
+    this.state.nodes.push({
+      id,
+      type: 'subflow',
+      definitionRef,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this;
+  }
+
+  /**
+   * Adds typed prompt packs to the immutable manifest.
+   */
+  public usePromptPacks(packs: readonly PromptPack[]): this {
+    this.assertMutable();
+    for (const pack of packs) {
+      const errors = validatePromptPack(pack);
+      if (errors.length > 0) throw new TypeError(errors.join(','));
+      if (this.state.promptPacks.some(existing => existing.packId === pack.packId)) {
+        throw new TypeError('Prompt pack IDs must be unique.');
+      }
+      this.state.promptPacks.push(pack);
+    }
+    return this;
+  }
+
+  /** Adds a declarative schedule template without activating it. */
+  public declareSchedule(declaration: ScheduleDeclaration): this {
+    this.assertMutable();
+    compileScheduleTemplate(declaration);
+    this.state.schedules.push(declaration);
+    return this;
+  }
+
+  /** Adds or replaces accumulated helper dictionaries. */
+  public useHelpers<TNewHelpers extends JsonObject>(
+    helpers: TNewHelpers,
+  ): WorkflowBuilder<TInput, TState> & TNewHelpers {
+    this.assertMutable();
+    this.state.helpers = deepFreeze({ ...this.state.helpers, ...helpers });
+    return this as unknown as WorkflowBuilder<TInput, TState> & TNewHelpers;
+  }
+
+  /** Compiles decimal-safe FinOps guardrails. */
+  public configureFinOps(config: FinOpsConfig): this {
+    this.assertMutable();
+    this.state.finOps = compileFinOps(config);
+    return this;
+  }
+
+  /** Adds monotonic compliance restrictions. */
+  public configureCompliance(config: ComplianceConfig): this {
+    this.assertMutable();
+    this.state.compliance = compileCompliance(config);
+    return this;
+  }
+
+  /** Compiles author ceilings that cannot exceed platform throttling. */
+  public configureThrottling(config: ThrottlingConfig): this {
+    this.assertMutable();
+    this.state.throttling = compileThrottling(config);
+    return this;
+  }
+
+  /** Declares validated rollover/storage bounds. */
+  public configureStorage(config: {
+    readonly historyLimitBytes?: number;
+    readonly historyLimitEvents?: number;
+    readonly maxInlinePayloadBytes?: number;
+  }): this {
+    this.assertMutable();
+    for (const value of Object.values(config)) {
+      if (!Number.isSafeInteger(value) || value < 1) {
+        throw new RangeError('Storage limits must be positive integers.');
+      }
+    }
+    if (config.maxInlinePayloadBytes !== undefined && config.maxInlinePayloadBytes > 5 * 1024 * 1024) {
+      throw new RangeError('Oversized inline payloads must use ArtifactRef claim checks.');
+    }
+    this.state.storage = Object.freeze({ ...config });
+    return this;
+  }
+
+  /** Compiles bounded resilience settings. */
+  public configureResilience(config: RetryPolicy & { readonly circuitBreakers?: unknown }): this {
+    this.assertMutable();
+    if ('circuitBreakers' in config) {
+      throw new TypeError('Author-level circuit breakers are not supported.');
+    }
+    this.state.resilience = normalizeRetry(config) as unknown as JsonObject;
+    return this;
+  }
+
+  /** Declares an explicit named terminal outcome. */
+  public setTerminalOutcome(
+    name: string,
+    spec: { readonly handlerRef?: string; readonly targetNodeId?: string } = {},
+  ): this {
+    this.assertMutable();
+    if (!name.trim()) throw new TypeError('Terminal outcome name is required.');
+    if (this.state.terminalOutcomes.has(name)) throw new TypeError('Terminal outcome names must be unique.');
+    this.state.terminalOutcomes.set(name, Object.freeze({ ...spec }));
+    const id = `terminal:${name}`;
+    if (!this.state.nodes.some(node => node.id === id)) {
+      this.state.nodes.push({
+        id,
+        type: 'step',
+        handlerRef: spec.handlerRef ?? `terminal:${name}`,
+        config: { terminalOutcome: name, ...(spec.targetNodeId === undefined ? {} : { targetNodeId: spec.targetNodeId }) },
+      });
+      if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+      this.state.lastNodeId = id;
+    }
+    return this;
+  }
+
+  /** Opts this ordinary graph into the one-loop reconciliation wrapper. */
+  public withGoalReconciliation(spec: GoalReconciliationSpec): this {
+    this.assertMutable();
+    compileGoalRevision(spec);
+    this.state.goalReconciliation = deepFreeze(spec);
+    return this;
+  }
+
+  /** Declares an agent/profile definition as manifest metadata. */
+  public setAgentDefinition(definition: AgentDefinition): this {
+    this.assertMutable();
+    this.state.agentDefinition = deepFreeze(definition);
+    return this;
+  }
+
+  /** Declares a logical vector search Activity. */
+  public vectorSearch(
+    id: string,
+    spec: {
+      readonly store: string;
+      readonly embeddingProfile: string;
+      readonly topK?: number;
+      readonly filter?: JsonObject;
+    },
+  ): this {
+    this.assertMutable();
+    if (!spec.store.trim() || !spec.embeddingProfile.trim()) {
+      throw new TypeError('Vector store and embedding profile are required.');
+    }
+    if (spec.topK !== undefined && (!Number.isSafeInteger(spec.topK) || spec.topK < 1 || spec.topK > 100)) {
+      throw new RangeError('topK must be in [1, 100].');
+    }
+    this.state.requiredCapabilities.add(`platform.vector.search:${spec.store}`);
+    this.state.nodes.push({
+      id,
+      type: 'step',
+      handlerRef: `vector_search:${id}`,
+      config: spec as unknown as JsonObject,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this;
+  }
+
+  /** Declares a logical tenant-bound vector upsert Activity. */
+  public vectorUpsert(
+    id: string,
+    spec: {
+      readonly store: string;
+      readonly embeddingProfile: string;
+      readonly values: readonly JsonObject[];
+    },
+  ): this {
+    this.assertMutable();
+    if (!spec.store.trim() || !spec.embeddingProfile.trim()) {
+      throw new TypeError('Vector store and embedding profile are required.');
+    }
+    this.state.requiredCapabilities.add(`platform.vector.upsert:${spec.store}`);
+    this.state.nodes.push({
+      id,
+      type: 'step',
+      handlerRef: `vector_upsert:${id}`,
+      config: spec as unknown as JsonObject,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this;
+  }
+
+  /**
    * Declares explicit forward-only state migrations.
    */
   public configureVersion(spec: VersionMigrationSpec): this {
@@ -802,6 +1249,25 @@ export class WorkflowBuilder<TInput, TState> {
         ? migration.toRevision
         : Number.parseInt(String(migration.toRevision).replace(/^v/, ''), 10);
       if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to !== from + 1) {
+        throw new Error('Migration rules must form a complete contiguous forward-only chain.');
+      }
+      if (index === 0 && from !== 1) {
+        throw new Error('Migration rules must form a complete contiguous forward-only chain.');
+      }
+      if (index > 0) {
+        const previous = migrations[index - 1]!;
+        const previousTo = typeof previous.toRevision === 'number'
+          ? previous.toRevision
+          : Number.parseInt(String(previous.toRevision).replace(/^v/, ''), 10);
+        if (from !== previousTo) {
+          throw new Error('Migration rules must form a complete contiguous forward-only chain.');
+        }
+      }
+      const last = migrations[migrations.length - 1]!;
+      const lastTo = typeof last.toRevision === 'number'
+        ? last.toRevision
+        : Number.parseInt(String(last.toRevision).replace(/^v/, ''), 10);
+      if (lastTo !== spec.currentVersion) {
         throw new Error('Migration rules must form a complete contiguous forward-only chain.');
       }
     }
@@ -948,11 +1414,53 @@ export class WorkflowBuilder<TInput, TState> {
       this.state,
       options.handlersDigest ?? options.handlerBundleDigest,
     );
+    const promptPacks = deepFreeze(this.state.promptPacks.map(pack =>
+      ({ ...pack, packDigest: computePromptPackDigest(pack) }) as unknown as JsonObject,
+    ));
+    const schedules = deepFreeze(this.state.schedules.map(schedule => {
+      const { prefilter: _prefilter, ...portable } = schedule;
+      void _prefilter;
+      return portable as unknown as JsonObject;
+    }));
+    const streaming = deepFreeze(this.state.streaming.map(stream => ({
+      delivery: stream.delivery,
+      partialOnFailure: stream.partialOnFailure,
+      finalResultSchema: stream.finalResultSchema,
+      handlerRef: stream.handlerRef,
+      attempt: stream.attempt,
+      seq: stream.seq,
+      ...(stream.replayRetentionCeiling === undefined
+        ? {}
+        : { replayRetentionCeiling: stream.replayRetentionCeiling }),
+    }) as unknown as JsonObject));
+    const policies = deepFreeze({
+      ...(this.state.finOps === undefined ? {} : { finOps: this.state.finOps }),
+      ...(this.state.compliance === undefined ? {} : { compliance: this.state.compliance }),
+      ...(this.state.throttling === undefined ? {} : { throttling: this.state.throttling }),
+      ...(this.state.storage === undefined ? {} : { storage: this.state.storage }),
+      ...(this.state.resilience === undefined ? {} : { resilience: this.state.resilience }),
+      terminalOutcomes: [...this.state.terminalOutcomes.keys()],
+    } as unknown as JsonObject);
     const manifestContent = deepFreeze({
       graphIR,
       inputJsonSchema: this.inputSchema,
       outputJsonSchema: this.stateSchema,
       extensions: [...this.state.extensions],
+      promptPacks,
+      schedules,
+      streaming,
+      policies,
+      ...(this.state.agentDefinition === undefined ? {} : { agentDefinition: this.state.agentDefinition as unknown as JsonObject }),
+      ...(this.state.goalReconciliation === undefined ? {} : {
+        goalReconciliation: {
+          contract: this.state.goalReconciliation.contract,
+          repairEntry: this.state.goalReconciliation.repairEntry,
+        } as unknown as JsonObject,
+      }),
+      migrations: this.state.migrationRules.map(migration => ({
+        fromRevision: migration.fromRevision,
+        toRevision: migration.toRevision,
+      })) as unknown as readonly JsonObject[],
     });
     const manifestDigest = computeManifestDigest(manifestContent);
     const revision = sha256Fallback({
@@ -972,8 +1480,24 @@ export class WorkflowBuilder<TInput, TState> {
       outputJsonSchema: this.stateSchema,
       stateSchemaVersion: 1,
       requiredCapabilities: [...this.state.requiredCapabilities].sort(),
+      optionalCapabilities: [...this.state.optionalCapabilities].sort(),
       extensions: [...this.state.extensions],
       ui: {},
+      promptPacks,
+      schedules,
+      streaming,
+      policies,
+      ...(this.state.agentDefinition === undefined ? {} : { agentDefinition: this.state.agentDefinition as unknown as JsonObject }),
+      ...(this.state.goalReconciliation === undefined ? {} : {
+        goalReconciliation: {
+          contract: this.state.goalReconciliation.contract,
+          repairEntry: this.state.goalReconciliation.repairEntry,
+        } as unknown as JsonObject,
+      }),
+      migrations: this.state.migrationRules.map(migration => ({
+        fromRevision: migration.fromRevision,
+        toRevision: migration.toRevision,
+      })) as unknown as readonly JsonObject[],
     });
     const manifestDiagnostics = validateGraphIR(manifest);
     if (manifestDiagnostics.length > 0) {
@@ -1005,3 +1529,6 @@ export function createWorkflow<TInput, TState>(
 ): WorkflowBuilder<TInput, TState> {
   return new WorkflowBuilder<TInput, TState>(config);
 }
+
+/** Public stable provider-neutral workflow definition entrypoint. */
+export const defineWorkflow = createWorkflow;

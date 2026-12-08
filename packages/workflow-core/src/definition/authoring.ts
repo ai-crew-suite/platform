@@ -1,0 +1,96 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import type { JsonObject, JsonSchema } from '../ir/schema.js';
+
+/** Logical model role that a definition may request. */
+export type LogicalModelRole = 'primary' | 'utility' | 'planner' | 'grader' | 'embedding';
+
+/** Stable, server-resolved curated model control. */
+export interface CuratedModelControl {
+  readonly optionId: string;
+  readonly version: number;
+  readonly scope: 'turn' | 'run' | 'session' | 'schedule';
+  readonly parameters: JsonObject;
+}
+
+/** Binding role for tools, skills, and knowledge sources. */
+export type BindingRole =
+  | 'allowed'
+  | 'defaultVisible'
+  | 'requiredDependency'
+  | 'requiredActionOrEvidence';
+
+/** One declarative binding; required bindings must be pinned. */
+export interface AuthoringBinding {
+  readonly role: BindingRole;
+  readonly ref: string;
+  readonly pinnedDigest?: string;
+  readonly effectClass?: 'read' | 'write' | 'destructive';
+  readonly inputSchema?: JsonSchema;
+}
+
+/** Provider-neutral agent definition declaration. */
+export interface AgentDefinition {
+  readonly definitionId: string;
+  readonly name?: string;
+  readonly instructions?: string;
+  readonly promptMode?: 'chat' | 'structured';
+  readonly providerAllowLists?: Readonly<Record<string, readonly string[]>>;
+  readonly modelRoles?: Readonly<Partial<Record<LogicalModelRole, string>>>;
+  readonly dataSensitivity?: 'public' | 'internal' | 'confidential' | 'restricted';
+  readonly controls?: readonly CuratedModelControl[];
+  readonly bindings?: readonly AuthoringBinding[];
+  readonly requiredCapabilities?: readonly string[];
+  readonly optionalCapabilities?: readonly string[];
+  readonly profileId?: string;
+  readonly revision?: string;
+  readonly ui?: JsonObject;
+}
+
+/** Validates a provider-neutral agent definition without resolving live authority. */
+export function validateAgentDefinition(definition: AgentDefinition): readonly string[] {
+  const errors: string[] = [];
+  if (!definition.definitionId.trim()) errors.push('Agent definitionId is required.');
+  for (const [category, allowList] of Object.entries(definition.providerAllowLists ?? {})) {
+    if (!category.trim() || allowList.length === 0) {
+      errors.push('INVALID_CONTROL_OPTION');
+    }
+  }
+  for (const control of definition.controls ?? []) {
+    if (!/^[a-z][a-z0-9._-]*$/.test(control.optionId) || !Number.isInteger(control.version) || control.version < 1) {
+      errors.push('INVALID_CONTROL_OPTION');
+    }
+  }
+  const bindingRefs = new Set<string>();
+  for (const binding of definition.bindings ?? []) {
+    if (bindingRefs.has(binding.ref)) errors.push('Duplicate binding ref.');
+    bindingRefs.add(binding.ref);
+    if (
+      (binding.role === 'requiredDependency' || binding.role === 'requiredActionOrEvidence') &&
+      (!binding.pinnedDigest || !binding.inputSchema)
+    ) {
+      errors.push('MISSING_PINNED_DEPENDENCY');
+    }
+  }
+  return errors;
+}
+
+/** Creates a provider-neutral agent definition declaration. */
+export function defineAgentDefinition(definition: AgentDefinition): Readonly<AgentDefinition> {
+  const errors = validateAgentDefinition(definition);
+  if (errors.length > 0) throw new TypeError(errors.join(','));
+  return Object.freeze(definition);
+}
