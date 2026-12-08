@@ -5,6 +5,10 @@
     "rootDir": "src",
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
-  "references": [{ "path": "../../packages/workflow-core" }],
+  "references": [
+    { "path": "../../packages/workflow-core" },
+    { "path": "../../packages/storage-postgres" },
+    { "path": "../../packages/temporal-adapter" }
+  ],
   "include": ["src/**/*.ts"]
 }

@@ -133,6 +133,9 @@ export interface RunMilestoneRecord {
 
 /** Portable persistence boundary for admission, projections, and milestones. */
 export interface RunStore {
+  /** Finds a run record directly by verified tenant/run identity. */
+  getRun?(tenantRef: string, runId: string): Promise<RunRecord | undefined>;
+
   /** Finds an existing admission by its tenant/principal/idempotency tuple. */
   findAdmission(key: RunAdmissionKey): Promise<RunRecord | undefined>;
 

@@ -13,4 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-export {};
+export { default } from './plugin.js';
+export { runtimeStoreExtensionPoint, auditLogSinkExtensionPoint } from './plugin.js';
+export * from './auth/ingress.js';
+export * from './routes/public-routes.js';
+export * from './routes/internal-routes.js';

@@ -13,4 +13,33 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-export {};
+import { createFrontendPlugin, PageBlueprint } from '@backstage/frontend-plugin-api';
+import React from 'react';
+
+export { PlatformClient, PlatformApiError } from './api/platform-client.js';
+export type {
+  PlatformClientDependencies,
+  RunAdmissionResponse,
+  RunSnapshot,
+} from './api/platform-client.js';
+export { RunInspector } from './components/RunInspector.js';
+export type { RunInspectorProps, RunInspectorState } from './components/RunInspector.js';
+
+export default createFrontendPlugin({
+  pluginId: 'platform',
+  extensions: [
+    PageBlueprint.make({
+      name: 'run-inspector',
+      params: {
+        path: '/platform/runs',
+        loader: async () =>
+          React.createElement(
+            'section',
+            null,
+            React.createElement('h1', null, 'Run Inspector'),
+            React.createElement('p', null, 'Select a run to inspect persisted execution events.'),
+          ),
+      },
+    }),
+  ],
+});

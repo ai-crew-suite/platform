@@ -1,0 +1,145 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import type {
+  AgentStreamPart,
+  DefinitionManifest,
+  RunRecord,
+} from '@ai-crew-suite/workflow-core';
+
+/** Snapshot and dispatch state exposed by the run inspector API. */
+export interface RunSnapshot {
+  readonly run: RunRecord;
+  readonly manifest?: DefinitionManifest;
+  readonly status: RunRecord['temporalProjection']['status'];
+  readonly terminalOutcome?: RunRecord['temporalProjection']['terminalOutcome'];
+  readonly events: readonly AgentStreamPart[];
+}
+
+/** Admission response returned by POST /runs. */
+export interface RunAdmissionResponse {
+  readonly runId: string;
+  readonly replayed: boolean;
+  readonly status:
+    | 'accepted_locally'
+    | 'dispatch_confirmed'
+    | 'dispatch_outcome_unknown';
+  readonly message?: string;
+}
+
+/** Typed Backstage discovery/fetch dependencies used by the platform client. */
+export interface PlatformClientDependencies {
+  readonly discoveryApi: {
+    readonly getBaseUrl: (pluginId: string) => Promise<string>;
+  };
+  readonly fetchApi: {
+    readonly fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+  };
+}
+
+/** Typed HTTP and Server-Sent Events client for the platform plugin. */
+export class PlatformClient {
+  constructor(private readonly deps: PlatformClientDependencies) {}
+
+  private async baseUrl(): Promise<string> {
+    return await this.deps.discoveryApi.getBaseUrl('platform');
+  }
+
+  /** Admits a run and returns the stable server-issued run identity. */
+  public async createRun(
+    payload: Readonly<Record<string, unknown>>,
+    idempotencyKey: string,
+  ): Promise<RunAdmissionResponse> {
+    const response = await this.deps.fetchApi.fetch(`${await this.baseUrl()}/runs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      throw new PlatformApiError(response.status, await response.json());
+    }
+    return await response.json() as RunAdmissionResponse;
+  }
+
+  /** Reads an authorized run snapshot. */
+  public async getRun(runId: string): Promise<RunSnapshot> {
+    const response = await this.deps.fetchApi.fetch(
+      `${await this.baseUrl()}/runs/${encodeURIComponent(runId)}`,
+    );
+    if (!response.ok) {
+      throw new PlatformApiError(response.status, await response.json());
+    }
+    const run = await response.json() as RunRecord;
+    return {
+      run,
+      status: run.temporalProjection.status,
+      terminalOutcome: run.temporalProjection.terminalOutcome,
+      events: [],
+    };
+  }
+
+  /**
+   * Streams durable events with Last-Event-ID replay and snapshot resync.
+   *
+   * @returns An async iterable of canonical SSE payload parts.
+   */
+  public async *streamRunEvents(
+    runId: string,
+    lastEventId?: string,
+  ): AsyncGenerator<AgentStreamPart> {
+    const headers: Record<string, string> = {};
+    if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+    const response = await this.deps.fetchApi.fetch(
+      `${await this.baseUrl()}/runs/${encodeURIComponent(runId)}/events`,
+      { headers },
+    );
+    if (!response.ok) {
+      throw new PlatformApiError(response.status, await response.json());
+    }
+    if (!response.body) return;
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let separator = buffer.indexOf('\n\n');
+      while (separator !== -1) {
+        const frame = buffer.slice(0, separator);
+        buffer = buffer.slice(separator + 2);
+        const data = frame
+          .split('\n')
+          .filter(line => line.startsWith('data: '))
+          .map(line => line.slice(6))
+          .join('\n');
+        if (data) yield JSON.parse(data) as AgentStreamPart;
+        separator = buffer.indexOf('\n\n');
+      }
+    }
+  }
+}
+
+/** Typed HTTP error carrying a stable status and sanitized response payload. */
+export class PlatformApiError extends Error {
+  constructor(readonly status: number, readonly payload: unknown) {
+    super(`Platform API request failed with HTTP ${status}`);
+    this.name = 'PlatformApiError';
+  }
+}

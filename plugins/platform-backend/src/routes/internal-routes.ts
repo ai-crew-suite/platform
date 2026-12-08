@@ -1,0 +1,101 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import express from 'express';
+import type {
+  DefinitionManifest,
+  RevisionCatalogStore,
+  RunStore,
+  RevisionRecord,
+} from '@ai-crew-suite/workflow-core';
+import { verifyDefinitionManifestDigest } from '@ai-crew-suite/workflow-core';
+
+/** Dependencies for the closed worker-facing internal API. */
+export interface InternalRouteDependencies {
+  readonly revisionStore: RevisionCatalogStore;
+  readonly runStore: RunStore;
+  readonly verifyServiceAuth: (req: express.Request) => Promise<boolean>;
+}
+
+/** Creates exactly the two launch internal routes. */
+export function createInternalRouter(deps: InternalRouteDependencies): express.Router {
+  const router = express.Router();
+  router.use(express.json({ limit: '1mb' }));
+
+  router.post('/internal/v1/revisions/register', async (req, res) => {
+    if (!await deps.verifyServiceAuth(req)) {
+      res.status(401).json({ code: 'UNAUTHENTICATED_SERVICE' });
+      return;
+    }
+    const body = req.body as {
+      tenantRef?: string;
+      manifest?: DefinitionManifest;
+      workerDeploymentIdentity?: unknown;
+    };
+    const manifest = body.manifest;
+    if (
+      !body.tenantRef ||
+      !manifest ||
+      !verifyDefinitionManifestDigest(manifest)
+    ) {
+      res.status(409).json({ code: 'REVISION_DIGEST_MISMATCH', registered: false });
+      return;
+    }
+    const record: RevisionRecord = {
+      tenantRef: body.tenantRef,
+      definitionId: manifest.definitionId,
+      revision: manifest.revision,
+      handlersDigest: manifest.handlersDigest,
+      manifestDigest: manifest.manifestDigest,
+      manifest: manifest as unknown as Readonly<Record<string, unknown>>,
+      registeredAt: new Date().toISOString(),
+    };
+    await deps.revisionStore.upsertRevision(record);
+    res.status(200).json({
+      registered: true,
+      definitionId: manifest.definitionId,
+      revision: manifest.revision,
+      manifestDigest: manifest.manifestDigest,
+      handlersDigest: manifest.handlersDigest,
+    });
+  });
+
+  router.post('/internal/v1/authorize/evaluate', async (req, res) => {
+    if (!await deps.verifyServiceAuth(req)) {
+      res.status(401).json({ code: 'UNAUTHENTICATED_SERVICE' });
+      return;
+    }
+    const body = req.body as {
+      tenantId?: string;
+      runId?: string;
+      action?: string;
+    };
+    if (!body.tenantId || !body.runId) {
+      res.status(400).json({ code: 'INVALID_SERVICE_REQUEST', authorized: false });
+      return;
+    }
+    const runs = deps.runStore.getRun
+      ? await deps.runStore.getRun(body.tenantId, body.runId)
+      : undefined;
+    if (!runs || runs.applicationOwned.runId !== body.runId ||
+        runs.applicationOwned.tenantRef !== body.tenantId) {
+      res.status(404).json({ code: 'RUN_NOT_FOUND', authorized: false });
+      return;
+    }
+    res.json({ authorized: true, tenantId: body.tenantId, runId: body.runId });
+  });
+
+  return router;
+}

@@ -271,6 +271,17 @@ function ensureSameRun(
 export class PostgresRunStore implements RunStore {
   constructor(private readonly pool: PgPool) {}
 
+  async getRun(tenantRef: string, runId: string): Promise<RunRecord | undefined> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query<RunDbRow>(
+        `SELECT r.* FROM public.runs AS r
+         WHERE r.tenant_id = $1 AND r.run_id = $2`,
+        [tenantRef, runId],
+      );
+      return result.rows[0] === undefined ? undefined : mapRun(result.rows[0]);
+    });
+  }
+
   async findAdmission(key: RunAdmissionKey): Promise<RunRecord | undefined> {
     return inTenantTransaction(this.pool, key.tenantRef, async client => {
       const result = await client.query<RunDbRow>(
