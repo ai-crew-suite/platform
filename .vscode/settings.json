@@ -40,11 +40,13 @@
   "yaml.validate": true,
   "cSpell.words": [
     "BYOK",
+    "BYPASSRLS",
     "DSSE",
     "evals",
     "exfiltration",
     "HITL",
     "IDOR",
+    "nfrs",
     "PITR",
     "reauthentication"
   ]

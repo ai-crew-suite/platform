@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
+  },
+  "references": [
+    { "path": "../../packages/workflow-core" },
+    { "path": "../../packages/reasoning-core" },
+    { "path": "../../packages/temporal-adapter" },
+    { "path": "../../packages/model-adapter" },
+    { "path": "../../packages/capability-adapter" }
+  ],
+  "include": ["src/**/*.ts"]
+}

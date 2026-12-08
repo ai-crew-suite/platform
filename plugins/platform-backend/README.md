@@ -1,0 +1,37 @@
+# `@ai-crew-suite/plugin-platform-backend`
+
+> **Architectural Zone:** Zone C (Backstage Backend Adapter) — `ADR-019` / `ADR-020`
+> **Workstream Owner:** W06 (`docs/implementation/06-backstage-control-plane.md`)
+
+`@ai-crew-suite/plugin-platform-backend` is the **client-only Backstage New Backend System control-plane plugin** for **AI Crew Suite**. It exposes the authenticated REST and Server-Sent Events (SSE) APIs, manages the PostgreSQL `RevisionCatalogStore`, enforces fail-closed authentication and anti-IDOR authorization, dispatches workflow commands through `@temporalio/client`, and serves the closed worker-facing internal API.
+
+Per `SD-02` and `ADR-020`, the Backstage backend **never** embeds a Temporal worker, bundles a Temporal server, or imports workflow handler code.
+
+## Responsibilities
+
+- **Fail-Closed Ingress, `TenantResolver` & Anti-IDOR Enforcement (`src/auth/` — `CD-07` / `ADR-001` / `ADR-021` / `WB37`):**
+  - Enforces Backstage `httpAuth` and `PermissionsService` on every public route without `NODE_ENV`-based auth-bypass heuristics, distinguishing invalid/missing caller tokens (`401`) from upstream IdP/JWKS/`PermissionsService` outages (`503`).
+  - Resolves `TenantRef` server-side via `TenantResolver` (ignoring caller-supplied tenant/user headers or body fields) and applies tenant-first anti-IDOR lookups (`3.7.PL-06`) before policy evaluation or resource counting.
+- **Admission, Advisory Schema Validation & Temporal Client Dispatch (`src/routes/` — `ADR-010` / `ADR-020` / `WB32` / `WB33`):**
+  - Validates `POST /runs` inputs against the pinned `DefinitionManifest` JSON Schema (including iterative `__proto__` pre-parse rejection, `WB29`), checks `RevisionCatalogStore` servability against Temporal's live `Current`/`Ramping` Worker Deployment status, persists admission idempotency bindings (`(tenantId, principalId, idempotencyKey)`), and dispatches via `@ai-crew-suite/temporal-adapter/client` (`accepted_locally → dispatching → dispatch_confirmed` / `dispatch_outcome_unknown`).
+  - Serves scope-bound `(createdAtUtc, logicalRunId)` keyset `GET /runs` pagination (`cursor_scope_mismatch` on cross-scope cursors, `WB34`), human-in-the-loop approval/clarification submissions (`WB35`), schedules, `AgentWebhookExtensionPoint` callbacks (`SD-04`), FinOps summaries (`ADR-009`), and operator fleet health/retention controls (`3.6.PL-09.1`).
+- **Cross-Process SSE Event Streaming (`ADR-010` / `RFC-006` / `WB24`):**
+  - Streams authorized, Lane-2 redacted (`RedactionEngine`) `run_events` from PostgreSQL + `pg_notify` to Run Inspector subscribers with `Last-Event-ID` replay and `sequence_abandoned` boundary signaling.
+- **Closed Worker-Facing Internal API & Fixed Extension Points (`ADR-019` / `ADR-020` / `ADR-021`):**
+  - Exposes **only** the closed control-plane internal endpoints (`POST /internal/v1/revisions/register` for idempotent `DefinitionManifest` registration and `POST /internal/v1/authorize/evaluate` for live `PermissionsService` / Backstage capability evaluation), authenticated via workload mTLS or signed service JWT plus verified `(tenantId, runId)` run-record binding.
+  - Registers **only** the two fixed Backstage extension points (`runtimeStoreExtensionPoint` and `AuditLogSink`, `CD-13` / `ADR-019` / `ADR-020`).
+
+## Boundary Rules
+
+Per `SD-02`, `ADR-019`, `ADR-020`, `WB30`, and `3.7.PL-17`:
+
+- **Client-Only Control Plane:** Imports `@ai-crew-suite/temporal-adapter/client` (`@temporalio/client`) ONLY. Must **never** import `@temporalio/worker`, native worker binaries, `@ai-crew-suite/temporal-adapter/worker`, or workflow handler packages (`WB30`).
+- **No Custody Store Access:** Must **never** import `@ai-crew-suite/storage-postgres/broker` or `@ai-crew-suite/capability-adapter/broker` (`ADR-015` / `ADR-021`).
+- **Scope Discipline:** Excludes `agentWorkflowExtensionPointRef` (retired by `ADR-020` Q4), embedded workers (`SD-02`), and email ingress (`OOS-15`).
+
+## Related Specifications
+
+- **Master Plan:** `docs/implementation/00-IMPLEMENTATION-PLAN.md` (§1, Layer 1, Workstream `W06`)
+- **Workstream Plan:** `docs/implementation/06-backstage-control-plane.md`
+- **Requirements:** `docs/requirements/06-backstage-control-plane.md` (`REQ-600`-`REQ-641`) and `07-nfrs-security-observability.md` (`REQ-003`-`REQ-006`, `REQ-021`, `REQ-038`, `REQ-042`, `REQ-048`)
+- **ADRs & RFCs:** `ADR-001`, `ADR-003`, `ADR-007`, `ADR-008`, `ADR-009`, `ADR-010`, `ADR-015`, `ADR-018`, `ADR-019`, `ADR-020`, `ADR-021`; `RFC-004`, `RFC-005`, `RFC-006`, `RFC-200`, `RFC-201`, `RFC-400`

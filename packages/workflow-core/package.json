@@ -1,0 +1,23 @@
+{
+  "name": "@ai-crew-suite/workflow-core",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@standard-schema/spec": "catalog:dev"
+  },
+  "scripts": {
+    "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json --pretty false",
+    "lint": "node ../../node_modules/eslint/bin/eslint.js src",
+    "test": "node ../../node_modules/vitest/vitest.mjs run --config ../../vitest.config.ts",
+    "test:unit": "node ../../node_modules/vitest/vitest.mjs run --config ../../vitest.config.ts",
+    "test:unit:coverage": "node ../../node_modules/vitest/vitest.mjs run --coverage --config ../../vitest.config.ts"
+  }
+}

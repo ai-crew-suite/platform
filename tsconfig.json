@@ -1,28 +1,21 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig.json",
-  "extends": "@ai-crew-suite/typescript-shared-config/node",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true
+  },
   "files": [],
   "references": [
-    {
-      "path": "./packages/app"
-    },
-    {
-      "path": "./packages/backend"
-    },
-    {
-      "path": "./plugins/components-react"
-    },
-    {
-      "path": "./plugins/platform-backend"
-    },
-    {
-      "path": "./plugins/platform-node"
-    },
-    {
-      "path": "./plugins/vector-store-backend"
-    },
-    {
-      "path": "./plugins/vector-store-node"
-    }
+    { "path": "./packages/workflow-core" },
+    { "path": "./packages/reasoning-core" },
+    { "path": "./packages/temporal-adapter" },
+    { "path": "./packages/storage-postgres" },
+    { "path": "./packages/memory-adapter" },
+    { "path": "./packages/model-adapter" },
+    { "path": "./packages/capability-adapter" },
+    { "path": "./plugins/platform-backend" },
+    { "path": "./plugins/platform" },
+    { "path": "./apps/execution-worker" },
+    { "path": "./apps/token-broker" }
   ]
 }

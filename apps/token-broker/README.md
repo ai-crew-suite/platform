@@ -1,0 +1,37 @@
+# `@ai-crew-suite/token-broker`
+
+> **Architectural Zone:** Zone D (Composition Root — Isolated B2 Token Broker Workload) — `ADR-015` / `ADR-019` / `ADR-021`
+> **Workstream Owner:** W04 (`docs/implementation/04-capability-and-broker.md`)
+
+`@ai-crew-suite/token-broker` is the isolated **B2 Token Broker** service executable for **AI Crew Suite** (`ADR-015` / `ADR-021` Q5). It serves as the sole workload authorized to hold OAuth client secrets, Key Encryption Key (KEK) unwrap privileges, and optional encrypted user refresh-token custody—ensuring long-lived credentials and decryption rights never enter general capability-execution worker pods or the Backstage control plane.
+
+## Responsibilities
+
+- **Authenticated Token Exchange API (`POST /internal/v1/tokens/exchange` — `ADR-020` Q13 / `ADR-021`):**
+  - Accepts destination-bound `CredentialIntent` requests from authorized capability-execution worker pools (`act.capability` / `act.provider.*`), authenticated via workload mTLS or short-lived signed service JWTs.
+  - Verifies the run's authoritative binding (`runId`, `tenantRef`, `initiator`, `connectionId`, non-terminal run status) against `RunStore` before decrypting or refreshing any credential (`I2` / `ADR-021`).
+  - Returns short-lived, single-origin `SecretEnvelope` leases bound to the current Activity attempt—never returning long-lived refresh tokens or raw KEK/DEK material.
+- **Layered Custody Modes & Zero-External-KMS Default (`ADR-015` / `ADR-021` Q5):**
+  - Supports `ephemeral-interactive` (default when server-side refresh storage is disabled; suspends runs to `AWAITING_REAUTH` on expiry), `external-broker` (enterprise OIDC / RFC 8693 token exchange), and opt-in `kms-envelope-custody` (`M4`).
+  - Ships with the built-in zero-dependency **`LocalNodeCryptoKeyProvider`** (`node:crypto` AES-256-GCM + HKDF, enabled by default in `development`/`test` and gated behind `allowLocalMasterKeyInProduction: true` in production) plus optional cloud KMS / Vault Transit infrastructure adapters—requiring zero external KMS product dependencies out of the box.
+  - Emits secret-free `AuditLogSink` events (`token.dek.unwrapped`, `TOKEN_CONNECT`, `TOKEN_USE`, `TOKEN_REFRESH_FAILED`, `TOKEN_GRANT_REVOKED`) on every custody operation (`ADR-008` / `ADR-015`).
+- **OAuth Exchange, Account Pinning, Coordinated Refresh & Revocation (`ADR-015` / `ADR-021` §2.9-§2.10):**
+  - Hosts day-one `user`-standing `CredentialExchangeAdapter` implementations for **GitHub** and **Atlassian (Jira/Confluence)** (`SD-08`), enforces OAuth callback revision pinning (`(tenantId, principalId, connectorId, connectorRevisionDigest, requestedScopes, callbackNonce, expiresAt)`), and pins `providerAccountId` across reconnects (`ACCOUNT_MISMATCH_ON_RECONNECT`).
+  - Coordinates single-use rotating refresh tokens with distributed locking, double-checked reads, optimistic `generation` CAS updates, and cross-replica generation fencing (`advanceCredentialGenerationFence`), plus immediate break-glass revocation (`security_revoked` → `terminal` vs. `admin_revoked` → `suspend`).
+- **OpenTelemetry & Cluster-Internal Health (`src/health.ts` — `ADR-003` / `ADR-008`):**
+  - Installs the OTel SDK with mandatory `RedactionEngine` span processing and exposes a cluster-internal `/healthz` and `/metrics` endpoint with zero public ingress.
+
+## Boundary Rules
+
+Per `ADR-015`, `ADR-019`, `ADR-020`, `ADR-021`, and `3.7.PL-17`:
+
+- **Exclusive Custody & Broker Entrypoint Consumer:** The **only** workload permitted to import `@ai-crew-suite/storage-postgres/broker` and `@ai-crew-suite/capability-adapter/broker` and hold database grants to `credential_payloads`.
+- **No Temporal Polling (`00-IMPLEMENTATION-PLAN.md §1`):** Serves the internal HTTP/mTLS exchange API only; must **never** instantiate a Temporal worker or poll Temporal task queues.
+- **No Zone D-to-D Imports (`3.7.PL-17`):** Must **never** import directly from `apps/execution-worker`.
+
+## Related Specifications
+
+- **Master Plan:** `docs/implementation/00-IMPLEMENTATION-PLAN.md` (§1, Layer 1, Workstream `W04`, Layer 3 `S3`)
+- **Workstream Plan:** `docs/implementation/04-capability-and-broker.md`
+- **Requirements:** `docs/requirements/04-tool-and-capability-registry.md` (`REQ-410`, `REQ-413`-`REQ-417`, `REQ-426`) and `07-nfrs-security-observability.md` (`REQ-014`-`REQ-018`)
+- **ADRs & RFCs:** `ADR-001`, `ADR-008`, `ADR-015`, `ADR-019`, `ADR-020`, `ADR-021`; `RFC-004`, `RFC-201`, `RFC-400`

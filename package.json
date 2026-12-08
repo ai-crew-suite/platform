@@ -9,11 +9,14 @@
   "packageManager": "yarn@4.18.1",
   "workspaces": [
     "packages/*",
-    "plugins/**/*"
+    "plugins/*",
+    "plugins/**/*",
+    "apps/*"
   ],
   "scripts": {
     "build": "turbo run build",
     "clean": "turbo clean",
+    "depcruise": "depcruise --config .dependency-cruiser.cjs packages/workflow-core/src packages/reasoning-core/src packages/temporal-adapter/src packages/storage-postgres/src packages/memory-adapter/src packages/model-adapter/src packages/capability-adapter/src plugins/platform-backend/src plugins/platform/src apps/execution-worker/src apps/token-broker/src",
     "lint": "turbo run lint",
     "start": "backstage-cli workbench compose start",
     "stop": "backstage-cli workbench compose stop",
@@ -27,9 +30,8 @@
   },
   "devDependencies": {
     "@ai-crew-suite/crew-cli": "catalog:dev",
-    "@ai-crew-suite/crew-cli": "catalog:dev",
-    "@ai-crew-suite/dependencies-frontend": "catalog:dev",
     "@ai-crew-suite/dependencies-backend": "catalog:dev",
+    "@ai-crew-suite/dependencies-frontend": "catalog:dev",
     "@ai-crew-suite/typescript-shared-config": "catalog:dev",
     "@backstage/cli": "backstage:^",
     "@backstage/cli-defaults": "backstage:^",
@@ -37,9 +39,17 @@
     "@backstage/config": "backstage:^",
     "@changesets/cli": "catalog:dev",
     "@playwright/test": "catalog:dev",
+    "@standard-schema/spec": "catalog:dev",
     "@types/node": "catalog:dev",
+    "@typescript-eslint/eslint-plugin": "catalog:dev",
+    "@typescript-eslint/parser": "catalog:dev",
+    "dependency-cruiser": "catalog:dev",
+    "eslint": "catalog:dev",
+    "eslint-plugin-boundaries": "catalog:dev",
     "storybook": "catalog:dev",
-    "typescript": "catalog:dev"
+    "turbo": "catalog:dev",
+    "typescript": "catalog:dev",
+    "vitest": "catalog:dev"
   },
   "resolutions": {
     "@types/node": "^26.1.1",
