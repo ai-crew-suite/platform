@@ -60,7 +60,7 @@ docs/
 
 ```markdown
 MODE: SUBSYSTEM
-PRIMARY: docs/discovery/05-context-memory-and-rag.md
+PRIMARY: docs/discovery/06-backstage-control-plane.md
 WRITE FILES: YES
 
 You are specifying **AI Crew Suite**, a greenfield agentic workflow platform for Backstage. Follow the precedence rules and instructions below strictly.
@@ -82,7 +82,7 @@ All 11 RFCs (`RFC-001`–`RFC-501`) are now **Accepted** and backed by 21 **Acce
 
 ## MODE: SUBSYSTEM
 
-Create or update **ONLY** the target requirements file corresponding to `PRIMARY` (e.g., `docs/requirements/05-context-memory-and-rag.md`). Do NOT edit `docs/adr/*`, `docs/rfc/*`, or other `docs/requirements/*` files in this pass.
+Create or update **ONLY** the target requirements file corresponding to `PRIMARY` (e.g., `docs/requirements/06-backstage-control-plane.md`). Do NOT edit `docs/adr/*`, `docs/rfc/*`, or other `docs/requirements/*` files in this pass.
 
 1. **Read & Ground:**
    - Read `PRIMARY` in bounded sections.
