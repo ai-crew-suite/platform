@@ -1,7 +1,5 @@
 # Planning
 
-You should **generate structured requirements and architectural decision records (ADRs) first** before attempting an implementation plan.
-
 ## ~~Phase 1: Triage & Normalize Raw Notes~~
 
 ## ~~Phase 2: Resolve Scope, RFCs, Requirements & ADRs (The "Contract" Layer)~~
@@ -53,48 +51,47 @@ docs/
 - **`05-context-memory-and-rag.md`** (`SessionStore`, `CheckpointStore`, `Mem0` lifecycle, pre-compaction staging, `projectionVersion`)
 - **`06-backstage-control-plane.md`** (Client-only control plane, Revision Catalog, `POST /runs` & keyset `GET /runs`, SSE protocol, Run Inspector UI projections, closed 3-endpoint internal API)
 
-## Implementation Plan Prompts
-
-### `00-IMPLEMENTATION-PLAN.md`
-
 ```markdown
-MODE: IMPLEMENTATION_PLAN (MASTER — LAYERS 0, 1, 3 & WORKSTREAM INDEX)
-OUTPUT: docs/implementation/00-IMPLEMENTATION-PLAN.md
+MODE: WORKSTREAM_PLAN
+WORKSTREAM: W01
+OUTPUT: docs/implementation/01-authoring-sdk.md
 WRITE FILES: YES
 
-You are designing the **Layered Implementation Plan** for **AI Crew Suite**, a greenfield agentic workflow platform for Backstage. Ground every task, package boundary, and verification gate strictly in our accepted specifications:
-- `docs/requirements/RELEASE-SCOPE.md`
-- `docs/requirements/01-workflow-authoring-sdk.md` through `07-nfrs-security-observability.md`
-- `docs/adr/ADR-001` through `ADR-021`
-- `docs/rfc/RFC-001` through `RFC-501`
+You are authoring the detailed **Layer 2 Workstream Implementation Plan** for **W01 (`docs/implementation/01-authoring-sdk.md`)** in **AI Crew Suite**, grounded strictly in:
+- `docs/implementation/00-IMPLEMENTATION-PLAN.md` (`CF-12` package layout, Layer 0 `L0.1`–`L0.6` contracts/DDL, Layer 1 `workbench` walking skeleton, and the `W01` row and `REQ-###` Coverage Matrix)
+- Every `REQ-###` assigned to `W01` in `00-IMPLEMENTATION-PLAN.md` (`REQ-100`–`REQ-107`, `REQ-110`–`REQ-134`, `REQ-137`, and `REQ-051` — 35 Launch requirements total)
+- The governing Accepted ADRs (`ADR-004`, `ADR-017`, `ADR-018`, `ADR-019`) and Accepted RFCs (`RFC-001`, `RFC-003`)
 
-Do NOT modify `docs/discovery/*`, `docs/requirements/*`, `docs/rfc/*`, or `docs/adr/*`.
+Do NOT modify `docs/implementation/00-IMPLEMENTATION-PLAN.md`, `docs/requirements/*`, `docs/adr/*`, `docs/rfc/*`, or `docs/discovery/*`. Create/update **ONLY** `docs/implementation/01-authoring-sdk.md`.
 
-## Project & Architectural Constraints
-- **Greenfield:** Zero legacy LangGraph migrations or backwards-compatibility shims.
-- **Locked Topology (`ADR-020` / `SD-02`):** Client-only Backstage control plane + dedicated out-of-process Temporal worker pools + external Temporal service (Docker Compose locally) + isolated `B2` Token Broker (`ADR-021`) + PostgreSQL (`RunStore`, `SessionStore`, `CheckpointStore`, `FinOpsLedgerStore`, `RevisionCatalogStore`, `AuditLogSink`) + `Mem0` (`ADR-006`).
-- **Four-Zone Dependency Rule (`ADR-019`):** Enforce Zone A (`@opentelemetry/api` + Standard Schema/internal Zod only; zero framework `import type`), Zone B (`import type` from `ai`/`@ai-sdk/provider` only), Zone C (adapters), and Zone D (composition roots: Backstage backend, execution worker, token broker).
-- **Scope Discipline:** Include ONLY `Scope: Launch` requirements (`3.*` Launch capabilities). Explicitly exclude `DF-*`, `SD-*` (deferred), and `OOS-*` items.
+### Deliverables in `docs/implementation/01-authoring-sdk.md`
+1. **Workstream Scope & `REQ-###` Coverage Table:**
+   - List all 35 `REQ-###` IDs assigned to `W01` in `00-IMPLEMENTATION-PLAN.md` (`REQ-100`–`REQ-107`, `REQ-110`–`REQ-134`, `REQ-137`, `REQ-051`), confirming 100% coverage and mapping each to its target workspace package(s) (`@ai-crew-suite/workflow-core`, etc.) and `ADR-019` Zone (`A`/`B`/`C`/`D`).
+2. **Prerequisites & Consumed Layer 0 / Layer 1 Contracts:**
+   - Exact Layer 0 interfaces, schemas, error codes, and Layer 1 `workbench` fixtures consumed by `W01`, plus downstream integration handoffs to `W02` and `W06`.
+3. **Ordered Implementation Tasks (Phased & Atomic):**
+   - Break `W01` into small, ordered, single-responsibility engineering tasks. For each task specify:
+     - **Task ID & Title**
+     - **Target Package & File Paths** (enforcing `ADR-019` Zone A zero-framework boundaries, `Clock`/`IdGenerator` injection, and no `.addInterceptor()`)
+     - **Covered `REQ-###` IDs & Governing `ADR-###`/`RFC-###` Rules**
+     - **Implementation Details & Edge-Case Guards** (path-aware state inference, explicit loop exits, `no_branch_matched` closed exclusive routing, `.extend({ authoring?, execution?, events? })` validate/annotate-only authoring rules, `.configureVersion` migration declarations, human gates, helpers, streaming, schedule declarations, typed prompts/packs, and offline author test harness)
+4. **Verification & Acceptance Test Matrix:**
+   - Carry forward the `Verification` scenario, expected result, failure behavior, and method for **every** assigned `REQ-###` (`35/35`), including negative type-level and compile-time fixture tests (`Unit`, `Contract`, and `workbench` `Integration` where applicable).
 
-## Deliverables in `docs/implementation/00-IMPLEMENTATION-PLAN.md`
-
-1. **Monorepo Package & Directory Layout (`CF-12` Resolution):**
-   - Define concrete workspace packages mapped cleanly to `ADR-019` Zones A–D and `ADR-020` process roles (e.g., core portable contracts/SDK, reasoning core, storage/model/capability adapters, Backstage backend & frontend plugins, dedicated execution worker, B2 token broker), specifying allowed dependencies and architecture lint gates (`3.7.PL-17`, noting shared lint-repo standardization as a tracked follow-up).
-2. **Layer 0 — Core Contracts, Schemas, Error Taxonomy & Fluent Builder Surface:**
-   - Ordered implementation tasks for Zone A & Zone B pure contracts: `graphIR` & `DefinitionManifest` (`ADR-018`), fluent workflow builder (`.addStep`, `.addChoice`, `.addParallelForEach`, `.extend`, `.compile()` — `ADR-017`/`ADR-019`), `PlatformError` & versioned shape-based `NodeErrorEnvelope` (`ADR-014`), `CapabilityGateway` `stage/invoke/commit` & `TokenBroker` / `RunIdentity` ports (`ADR-007`/`ADR-015`/`ADR-021`), `RunStore` / `run_events` / `FinOpsLedgerStore` / `AuditLogSink` / `SessionStore` / `CheckpointStore` ports (`ADR-006`/`ADR-009`/`ADR-010`), and PostgreSQL DDL migrations (with `tenant_id NOT NULL`, RLS policies, monotonic triggers, and composite indexes).
-   - Include unit/contract test gates (zero Temporal/LLM/DB runtime required for Zone A/B tests).
-3. **Layer 1 — Out-of-Process Walking Skeleton (Vertical Slice on `workbench` Compose Stack):**
-- Wire the minimal end-to-end vertical slice into the existing external **`workbench` repository** (which already provides the Docker Compose stack for PostgreSQL, external Temporal server, and Backstage server host—do not create a duplicate Compose stack):
-  - Configure `workbench` to load the new Backstage backend and frontend plugins (`plugins/agent-orchestrator-backend`, `plugins/agent-orchestrator`) and add service definitions / dev-runner targets for the dedicated execution worker (`apps/execution-worker`) and `B2` Token Broker (`apps/token-broker`) connecting to `workbench`'s external Temporal and PostgreSQL instances.
-  - Apply Layer 0 PostgreSQL DDL migrations (`RunStore`, `run_events`, `RevisionCatalogStore`, `AuditLogSink`, `FinOpsLedgerStore`, `CredentialStore`) against `workbench` PostgreSQL.
-  - Build and run one 2-step fluent workflow (`author` step + `synthetic capability` step) compiled into `DefinitionManifest` + worker bundle (`activityInfo()` smoke test passing), executing worker boot manifest registration (`POST /internal/v1/revisions/register`) → `POST /runs` admission (`accepted_locally → dispatching → dispatch_confirmed → running`) → Pinned Worker Versioning execution → `run_events` SSE stream to Backstage Run Inspector.
-4. **Layer 2 — Subsystem Expansion Index (Workstream Breakdown):**
-   - Partition all remaining `Scope: Launch` `REQ-###` IDs across cohesive Layer 2 implementation workstream files (`01`–`06` or grouped workstream docs) with explicit dependency ordering and a **100% `REQ-###` Coverage Matrix** proving every `Scope: Launch` `REQ-###` in `docs/requirements/01`–`07` is assigned to Layer 0, Layer 1, or a specific Layer 2 workstream.
-5. **Layer 3 — Pre-GA Verification Spikes & V1 Failure-Mode E2E Gates:**
-   - Explicitly schedule and specify acceptance criteria for the 3 mandatory pre-GA spikes (`ADR-003` OTLP Langfuse attribute mapping, `ADR-020` Q8 Temporal Worker Versioning `PINNED` + `continueAsNew` upgrade, `ADR-021` Q4/Q10 Backstage OAuth refresh & internal plugin filtering) alongside hermetic compiled-bundle E2E verification (`WB36`: replay compatibility `WB18`, parked-snapshot deploy compatibility `WB28`, uncertain dispatch reconciliation `WB33`, cross-tenant isolation matrix `WB38`, and multiplicative budget caps `WB40`).
+### Verification
+Verify that all 35 `REQ-###` IDs assigned to `W01` in `00-IMPLEMENTATION-PLAN.md` appear in both the Coverage Table and at least one Task + Test case, and that no `DF-*` / `SD-*` (deferred) / `OOS-*` scope was pulled in.
 ```
 
+Now you are ready to generate the **six Layer 2 workstream files** in fresh Cline sessions on **Standard** effort, using the exact filenames defined in `00-IMPLEMENTATION-PLAN.md §4`:
 
+1. `docs/implementation/01-authoring-sdk.md` (**W01**)
+2. `docs/implementation/02-durable-execution.md` (**W02**)
+3. `docs/implementation/03-reasoning-runtime.md` (**W03**)
+4. `docs/implementation/04-capability-and-broker.md` (**W04**)
+5. `docs/implementation/05-persistence-memory-rag.md` (**W05**)
+6. `docs/implementation/06-backstage-control-plane.md` (**W06**)
+
+Here is the exact Pass B (`MODE: WORKSTREAM_PLAN`) prompt pre-configured for **W01 (`docs/implementation/01-authoring-sdk.md`)**—and for W02–W06 you just swap the `WORKSTREAM:` and `OUTPUT:` lines.
 
 ## Codes
 
