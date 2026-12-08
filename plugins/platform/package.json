@@ -10,7 +10,12 @@
     }
   },
   "dependencies": {
-    "@ai-crew-suite/workflow-core": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*",
+    "@backstage/core-components": "backstage:^",
+    "@backstage/frontend-plugin-api": "backstage:^",
+    "@material-ui/core": "catalog:prod",
+    "@types/react": "18.3.12",
+    "react": "catalog:prod"
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",

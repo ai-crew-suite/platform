@@ -10,7 +10,15 @@
     }
   },
   "dependencies": {
-    "@ai-crew-suite/workflow-core": "workspace:*"
+    "@ai-crew-suite/storage-postgres": "workspace:*",
+    "@ai-crew-suite/temporal-adapter": "workspace:*",
+    "@ai-crew-suite/workflow-core": "workspace:*",
+    "@backstage/backend-plugin-api": "backstage:^",
+    "@backstage/config": "backstage:^",
+    "@types/express": "catalog:dev",
+    "@types/pg": "8.15.6",
+    "express": "catalog:prod",
+    "pg": "catalog:prod"
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",
