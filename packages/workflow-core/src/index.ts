@@ -18,3 +18,6 @@ export * from './ir/schema.js';
 export * from './ir/validate.js';
 export * from './ports/determinism.js';
 export * from './builder/workflow-builder.js';
+export * from './errors/taxonomy.js';
+export * from './errors/platform-error.js';
+export * from './errors/node-error-envelope.js';
