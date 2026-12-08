@@ -236,6 +236,35 @@ export interface CapabilityGatewayOptions {
   readonly singleShotWrites?: ReadonlySet<string>;
   readonly now?: () => number;
   readonly stageTtlMs?: number;
+  readonly effectLedgerStore?: EffectLedgerStore;
+}
+
+/** Durable external-effect outcome contract used across worker replicas. */
+export interface EffectLedgerStore {
+  get(input: {
+    readonly tenantId: string;
+    readonly logicalRunId: string;
+    readonly operationKey: string;
+  }): Promise<{
+    readonly status: 'pending' | 'committed' | 'effect_outcome_unknown' | 'failed';
+    readonly payloadDigest: string;
+    readonly receiptId?: string;
+    readonly outcome: unknown;
+    readonly attempt: number;
+    readonly version: number;
+  } | undefined>;
+  settle(input: {
+    readonly tenantId: string;
+    readonly logicalRunId: string;
+    readonly operationKey: string;
+    readonly status: 'pending' | 'committed' | 'effect_outcome_unknown' | 'failed';
+    readonly payloadDigest: string;
+    readonly receiptId?: string;
+    readonly outcome: unknown;
+    readonly attempt: number;
+    readonly version: number;
+    readonly expectedVersion: number;
+  }): Promise<'ok' | 'conflict'>;
 }
 
 interface StagedOperation {
@@ -437,6 +466,28 @@ export class CapabilityGateway {
   ): Promise<CapabilityReceipt> {
     await this.authorize(action, descriptor, intent, args, origin);
     const key = this.operationKey(descriptor, intent, payloadDigest);
+    const ledgerKey = {
+      tenantId: intent.tenantRef,
+      logicalRunId: intent.runId,
+      operationKey: key,
+    };
+    const ledger = this.options?.effectLedgerStore;
+    if (ledger) {
+      const persisted = await ledger.get(ledgerKey);
+      if (persisted?.status === 'committed') {
+        return Object.freeze({
+          receiptId: persisted.receiptId ?? `receipt-${intent.operationKey}`,
+          capabilityId: descriptor.capabilityId,
+          intent,
+          payloadDigest,
+          outcome: 'already_committed',
+          committedAt: new Date((this.options?.now ?? Date.now)()).toISOString(),
+        });
+      }
+      if (persisted?.status === 'effect_outcome_unknown') {
+        throw new CapabilityEffectOutcomeUnknownError('prior attempt has unknown outcome');
+      }
+    }
     const prior = this.committed.get(key);
     if (prior) {
       return Object.freeze({ ...prior, outcome: 'already_committed' });
@@ -449,11 +500,36 @@ export class CapabilityGateway {
       return pending;
     }
     const dispatchPromise = (async (): Promise<CapabilityReceipt> => {
+      let pendingVersion = 0;
+      if (ledger && descriptor.effectClass !== 'read') {
+        const persisted = await ledger.get(ledgerKey);
+        pendingVersion = persisted?.version ?? 0;
+        await ledger.settle({
+          ...ledgerKey,
+          status: 'pending',
+          payloadDigest,
+          outcome: {},
+          attempt: intent.attempt,
+          version: pendingVersion + 1,
+          expectedVersion: pendingVersion,
+        });
+      }
       try {
         await this.invoker(descriptor, intent, args);
       } catch (error) {
         if (descriptor.effectClass !== 'read') {
           this.uncertain.add(key);
+          if (ledger) {
+            await ledger.settle({
+              ...ledgerKey,
+              status: 'effect_outcome_unknown',
+              payloadDigest,
+              outcome: { uncertain: true },
+              attempt: intent.attempt,
+              version: pendingVersion + 2,
+              expectedVersion: pendingVersion + 1,
+            });
+          }
           throw new CapabilityEffectOutcomeUnknownError(error);
         }
         throw error;
@@ -466,6 +542,18 @@ export class CapabilityGateway {
         outcome: 'committed',
         committedAt: new Date((this.options?.now ?? Date.now)()).toISOString(),
       });
+      if (ledger && descriptor.effectClass !== 'read') {
+        await ledger.settle({
+          ...ledgerKey,
+          status: 'committed',
+          payloadDigest,
+          receiptId: receipt.receiptId,
+          outcome: { committed: true },
+          attempt: intent.attempt,
+          version: pendingVersion + 2,
+          expectedVersion: pendingVersion + 1,
+        });
+      }
       this.committed.set(key, receipt);
       return receipt;
     })();

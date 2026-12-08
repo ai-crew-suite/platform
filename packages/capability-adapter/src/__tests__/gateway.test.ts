@@ -116,6 +116,70 @@ function options(overrides: {
 }
 
 describe('CapabilityGateway', () => {
+  it('persists committed and uncertain effects across gateway instances', async () => {
+    const records = new Map<string, {
+      readonly status: 'pending' | 'committed' | 'effect_outcome_unknown' | 'failed';
+      readonly payloadDigest: string;
+      readonly receiptId?: string;
+      readonly outcome: unknown;
+      readonly attempt: number;
+      readonly version: number;
+    }>();
+    const effectLedger = {
+      get: async (input: { readonly tenantId: string; readonly logicalRunId: string; readonly operationKey: string }) =>
+        records.get(`${input.tenantId}:${input.logicalRunId}:${input.operationKey}`),
+      settle: async (input: {
+        readonly tenantId: string;
+        readonly logicalRunId: string;
+        readonly operationKey: string;
+        readonly status: 'pending' | 'committed' | 'effect_outcome_unknown' | 'failed';
+        readonly payloadDigest: string;
+        readonly receiptId?: string;
+        readonly outcome: unknown;
+        readonly attempt: number;
+        readonly version: number;
+        readonly expectedVersion: number;
+      }) => {
+        const key = `${input.tenantId}:${input.logicalRunId}:${input.operationKey}`;
+        const compact = {
+          status: input.status,
+          payloadDigest: input.payloadDigest,
+          ...(input.receiptId === undefined ? {} : { receiptId: input.receiptId }),
+          outcome: input.outcome,
+          attempt: input.attempt,
+          version: input.version,
+        };
+        records.set(key, compact);
+        return 'ok' as const;
+      },
+    };
+    let calls = 0;
+    const write = descriptor('write');
+    const first = new CapabilityGateway(
+      CapabilityRegistry.boot([write]),
+      runStore(),
+      async () => { calls += 1; throw new Error('after send'); },
+      { ...options(), singleShotWrites: new Set(['example.action']), effectLedgerStore: effectLedger },
+    );
+    await expect(first.invoke(
+      write,
+      intent(),
+      { resourceId: 'resource-1' },
+    )).rejects.toBeInstanceOf(CapabilityEffectOutcomeUnknownError);
+
+    const second = new CapabilityGateway(
+      CapabilityRegistry.boot([write]),
+      runStore(),
+      async () => { calls += 1; },
+      { ...options(), singleShotWrites: new Set(['example.action']), effectLedgerStore: effectLedger },
+    );
+    await expect(second.invoke(
+      write,
+      intent(),
+      { resourceId: 'resource-1' },
+    )).rejects.toBeInstanceOf(CapabilityEffectOutcomeUnknownError);
+    expect(calls).toBe(1);
+  });
   it('fails closed without live policy and run-record binding', async () => {
     let dispatched = false;
     const gateway = new CapabilityGateway(

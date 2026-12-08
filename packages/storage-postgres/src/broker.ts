@@ -18,6 +18,7 @@ import type {
   ConnectionStatus,
   CredentialStore,
   EncryptedCredentialRecord,
+  KeyProtectionProvider,
 } from '@ai-crew-suite/workflow-core';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import { fromJson, inTenantTransaction, toJson } from './database.js';
@@ -73,6 +74,54 @@ function connectionMetadata(row: Record<string, unknown>): ConnectionMetadata {
 export class PostgresCredentialStore implements CredentialStore {
   constructor(private readonly pool: PgPool) {}
 
+  /** Acquires a cross-replica refresh lease or reports an active holder. */
+  async acquireRefreshLease(
+    tenantRef: string,
+    connectionId: string,
+    holderId: string,
+    generation: number,
+    leaseMs: number,
+  ): Promise<'acquired' | 'held'> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const inserted = await client.query(
+        `INSERT INTO public.credential_refresh_lease (
+           tenant_id, connection_id, holder_id, expires_at, generation
+         ) VALUES ($1,$2,$3,clock_timestamp() + ($4::bigint * interval '1 millisecond'),$5)
+         ON CONFLICT (tenant_id, connection_id) DO UPDATE
+           SET holder_id = EXCLUDED.holder_id,
+               expires_at = EXCLUDED.expires_at,
+               generation = EXCLUDED.generation
+           WHERE public.credential_refresh_lease.expires_at <= clock_timestamp()
+             AND public.credential_refresh_lease.generation <= EXCLUDED.generation
+         RETURNING holder_id`,
+        [tenantRef, connectionId, holderId, leaseMs, generation],
+      );
+      if (inserted.rowCount === 1) return 'acquired';
+      const held = await client.query(
+        `SELECT holder_id FROM public.credential_refresh_lease
+         WHERE tenant_id = $1 AND connection_id = $2
+           AND expires_at > clock_timestamp()`,
+        [tenantRef, connectionId],
+      );
+      return held.rows[0]?.['holder_id'] === holderId ? 'acquired' : 'held';
+    });
+  }
+
+  /** Releases a refresh lease only when the same replica still owns it. */
+  async releaseRefreshLease(
+    tenantRef: string,
+    connectionId: string,
+    holderId: string,
+  ): Promise<void> {
+    await inTenantTransaction(this.pool, tenantRef, async client => {
+      await client.query(
+        `DELETE FROM public.credential_refresh_lease
+         WHERE tenant_id = $1 AND connection_id = $2 AND holder_id = $3`,
+        [tenantRef, connectionId, holderId],
+      );
+    });
+  }
+
   async getMetadata(
     tenantRef: string,
     connectionId: string,
@@ -124,6 +173,63 @@ export class PostgresCredentialStore implements CredentialStore {
         wrappedKeyRef: toJson(wrapped),
       };
     });
+  }
+
+  /** Re-wraps a persisted credential DEK without changing payload ciphertext or AEAD context. */
+  async rewrapSecret(
+    tenantRef: string,
+    connectionId: string,
+    keyProvider: KeyProtectionProvider,
+  ): Promise<'ok' | 'not_found'> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `SELECT ciphertext, nonce, auth_tag, wrapped_dek, kek_id, kek_version, generation
+         FROM public.credential_payloads
+         WHERE tenant_id = $1 AND connection_id = $2 FOR UPDATE`,
+        [tenantRef, connectionId],
+      );
+      const row = result.rows[0];
+      if (!row) return 'not_found';
+      const wrapped: WrappedDekEnvelope = {
+        wrappedDek: Buffer.from(row['wrapped_dek'] as Uint8Array).toString('base64'),
+        kekId: String(row['kek_id']),
+        kekVersion: String(row['kek_version']),
+      };
+      const rewrapped = await keyProvider.rewrap(
+        {
+          keyId: wrapped.kekId,
+          ciphertext: wrapped.wrappedDek,
+        },
+        {
+          tenantRef: createTenantRef(tenantRef),
+          purpose: 'provider-credential',
+        },
+      );
+      const updated = await client.query(
+        `UPDATE public.credential_payloads
+         SET wrapped_dek = $3, kek_id = $4, kek_version = $5,
+             updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND connection_id = $2
+         RETURNING generation`,
+        [
+          tenantRef,
+          connectionId,
+          Buffer.from(rewrapped.ciphertext, 'base64'),
+          rewrapped.keyId,
+          rewrapped.keyId,
+        ],
+      );
+      return updated.rowCount === 1 ? 'ok' : 'not_found';
+    });
+  }
+
+  /** Alias for composition roots that describe the operation as KEK rewrap. */
+  async rewrapCredentialSecret(
+    tenantRef: string,
+    connectionId: string,
+    keyProvider: KeyProtectionProvider,
+  ): Promise<'ok' | 'not_found'> {
+    return this.rewrapSecret(tenantRef, connectionId, keyProvider);
   }
 
   async compareAndSwapSecret(

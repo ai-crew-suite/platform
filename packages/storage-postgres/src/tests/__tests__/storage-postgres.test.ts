@@ -74,4 +74,14 @@ describe('storage-postgres DDL contracts', () => {
     expect(sql).toMatch(/CREATE ROLE app_runtime LOGIN NOINHERIT .*NOBYPASSRLS/);
     expect(sql).toMatch(/CREATE ROLE token_broker LOGIN NOINHERIT .*NOBYPASSRLS/);
   });
+
+  it('includes durable W04 effect, approval, OAuth and refresh CAS surfaces', () => {
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.capability_effect_ledger/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.approval_requests/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.approval_decisions/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.oauth_consents/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.credential_refresh_lease/);
+    expect(sql).toMatch(/effect_outcome_unknown/);
+    expect(sql).toMatch(/approver_principal_id/);
+  });
 });

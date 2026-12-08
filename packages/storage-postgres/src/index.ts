@@ -61,6 +61,8 @@ import {
 } from './database.js';
 import type { PgClient, PgPool } from './database.js';
 
+export * from './w04.js';
+
 interface RunDbRow extends Record<string, unknown> {
   tenant_id: string;
   run_id: string;

@@ -29,6 +29,7 @@ export interface CredentialIntent {
   readonly capabilityId: string;
   readonly standing: StandingMode;
   readonly connectionId?: string;
+  readonly providerAccountId?: string;
   readonly destination: {
     readonly providerInstanceId: string;
     readonly origin: string;
@@ -165,6 +166,23 @@ export interface CredentialStore {
     status: ConnectionStatus,
   ): Promise<void>;
   purge(tenantRef: TenantRef, connectionId: string): Promise<void>;
+  acquireRefreshLease?(
+    tenantRef: TenantRef,
+    connectionId: string,
+    holderId: string,
+    generation: number,
+    leaseMs: number,
+  ): Promise<'acquired' | 'held'>;
+  releaseRefreshLease?(
+    tenantRef: TenantRef,
+    connectionId: string,
+    holderId: string,
+  ): Promise<void>;
+  rewrapSecret?(
+    tenantRef: TenantRef,
+    connectionId: string,
+    keyProvider: KeyProtectionProvider,
+  ): Promise<'ok' | 'not_found'>;
 }
 
 /** Provider-neutral credential exchange extension seam. */

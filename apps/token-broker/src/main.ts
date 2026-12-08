@@ -25,6 +25,7 @@ import type {
   CredentialExchangeAdapter,
   CredentialIntent,
   CredentialStore,
+  KeyProtectionProvider,
   RunRecord,
   RunStore,
   TenantRef,
@@ -75,6 +76,7 @@ export function createTokenBrokerApp(options: {
   readonly credentialStore?: CredentialStore;
   readonly exchangeAdapter: CredentialExchangeAdapter;
   readonly auditLogSink?: AuditLogSink;
+  readonly keyProtectionProvider?: KeyProtectionProvider;
   readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
   readonly authenticateBreakGlass?: TokenBrokerWorkloadAuthenticator;
   readonly engine?: TokenBrokerEngine;
@@ -196,6 +198,38 @@ export function createTokenBrokerApp(options: {
     });
     response.status(200).json({ status: 'revoked' });
   }));
+  app.post('/internal/v1/admin/credentials/rewrap', route(async (request, response) => {
+    if (!await authenticateBreakGlass(request)) {
+      response.status(401).json({ code: 'UNAUTHENTICATED' });
+      return;
+    }
+    const body = request.body as {
+      readonly tenantRef?: unknown;
+      readonly connectionId?: unknown;
+    };
+    if (
+      typeof body?.tenantRef !== 'string' ||
+      typeof body.connectionId !== 'string' ||
+      !options.keyProtectionProvider ||
+      !credentialStore.rewrapSecret
+    ) {
+      response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
+      return;
+    }
+    let tenantRef: ReturnType<typeof createTenantRef>;
+    try {
+      tenantRef = createTenantRef(body.tenantRef);
+    } catch {
+      response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
+      return;
+    }
+    const result = await credentialStore.rewrapSecret(
+      tenantRef,
+      body.connectionId,
+      options.keyProtectionProvider,
+    );
+    response.status(result === 'ok' ? 200 : 404).json({ status: result });
+  }));
   app.use((
     error: unknown,
     _request: Request,
@@ -218,6 +252,7 @@ export async function startTokenBroker(options: {
   readonly credentialStore?: CredentialStore;
   readonly exchangeAdapter: CredentialExchangeAdapter;
   readonly auditLogSink?: AuditLogSink;
+  readonly keyProtectionProvider?: KeyProtectionProvider;
   readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
   readonly authenticateBreakGlass?: TokenBrokerWorkloadAuthenticator;
 }): Promise<Server> {

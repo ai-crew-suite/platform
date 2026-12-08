@@ -32,6 +32,7 @@ import {
 import type { RunBindingStore } from '../index.js';
 
 export * from './local-node-crypto-key-provider.js';
+export * from './adapters.js';
 
 /** Broker-side engine options. */
 export interface TokenBrokerEngineOptions {
@@ -139,6 +140,13 @@ export class TokenBrokerEngine implements TokenBroker {
     if (standingKind(intent.standing) === 'user' && !metadata) {
       return { status: 'denied', reason: 'binding_mismatch' };
     }
+    if (
+      metadata &&
+      intent.providerAccountId !== undefined &&
+      metadata.providerAccountId !== intent.providerAccountId
+    ) {
+      throw new TypeError('ACCOUNT_MISMATCH_ON_RECONNECT');
+    }
     if (metadata &&
         (metadata.tenantRef !== intent.tenantRef ||
          !samePrincipal(metadata.principal, intent.principal) ||
@@ -155,20 +163,68 @@ export class TokenBrokerEngine implements TokenBroker {
     ) {
       return { status: 'denied', reason: 'destination_not_bound' };
     }
-    const exchanged = await this.options.exchangeAdapter.exchange(intent, signal);
-    if (exchanged.status !== 'granted') {
-      return exchanged;
+    const holderId = randomUUID();
+    if (
+      standingKind(intent.standing) === 'user' &&
+      intent.connectionId &&
+      this.options.credentialStore.acquireRefreshLease
+    ) {
+      const refreshMetadata = await this.options.credentialStore.getMetadata(
+        intent.tenantRef,
+        intent.connectionId,
+      );
+      if (!refreshMetadata || refreshMetadata.status !== 'connected') {
+        return {
+          status: 'access_lost',
+          reason: refreshMetadata?.status === 'expired' ? 'expired_no_refresh' : 'refresh_rejected',
+          connectionId: intent.connectionId,
+        };
+      }
+      const lease = await this.options.credentialStore.acquireRefreshLease(
+        intent.tenantRef,
+        intent.connectionId,
+        holderId,
+        refreshMetadata.generation,
+        this.options.leaseMs ?? 30_000,
+      );
+      if (lease === 'held') {
+        const rechecked = await this.options.credentialStore.getMetadata(
+          intent.tenantRef,
+          intent.connectionId,
+        );
+        if (!rechecked || rechecked.generation !== refreshMetadata.generation) {
+          return {
+            status: 'access_lost',
+            reason: 'refresh_rejected',
+            connectionId: intent.connectionId,
+          };
+        }
+      }
     }
-    const expiresAt = exchanged.credential.expiresAt;
-    return {
-      status: 'granted',
-      credential: createSecretEnvelope(
-        exchanged.credential.referenceId,
-        intent.destination.origin,
+    try {
+      const exchanged = await this.options.exchangeAdapter.exchange(intent, signal);
+      if (exchanged.status !== 'granted') {
+        return exchanged;
+      }
+      const expiresAt = exchanged.credential.expiresAt;
+      return {
+        status: 'granted',
+        credential: createSecretEnvelope(
+          exchanged.credential.referenceId,
+          intent.destination.origin,
+          expiresAt,
+        ),
         expiresAt,
-      ),
-      expiresAt,
-    };
+      };
+    } finally {
+      if (intent.connectionId && this.options.credentialStore.releaseRefreshLease) {
+        await this.options.credentialStore.releaseRefreshLease(
+          intent.tenantRef,
+          intent.connectionId,
+          holderId,
+        );
+      }
+    }
   }
 }
 
