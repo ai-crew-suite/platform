@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS public.runs (
   temporal_run_id TEXT,
   current_step_id TEXT,
   last_event_seq BIGINT NOT NULL DEFAULT 0 CHECK (last_event_seq >= 0),
+  last_milestone_seq BIGINT NOT NULL DEFAULT 0 CHECK (last_milestone_seq >= 0),
   terminal_outcome TEXT CHECK (terminal_outcome IN ('completed', 'failed', 'cancelled', 'timed_out')),
   created_at_utc TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   updated_at_utc TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
@@ -171,18 +172,19 @@ AS $$
 DECLARE
   latest_seq BIGINT;
 BEGIN
-  PERFORM 1 FROM public.runs
+  SELECT last_milestone_seq INTO latest_seq
+  FROM public.runs
   WHERE tenant_id = NEW.tenant_id AND run_id = NEW.run_id
   FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'run_milestone_parent_missing';
   END IF;
-  SELECT COALESCE(MAX(seq), 0) INTO latest_seq
-  FROM public.run_milestones
-  WHERE tenant_id = NEW.tenant_id AND run_id = NEW.run_id;
   IF NEW.seq <> latest_seq + 1 THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'run_milestone_sequence_conflict';
   END IF;
+  UPDATE public.runs
+  SET last_milestone_seq = NEW.seq
+  WHERE tenant_id = NEW.tenant_id AND run_id = NEW.run_id;
   RETURN NEW;
 END
 $$;

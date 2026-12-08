@@ -441,8 +441,9 @@ export class PostgresRunStore implements RunStore {
         artifactRef = artifact.artifactId;
       }
       const latest = await client.query<{ next_seq: string }>(
-        `SELECT (COALESCE(MAX(seq), 0) + 1)::text AS next_seq
-         FROM public.run_milestones WHERE tenant_id = $1 AND run_id = $2`,
+        `SELECT (last_milestone_seq + 1)::text AS next_seq
+         FROM public.runs
+         WHERE tenant_id = $1 AND run_id = $2`,
         [tenantRef, runId],
       );
       const seq = Number(latest.rows[0]!.next_seq);
@@ -491,7 +492,92 @@ export class PostgresRunStore implements RunStore {
           toJson(event.payload),
         ],
       );
+      await client.query(
+        `SELECT pg_notify(
+           'ai_crew_run_events',
+           $1
+         )`,
+        [toJson({
+          tenantId: event.tenantRef,
+          runId: event.runId,
+          seq: event.seq,
+          eventId: event.eventId,
+          occurrenceId: event.occurrenceId ?? null,
+        })],
+      );
       return mapEvent(inserted.rows[0]!);
+    });
+  }
+
+  /** Atomically allocates the next durable sequence under the run row lock. */
+  async appendNextEvent(
+    event: Omit<RunEventEnvelope, 'seq'>,
+  ): Promise<RunEventEnvelope> {
+    return inTenantTransaction(this.pool, event.tenantRef, async client => {
+      const run = await client.query<{ last_event_seq: string | number }>(
+        `SELECT last_event_seq FROM public.runs
+         WHERE tenant_id = $1 AND run_id = $2
+         FOR UPDATE`,
+        [event.tenantRef, event.runId],
+      );
+      if (run.rows[0] === undefined) {
+        throw new Error('Cannot append an event to a missing run');
+      }
+      const seq = Number(run.rows[0]['last_event_seq']) + 1;
+      const result = await client.query<Record<string, unknown>>(
+        `INSERT INTO public.run_events (
+           tenant_id, run_id, seq, event_version, event_id, logical_run_id,
+           timestamp_utc, category, event_type, occurrence_id, step_id, payload_json
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+         RETURNING *`,
+        [
+          event.tenantRef,
+          event.runId,
+          seq,
+          event.eventVersion,
+          event.eventId,
+          event.logicalRunId,
+          event.timestampIso,
+          event.category,
+          event.type,
+          event.occurrenceId ?? null,
+          event.stepId ?? null,
+          toJson(event.payload),
+        ],
+      );
+      await client.query(
+        `SELECT pg_notify('ai_crew_run_events', $1)`,
+        [toJson({
+          tenantId: event.tenantRef,
+          runId: event.runId,
+          seq,
+          eventId: event.eventId,
+          occurrenceId: event.occurrenceId ?? null,
+        })],
+      );
+      return mapEvent(result.rows[0]!);
+    });
+  }
+
+  /** Persists an intentional sequence gap, allowing contiguous replay to discharge it. */
+  async abandonSequence(
+    tenantRef: string,
+    runId: string,
+    seqFrom: number,
+    seqTo: number,
+    reason: string,
+  ): Promise<void> {
+    if (!Number.isSafeInteger(seqFrom) || !Number.isSafeInteger(seqTo) || seqFrom > seqTo) {
+      throw new RangeError('Abandoned sequence range is invalid');
+    }
+    await inTenantTransaction(this.pool, tenantRef, async client => {
+      await client.query(
+        `INSERT INTO public.run_event_abandonments (
+           tenant_id, run_id, seq_from, seq_to, reason
+         ) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (tenant_id, run_id, seq_from, seq_to) DO NOTHING`,
+        [tenantRef, runId, seqFrom, seqTo, reason],
+      );
     });
   }
 
@@ -667,34 +753,51 @@ export class PostgresArtifactSink implements ArtifactSink {
   ): Promise<ArtifactMetadata | undefined> {
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
-        `SELECT sha256, byte_length, content_type
+        `SELECT sha256, byte_length, content_type, lifecycle_state, legal_hold
          FROM public.artifacts
-         WHERE tenant_id = $1 AND run_id = $2 AND artifact_id = $3`,
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3`,
         [tenantRef, runId, sha256],
       );
       const row = result.rows[0];
-      return row === undefined
-        ? undefined
-        : {
-            tenantRef,
-            runId,
-            sha256: String(row['sha256']),
-            byteLength: Number(row['byte_length']),
-            contentType: String(row['content_type']),
-          };
+      if (row === undefined || row['lifecycle_state'] === 'expired' ||
+          row['lifecycle_state'] === 'unavailable' || row['legal_hold'] === true) {
+        return undefined;
+      }
+      return {
+        tenantRef,
+        runId,
+        sha256: String(row['sha256']),
+        byteLength: Number(row['byte_length']),
+        contentType: String(row['content_type']),
+      };
     });
   }
 
   async read(tenantRef: string, runId: string, sha256: string): Promise<Uint8Array> {
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
-        `SELECT inline_bytes FROM public.artifacts
-         WHERE tenant_id = $1 AND run_id = $2 AND artifact_id = $3`,
+        `SELECT inline_bytes, sha256, byte_length, lifecycle_state, legal_hold
+         FROM public.artifacts
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3`,
         [tenantRef, runId, sha256],
       );
       const bytes = result.rows[0]?.['inline_bytes'];
-      if (!(bytes instanceof Uint8Array)) {
+      const row = result.rows[0];
+      if (
+        row === undefined ||
+        row['lifecycle_state'] === 'expired' ||
+        row['lifecycle_state'] === 'unavailable' ||
+        row['legal_hold'] === true ||
+        !(bytes instanceof Uint8Array)
+      ) {
         throw new Error('Artifact bytes are unavailable');
+      }
+      const actual = createHash('sha256').update(bytes).digest('hex');
+      if (
+        actual !== String(row['sha256']) ||
+        bytes.byteLength !== Number(row['byte_length'])
+      ) {
+        throw new Error('Artifact digest or length mismatch');
       }
       return new Uint8Array(bytes);
     });
@@ -746,6 +849,7 @@ export class PostgresFinOpsLedgerStore implements FinOpsLedgerStore {
       let freshSteps = 0n;
       let freshElapsed = 0n;
       let freshAttempts = 0n;
+      let freshReservation = false;
       for (const { request, amount } of additions) {
         if (amount < 0n) {
           throw new TypeError('Reservation cost must not be negative');
@@ -784,10 +888,27 @@ export class PostgresFinOpsLedgerStore implements FinOpsLedgerStore {
           continue;
         }
         freshAmount += amount;
+        freshReservation = true;
         freshTokens += count(request.maxTokens, 'maxTokens');
         freshSteps += count(request.steps, 'steps');
         freshElapsed += count(request.elapsedWallClockMs, 'elapsedWallClockMs');
         freshAttempts += count(request.attempts, 'attempts');
+      }
+
+      if (freshAmount >= 0n) {
+        const unknown = await client.query(
+          `SELECT COUNT(*)::text AS count
+           FROM public.finops_ledger
+           WHERE tenant_id = $1 AND logical_run_id = $2
+             AND entry_type = 'settlement' AND unknown_usage = TRUE`,
+          [scope.tenantRef, scope.logicalRunId],
+        );
+        if (
+            freshReservation &&
+          Number(String(unknown.rows[0]?.['count'] ?? '0')) >= 1
+        ) {
+          throw new PlatformError('FINOPS_UNKNOWN_USAGE_LIMIT');
+        }
       }
 
       const totals = await client.query(
@@ -1205,14 +1326,29 @@ export class PostgresAuditLogSink implements AuditLogSink {
         ],
       );
       if (inserted.rows[0] !== undefined) {
+        await client.query(
+          `INSERT INTO public.audit_archive_outbox (
+             tenant_id, audit_id
+           ) VALUES ($1, $2)
+           ON CONFLICT (tenant_id, audit_id) DO NOTHING`,
+          [entry.tenantRef, entry.eventId],
+        );
         return {
           durableRecordedAt: toIsoTimestamp(
             inserted.rows[0]['durable_recorded_at'] as Date | string,
           ),
         };
       }
+      await client.query(
+        `INSERT INTO public.audit_archive_outbox (
+           tenant_id, audit_id
+         ) VALUES ($1, $2)
+         ON CONFLICT (tenant_id, audit_id) DO NOTHING`,
+        [entry.tenantRef, entry.eventId],
+      );
       const existing = await client.query(
-        `SELECT durable_recorded_at, event_type, occurred_at, run_id, session_key, payload_json
+        `SELECT durable_recorded_at, worm_protected_at, worm_receipt_id,
+                event_type, occurred_at, run_id, session_key, payload_json
          FROM public.audit_log WHERE tenant_id = $1 AND audit_id = $2`,
         [entry.tenantRef, entry.eventId],
       );
@@ -1227,8 +1363,16 @@ export class PostgresAuditLogSink implements AuditLogSink {
       ) {
         throw new Error('Audit event id is already bound to different evidence');
       }
+      const durableRecordedAt = toIsoTimestamp(row['durable_recorded_at'] as Date | string);
+      if (row['worm_protected_at'] !== null && typeof row['worm_receipt_id'] === 'string') {
+        return {
+          durableRecordedAt,
+          wormProtectedAt: toIsoTimestamp(row['worm_protected_at'] as Date | string),
+          wormReceiptId: row['worm_receipt_id'],
+        };
+      }
       return {
-        durableRecordedAt: toIsoTimestamp(row['durable_recorded_at'] as Date | string),
+        durableRecordedAt,
       };
     });
   }
@@ -1315,6 +1459,193 @@ export class PostgresRevisionCatalogStore implements RevisionCatalogStore {
       manifest: fromJson<Readonly<Record<string, unknown>>>(row['manifest_json']),
       registeredAt: toIsoTimestamp(row['registered_at_utc'] as Date | string),
     };
+  }
+}
+
+/** Appends and reconciles transactional WORM archive deliveries independently of SQL intake. */
+export class PostgresArchiveOutbox {
+  constructor(private readonly pool: PgPool) {}
+
+  /** Returns pending rows so an archive worker can retry them idempotently. */
+  async listPending(tenantRef: string, limit = 100): Promise<readonly Record<string, unknown>[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new RangeError('Archive outbox limit must be positive');
+    }
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `SELECT tenant_id, audit_id, outbox_seq, delivery_status, attempt_count,
+                last_error, worm_receipt_id, worm_protected_at, created_at_utc
+         FROM public.audit_archive_outbox
+         WHERE tenant_id = $1 AND delivery_status IN ('pending', 'failed')
+         ORDER BY outbox_seq ASC LIMIT $2`,
+        [tenantRef, limit],
+      );
+      return result.rows;
+    });
+  }
+
+  /** Records a verified object-lock receipt and promotes the audit row to WORM-protected. */
+  async confirmReceipt(
+    tenantRef: string,
+    auditId: string,
+    receiptId: string,
+  ): Promise<boolean> {
+    if (receiptId.trim().length === 0) {
+      throw new TypeError('WORM receipt id must be non-empty');
+    }
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `UPDATE public.audit_log
+         SET worm_protected_at = clock_timestamp(), worm_receipt_id = $3
+         WHERE tenant_id = $1 AND audit_id = $2
+           AND worm_protected_at IS NULL
+         RETURNING audit_id`,
+        [tenantRef, auditId, receiptId],
+      );
+      if (result.rowCount !== 1) {
+        return false;
+      }
+      await client.query(
+        `UPDATE public.audit_archive_outbox
+         SET delivery_status = 'confirmed', worm_receipt_id = $3,
+             worm_protected_at = clock_timestamp()
+         WHERE tenant_id = $1 AND audit_id = $2`,
+        [tenantRef, auditId, receiptId],
+      );
+      return true;
+    });
+  }
+}
+
+/** Tenant-scoped legal holds and policy retention sweeps. */
+export class PostgresRetentionStore {
+  constructor(private readonly pool: PgPool) {}
+
+  /** Applies or retrieves an active legal hold for one subject. */
+  async setLegalHold(
+    tenantRef: string,
+    holdId: string,
+    subjectType: 'run' | 'session' | 'artifact' | 'audit' | 'memory',
+    subjectId: string,
+    reason: string,
+  ): Promise<void> {
+    await inTenantTransaction(this.pool, tenantRef, async client => {
+      await client.query(
+        `INSERT INTO public.legal_holds (
+           tenant_id, hold_id, subject_type, subject_id, reason
+         ) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (tenant_id, hold_id) DO NOTHING`,
+        [tenantRef, holdId, subjectType, subjectId, reason],
+      );
+    });
+  }
+
+  /** Returns whether a subject is currently protected by a legal hold. */
+  async isHeld(tenantRef: string, subjectId: string): Promise<boolean> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `SELECT 1 FROM public.legal_holds
+         WHERE tenant_id = $1 AND active = TRUE
+           AND subject_id = $2`,
+        [tenantRef, subjectId],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  /** Releases a hold only by verified tenant and hold identity. */
+  async releaseHold(tenantRef: string, holdId: string): Promise<boolean> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `UPDATE public.legal_holds
+         SET active = FALSE, released_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND hold_id = $2 AND active = TRUE`,
+        [tenantRef, holdId],
+      );
+      return result.rowCount === 1;
+    });
+  }
+}
+
+/** Asynchronous right-to-be-forgotten request lifecycle. */
+export class PostgresErasureStore {
+  constructor(private readonly pool: PgPool) {}
+
+  /** Atomically records a pending erasure and suppresses canonical memory reads. */
+  async requestErasure(
+    tenantRef: string,
+    requestId: string,
+    principalRef: string,
+  ): Promise<'pending' | 'held_exception'> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const holds = await client.query(
+        `SELECT 1 FROM public.legal_holds
+         WHERE tenant_id = $1 AND active = TRUE
+           AND subject_type = 'memory' AND subject_id = $2`,
+        [tenantRef, principalRef],
+      );
+      const status = holds.rowCount === 1 ? 'held_exception' : 'pending';
+      await client.query(
+        `INSERT INTO public.erasure_requests (
+           tenant_id, request_id, principal_ref, status, hold_count
+         ) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (tenant_id, request_id) DO NOTHING`,
+        [tenantRef, requestId, principalRef, status, holds.rowCount ?? 0],
+      );
+      await client.query(
+        `UPDATE public.memory_candidates
+         SET status = 'pending_deletion', updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND scope_key LIKE '%' || $2 || '%'`,
+        [tenantRef, principalRef],
+      );
+      return status;
+    });
+  }
+}
+
+/** Pure schema upcaster registry used at persistence boundaries. */
+export class SchemaUpcasterRegistry {
+  private readonly chains = new Map<string, ReadonlyMap<number, (value: unknown) => unknown>>();
+
+  /** Registers a complete family chain; missing or cyclic chains are rejected at boot. */
+  register(
+    family: string,
+    currentVersion: number,
+    chain: Readonly<Record<number, (value: unknown) => unknown>>,
+  ): void {
+    if (family.trim().length === 0 || !Number.isSafeInteger(currentVersion) || currentVersion < 1) {
+      throw new TypeError('Invalid schema upcaster family');
+    }
+    const entries = new Map<number, (value: unknown) => unknown>();
+    for (let version = 1; version < currentVersion; version += 1) {
+      const upcast = chain[version];
+      if (typeof upcast !== 'function') {
+        throw new Error(`Incomplete schema upcaster chain for ${family} at v${version}`);
+      }
+      entries.set(version, upcast);
+    }
+    if (this.chains.has(family)) {
+      throw new Error(`Duplicate schema upcaster family ${family}`);
+    }
+    this.chains.set(family, entries);
+  }
+
+  /** Reads a prior version to the registered current version or rejects corruption. */
+  upcast(family: string, fromVersion: number, value: unknown): { value: unknown; toVersion: number } {
+    const chain = this.chains.get(family);
+    if (chain === undefined) {
+      throw new Error(`Unknown persisted schema family ${family}`);
+    }
+    let current = value;
+    let version = fromVersion;
+    while (chain.has(version)) {
+      current = chain.get(version)!(current);
+      version += 1;
+    }
+    if (chain.size > 0 && version === fromVersion) {
+      throw new Error(`No schema upcaster path for ${family} v${fromVersion}`);
+    }
+    return { value: current, toVersion: version };
   }
 }
 
