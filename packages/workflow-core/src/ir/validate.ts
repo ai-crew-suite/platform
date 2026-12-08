@@ -314,6 +314,7 @@ function isGraphNodeValue(value: unknown): value is GraphNode {
       typeof value.boundedExit.maxIterations !== 'number' ||
       !Number.isSafeInteger(value.boundedExit.maxIterations) ||
       value.boundedExit.maxIterations <= 0 ||
+      value.boundedExit.maxIterations > 50 ||
       typeof value.boundedExit.exitNodeId !== 'string'
     ) {
       return false;
@@ -731,6 +732,7 @@ function validateNodeFields(
       typeof record.boundedExit.maxIterations !== 'number' ||
       !Number.isSafeInteger(record.boundedExit.maxIterations) ||
       record.boundedExit.maxIterations <= 0 ||
+      record.boundedExit.maxIterations > 50 ||
       typeof record.boundedExit.exitNodeId !== 'string'
     ) {
       diagnostics.push(
@@ -1056,6 +1058,7 @@ function hasBoundedExit(
       typeof boundedExit.maxIterations !== 'number' ||
       !Number.isSafeInteger(boundedExit.maxIterations) ||
       boundedExit.maxIterations <= 0 ||
+      boundedExit.maxIterations > 50 ||
       typeof boundedExit.exitNodeId !== 'string' ||
       cycle.has(boundedExit.exitNodeId)
     ) {

@@ -17,3 +17,4 @@ export * from './ir/canonical.js';
 export * from './ir/schema.js';
 export * from './ir/validate.js';
 export * from './ports/determinism.js';
+export * from './builder/workflow-builder.js';

@@ -1,0 +1,1007 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import {
+  canonicalJsonStringify,
+  computeManifestDigest,
+  sha256Hex,
+} from '../ir/canonical.js';
+import { validateGraphIR } from '../ir/validate.js';
+import type {
+  Clock,
+  IdGenerator,
+} from '../ports/determinism.js';
+import type {
+  DefinitionManifest,
+  ExtensionManifestEntry,
+  GraphEdge,
+  GraphNode,
+  JsonObject,
+  JsonSchema,
+  JsonValue,
+  SerializedGraphIR,
+  StandardSchema,
+} from '../ir/schema.js';
+
+/** Deeply immutable state exposed to portable authoring callbacks. */
+export type DeepReadonly<TValue> = TValue extends readonly (infer TItem)[]
+  ? readonly DeepReadonly<TItem>[]
+  : TValue extends (...args: never[]) => unknown
+    ? TValue
+    : TValue extends object
+      ? { readonly [TKey in keyof TValue]: DeepReadonly<TValue[TKey]> }
+      : TValue;
+
+/** Bounded retry settings attached to an authored step. */
+export interface RetryPolicy {
+  readonly maximumAttempts?: number;
+  readonly backoffCoefficient?: number;
+  readonly maximumIntervalMs?: number;
+  readonly startToCloseTimeoutMs?: number;
+  readonly scheduleToCloseTimeoutMs?: number;
+}
+
+/** Serializable step timeout settings. */
+export interface StepTimeoutOptions {
+  readonly startToCloseMs?: number;
+  readonly scheduleToCloseMs?: number;
+}
+
+/** Generic author, deterministic, capability, or reasoning step specification. */
+export interface StepSpec<
+  TState,
+  TInput = DeepReadonly<TState>,
+  TDelta = Partial<TState>,
+> {
+  readonly kind?: 'deterministic' | 'author' | 'capability' | 'reasoning';
+  readonly handler?: (input: TInput) => TDelta | Promise<TDelta>;
+  readonly handlerRef?: string;
+  readonly capability?: string | { readonly name: string; readonly [key: string]: JsonValue };
+  readonly reasoning?: JsonObject;
+  readonly retry?: RetryPolicy;
+  readonly retryPolicy?: RetryPolicy;
+  readonly timeout?: number | StepTimeoutOptions;
+  readonly maximumAttempts?: number;
+  readonly backoffCoefficient?: number;
+  readonly startToCloseTimeout?: number;
+  readonly checkpoint?: { readonly name: string; readonly data?: JsonValue };
+  readonly metadata?: JsonObject;
+  readonly [key: string]: unknown;
+}
+
+/** A closed exclusive-choice branch descriptor. */
+export interface ChoiceBranch<TState> {
+  readonly id?: string;
+  readonly branchId?: string;
+  readonly target?: string;
+  readonly targetNodeId?: string;
+  readonly predicate?: JsonValue;
+  readonly when?: (state: DeepReadonly<TState>) => boolean;
+}
+
+/** Choices require an explicit default and reject continue-without-error-route. */
+export interface ChoiceOptions {
+  readonly otherwise?: string;
+  readonly otherwiseNodeId?: string;
+  readonly errorPolicy?: 'fail' | 'continue';
+  readonly errorRoute?: string;
+}
+
+/** A bounded parallel fan-out/fan-in declaration. */
+export interface ParallelForEachSpec<
+  TState,
+  TItem,
+  TItemResult,
+  TJoin,
+> {
+  readonly itemPath: string;
+  readonly items?: (state: DeepReadonly<TState>) => readonly TItem[];
+  readonly handler?: (item: TItem, state: DeepReadonly<TState>) => TItemResult | Promise<TItemResult>;
+  readonly handlerRef?: string;
+  readonly join: (results: readonly (TItemResult | undefined)[]) => TJoin;
+  readonly joinNodeId?: string;
+  readonly maxFanOutWidth?: number;
+  readonly maxConcurrentCalls?: number;
+  readonly errorPolicy?: 'fail' | 'continue';
+  readonly errorRoute?: string;
+}
+
+/** A forward-only state migration rule. */
+export interface MigrationSpec<TState = JsonObject> {
+  readonly fromRevision: number | string;
+  readonly toRevision: number | string;
+  readonly upcast: (state: DeepReadonly<TState>) => TState;
+  readonly handlerRef?: string;
+}
+
+/** Forward-only workflow revision migration declaration. */
+export interface VersionMigrationSpec {
+  readonly currentVersion: number;
+  readonly migrations:
+    | readonly MigrationSpec[]
+    | Readonly<{
+        readonly fromRevision: number | string;
+        readonly toRevision: number | string;
+        readonly upcast: (state: DeepReadonly<JsonObject>) => JsonObject;
+        readonly handlerRef?: string;
+      }[]>;
+}
+
+/** Diagnostic emitted by an authoring extension hook. */
+export interface AuthoringDiagnostic {
+  readonly severity: 'error' | 'warning';
+  readonly code: string;
+  readonly message: string;
+  readonly stepId?: string;
+  readonly timestampMs?: number;
+  readonly id?: string;
+  readonly metadata?: JsonObject;
+}
+
+/** Read-only step descriptor supplied to authoring hooks. */
+export interface ReadonlyStepDescriptor {
+  readonly id: string;
+  readonly kind: 'step' | 'choice' | 'parallel_for_each' | 'checkpoint';
+  readonly handlerRef?: string;
+  readonly metadata: Readonly<Record<string, JsonValue>>;
+}
+
+/** Safe authoring hook result. */
+export interface AuthoringHookResult {
+  readonly diagnostics?: readonly AuthoringDiagnostic[];
+  readonly metadata?: JsonObject;
+}
+
+/** Execution wrapper registered worker-side. */
+export type StepWrapper = (
+  context: Readonly<JsonObject>,
+  next: () => Promise<unknown>,
+) => Promise<unknown>;
+
+/** Worker-side event transform for author.emitted custom events. */
+export type EventTransformer = (event: JsonObject) => JsonObject | null;
+
+/** Categorized author extension. */
+export interface WorkflowExtension {
+  readonly name: string;
+  readonly version: string;
+  readonly uiBadge?: string;
+  readonly authoring?: {
+    readonly onStepAdded: (
+      descriptor: ReadonlyStepDescriptor,
+    ) => AuthoringHookResult | readonly AuthoringDiagnostic[] | void;
+  };
+  readonly execution?: {
+    readonly wrapStep: StepWrapper;
+  };
+  readonly events?: {
+    readonly transformEvent: EventTransformer;
+  };
+}
+
+/** Worker-only registry of handlers and runtime extension hooks. */
+export interface WorkerHandlerRegistry {
+  readonly stepHandlers: Readonly<Record<string, (...args: readonly never[]) => unknown>>;
+  readonly branchHandlers: Readonly<Record<string, (...args: readonly never[]) => unknown>>;
+  readonly migrationHandlers: Readonly<Record<string, (...args: readonly never[]) => unknown>>;
+  readonly executionHooks: readonly { readonly name: string; readonly wrapStep: StepWrapper }[];
+  readonly eventHooks: readonly { readonly name: string; readonly transformEvent: EventTransformer }[];
+  readonly steps: WorkerHandlerRegistry['stepHandlers'];
+  readonly branches: WorkerHandlerRegistry['branchHandlers'];
+  readonly migrations: WorkerHandlerRegistry['migrationHandlers'];
+}
+
+/** Portable workflow builder configuration. */
+export interface WorkflowConfig<TInput, TState> {
+  readonly id?: string;
+  readonly definitionId?: string;
+  readonly name?: string;
+  readonly revision?: string;
+  readonly inputSchema:
+    | JsonSchema
+    | StandardSchema<TInput>
+    | StandardSchema<TInput, TInput>;
+  readonly stateSchema:
+    | JsonSchema
+    | StandardSchema<TState>
+    | StandardSchema<TState, TState>;
+  readonly requiredCapabilities?: readonly string[];
+  readonly ui?: JsonObject;
+}
+
+/** Injectable compilation dependencies that do not affect canonical IR. */
+export interface CompileOptions {
+  readonly clock?: Clock;
+  readonly idGenerator?: IdGenerator;
+  readonly handlersDigest?: string;
+  readonly handlerBundleDigest?: string;
+  readonly revision?: string;
+}
+
+/** A sealed builder compilation result. */
+export interface WorkflowCompileResult {
+  readonly manifest: DefinitionManifest;
+  readonly handlers: WorkerHandlerRegistry;
+  readonly diagnostics: readonly AuthoringDiagnostic[];
+}
+
+interface MutableBuilderState {
+  readonly nodes: GraphNode[];
+  readonly edges: GraphEdge[];
+  readonly stepHandlers: Record<string, (...args: readonly never[]) => unknown>;
+  readonly branchHandlers: Record<string, (...args: readonly never[]) => unknown>;
+  readonly migrationHandlers: Record<string, (...args: readonly never[]) => unknown>;
+  executionHooks: WorkerHandlerRegistry['executionHooks'];
+  eventHooks: WorkerHandlerRegistry['eventHooks'];
+  readonly extensions: ExtensionManifestEntry[];
+  readonly checkpointNames: Set<string>;
+  readonly metadata: Map<string, JsonObject>;
+  migrationRules: readonly MigrationSpec[];
+  authoringExtensions: readonly WorkflowExtension[];
+  readonly requiredCapabilities: Set<string>;
+  lastNodeId: string;
+  sealed: boolean;
+}
+
+function freezeJson<TValue>(value: TValue): TValue {
+  if (value !== null && typeof value === 'object') {
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function normalizeSchema<TValue>(
+  schema: JsonSchema | StandardSchema<TValue>,
+): JsonSchema {
+  if (!schema || typeof schema !== 'object') {
+    return { type: 'object' };
+  }
+  const record = schema as unknown as Record<string, unknown>;
+  if (typeof record['~standard'] === 'object') {
+    const standard = record['~standard'] as {
+      readonly jsonSchema?: { readonly input?: unknown; readonly output?: unknown };
+    };
+    const projected = standard.jsonSchema?.input ?? standard.jsonSchema?.output;
+    if (projected && typeof projected === 'object') {
+      return freezeJson(projected as JsonSchema);
+    }
+  }
+  const candidateKeys = ['$id', '$schema', 'type', 'properties', 'required', 'items', 'additionalProperties', 'enum', 'const'];
+  if (candidateKeys.some(key => Object.hasOwn(record, key))) {
+    return freezeJson(record as unknown as JsonSchema);
+  }
+  if (typeof (schema as unknown as { readonly toJSON?: unknown }).toJSON === 'function') {
+    const toJSON = (schema as unknown as { readonly toJSON: () => unknown }).toJSON;
+    const projected = toJSON.call(schema);
+    if (projected && typeof projected === 'object') {
+      return freezeJson(projected as JsonSchema);
+    }
+  }
+  return { type: 'object' };
+}
+
+function normalizeRetry(policy: RetryPolicy | undefined): RetryPolicy | undefined {
+  if (policy === undefined) {
+    return undefined;
+  }
+  if (policy.maximumAttempts !== undefined) {
+    if (
+      !Number.isFinite(policy.maximumAttempts) ||
+      !Number.isInteger(policy.maximumAttempts) ||
+      policy.maximumAttempts < 1 ||
+      policy.maximumAttempts > 5
+    ) {
+      throw new RangeError('maximumAttempts must be an integer in [1, 5].');
+    }
+  }
+  if (policy.backoffCoefficient !== undefined) {
+    if (!Number.isFinite(policy.backoffCoefficient)) {
+      throw new RangeError('backoffCoefficient must be finite.');
+    }
+  }
+  for (const timeout of [
+    policy.startToCloseTimeoutMs,
+    policy.scheduleToCloseTimeoutMs,
+  ]) {
+    if (timeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0 || timeout > 86_400_000)) {
+      throw new RangeError('step timeout must be finite, positive, and at most 24h.');
+    }
+  }
+  return freezeJson({
+    ...policy,
+    backoffCoefficient:
+      policy.backoffCoefficient === undefined
+        ? undefined
+        : Math.min(4, Math.max(1, policy.backoffCoefficient)),
+  });
+}
+
+function sha256Fallback(value: unknown): string {
+  return sha256Hex(canonicalJsonStringify(value));
+}
+
+function compileHandlersDigest(
+  state: MutableBuilderState,
+  supplied: string | undefined,
+): string {
+  if (supplied !== undefined) {
+    if (typeof supplied !== 'string' || supplied.length === 0) {
+      throw new TypeError('handlersDigest must be a non-empty string.');
+    }
+    return supplied;
+  }
+  const records = Object.keys(state.stepHandlers).sort().map(key => ({
+    ref: key,
+    kind: 'step',
+  })).concat(Object.keys(state.branchHandlers).sort().map(key => ({
+    ref: key,
+    kind: 'branch',
+  }))).concat(Object.keys(state.migrationHandlers).sort().map(key => ({
+    ref: key,
+    kind: 'migration',
+  })));
+  return sha256Fallback({
+    records,
+    execution: state.executionHooks.map(hook => ({
+      name: hook.name,
+      category: 'execution',
+    })),
+    events: state.eventHooks.map(hook => ({
+      name: hook.name,
+      category: 'events',
+    })),
+  });
+}
+
+function deepFreeze<TValue>(value: TValue): TValue {
+  if (value !== null && typeof value === 'object') {
+    const record = value as unknown as Record<string, unknown>;
+    for (const key of Reflect.ownKeys(record)) {
+      deepFreeze(record[key as string]);
+    }
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/**
+ * Fluent, portable workflow builder.
+ *
+ * Building is mutable only before compile; `.compile()` seals the builder and
+ * returns a data-only manifest plus a worker-only handler registry.
+ */
+export class WorkflowBuilder<TInput, TState> {
+  private readonly state: MutableBuilderState;
+  private readonly inputSchema: JsonSchema;
+  private readonly stateSchema: JsonSchema;
+  private readonly definitionId: string;
+  private readonly seedRevision: string;
+
+  public constructor(
+    config: WorkflowConfig<TInput, TState>,
+  ) {
+    this.definitionId = config.definitionId ?? config.id ?? config.name ?? 'workflow';
+    this.seedRevision = config.revision ?? '1';
+    this.inputSchema = normalizeSchema(config.inputSchema);
+    this.stateSchema = normalizeSchema(config.stateSchema);
+    this.state = {
+      nodes: [],
+      edges: [],
+      stepHandlers: {},
+      branchHandlers: {},
+      migrationHandlers: {},
+      executionHooks: [],
+      eventHooks: [],
+      extensions: [],
+      checkpointNames: new Set(),
+      metadata: new Map(),
+      migrationRules: [],
+      authoringExtensions: [],
+      requiredCapabilities: new Set(config.requiredCapabilities ?? []),
+      lastNodeId: '',
+      sealed: false,
+    };
+  }
+
+  private assertMutable(): void {
+    if (this.state.sealed) {
+      throw new Error('WorkflowBuilder is sealed after compile().');
+    }
+  }
+
+  private addEdge(sourceNodeId: string, targetNodeId: string, kind: GraphEdge['kind'] = 'next'): void {
+    this.state.edges.push({ sourceNodeId, targetNodeId, kind });
+  }
+
+  /**
+   * Adds a deterministic, capability, or reasoning step.
+   */
+  public addStep<TDelta extends Partial<TState> = Partial<TState>>(
+    id: string,
+    spec:
+      | StepSpec<TState, DeepReadonly<TState>, TDelta>
+      | ((input: DeepReadonly<TState>) => TDelta | Promise<TDelta>),
+  ): WorkflowBuilder<TInput, TState & TDelta> {
+    this.assertMutable();
+    if (!id || this.state.nodes.some(node => node.id === id)) {
+      throw new Error(`Step ID "${id}" must be non-empty and unique.`);
+    }
+
+    const normalizedSpec =
+      typeof spec === 'function'
+        ? { kind: 'author' as const, handler: spec }
+        : spec;
+    const directRetry: RetryPolicy = {
+      ...(normalizedSpec.retryPolicy ?? normalizedSpec.retry ?? {}),
+      ...(normalizedSpec.maximumAttempts === undefined
+        ? {}
+        : { maximumAttempts: normalizedSpec.maximumAttempts }),
+      ...(normalizedSpec.backoffCoefficient === undefined
+        ? {}
+        : { backoffCoefficient: normalizedSpec.backoffCoefficient }),
+    };
+    const retry = normalizeRetry(
+      Object.keys(directRetry).length === 0 ? undefined : directRetry,
+    );
+    const timeout =
+      typeof normalizedSpec.timeout === 'number'
+        ? { startToCloseMs: normalizedSpec.timeout }
+        : normalizedSpec.timeout;
+    const directStartTimeout =
+      normalizedSpec.startToCloseTimeout as number | undefined;
+    const directScheduleTimeout =
+      normalizedSpec['scheduleToCloseTimeout'] as number | undefined;
+    const startToCloseMs =
+      timeout?.startToCloseMs ?? directStartTimeout;
+    const normalizedTimeout =
+      startToCloseMs === undefined &&
+      timeout?.scheduleToCloseMs === undefined &&
+      directScheduleTimeout === undefined
+        ? undefined
+        : {
+            ...(startToCloseMs === undefined ? {} : { startToCloseMs }),
+            ...(timeout?.scheduleToCloseMs === undefined &&
+            directScheduleTimeout === undefined
+              ? {}
+              : {
+                  scheduleToCloseMs:
+                    timeout?.scheduleToCloseMs ?? directScheduleTimeout,
+                }),
+          };
+    if (normalizedTimeout?.startToCloseMs !== undefined &&
+      (!Number.isFinite(normalizedTimeout.startToCloseMs) ||
+        normalizedTimeout.startToCloseMs <= 0 ||
+        normalizedTimeout.startToCloseMs > 86_400_000)) {
+      throw new RangeError('step timeout must be finite, positive, and at most 24h.');
+    }
+    if (normalizedTimeout?.scheduleToCloseMs !== undefined &&
+      (!Number.isFinite(normalizedTimeout.scheduleToCloseMs) ||
+        normalizedTimeout.scheduleToCloseMs <= 0 ||
+        normalizedTimeout.scheduleToCloseMs > 86_400_000)) {
+      throw new RangeError('step timeout must be finite, positive, and at most 24h.');
+    }
+
+    const capabilityName =
+      typeof normalizedSpec.capability === 'string'
+        ? normalizedSpec.capability
+        : normalizedSpec.capability?.name;
+    if (capabilityName) {
+      this.state.requiredCapabilities.add(capabilityName);
+    }
+
+    const handlerRef =
+      normalizedSpec.handlerRef ??
+      `${normalizedSpec.kind ?? 'author'}:${id}`;
+    if (normalizedSpec.handler !== undefined) {
+      this.state.stepHandlers[handlerRef] =
+        normalizedSpec.handler as unknown as (...args: readonly never[]) => unknown;
+    }
+
+    const nodeConfig: JsonObject = {
+      kind: normalizedSpec.kind ?? 'author',
+      ...(retry === undefined ? {} : { retry: retry as unknown as JsonValue }),
+      ...(normalizedTimeout === undefined ? {} : { timeout: normalizedTimeout as unknown as JsonValue }),
+      ...(normalizedSpec.metadata === undefined ? {} : { metadata: normalizedSpec.metadata }),
+      ...(capabilityName === undefined ? {} : { capability: capabilityName }),
+      ...(normalizedSpec.reasoning === undefined ? {} : { reasoning: normalizedSpec.reasoning }),
+      ...(normalizedSpec.checkpoint === undefined ? {} : { checkpoint: normalizedSpec.checkpoint as unknown as JsonValue }),
+    };
+    const node: GraphNode = {
+      id,
+      type: 'step',
+      handlerRef,
+      config: nodeConfig,
+    };
+    this.state.nodes.push(node);
+    if (this.state.lastNodeId) {
+      this.addEdge(this.state.lastNodeId, id);
+    }
+    this.state.lastNodeId = id;
+
+    if (normalizedSpec.checkpoint) {
+      this.checkpoint(normalizedSpec.checkpoint.name, normalizedSpec.checkpoint.data);
+    }
+    return this as unknown as WorkflowBuilder<TInput, TState & TDelta>;
+  }
+
+  /**
+   * Adds an explicit closed exclusive-choice node.
+   */
+  public addChoice<TBranchState = TState>(
+    id: string,
+    branches:
+      | readonly ChoiceBranch<TState>[]
+      | Readonly<
+          Record<
+            string,
+            | ((state: DeepReadonly<TState>) => boolean)
+            | ChoiceBranch<TState>
+          >
+        >,
+    options: ChoiceOptions = {},
+  ): WorkflowBuilder<TInput, TState & TBranchState> {
+    this.assertMutable();
+    if (!id || this.state.nodes.some(node => node.id === id)) {
+      throw new Error(`Choice ID "${id}" must be non-empty and unique.`);
+    }
+    if (options.errorPolicy === 'continue' && !options.errorRoute) {
+      throw new Error(
+        'CHOICE_CONTINUE_REQUIRES_ERROR_ROUTE: exclusive choices cannot continue without an explicit error route.',
+      );
+    }
+
+    const normalizedBranches =
+      Array.isArray(branches)
+        ? branches.map((branch, index) => ({
+            id: branch.id ?? branch.branchId ?? `branch-${index}`,
+            target: branch.target ?? branch.targetNodeId,
+            predicate: branch.predicate,
+            when: branch.when,
+          }))
+        : Object.entries(branches).map(([branchId, value]) =>
+            typeof value === 'function'
+              ? {
+                  id: branchId,
+                  predicate: undefined,
+                  target: undefined,
+                  when: value,
+                }
+              : {
+                  id: value.id ?? value.branchId ?? branchId,
+                  predicate: value.predicate,
+                  target: value.target ?? value.targetNodeId,
+                  when: value.when,
+                },
+          );
+
+    if (normalizedBranches.length === 0) {
+      throw new Error('Exclusive choices must declare at least one branch or an otherwise route.');
+    }
+    for (const branch of normalizedBranches) {
+      if (!branch.target) {
+        throw new Error(`Choice branch "${branch.id}" must declare a targetNodeId.`);
+      }
+    }
+
+    const otherwise = options.otherwise ?? options.otherwiseNodeId;
+    const choiceBranches = normalizedBranches.map(branch => {
+      const handlerRef = `choice:${id}:${branch.id}`;
+      if (branch.when) {
+        this.state.branchHandlers[handlerRef] =
+          branch.when as unknown as (...args: readonly never[]) => unknown;
+      }
+      return {
+        kind: 'exclusive' as const,
+        branchId: branch.id,
+        targetNodeId: branch.target!,
+        predicate: (branch.predicate ?? { handlerRef }) as JsonValue,
+      };
+    });
+    const node: GraphNode = {
+      id,
+      type: 'choice',
+      branches: choiceBranches,
+      unmatched: 'no_branch_matched',
+      ...(otherwise === undefined ? {} : {
+        otherwise: { kind: 'otherwise', targetNodeId: otherwise },
+      }),
+      ...(options.errorPolicy === undefined ? {} : { errorPolicy: options.errorPolicy }),
+      ...(options.errorRoute === undefined ? {} : { errorRoute: options.errorRoute }),
+    };
+    this.state.nodes.push(node);
+    if (this.state.lastNodeId) {
+      this.addEdge(this.state.lastNodeId, id);
+    }
+    for (const branch of choiceBranches) {
+      this.addEdge(id, branch.targetNodeId, 'branch');
+    }
+    if (otherwise !== undefined) {
+      this.addEdge(id, otherwise, 'otherwise');
+    }
+    this.state.lastNodeId = id;
+    return this as unknown as WorkflowBuilder<TInput, TState & TBranchState>;
+  }
+
+  /**
+   * Adds a bounded parallel fan-out/fan-in node.
+   */
+  public addParallelForEach<
+    TItem,
+    TItemResult,
+    TJoin,
+  >(
+    id: string,
+    spec: ParallelForEachSpec<TState, TItem, TItemResult, TJoin>,
+  ): WorkflowBuilder<TInput, TState & { readonly results: readonly TItemResult[]; readonly join: TJoin }> {
+    this.assertMutable();
+    if (!id || this.state.nodes.some(node => node.id === id)) {
+      throw new Error(`Parallel-for-each ID "${id}" must be non-empty and unique.`);
+    }
+    if (spec.maxFanOutWidth !== undefined &&
+      (!Number.isSafeInteger(spec.maxFanOutWidth) || spec.maxFanOutWidth < 1 || spec.maxFanOutWidth > 50)) {
+      throw new RangeError('maxFanOutWidth must be in [1, 50].');
+    }
+    if (spec.maxConcurrentCalls !== undefined &&
+      (!Number.isSafeInteger(spec.maxConcurrentCalls) || spec.maxConcurrentCalls < 1 || spec.maxConcurrentCalls > 50)) {
+      throw new RangeError('maxConcurrentCalls must be in [1, 50].');
+    }
+    if (spec.errorPolicy === 'continue' && !spec.errorRoute) {
+      throw new Error('PARALLEL_CONTINUE_REQUIRES_ERROR_ROUTE');
+    }
+
+    const joinNodeId = spec.joinNodeId ?? `${id}:join`;
+    const handlerRef = spec.handlerRef ?? `parallel:${id}`;
+    if (spec.handler) {
+      this.state.stepHandlers[handlerRef] =
+        spec.handler as unknown as (...args: readonly never[]) => unknown;
+    }
+    this.state.stepHandlers[`parallel_join:${id}`] =
+      spec.join as unknown as (...args: readonly never[]) => unknown;
+    this.state.nodes.push({
+      id,
+      type: 'parallel_for_each',
+      itemPath: spec.itemPath,
+      joinNodeId,
+      config: {
+        maxFanOutWidth: spec.maxFanOutWidth ?? 50,
+        maxConcurrentCalls: spec.maxConcurrentCalls ?? 50,
+      } as unknown as JsonObject,
+      ...(spec.errorPolicy === undefined ? {} : { errorPolicy: spec.errorPolicy }),
+      ...(spec.errorRoute === undefined ? {} : { errorRoute: spec.errorRoute }),
+    });
+    if (!this.state.nodes.some(node => node.id === joinNodeId)) {
+      this.state.nodes.push({
+        id: joinNodeId,
+        type: 'step',
+        handlerRef: `parallel_join:${id}`,
+      });
+    }
+    if (this.state.lastNodeId) {
+      this.addEdge(this.state.lastNodeId, id);
+    }
+    this.addEdge(id, joinNodeId, 'next');
+    this.state.lastNodeId = joinNodeId;
+    return this as unknown as WorkflowBuilder<
+      TInput,
+      TState & { readonly results: readonly TItemResult[]; readonly join: TJoin }
+    >;
+  }
+
+  /**
+   * Adds a named business milestone without creating a resume/checkpoint store.
+   */
+  public checkpoint(name: string, data?: JsonValue): this {
+    this.assertMutable();
+    if (!name) {
+      throw new Error('Checkpoint name must be non-empty.');
+    }
+    if (this.state.checkpointNames.has(name)) {
+      throw new Error(`Checkpoint name "${name}" must be unique.`);
+    }
+    if (data !== undefined) {
+      canonicalJsonStringify(data);
+    }
+    this.state.checkpointNames.add(name);
+    const id = `checkpoint:${name}`;
+    if (!this.state.nodes.some(node => node.id === id)) {
+      this.state.nodes.push({
+        id,
+        type: 'step',
+        handlerRef: `checkpoint:${name}`,
+        config: data === undefined ? {} : { data },
+      });
+      if (this.state.lastNodeId) {
+        this.addEdge(this.state.lastNodeId, id);
+      }
+      this.state.lastNodeId = id;
+    }
+    return this;
+  }
+
+  /**
+   * Adds a bounded post-test loop. Max iterations is inclusive and capped at 50.
+   */
+  public repeatUntil(
+    id: string,
+    spec: {
+      readonly maxIterations?: number;
+      readonly iterations?: number;
+      readonly exitNodeId: string;
+      readonly predicate: (state: DeepReadonly<TState>) => boolean;
+    },
+  ): this {
+    this.assertMutable();
+    const maxIterations = spec.maxIterations ?? spec.iterations;
+    if (maxIterations === undefined ||
+      !Number.isSafeInteger(maxIterations) ||
+      maxIterations < 1 ||
+      maxIterations > 50) {
+      throw new RangeError('Loop iterations must be in [1, 50].');
+    }
+    if (!spec.exitNodeId || this.state.nodes.some(node => node.id === id)) {
+      throw new Error(`Loop ID "${id}" must be unique and its exit node must be non-empty.`);
+    }
+    const handlerRef = `loop:${id}`;
+    this.state.branchHandlers[handlerRef] =
+      spec.predicate as unknown as (...args: readonly never[]) => unknown;
+    this.state.nodes.push({
+      id,
+      type: 'step',
+      handlerRef,
+      boundedExit: {
+        maxIterations,
+        exitNodeId: spec.exitNodeId,
+      },
+    });
+    if (this.state.lastNodeId) {
+      this.addEdge(this.state.lastNodeId, id);
+    }
+    if (!this.state.nodes.some(node => node.id === spec.exitNodeId)) {
+      this.state.nodes.push({
+        id: spec.exitNodeId,
+        type: 'step',
+        handlerRef: `loop_exit:${id}`,
+      });
+    }
+    this.addEdge(id, id, 'loop');
+    this.addEdge(id, spec.exitNodeId, 'exit');
+    this.state.lastNodeId = spec.exitNodeId;
+    return this;
+  }
+
+  /**
+   * Declares explicit forward-only state migrations.
+   */
+  public configureVersion(spec: VersionMigrationSpec): this {
+    this.assertMutable();
+    if (!Number.isSafeInteger(spec.currentVersion) || spec.currentVersion < 1) {
+      throw new RangeError('currentVersion must be a positive integer.');
+    }
+    const migrations = [...spec.migrations] as readonly MigrationSpec[];
+    if (migrations.length === 0) {
+      throw new RangeError('A migration declaration requires at least one migration rule.');
+    }
+    for (let index = 0; index < migrations.length; index += 1) {
+      const migration = migrations[index]!;
+      const from = typeof migration.fromRevision === 'number'
+        ? migration.fromRevision
+        : Number.parseInt(String(migration.fromRevision).replace(/^v/, ''), 10);
+      const to = typeof migration.toRevision === 'number'
+        ? migration.toRevision
+        : Number.parseInt(String(migration.toRevision).replace(/^v/, ''), 10);
+      if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to !== from + 1) {
+        throw new Error('Migration rules must form a complete contiguous forward-only chain.');
+      }
+    }
+    this.state.migrationRules = migrations;
+    for (const migration of migrations) {
+      const ref = migration.handlerRef ??
+        `migration:${String(migration.fromRevision)}:${String(migration.toRevision)}`;
+      this.state.migrationHandlers[ref] =
+        migration.upcast as unknown as (...args: readonly never[]) => unknown;
+    }
+    return this;
+  }
+
+  /**
+   * Registers the sole categorized author extension API.
+   */
+  public extend(extension: WorkflowExtension): this {
+    this.assertMutable();
+    if (!extension.name || !extension.version) {
+      throw new Error('Extension name and version are required.');
+    }
+    const hookCategories: ExtensionManifestEntry['hookCategories'] = [];
+    if (extension.authoring) {
+      (hookCategories as ('authoring' | 'execution' | 'events')[]).push('authoring');
+    }
+    if (extension.execution) {
+      (hookCategories as ('authoring' | 'execution' | 'events')[]).push('execution');
+      this.state.executionHooks = [
+        ...this.state.executionHooks,
+        { name: extension.name, wrapStep: extension.execution.wrapStep },
+      ];
+    }
+    if (extension.events) {
+      (hookCategories as ('authoring' | 'execution' | 'events')[]).push('events');
+      this.state.eventHooks = [
+        ...this.state.eventHooks,
+        { name: extension.name, transformEvent: extension.events.transformEvent },
+      ];
+    }
+    this.state.extensions.push({
+      name: extension.name,
+      version: extension.version,
+      hookCategories,
+      ...(extension.uiBadge === undefined ? {} : { uiBadge: extension.uiBadge }),
+    });
+    if (extension.authoring) {
+      (this.state as MutableBuilderState & {
+        authoringExtensions: readonly WorkflowExtension[];
+      }).authoringExtensions = [
+        ...this.state.authoringExtensions,
+        extension,
+      ];
+    }
+    return this;
+  }
+
+  /**
+   * Seals the builder, runs compile-only authoring hooks, validates Graph IR,
+   * and returns the public manifest and worker-only handler registry.
+   */
+  public compile(options: CompileOptions = {}): WorkflowCompileResult {
+    if (this.state.sealed) {
+      throw new Error('WorkflowBuilder is already sealed.');
+    }
+    this.state.sealed = true;
+    if (this.state.nodes.length === 0) {
+      throw new Error('A workflow must contain at least one graph node.');
+    }
+    if (!this.state.nodes.some(node => node.id === this.state.nodes[0]?.id)) {
+      throw new Error('A workflow entry node is required.');
+    }
+    const entryNodeId = this.state.nodes[0]!.id;
+
+    const diagnostics: AuthoringDiagnostic[] = [];
+    for (const node of this.state.nodes) {
+      if (node.type !== 'step') {
+        continue;
+      }
+      const descriptor: ReadonlyStepDescriptor = deepFreeze({
+        id: node.id,
+        kind: node.type,
+        handlerRef: node.handlerRef,
+        metadata: this.state.metadata.get(node.id) ?? {},
+      });
+      for (const extension of this.state.authoringExtensions) {
+        const result = extension.authoring?.onStepAdded(descriptor);
+        if (result === undefined) {
+          continue;
+        }
+        const hookResult = Array.isArray(result)
+          ? { diagnostics: result }
+          : result;
+        if ('metadata' in hookResult && hookResult.metadata !== undefined) {
+          const metadata = deepFreeze(hookResult.metadata);
+          this.state.metadata.set(node.id, metadata);
+        }
+        if ('diagnostics' in hookResult) {
+          for (const diagnostic of hookResult.diagnostics ?? []) {
+            const timestampMs = diagnostic.timestampMs ??
+              options.clock?.nowMs();
+            const id = diagnostic.id ?? options.idGenerator?.nextId();
+            diagnostics.push({
+              ...diagnostic,
+              ...(timestampMs === undefined ? {} : { timestampMs }),
+              ...(id === undefined ? {} : { id }),
+              ...(diagnostic.stepId === undefined ? { stepId: node.id } : {}),
+            });
+          }
+        }
+      }
+    }
+
+    const errorDiagnostics = diagnostics.filter(diagnostic => diagnostic.severity === 'error');
+    if (errorDiagnostics.length > 0) {
+      throw new Error(
+        `AuthoringDiagnosticError: ${errorDiagnostics.map(diagnostic => `${diagnostic.code}: ${diagnostic.message}`).join('; ')}`,
+      );
+    }
+
+    for (const node of this.state.nodes) {
+      if (node.config?.['metadata'] !== undefined &&
+        this.state.metadata.has(node.id)) {
+        (node as GraphNode & { config: JsonObject }).config = {
+          ...node.config,
+          metadata: this.state.metadata.get(node.id)!,
+        };
+      }
+    }
+
+    const graphIR: SerializedGraphIR = deepFreeze({
+      irVersion: 1,
+      entryNodeId,
+      nodes: this.state.nodes,
+      edges: this.state.edges,
+    });
+    const graphDiagnostics = validateGraphIR(graphIR);
+    if (graphDiagnostics.length > 0) {
+      throw new Error(
+        `GraphIRValidationError: ${graphDiagnostics.map(diagnostic => `${diagnostic.code}: ${diagnostic.message}`).join('; ')}`,
+      );
+    }
+
+    const handlersDigest = compileHandlersDigest(
+      this.state,
+      options.handlersDigest ?? options.handlerBundleDigest,
+    );
+    const manifestContent = deepFreeze({
+      graphIR,
+      inputJsonSchema: this.inputSchema,
+      outputJsonSchema: this.stateSchema,
+      extensions: [...this.state.extensions],
+    });
+    const manifestDigest = computeManifestDigest(manifestContent);
+    const revision = sha256Fallback({
+      seed: options.revision ?? this.seedRevision,
+      definitionId: this.definitionId,
+      manifestDigest,
+      handlersDigest,
+    });
+    const manifest: DefinitionManifest = deepFreeze({
+      manifestVersion: 1,
+      definitionId: this.definitionId,
+      revision,
+      manifestDigest,
+      handlersDigest,
+      graphIR,
+      inputJsonSchema: this.inputSchema,
+      outputJsonSchema: this.stateSchema,
+      stateSchemaVersion: 1,
+      requiredCapabilities: [...this.state.requiredCapabilities].sort(),
+      extensions: [...this.state.extensions],
+      ui: {},
+    });
+    const manifestDiagnostics = validateGraphIR(manifest);
+    if (manifestDiagnostics.length > 0) {
+      throw new Error(
+        `DefinitionManifestValidationError: ${manifestDiagnostics.map(diagnostic => `${diagnostic.code}: ${diagnostic.message}`).join('; ')}`,
+      );
+    }
+
+    const handlers: WorkerHandlerRegistry = {
+      stepHandlers: deepFreeze({ ...this.state.stepHandlers }),
+      branchHandlers: deepFreeze({ ...this.state.branchHandlers }),
+      migrationHandlers: deepFreeze({ ...this.state.migrationHandlers }),
+      executionHooks: deepFreeze([...this.state.executionHooks]),
+      eventHooks: deepFreeze([...this.state.eventHooks]),
+      steps: deepFreeze({ ...this.state.stepHandlers }),
+      branches: deepFreeze({ ...this.state.branchHandlers }),
+      migrations: deepFreeze({ ...this.state.migrationHandlers }),
+    };
+
+    return deepFreeze({ manifest, handlers, diagnostics });
+  }
+}
+
+/**
+ * Creates a portable fluent workflow builder.
+ */
+export function createWorkflow<TInput, TState>(
+  config: WorkflowConfig<TInput, TState>,
+): WorkflowBuilder<TInput, TState> {
+  return new WorkflowBuilder<TInput, TState>(config);
+}
