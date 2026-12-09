@@ -30,8 +30,11 @@ import {
   type TemporalConnectionConfig,
 } from '@ai-crew-suite/temporal-adapter';
 import {
+  createChoiceActivity,
   createStepActivity,
   activityInfo,
+  DEFAULT_NODE_ACTIVITY_PROFILES,
+  validateNodeActivityProfiles,
 } from '@ai-crew-suite/temporal-adapter/worker';
 import { WorkerHealth } from './health.js';
 import { projectMetricAttributes } from './observability/metric-attributes.js';
@@ -75,11 +78,27 @@ export function validateWorkerRuntimeConfig(
   config: WorkerRuntimeConfig,
 ): Readonly<WorkerRuntimeConfig> {
   validateTemporalConnectionConfig(config.temporal);
+  validateNodeActivityProfiles(DEFAULT_NODE_ACTIVITY_PROFILES);
   if (!config.deploymentName?.trim() || !config.buildId?.trim()) {
     throw new TypeError('deploymentName and buildId are required');
   }
   if (!config.taskQueues.length) {
     throw new TypeError('at least one required task queue is required');
+  }
+  const allowedQueues = new Set([
+    'interpreter',
+    'act.reasoning',
+    'act.capability',
+    'act.light',
+  ]);
+  if (
+    new Set(config.taskQueues).size !== config.taskQueues.length ||
+    config.taskQueues.some(queue =>
+      !allowedQueues.has(queue) &&
+      !/^act\.provider\.[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(queue),
+    )
+  ) {
+    throw new TypeError('taskQueues must contain unique supported queue classes');
   }
   if (!config.revisionRegisterUrl?.trim() || !config.internalServiceToken?.trim()) {
     throw new TypeError('revision registration URL and service token are required');
@@ -99,6 +118,7 @@ export function validateWorkerRuntimeConfig(
   return Object.freeze({
     ...config,
     namespace: config.namespace || 'default',
+    taskQueues: Object.freeze([...config.taskQueues]),
     workerShutdownGracePeriodMs: grace,
   });
 }
@@ -296,23 +316,40 @@ export function verifyRequiredQueuePollers(
   }
 }
 
+function requiredQueuesForManifest(manifest: DefinitionManifest): ReadonlySet<string> {
+  const queues = new Set(['interpreter']);
+  for (const node of manifest.graphIR.nodes) {
+    if (node.type === 'choice' || node.type === 'parallel_for_each') {
+      queues.add('act.light');
+    } else if (node.type === 'step') {
+      const kind = node.config?.['kind'];
+      queues.add(kind === 'reasoning'
+        ? 'act.reasoning'
+        : kind === 'capability'
+          ? 'act.capability'
+          : 'act.light');
+    }
+  }
+  return queues;
+}
+
 /** Creates and starts the standalone Temporal worker. */
 export async function startExecutionWorker(
   rawConfig: WorkerRuntimeConfig,
   ports: WorkerRuntimePorts = {},
-): Promise<{ readonly worker: Worker; readonly health: WorkerHealth }> {
+): Promise<{ readonly worker: Worker; readonly workers: readonly Worker[]; readonly health: WorkerHealth }> {
   const config = validateWorkerRuntimeConfig(rawConfig);
   const fixture = createWalkingSkeletonFixture();
   await verifyWorkerBundle(fixture);
   await verifyInferenceReadiness(config, ports.inferenceReadiness);
-  const otelSdk = installWorkerOtel(config);
 
-  await registerManifest(config, fixture.manifest);
-  for (const queue of config.taskQueues) {
-    if (!/^interpreter$|^act\./.test(queue)) {
-      throw new TypeError(`Unsupported required queue: ${queue}`);
-    }
+  const missingQueues = [...requiredQueuesForManifest(fixture.manifest)]
+    .filter(queue => !config.taskQueues.includes(queue));
+  if (missingQueues.length > 0) {
+    throw new TypeError(`Missing required manifest queues: ${missingQueues.join(',')}`);
   }
+  const otelSdk = installWorkerOtel(config);
+  await registerManifest(config, fixture.manifest);
 
   const temporal = validateTemporalConnectionConfig(config.temporal);
   const connection = await NativeConnection.connect(
@@ -321,38 +358,59 @@ export async function startExecutionWorker(
   const workflowBundle = await bundleWorkflowCode({
     workflowsPath: import.meta.resolve('@ai-crew-suite/temporal-adapter/workflow'),
   });
-  const worker = await Worker.create({
-    connection,
-    namespace: config.namespace,
-    taskQueue: config.taskQueues.includes('interpreter')
-      ? 'interpreter'
-      : config.taskQueues[0]!,
-    workflowBundle,
-    activities: {
-      executeStepActivity: createStepActivity(
-        fixture.manifest.handlersDigest,
-        fixture.handlers.stepHandlers as unknown as Record<
-          string,
-          (input: unknown) => unknown | Promise<unknown>
-        >,
-      ),
-      activityInfo,
-    },
-    versioningBehavior: VersioningBehavior.PINNED,
-  } as unknown as Parameters<typeof Worker.create>[0]);
+  const activities = {
+    executeStepActivity: createStepActivity(
+      fixture.manifest.handlersDigest,
+      fixture.handlers.stepHandlers as unknown as Record<
+        string,
+        (input: unknown) => unknown | Promise<unknown>
+      >,
+    ),
+    evaluateChoiceActivity: createChoiceActivity(
+      fixture.manifest.handlersDigest,
+      fixture.handlers.branchHandlers as unknown as Record<
+        string,
+        (state: unknown) => boolean | Promise<boolean>
+      >,
+    ),
+    activityInfo,
+  };
+  const workers = await Promise.all(config.taskQueues.map(async taskQueue =>
+    Worker.create({
+      connection,
+      namespace: config.namespace,
+      taskQueue,
+      ...(taskQueue === 'interpreter' ? { workflowBundle } : {}),
+      activities,
+      shutdownGraceTime: config.workerShutdownGracePeriodMs,
+      versioningBehavior: VersioningBehavior.PINNED,
+    } as unknown as Parameters<typeof Worker.create>[0]),
+  ));
+  const worker = workers[config.taskQueues.indexOf('interpreter')];
+  if (!worker) {
+    throw new TypeError('An interpreter task queue worker is required');
+  }
 
   const health = new WorkerHealth(config.healthPort);
   await health.start();
-  const shutdown = async () => {
-    await health.stop();
-    await worker.shutdown();
-    await otelSdk.shutdown();
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    health.setNotReady();
+    shutdownPromise = (async () => {
+      await Promise.all(workers.map(candidate => candidate.shutdown()));
+      await health.stop();
+      await otelSdk.shutdown();
+    })();
+    return shutdownPromise;
   };
   process.once('SIGTERM', () => {
     void shutdown();
   });
 
-  void worker.run();
+  for (const candidate of workers) {
+    void candidate.run();
+  }
   health.setReady();
-  return { worker, health };
+  return { worker, workers: Object.freeze(workers), health };
 }

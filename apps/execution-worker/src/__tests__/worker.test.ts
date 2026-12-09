@@ -46,6 +46,16 @@ describe('execution worker Layer 1 fixture', () => {
       internalServiceToken: 'internal-token',
       workerShutdownGracePeriodMs: 30_000,
     })).toThrow(/30000/);
+    expect(() => validateWorkerRuntimeConfig({
+      temporal: { address: 'temporal:7233', tls: true },
+      namespace: 'default',
+      deploymentName: 'execution',
+      buildId: 'walking-v1',
+      taskQueues: ['interpreter', 'act.sandbox'],
+      healthPort: 8080,
+      revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
+      internalServiceToken: 'internal-token',
+    })).toThrow(/supported queue classes/);
     expect(() => verifyRequiredQueuePollers(
       ['interpreter', 'act.capability'],
       ['interpreter'],
@@ -69,6 +79,7 @@ describe('execution worker boot and health contracts', () => {
     const validated = validateWorkerRuntimeConfig(config);
     expect(validated.namespace).toBe('default');
     expect(validated.workerShutdownGracePeriodMs).toBe(25_000);
+    expect(Object.isFrozen(validated.taskQueues)).toBe(true);
     expect(() => validateWorkerRuntimeConfig({
       ...config,
       taskQueues: [],
@@ -132,13 +143,20 @@ describe('execution worker boot and health contracts', () => {
     await health.start();
     try {
       const starting = await fetch(`http://127.0.0.1:${address.port}/healthz`);
-      expect(starting.status).toBe(503);
-      expect(await starting.json()).toEqual({ status: 'starting', brokerPolling: false });
+      expect(starting.status).toBe(200);
+      expect(await starting.json()).toEqual({ status: 'live', brokerPolling: false });
+      const startingReady = await fetch(`http://127.0.0.1:${address.port}/readyz`);
+      expect(startingReady.status).toBe(503);
+      expect(await startingReady.json()).toEqual({ status: 'starting', brokerPolling: false });
 
       health.setReady();
-      const ready = await fetch(`http://127.0.0.1:${address.port}/healthz`);
+      const ready = await fetch(`http://127.0.0.1:${address.port}/readyz`);
       expect(ready.status).toBe(200);
       expect(await ready.json()).toEqual({ status: 'ready', brokerPolling: false });
+      health.setNotReady();
+      const draining = await fetch(`http://127.0.0.1:${address.port}/readyz`);
+      expect(draining.status).toBe(503);
+      expect(await draining.json()).toEqual({ status: 'draining', brokerPolling: false });
 
       expect((await fetch(`http://127.0.0.1:${address.port}/other`)).status).toBe(404);
     } finally {

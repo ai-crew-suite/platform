@@ -15,10 +15,19 @@
  */
 import { ApplicationFailure, activityInfo as getActivityInfo } from '@temporalio/activity';
 import type { DefinitionRef } from '@ai-crew-suite/workflow-core';
-import type { ExecuteStepActivityInput } from '../workflow/interpreter.js';
+import type {
+  EvaluateChoiceActivityInput,
+  ExecuteStepActivityInput,
+} from '../workflow/interpreter.js';
 
 /** A frozen worker-local handler registry for exactly one bundled revision. */
-export type StepHandlerRegistry = Readonly<Record<string, (input: unknown) => unknown | Promise<unknown>>>;
+export type StepHandlerRegistry = Readonly<Record<
+  string,
+  (input: unknown, secondaryInput?: unknown) => unknown | Promise<unknown>
+>>;
+
+/** Frozen worker-local registry for author-owned exclusive-choice predicates. */
+export type ChoiceHandlerRegistry = Readonly<Record<string, (state: unknown) => boolean | Promise<boolean>>>;
 
 /** Executes a step only when the frozen handler digest matches the pinned request. */
 export function createStepActivity(
@@ -33,14 +42,50 @@ export function createStepActivity(
         'RevisionUnavailable',
       );
     }
-    const handler = frozen[input.nodeId];
+    const handler = frozen[input.handlerRef ?? input.nodeId] ?? frozen[input.nodeId];
     if (!handler) {
       throw ApplicationFailure.nonRetryable(
         'REVISION_UNAVAILABLE',
         'RevisionUnavailable',
       );
     }
-    return await handler(input.args);
+    if (input.activityArgs === undefined || input.activityArgs.length < 2) {
+      return await handler(
+        input.activityArgs === undefined ? input.args : input.activityArgs[0],
+      );
+    }
+    return await handler(input.activityArgs[0], input.activityArgs[1]);
+  };
+}
+
+/** Evaluates one choice predicate as a recorded Activity result. */
+export function createChoiceActivity(
+  handlersDigest: string,
+  registry: ChoiceHandlerRegistry,
+): (input: EvaluateChoiceActivityInput) => Promise<boolean> {
+  const frozen = Object.freeze({ ...registry });
+  return async input => {
+    if (input.handlersDigest !== handlersDigest) {
+      throw ApplicationFailure.nonRetryable(
+        'REVISION_UNAVAILABLE',
+        'RevisionUnavailable',
+      );
+    }
+    const handler = frozen[input.handlerRef];
+    if (!handler) {
+      throw ApplicationFailure.nonRetryable(
+        'REVISION_UNAVAILABLE',
+        'RevisionUnavailable',
+      );
+    }
+    const result = await handler(input.state);
+    if (typeof result !== 'boolean') {
+      throw ApplicationFailure.nonRetryable(
+        'INVALID_CHOICE_RESULT',
+        'Choice predicates must return a boolean',
+      );
+    }
+    return result;
   };
 }
 

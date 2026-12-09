@@ -19,5 +19,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-export { createStepActivity, activityInfo, verifyFrozenRevision } from './activities/step-activity.js';
-export type { StepHandlerRegistry } from './activities/step-activity.js';
+export {
+  createChoiceActivity,
+  createStepActivity,
+  activityInfo,
+  verifyFrozenRevision,
+} from './activities/step-activity.js';
+export {
+  DEFAULT_NODE_ACTIVITY_PROFILES,
+  validateNodeActivityProfiles,
+} from './activities/profile.js';
+export type {
+  ChoiceHandlerRegistry,
+  StepHandlerRegistry,
+} from './activities/step-activity.js';
+export type {
+  NodeActivityClass,
+  NodeActivityProfile,
+  NodeActivityProfiles,
+} from './activities/profile.js';

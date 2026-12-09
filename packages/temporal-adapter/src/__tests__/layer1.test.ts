@@ -17,9 +17,27 @@ import { describe, expect, it } from 'vitest';
 import { validateTemporalConnectionConfig } from '../connection.js';
 import { deriveWorkflowId } from '../client.js';
 import { createStepActivity } from '../activities/step-activity.js';
+import {
+  DEFAULT_NODE_ACTIVITY_PROFILES,
+  validateNodeActivityProfiles,
+} from '../activities/profile.js';
 import type { ExecuteStepActivityInput } from '../workflow/interpreter.js';
 
 describe('Layer 1 Temporal adapter', () => {
+  it('[REQ-219] freezes validated Activity profiles and rejects heartbeat bounds beyond execution time', () => {
+    const profiles = validateNodeActivityProfiles(DEFAULT_NODE_ACTIVITY_PROFILES);
+    expect(Object.isFrozen(profiles)).toBe(true);
+    expect(Object.isFrozen(profiles.reasoning)).toBe(true);
+    expect(profiles.reasoning.startToCloseTimeoutMs).toBe(30 * 60_000);
+    expect(() => validateNodeActivityProfiles({
+      ...DEFAULT_NODE_ACTIVITY_PROFILES,
+      light: {
+        ...DEFAULT_NODE_ACTIVITY_PROFILES.light,
+        heartbeatTimeoutMs: DEFAULT_NODE_ACTIVITY_PROFILES.light.startToCloseTimeoutMs,
+      },
+    })).toThrow(/Invalid NodeActivityProfile for light/);
+  });
+
   it('rejects plaintext downgrade and incomplete mTLS', () => {
     expect(() => validateTemporalConnectionConfig({ address: 'temporal:7233' }))
       .toThrow(/plaintext/i);

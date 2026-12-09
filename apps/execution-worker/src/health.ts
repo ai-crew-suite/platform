@@ -17,20 +17,21 @@ import { createServer, type Server } from 'node:http';
 
 /** Pod-local execution-worker readiness state. */
 export class WorkerHealth {
-  private ready = false;
+  private status: 'starting' | 'ready' | 'draining' = 'starting';
   private readonly server: Server;
 
   public constructor(private readonly port: number) {
     this.server = createServer((request, response) => {
-      if (request.url !== '/healthz') {
+      if (request.url !== '/healthz' && request.url !== '/readyz') {
         response.statusCode = 404;
         response.end();
         return;
       }
       response.setHeader('content-type', 'application/json');
-      response.statusCode = this.ready ? 200 : 503;
+      const live = request.url === '/healthz';
+      response.statusCode = live || this.status === 'ready' ? 200 : 503;
       response.end(JSON.stringify({
-        status: this.ready ? 'ready' : 'starting',
+        status: live ? 'live' : this.status,
         brokerPolling: false,
       }));
     });
@@ -38,7 +39,12 @@ export class WorkerHealth {
 
   /** Marks the worker ready after bootstrap and registration finish. */
   public setReady(): void {
-    this.ready = true;
+    this.status = 'ready';
+  }
+
+  /** Removes the worker from readiness before polling stops during drain. */
+  public setNotReady(): void {
+    this.status = 'draining';
   }
 
   /** Starts the pod-local health listener. */

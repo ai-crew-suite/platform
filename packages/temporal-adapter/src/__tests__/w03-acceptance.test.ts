@@ -27,6 +27,8 @@ const { executeStepActivity } = vi.hoisted(() => ({
 
 vi.mock('@temporalio/workflow', () => ({
   proxyActivities: () => ({ executeStepActivity }),
+  workflowInfo: () => ({ historyLength: 0, historySize: 0 }),
+  continueAsNew: vi.fn(),
 }));
 
 import { executeGraphWorkflow } from '../workflow/interpreter.js';
