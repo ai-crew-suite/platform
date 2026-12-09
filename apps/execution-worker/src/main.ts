@@ -22,6 +22,7 @@ import { VersioningBehavior } from '@temporalio/common';
 import { createWorkflow } from '@ai-crew-suite/workflow-core';
 import type {
   DefinitionManifest,
+  RunIdentity,
   WorkflowCompileResult,
 } from '@ai-crew-suite/workflow-core';
 import {
@@ -33,6 +34,7 @@ import {
 } from '@ai-crew-suite/temporal-adapter';
 import {
   createChoiceActivity,
+  createMigrationActivity,
   createStepActivity,
   activityInfo,
   DEFAULT_NODE_ACTIVITY_PROFILES,
@@ -55,9 +57,28 @@ export interface InferenceReadinessProbe {
   checkConnectivityAndAuthentication(): Promise<{ readonly available: boolean }>;
 }
 
+/** Authoritative broker and PermissionsService check for a re-consent resume. */
+export interface ReauthVerificationService {
+  /** Re-reads the bound connection and re-checks run standing and consent ownership. */
+  verify(input: {
+    readonly identity: RunIdentity;
+    readonly connectionId: string;
+    readonly consentRef: string;
+    readonly expectedConnectionId: string;
+  }): Promise<{
+    readonly outcome:
+      | 'verified'
+      | 'account_mismatch'
+      | 'connector_changed'
+      | 'flow_mismatch'
+      | 'access_revoked';
+  }>;
+}
+
 /** Optional worker integrations supplied by the deployment composition root. */
 export interface WorkerRuntimePorts {
   readonly inferenceReadiness?: InferenceReadinessProbe;
+  readonly reauthVerification?: ReauthVerificationService;
 }
 
 export const WORKER_DRAIN_GRACE_MS = 25_000;
@@ -394,6 +415,16 @@ export async function startExecutionWorker(
         (state: unknown) => boolean | Promise<boolean>
       >,
     ),
+    migrateStateActivity: createMigrationActivity(
+      fixture.manifest.handlersDigest,
+      fixture.handlers.migrationHandlers,
+    ),
+    verifyReauthActivity: async (input: Parameters<ReauthVerificationService['verify']>[0]) => {
+      if (!ports.reauthVerification) {
+        throw new Error('REAUTH_VERIFICATION_UNAVAILABLE');
+      }
+      return ports.reauthVerification.verify(input);
+    },
     activityInfo,
   };
   const workers = await Promise.all(config.taskQueues.map(async taskQueue =>

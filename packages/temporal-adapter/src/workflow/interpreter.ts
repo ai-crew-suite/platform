@@ -17,6 +17,7 @@ import {
   condition,
   continueAsNew,
   defineSignal,
+  defineQuery,
   defineUpdate,
   proxyActivities,
   patched,
@@ -33,6 +34,7 @@ import type {
   ParallelForEachNode,
   RunIdentity,
 } from '@ai-crew-suite/workflow-core';
+import { isNodeErrorEnvelope } from '@ai-crew-suite/workflow-core';
 import { DEFAULT_NODE_ACTIVITY_PROFILES } from '../activities/profile.js';
 
 /** Workflow input containing only serializable, secret-free data. */
@@ -49,6 +51,7 @@ export interface ExecuteGraphWorkflowInput {
 export interface GraphExecutionContinuation {
   readonly currentNodeId: string;
   readonly state: unknown;
+  readonly stateSchemaVersion?: number;
   readonly visits: number;
   readonly loopIterations: readonly (readonly [string, number])[];
   readonly operationOrdinals: readonly (readonly [string, number])[];
@@ -118,7 +121,9 @@ interface InterpreterActivities {
     readonly definitionRef: DefinitionRef;
     readonly sourceRevision: number | string;
     readonly targetRevision: number | string;
+    readonly handlerRef: string;
     readonly state: unknown;
+    readonly stateSchema: NonNullable<DefinitionManifest['outputJsonSchema']>;
   }): Promise<unknown>;
   offloadPayloadActivity(input: {
     readonly identity: RunIdentity;
@@ -128,9 +133,15 @@ interface InterpreterActivities {
   verifyReauthActivity(input: {
     readonly identity: RunIdentity;
     readonly connectionId: string;
+    readonly consentRef: string;
+    readonly expectedConnectionId: string;
   }): Promise<{
-    readonly standing: unknown;
-    readonly accountId: string;
+    readonly outcome:
+      | 'verified'
+      | 'account_mismatch'
+      | 'connector_changed'
+      | 'flow_mismatch'
+      | 'access_revoked';
   }>;
   reserveBudgetActivity(input: {
     readonly identity: RunIdentity;
@@ -191,6 +202,11 @@ const HISTORY_ROLLOVER_BYTES = 8 * 1024 * 1024;
 const HISTORY_ROLLOVER_EVENTS = 8_000;
 const MAX_APPROVAL_WAIT_MS = 30 * 24 * 60 * 60_000;
 const DEFAULT_REAUTH_WAIT_MS = 7 * 24 * 60 * 60_000;
+const REAUTH_COMPLETED_SIGNAL = defineSignal<[{
+  readonly connectionId: string;
+  readonly consentRef: string;
+}]>('reauthCompleted');
+const EXECUTION_STATUS_QUERY = defineQuery<string>('getExecutionStatus');
 
 /** Registers data-only manifests in the workflow bundle; never performs I/O. */
 export function registerWorkflowManifest(manifest: DefinitionManifest): void {
@@ -356,6 +372,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
   const continuation = input.continuation;
   let current = continuation?.currentNodeId ?? manifest.graphIR.entryNodeId;
   let state: unknown = continuation ? continuation.state : input.args;
+  let stateSchemaVersion = continuation?.stateSchemaVersion ?? 1;
   let visits = continuation?.visits ?? 0;
   const loopIterations = new Map(continuation?.loopIterations ?? []);
   const operationOrdinals = new Map(continuation?.operationOrdinals ?? []);
@@ -371,6 +388,118 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
     estimatedSpendMicros: null,
   };
   const maxVisits = manifest.graphIR.nodes.length * (MAX_LOOP_ITERATIONS + 1);
+  let executionStatus = 'RUNNING';
+  const reauthResponse: {
+    value?: { readonly connectionId: string; readonly consentRef: string };
+  } = {};
+  const currentReauthResponse = (): {
+    readonly connectionId: string;
+    readonly consentRef: string;
+  } | undefined => reauthResponse.value;
+  if (typeof setHandler === 'function') {
+    setHandler(EXECUTION_STATUS_QUERY, () => executionStatus);
+    setHandler(REAUTH_COMPLETED_SIGNAL, signal => {
+      if (reauthResponse.value !== undefined) {
+        throw new Error('REAUTH_RESPONSE_CONFLICT');
+      }
+      if (
+        !isJsonRecord(signal) ||
+        typeof signal['connectionId'] !== 'string' ||
+        signal['connectionId'].length === 0 ||
+        typeof signal['consentRef'] !== 'string' ||
+        signal['consentRef'].length === 0
+      ) {
+        throw new TypeError('INVALID_REAUTH_COMPLETION');
+      }
+      reauthResponse.value = {
+        connectionId: signal['connectionId'],
+        consentRef: signal['consentRef'],
+      };
+    });
+  }
+  const waitForVerifiedReauth = async (
+    expectedConnectionId: string,
+    ttl: number,
+  ): Promise<void> => {
+    if (!Number.isSafeInteger(ttl) || ttl < 60 * 60_000 || ttl > MAX_APPROVAL_WAIT_MS) {
+      throw new RangeError('reauth TTL must be between 1h and 30d');
+    }
+    executionStatus = 'AWAITING_REAUTH';
+    await condition(() => currentReauthResponse() !== undefined, ttl);
+    const completion = currentReauthResponse();
+    if (completion === undefined) {
+      throw new Error('reauth_expired');
+    }
+    if (completion.connectionId !== expectedConnectionId) {
+      throw new Error('connector_changed');
+    }
+    const verified = await lightActivities.verifyReauthActivity({
+      identity: input.identity,
+      connectionId: completion.connectionId,
+      consentRef: completion.consentRef,
+      expectedConnectionId,
+    });
+    if (verified.outcome !== 'verified') {
+      throw new Error(verified.outcome === 'account_mismatch'
+        ? 'ACCOUNT_MISMATCH_ON_RECONNECT'
+        : verified.outcome);
+    }
+    executionStatus = 'RUNNING';
+    reauthResponse.value = undefined;
+  };
+  const compensateStack = async (): Promise<void> => {
+    for (let index = compensationStack.length - 1; index >= 0; index -= 1) {
+      const compensation = compensationStack[index]!;
+      if (typeof lightActivities.compensateActivity === 'function') {
+        await lightActivities.compensateActivity({
+          operationKey: compensation.operationKey,
+          nodeId: compensation.nodeId,
+          handlerRef: compensation.handlerRef,
+          identity: input.identity,
+        });
+      }
+    }
+  };
+  if (
+    !Number.isSafeInteger(stateSchemaVersion) ||
+    stateSchemaVersion < 1 ||
+    !Number.isSafeInteger(manifest.stateSchemaVersion) ||
+    manifest.stateSchemaVersion < 1
+  ) {
+    throw new Error('INVALID_STATE_SCHEMA_VERSION');
+  }
+  if (stateSchemaVersion > manifest.stateSchemaVersion) {
+    throw new Error('STATE_MIGRATION_DOWNGRADE_UNSUPPORTED');
+  }
+  if (continuation && stateSchemaVersion < manifest.stateSchemaVersion) {
+    while (stateSchemaVersion < manifest.stateSchemaVersion) {
+      const migration = manifest.migrations?.find(candidate => {
+        const from = Number(String(candidate['fromRevision']).replace(/^v/, ''));
+        const to = Number(String(candidate['toRevision']).replace(/^v/, ''));
+        return from === stateSchemaVersion && to === stateSchemaVersion + 1;
+      });
+      if (
+        !migration ||
+        typeof migration['handlerRef'] !== 'string' ||
+        typeof lightActivities.migrateStateActivity !== 'function'
+      ) {
+        throw new Error('STATE_MIGRATION_UNAVAILABLE');
+      }
+      try {
+        state = await lightActivities.migrateStateActivity({
+          definitionRef: input.definitionRef,
+          sourceRevision: stateSchemaVersion,
+          targetRevision: stateSchemaVersion + 1,
+          handlerRef: migration['handlerRef'],
+          state,
+          stateSchema: manifest.outputJsonSchema ?? {},
+        });
+      } catch {
+        throw new Error('STATE_MIGRATION_FAILED');
+      }
+      stateSchemaVersion += 1;
+    }
+  }
 
   while (current) {
     const history = workflowInfo();
@@ -404,6 +533,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
         continuation: {
           currentNodeId: current,
           state: rolloverState,
+          stateSchemaVersion,
           visits,
           loopIterations: [...loopIterations],
           operationOrdinals: [...operationOrdinals],
@@ -443,7 +573,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       const checkpointId = `${input.runId}:${node.id}:${visits}`;
       let approvalDecision: unknown;
       let clarificationResponse: unknown;
-      let reauthResponse: unknown;
+      let approvalReauthResponse: unknown;
       if (typeof setHandler === 'function') {
         const registerHandler = setHandler as unknown as (
           definition: unknown,
@@ -488,10 +618,10 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       }
       const deadline = sleep(MAX_APPROVAL_WAIT_MS);
       await Promise.race([
-        condition(() => approvalDecision !== undefined || clarificationResponse !== undefined || reauthResponse !== undefined),
+        condition(() => approvalDecision !== undefined || clarificationResponse !== undefined || approvalReauthResponse !== undefined),
         deadline,
       ]);
-      if (approvalDecision === undefined && clarificationResponse === undefined && reauthResponse === undefined) {
+      if (approvalDecision === undefined && clarificationResponse === undefined && approvalReauthResponse === undefined) {
         throw new Error('TIMED_OUT_AWAITING_INPUT');
       }
       if (approvalDecision !== undefined &&
@@ -567,13 +697,21 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       const sourceRevision = node.config?.['sourceRevision'];
       const targetRevision = node.config?.['targetRevision'] ??
         manifest.migrations?.[manifest.migrations.length - 1]?.['toRevision'];
+      const migrationHandlerRef = node.config?.['handlerRef'] ??
+        manifest.migrations?.find(candidate =>
+          candidate['fromRevision'] === sourceRevision &&
+          candidate['toRevision'] === targetRevision,
+        )?.['handlerRef'];
       if (sourceRevision !== undefined && targetRevision !== undefined &&
+          typeof migrationHandlerRef === 'string' &&
           typeof lightActivities.migrateStateActivity === 'function') {
         state = await lightActivities.migrateStateActivity({
           definitionRef: input.definitionRef,
           sourceRevision: Number(sourceRevision),
           targetRevision: Number(targetRevision),
+          handlerRef: migrationHandlerRef,
           state,
+          stateSchema: manifest.outputJsonSchema ?? {},
         });
       }
     }
@@ -592,15 +730,20 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
           logicalCounters.steps + 1 > finOps['llmCallLimit']))) {
       throw new Error('FINOPS_BUDGET_EXCEEDED');
     }
-    if (typeof lightActivities.reserveBudgetActivity === 'function') {
-      const reservation = await lightActivities.reserveBudgetActivity({
-        identity: input.identity,
-        logicalRunId: input.runId,
-        operationKey: activityOperationKey,
-      });
-      if (!reservation.reserved) {
-        throw new Error('FINOPS_BUDGET_EXCEEDED');
+    try {
+      if (typeof lightActivities.reserveBudgetActivity === 'function') {
+        const reservation = await lightActivities.reserveBudgetActivity({
+          identity: input.identity,
+          logicalRunId: input.runId,
+          operationKey: activityOperationKey,
+        });
+        if (!reservation.reserved) {
+          throw new Error('FINOPS_BUDGET_EXCEEDED');
+        }
       }
+    } catch (error) {
+      await compensateStack();
+      throw error;
     }
     logicalCounters = {
       ...logicalCounters,
@@ -608,62 +751,29 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       attempts: logicalCounters.attempts + 1,
       wallClockMs: logicalCounters.wallClockMs,
     };
+    const stepActivityInput = {
+      definitionRef: input.definitionRef,
+      handlersDigest: input.definitionRef.handlersDigest,
+      nodeId: node.id,
+      handlerRef: node.handlerRef,
+      operationRef: activityOperationKey,
+      identity: input.identity,
+      args: parallelResults.get(node.id) ?? state,
+    };
     try {
       if (node.config?.['kind'] === 'reauth') {
-        const connectionId = typeof node.config?.['connectionId'] === 'string'
+        const expectedConnectionId = typeof node.config?.['connectionId'] === 'string'
           ? node.config['connectionId']
-          : 'default';
-        let reauthResponse: unknown;
-        if (typeof setHandler === 'function') {
-          const registerHandler = setHandler as unknown as (
-            definition: unknown,
-            handler: (value: unknown) => unknown,
-          ) => void;
-          const reauthSignal = typeof defineSignal === 'function'
-            ? defineSignal(`reauth:${input.runId}:${node.id}`)
-            : `reauth:${input.runId}:${node.id}`;
-          registerHandler(reauthSignal, (signal: unknown) => {
-            reauthResponse = signal;
-          });
-          if (typeof defineUpdate === 'function') {
-            const reauthUpdate = defineUpdate(`reauth-update:${input.runId}:${node.id}`);
-            registerHandler(reauthUpdate, (signal: unknown) => {
-              if (reauthResponse !== undefined) throw new Error('REAUTH_RESPONSE_CONFLICT');
-              reauthResponse = signal;
-              return reauthResponse;
-            });
-          }
-        }
+          : input.identity.connectionBindings[0]?.connectionId;
+        if (!expectedConnectionId) throw new Error('REAUTH_CONNECTION_UNAVAILABLE');
         const configuredTtl = node.config?.['ttlMs'];
         const ttl = typeof configuredTtl === 'number'
           ? configuredTtl
           : DEFAULT_REAUTH_WAIT_MS;
-        if (!Number.isSafeInteger(ttl) ||
-            ttl < 60 * 60_000 ||
-            ttl > 30 * 24 * 60 * 60_000) {
-          throw new RangeError('reauth TTL must be between 1h and 30d');
-        }
-        await condition(() => reauthResponse !== undefined, ttl);
-        if (reauthResponse === undefined) {
-          throw new Error('reauth_expired');
-        }
-        if (typeof lightActivities.verifyReauthActivity !== 'function') {
-          throw new Error('ACCOUNT_MISMATCH_ON_RECONNECT');
-        }
-        result = await lightActivities.verifyReauthActivity({
-          identity: input.identity,
-          connectionId,
-        });
+        await waitForVerifiedReauth(expectedConnectionId, ttl);
+        result = state;
       } else {
-        result = await activitiesFor(node.config?.['kind']).executeStepActivity({
-          definitionRef: input.definitionRef,
-          handlersDigest: input.definitionRef.handlersDigest,
-          nodeId: node.id,
-          handlerRef: node.handlerRef,
-          operationRef: activityOperationKey,
-          identity: input.identity,
-          args: parallelResults.get(node.id) ?? state,
-        });
+        result = await activitiesFor(node.config?.['kind']).executeStepActivity(stepActivityInput);
       }
     } catch (error) {
       const code = (error as { code?: unknown })?.code ??
@@ -687,18 +797,31 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
           (error as { uncertainOutcome: boolean }).uncertainOutcome) {
         throw new Error('unknown/reconciliation_required');
       }
-      for (let index = compensationStack.length - 1; index >= 0; index -= 1) {
-        const compensation = compensationStack[index]!;
-        if (typeof lightActivities.compensateActivity === 'function') {
-          await lightActivities.compensateActivity({
-            operationKey: compensation.operationKey,
-            nodeId: compensation.nodeId,
-            handlerRef: compensation.handlerRef,
-            identity: input.identity,
-          });
-        }
-      }
+      await compensateStack();
       throw error;
+    }
+
+    if (
+      isNodeErrorEnvelope(result) &&
+      result.code === 'AWAITING_REAUTH' &&
+      result.disposition === 'suspend'
+    ) {
+      const configuredConnectionId = node.config?.['connectionId'];
+      const connectionId = typeof configuredConnectionId === 'string'
+        ? configuredConnectionId
+        : input.identity.connectionBindings[0]?.connectionId;
+      if (!connectionId) throw new Error('REAUTH_CONNECTION_UNAVAILABLE');
+      const configuredTtl = node.config?.['ttlMs'];
+      const ttl = typeof configuredTtl === 'number' ? configuredTtl : DEFAULT_REAUTH_WAIT_MS;
+      await waitForVerifiedReauth(connectionId, ttl);
+      result = await activitiesFor(node.config?.['kind']).executeStepActivity(stepActivityInput);
+      if (
+        isNodeErrorEnvelope(result) &&
+        result.code === 'AWAITING_REAUTH' &&
+        result.disposition === 'suspend'
+      ) {
+        throw new Error('AWAITING_REAUTH_RESUME_FAILED');
+      }
     }
 
     if (typeof node.config?.['compensationRef'] === 'string') {

@@ -21,6 +21,7 @@
  */
 export {
   createChoiceActivity,
+  createMigrationActivity,
   createStepActivity,
   activityInfo,
   verifyFrozenRevision,
@@ -31,6 +32,7 @@ export {
 } from './activities/profile.js';
 export type {
   ChoiceHandlerRegistry,
+  MigrateStateActivityInput,
   StepHandlerRegistry,
 } from './activities/step-activity.js';
 export type {

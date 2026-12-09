@@ -19,17 +19,43 @@ import type { DefinitionManifest, RunIdentity } from '@ai-crew-suite/workflow-co
 const activities = vi.hoisted(() => ({
   executeStepActivity: vi.fn(),
   evaluateChoiceActivity: vi.fn(),
+  migrateStateActivity: vi.fn(),
+  verifyReauthActivity: vi.fn(),
+  reserveBudgetActivity: vi.fn(),
+  settleBudgetActivity: vi.fn(),
+  compensateActivity: vi.fn(),
   historyInfo: vi.fn(),
   continueAsNew: vi.fn(),
+  startChild: vi.fn(),
+  handlers: new Map<unknown, (value?: unknown) => unknown>(),
 }));
 
 vi.mock('@temporalio/workflow', () => ({
   proxyActivities: () => activities,
   workflowInfo: () => activities.historyInfo(),
   continueAsNew: activities.continueAsNew,
+  defineSignal: (name: string) => name,
+  defineQuery: (name: string) => name,
+  defineUpdate: (name: string) => name,
+  setHandler: (name: unknown, handler: (value?: unknown) => unknown) =>
+    activities.handlers.set(name, handler),
+  condition: async (predicate: () => boolean) => {
+    if (!predicate()) {
+      activities.handlers.get('reauthCompleted')?.({
+        connectionId: 'connection-1',
+        consentRef: 'consent-1',
+      });
+    }
+    if (!predicate()) throw new Error('condition timed out');
+  },
+  patched: () => false,
+  sleep: async () => {},
+  startChild: activities.startChild,
 }));
 
 import { executeGraphWorkflow } from '../workflow/interpreter.js';
+import { toNodeErrorEnvelope } from '@ai-crew-suite/workflow-core';
+import { PlatformError } from '@ai-crew-suite/workflow-core';
 
 const identity: RunIdentity = {
   identityVersion: 1,
@@ -82,11 +108,18 @@ describe('W02 deterministic interpreter', () => {
   beforeEach(() => {
     activities.executeStepActivity.mockReset();
     activities.evaluateChoiceActivity.mockReset();
+    activities.migrateStateActivity.mockReset();
+    activities.verifyReauthActivity.mockReset();
+    activities.reserveBudgetActivity.mockReset().mockResolvedValue({ reserved: true });
+    activities.settleBudgetActivity.mockReset().mockResolvedValue({ settled: true });
+    activities.compensateActivity.mockReset().mockResolvedValue({ outcome: 'compensated' });
+    activities.handlers.clear();
     activities.historyInfo.mockReset().mockReturnValue({
       historyLength: 0,
       historySize: 0,
     });
     activities.continueAsNew.mockReset();
+    activities.startChild.mockReset();
   });
 
   it('[REQ-201] evaluates exclusive branch predicates as Activities and follows the selected edge', async () => {
@@ -247,5 +280,195 @@ describe('W02 deterministic interpreter', () => {
       }),
     );
     expect(activities.executeStepActivity).not.toHaveBeenCalled();
+  });
+
+  it('[WB28] migrates parked continuation state through pinned Activity upcasters', async () => {
+    const manifest = {
+      ...createManifest(
+        [{ id: 'step', type: 'step', handlerRef: 'step-handler' }],
+        [],
+      ),
+      stateSchemaVersion: 3,
+      migrations: [
+        { fromRevision: 1, toRevision: 2, handlerRef: 'migration:1:2' },
+        { fromRevision: 2, toRevision: 3, handlerRef: 'migration:2:3' },
+      ],
+    };
+    activities.migrateStateActivity
+      .mockImplementation(async ({ state, targetRevision }) => ({
+        ...(state as Record<string, unknown>),
+        schemaVersion: targetRevision,
+      }));
+    activities.executeStepActivity.mockImplementation(async ({ args }) => args);
+
+    await expect(executeGraphWorkflow({
+      ...workflowInput(manifest),
+      continuation: {
+        currentNodeId: 'step',
+        state: { historicalDecision: 'keep' },
+        stateSchemaVersion: 1,
+        visits: 4,
+        loopIterations: [],
+        operationOrdinals: [],
+        parallelResults: [],
+      },
+    })).resolves.toEqual({
+      historicalDecision: 'keep',
+      schemaVersion: 3,
+    });
+    expect(activities.migrateStateActivity).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      sourceRevision: 1,
+      targetRevision: 2,
+      handlerRef: 'migration:1:2',
+      state: { historicalDecision: 'keep' },
+    }));
+    expect(activities.migrateStateActivity).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      sourceRevision: 2,
+      targetRevision: 3,
+      handlerRef: 'migration:2:3',
+      state: { historicalDecision: 'keep', schemaVersion: 2 },
+    }));
+    expect(activities.executeStepActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        args: { historicalDecision: 'keep', schemaVersion: 3 },
+      }),
+    );
+  });
+
+  it('[S3] verifies reauth completion before retrying a suspended step', async () => {
+    const manifest = createManifest(
+      [{
+        id: 'step',
+        type: 'step',
+        handlerRef: 'step-handler',
+        config: { connectionId: 'connection-1' },
+      }],
+      [],
+    );
+    const awaitingReauth = toNodeErrorEnvelope(new PlatformError('AWAITING_REAUTH'));
+    activities.executeStepActivity
+      .mockResolvedValueOnce(awaitingReauth)
+      .mockResolvedValueOnce({ resumed: true });
+    activities.verifyReauthActivity.mockResolvedValue({ outcome: 'verified' });
+
+    await expect(executeGraphWorkflow(workflowInput(manifest)))
+      .resolves.toEqual({ resumed: true });
+    expect(activities.verifyReauthActivity).toHaveBeenCalledWith({
+      identity,
+      connectionId: 'connection-1',
+      consentRef: 'consent-1',
+      expectedConnectionId: 'connection-1',
+    });
+    expect(activities.executeStepActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it('[WB38] preserves tenant identity when starting same-shaped child workflows', async () => {
+    const manifest = createManifest([{
+      id: 'child',
+      type: 'subflow',
+      definitionRef: {
+        definitionId: 'child-definition',
+        manifestDigest: 'child-manifest',
+        handlersDigest: 'child-handlers',
+      },
+    }], []);
+    activities.startChild.mockImplementation(async (_name: string, options: {
+      readonly args: readonly [{ readonly identity: RunIdentity }];
+    }) => ({
+      result: async () => ({ tenantRef: options.args[0].identity.tenantRef }),
+    }));
+
+    for (const tenantRef of ['tenant-alpha', 'tenant-beta']) {
+      const tenantIdentity = {
+        ...identity,
+        tenantRef: tenantRef as RunIdentity['tenantRef'],
+      };
+      await expect(executeGraphWorkflow({
+        ...workflowInput(manifest),
+        identity: tenantIdentity,
+      })).resolves.toEqual({ tenantRef });
+    }
+
+    expect(activities.startChild).toHaveBeenNthCalledWith(1, 'executeGraphWorkflow',
+      expect.objectContaining({
+        workflowId: 'run-1:child-definition:1',
+        args: [expect.objectContaining({
+          identity: expect.objectContaining({ tenantRef: 'tenant-alpha' }),
+        })],
+      }));
+    expect(activities.startChild).toHaveBeenNthCalledWith(2, 'executeGraphWorkflow',
+      expect.objectContaining({
+        workflowId: 'run-1:child-definition:1',
+        args: [expect.objectContaining({
+          identity: expect.objectContaining({ tenantRef: 'tenant-beta' }),
+        })],
+      }));
+  });
+
+  it('[WB40] compensates completed work in LIFO order after a terminal budget error', async () => {
+    const manifest = createManifest(
+      [
+        {
+          id: 'parent-write',
+          type: 'step',
+          handlerRef: 'parent-write',
+          config: { compensationRef: 'undo-parent' },
+        },
+        {
+          id: 'child-write',
+          type: 'step',
+          handlerRef: 'child-write',
+          config: { compensationRef: 'undo-child' },
+        },
+        { id: 'over-budget', type: 'step', handlerRef: 'over-budget' },
+      ],
+      [
+        { sourceNodeId: 'parent-write', targetNodeId: 'child-write', kind: 'next' },
+        { sourceNodeId: 'child-write', targetNodeId: 'over-budget', kind: 'next' },
+      ],
+    );
+    activities.executeStepActivity
+      .mockResolvedValueOnce({ parent: true })
+      .mockResolvedValueOnce({ child: true });
+    activities.reserveBudgetActivity
+      .mockResolvedValueOnce({ reserved: true })
+      .mockResolvedValueOnce({ reserved: true })
+      .mockResolvedValueOnce({ reserved: false });
+
+    await expect(executeGraphWorkflow(workflowInput(manifest)))
+      .rejects.toThrow('FINOPS_BUDGET_EXCEEDED');
+    expect(activities.executeStepActivity).toHaveBeenCalledTimes(2);
+    expect(activities.compensateActivity).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      operationKey: 'run-1:child-write',
+      handlerRef: 'undo-child',
+    }));
+    expect(activities.compensateActivity).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      operationKey: 'run-1:parent-write',
+      handlerRef: 'undo-parent',
+    }));
+  });
+
+  it.each([
+    ['account_mismatch', 'ACCOUNT_MISMATCH_ON_RECONNECT'],
+    ['connector_changed', 'connector_changed'],
+    ['flow_mismatch', 'flow_mismatch'],
+    ['access_revoked', 'access_revoked'],
+  ] as const)('[S3] fails closed when reauth verification reports %s', async (outcome, error) => {
+    const manifest = createManifest(
+      [{
+        id: 'step',
+        type: 'step',
+        handlerRef: 'step-handler',
+        config: { connectionId: 'connection-1' },
+      }],
+      [],
+    );
+    activities.executeStepActivity.mockResolvedValue(
+      toNodeErrorEnvelope(new PlatformError('AWAITING_REAUTH')),
+    );
+    activities.verifyReauthActivity.mockResolvedValue({ outcome });
+
+    await expect(executeGraphWorkflow(workflowInput(manifest))).rejects.toThrow(error);
+    expect(activities.executeStepActivity).toHaveBeenCalledTimes(1);
   });
 });

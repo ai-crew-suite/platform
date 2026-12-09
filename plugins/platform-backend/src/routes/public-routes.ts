@@ -671,7 +671,7 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       });
       return;
     }
-    const key = `${req.params.runId}:${req.params.waitId}`;
+    const key = `${ingress.tenantRef}:${req.params.runId}:${req.params.waitId}`;
     const envelope = Object.freeze({
       authoredRequest: body['authoredRequest'],
       rawSubmission: body,
@@ -720,58 +720,67 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       res.status(404).json({ code: 'NOT_FOUND' });
       return;
     }
+    const connectionId = req.body?.['connectionId'];
+    const consentRef = req.body?.['consentRef'];
     if (
-      typeof req.body?.['providerInstance'] !== 'string' ||
-      typeof req.body?.['state'] !== 'string'
+      typeof connectionId !== 'string' ||
+      connectionId.trim().length === 0 ||
+      typeof consentRef !== 'string' ||
+      consentRef.trim().length === 0
     ) {
       res.status(400).json({ code: 'INVALID_REAUTH_BINDING' });
       return;
     }
     await deps.temporal.signalRun(
       deriveWorkflowId(ingress.tenantRef, run.applicationOwned.admissionIdempotencyKey),
-      'reauth.resolved',
+      'reauthCompleted',
       [Object.freeze({
-        waitId: req.params.waitId,
-        principalId: principalIdOf(ingress),
-        tenantRef: ingress.tenantRef,
-        consentState: 'authorized',
+        connectionId,
+        consentRef,
       })],
     );
-    res.json({ state: 'connected', resumed: true });
+    res.json({ state: 'verification_pending', resumed: false });
   });
 
   router.get('/schedules', async (req, res) => {
-    await deps.resolveIngress(req);
-    res.json({ items: [...schedules.values()] });
+    const ingress = await deps.resolveIngress(req);
+    res.json({
+      items: [...schedules.values()].filter(
+        schedule => schedule['tenantRef'] === ingress.tenantRef,
+      ),
+    });
   });
 
   router.post('/schedules', async (req, res) => {
     const ingress = await deps.resolveIngress(req);
     rejectPrototypeKeys(req.body);
     const scheduleId = String(req.body['scheduleId'] ?? randomUUID());
+    const key = `${ingress.tenantRef}:${scheduleId}`;
     const schedule = Object.freeze({
       scheduleId,
+      tenantRef: ingress.tenantRef,
       executionPrincipal: req.body['executionPrincipal'] ?? principalIdOf(ingress),
       attributedActor: principalIdOf(ingress),
       spec: req.body['spec'],
       revision: req.body['revision'],
       target: req.body['target'],
     });
-    schedules.set(scheduleId, schedule);
+    schedules.set(key, schedule);
     res.status(202).json(schedule);
   });
 
   router.post('/schedules/:scheduleId/:action', async (req, res) => {
-    await deps.resolveIngress(req);
+    const ingress = await deps.resolveIngress(req);
     const action = req.params.action;
     if (!['pause', 'resume', 'trigger', 'delete'].includes(action)) {
       res.status(400).json({ code: 'INVALID_SCHEDULE_ACTION' });
       return;
     }
-    if (action === 'delete') schedules.delete(req.params.scheduleId);
-    else if (schedules.has(req.params.scheduleId)) {
-      schedules.set(req.params.scheduleId, {
-        ...schedules.get(req.params.scheduleId)!,
+    const key = `${ingress.tenantRef}:${req.params.scheduleId}`;
+    if (action === 'delete') schedules.delete(key);
+    else if (schedules.has(key)) {
+      schedules.set(key, {
+        ...schedules.get(key)!,
         status: action,
       });
     }

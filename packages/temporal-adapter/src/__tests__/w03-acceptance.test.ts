@@ -18,7 +18,7 @@ import type {
   DefinitionManifest,
   RunIdentity,
 } from '@ai-crew-suite/workflow-core';
-import { createStepActivity } from '../activities/step-activity.js';
+import { createMigrationActivity, createStepActivity } from '../activities/step-activity.js';
 import type { ExecuteStepActivityInput } from '../workflow/interpreter.js';
 
 const { executeStepActivity } = vi.hoisted(() => ({
@@ -29,6 +29,16 @@ vi.mock('@temporalio/workflow', () => ({
   proxyActivities: () => ({ executeStepActivity }),
   workflowInfo: () => ({ historyLength: 0, historySize: 0 }),
   continueAsNew: vi.fn(),
+  defineSignal: (name: string) => name,
+  defineQuery: (name: string) => name,
+  setHandler: vi.fn(),
+  condition: async (predicate: () => boolean) => {
+    if (!predicate()) throw new Error('condition timed out');
+  },
+  defineUpdate: (name: string) => name,
+  patched: () => false,
+  sleep: async () => {},
+  startChild: async () => ({ result: async () => undefined }),
 }));
 
 import { executeGraphWorkflow } from '../workflow/interpreter.js';
@@ -142,5 +152,40 @@ describe('W03 Temporal dispatch acceptance', () => {
     });
     expect(handler).toHaveBeenCalledOnce();
     expect(handler).toHaveBeenCalledWith(args);
+  });
+
+  it('[WB28] runs forward upcasters as Activities and rejects invalid migrated state', async () => {
+    const stateSchema = {
+      type: 'object',
+      properties: {
+        priorDecision: { type: 'string' },
+        version: { type: 'number' },
+      },
+      required: ['priorDecision', 'version'],
+      additionalProperties: false,
+    } as const;
+    const activity = createMigrationActivity(definitionRef.handlersDigest, {
+      'migration:1:2': (state: unknown) => ({
+        ...(state as { readonly priorDecision: string }),
+        version: 2,
+      }),
+    });
+    const request = {
+      definitionRef,
+      sourceRevision: 1,
+      targetRevision: 2,
+      handlerRef: 'migration:1:2',
+      state: { priorDecision: 'approved' },
+      stateSchema,
+    };
+
+    await expect(activity(request)).resolves.toEqual({
+      priorDecision: 'approved',
+      version: 2,
+    });
+    const invalidActivity = createMigrationActivity(definitionRef.handlersDigest, {
+      'migration:1:2': () => ({ version: 'two' }),
+    });
+    await expect(invalidActivity(request)).rejects.toThrow('STATE_MIGRATION_FAILED');
   });
 });

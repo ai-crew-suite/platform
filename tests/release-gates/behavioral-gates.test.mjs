@@ -38,6 +38,7 @@ import {
 import {
   deriveWorkflowId,
 } from '@ai-crew-suite/temporal-adapter/client';
+import { PostgresFinOpsLedgerStore } from '@ai-crew-suite/storage-postgres';
 import {
   OAuthRevisionPinStore,
   TokenBrokerEngine,
@@ -55,6 +56,7 @@ import {
   validateWorkerRuntimeConfig,
   verifyRequiredQueuePollers,
 } from '@ai-crew-suite/execution-worker';
+import { PgVectorStore, RedactionEngine } from '@ai-crew-suite/memory-adapter';
 
 const require = createRequire(import.meta.url);
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -323,6 +325,195 @@ function auth(tenant) {
   return { authorization: `Bearer ${tenant === 'tenant-beta' ? 'beta' : 'alpha'}` };
 }
 
+async function readSseUntil(response, marker) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let body = '';
+  while (!body.includes(marker)) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    body += decoder.decode(value, { stream: true });
+  }
+  await reader.cancel();
+  return body;
+}
+
+class InMemoryFinOpsPgPool {
+  entries = [];
+
+  async connect() {
+    let beforeTransaction;
+    return {
+      query: async (text, values = []) => {
+        const sql = text.replace(/\s+/g, ' ').trim().toLowerCase();
+        const result = rows => ({ rows, rowCount: rows.length });
+        if (sql === 'begin') {
+          beforeTransaction = structuredClone(this.entries);
+          return result([]);
+        }
+        if (sql === 'commit') return result([]);
+        if (sql === 'rollback') {
+          this.entries = beforeTransaction ?? this.entries;
+          return result([]);
+        }
+        if (sql.includes('set_config') || sql.includes('pg_advisory_xact_lock')) {
+          return result([]);
+        }
+        const scopedEntries = this.entries.filter(entry =>
+          entry.tenant_id === values[0] && entry.logical_run_id === values[1],
+        );
+        if (sql.includes('select reservation_id, amount_micros, currency')) {
+          return result(scopedEntries
+            .filter(entry => entry.entry_type === 'reservation')
+            .map(entry => ({
+              reservation_id: entry.reservation_id,
+              amount_micros: entry.amount_micros,
+              currency: entry.currency,
+              max_tokens: entry.max_tokens,
+              steps: entry.steps,
+              elapsed_wall_clock_ms: entry.elapsed_wall_clock_ms,
+              fan_out_width: entry.fan_out_width,
+              concurrent_calls: entry.concurrent_calls,
+              attempts: entry.attempts,
+            })));
+        }
+        if (sql.includes('select count(*)::text as count')) {
+          const count = scopedEntries.filter(entry =>
+            entry.entry_type === 'settlement' && entry.unknown_usage,
+          ).length;
+          return result([{ count: String(count) }]);
+        }
+        if (sql.includes('as settled_micros')) {
+          const reservations = scopedEntries.filter(entry => entry.entry_type === 'reservation');
+          const settlements = scopedEntries.filter(entry => entry.entry_type === 'settlement');
+          const active = reservations.filter(reservation =>
+            !scopedEntries.some(entry =>
+              entry.reservation_id === reservation.reservation_id &&
+              ['settlement', 'release'].includes(entry.entry_type),
+            ),
+          );
+          const sum = (items, field) => items.reduce(
+            (total, entry) => total + BigInt(entry[field] ?? 0),
+            0n,
+          ).toString();
+          const max = (items, field) => String(Math.max(0, ...items.map(entry =>
+            Number(entry[field] ?? 0),
+          )));
+          return result([{
+            settled_micros: sum(settlements.filter(entry => !entry.unknown_usage), 'amount_micros'),
+            unknown_reserved_micros: sum(settlements.filter(entry => entry.unknown_usage), 'amount_micros'),
+            reserved_micros: sum(active, 'amount_micros'),
+            used_tokens: settlements.reduce((total, entry) =>
+              total + (entry.unknown_usage
+                ? Number(entry.max_tokens ?? 0)
+                : Number(entry.input_tokens ?? 0) + Number(entry.output_tokens ?? 0)), 0).toString(),
+            reserved_tokens: sum(active, 'max_tokens'),
+            used_steps: (
+              settlements.reduce((total, entry) => total + Number(entry.steps ?? 0), 0) +
+              active.reduce((total, entry) => total + Number(entry.steps ?? 0), 0)
+            ).toString(),
+            reserved_elapsed: sum(active, 'elapsed_wall_clock_ms'),
+            settled_elapsed: sum(settlements, 'elapsed_wall_clock_ms'),
+            reserved_attempts: sum(active, 'attempts'),
+            settled_attempts: sum(settlements, 'attempts'),
+            max_fan_out: max(reservations, 'fan_out_width'),
+            max_concurrent: max(reservations, 'concurrent_calls'),
+          }]);
+        }
+        if (sql.startsWith('insert into public.finops_ledger')) {
+          if (sql.includes("'reservation'")) {
+            const [
+              tenant_id, logical_run_id, reservation_id, currency, estimated_cost,
+              amount_micros, max_tokens, steps, elapsed_wall_clock_ms, fan_out_width,
+              concurrent_calls, attempts,
+            ] = values;
+            this.entries.push({
+              tenant_id, logical_run_id, reservation_id, currency, estimated_cost,
+              amount_micros, max_tokens, steps, elapsed_wall_clock_ms, fan_out_width,
+              concurrent_calls, attempts, entry_type: 'reservation', unknown_usage: false,
+            });
+          } else if (sql.includes("'settlement'")) {
+            const [
+              tenant_id, logical_run_id, entry_id, reservation_id, currency,
+              estimated_cost, reserved_amount, amount_micros, input_tokens, output_tokens,
+              max_tokens, steps, elapsed_wall_clock_ms, fan_out_width, concurrent_calls,
+              attempts, usage_status, unknown_usage,
+            ] = values;
+            this.entries.push({
+              tenant_id, logical_run_id, entry_id, reservation_id, settlement_id: entry_id,
+              currency, estimated_cost, reserved_amount, amount_micros, input_tokens,
+              output_tokens, max_tokens, steps, elapsed_wall_clock_ms, fan_out_width,
+              concurrent_calls, attempts, usage_status, unknown_usage, entry_type: 'settlement',
+            });
+          } else {
+            const [
+              tenant_id, logical_run_id, reservation_id, currency, amount_micros,
+            ] = values;
+            this.entries.push({
+              tenant_id, logical_run_id, reservation_id, currency, amount_micros,
+              entry_type: 'release', unknown_usage: false,
+            });
+          }
+          return result([]);
+        }
+        if (sql.includes('select settlement_id from public.finops_ledger')) {
+          return result(scopedEntries
+            .filter(entry =>
+              entry.reservation_id === values[2] &&
+              entry.entry_type === 'settlement',
+            )
+            .map(entry => ({ settlement_id: entry.settlement_id })));
+        }
+        if (sql.includes('select currency, amount_micros, reserved_amount, max_tokens')) {
+          const reservation = scopedEntries.find(entry =>
+            entry.reservation_id === values[2] && entry.entry_type === 'reservation',
+          );
+          return result(reservation === undefined ? [] : [{
+            ...reservation,
+            already_closed: scopedEntries.some(entry =>
+              entry.reservation_id === values[2] &&
+              ['settlement', 'release'].includes(entry.entry_type),
+            ),
+          }]);
+        }
+        if (sql.includes('select currency, amount_micros from public.finops_ledger')) {
+          const reservation = scopedEntries.find(entry =>
+            entry.reservation_id === values[2] && entry.entry_type === 'reservation',
+          );
+          return result(reservation === undefined ? [] : [{
+            currency: reservation.currency,
+            amount_micros: reservation.amount_micros,
+          }]);
+        }
+        if (sql.startsWith('select 1 from public.finops_ledger')) {
+          return result(scopedEntries.some(entry =>
+            entry.reservation_id === values[2] &&
+            ['settlement', 'release'].includes(entry.entry_type),
+          ) ? [{ '?column?': 1 }] : []);
+        }
+        if (sql.includes('group by currency')) {
+          if (scopedEntries.length === 0) return result([]);
+          const settlements = scopedEntries.filter(entry => entry.entry_type === 'settlement');
+          const unknown = settlements.filter(entry => entry.unknown_usage);
+          return result([{
+            currency: scopedEntries.find(entry => entry.currency)?.currency ?? 'USD',
+            known_cost: settlements.filter(entry => !entry.unknown_usage)
+              .reduce((total, entry) => total + BigInt(entry.amount_micros), 0n).toString(),
+            total_tokens: settlements.filter(entry => !entry.unknown_usage)
+              .reduce((total, entry) =>
+                total + Number(entry.input_tokens ?? 0) + Number(entry.output_tokens ?? 0), 0).toString(),
+            settled_steps: settlements.reduce((total, entry) =>
+              total + Number(entry.steps ?? 0), 0).toString(),
+            unknown_count: String(unknown.length),
+          }]);
+        }
+        throw new Error(`Unexpected production-ledger SQL in gate: ${sql}`);
+      },
+      release() {},
+    };
+  }
+}
+
 test('[WB18][REQ-037][REQ-205] replays all immutable synthetic histories warm and cold', async () => {
   const index = JSON.parse(await readFile(resolve(fixtureDirectory, 'index.json'), 'utf8'));
   assert.equal(index.fixtureVersion, 1);
@@ -535,7 +726,68 @@ test('[WB33][REQ-209][REQ-502][REQ-508][REQ-601][REQ-616] reconciles dropped dis
   }
 });
 
+test('[S3] sends reauth completion as an untrusted reference-only signal', async () => {
+  const store = new ReleaseGateRunStore();
+  store.seed(makeRunRecord('tenant-alpha', 'reauth-run'));
+  const signals = [];
+  const app = await openPublicRouter({
+    store,
+    temporal: {
+      async signalRun(...args) { signals.push(args); },
+    },
+  });
+  try {
+    const response = await fetch(`${app.origin}/runs/reauth-run/reauth/wait-1`, {
+      method: 'POST',
+      headers: { ...auth('tenant-alpha'), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        connectionId: 'connection-1',
+        consentRef: 'consent-1',
+      }),
+    });
+    assert.deepEqual(await response.json(), {
+      state: 'verification_pending',
+      resumed: false,
+    });
+    assert.deepEqual(signals, [[
+      deriveWorkflowId('tenant-alpha', 'idem-reauth-run'),
+      'reauthCompleted',
+      [{ connectionId: 'connection-1', consentRef: 'consent-1' }],
+    ]]);
+  } finally {
+    await app.close();
+  }
+});
+
 test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine cross-tenant seams', async () => {
+  const admissionStore = new ReleaseGateRunStore();
+  for (const tenantRef of ['tenant-alpha', 'tenant-beta']) {
+    const admission = {
+      tenantRef,
+      runId: 'same-shaped-admission-run',
+      principalRef: 'user:user:default/synthetic',
+      idempotencyKey: 'same-shaped-idempotency-key',
+      requestPayloadDigest: 'same-request-digest',
+      runIdentity: {
+        identityVersion: 1,
+        tenantRef,
+        initiator: { kind: 'user', entityRef: 'user:default/synthetic' },
+        connectionBindings: [],
+      },
+      approvalState: {},
+      policySnapshot: {},
+      pinnedManifestRef: 'definition:v1',
+    };
+    assert.deepEqual(await admissionStore.insertAdmission(admission), {
+      outcome: 'created',
+      runId: admission.runId,
+    });
+  }
+  assert.equal((await admissionStore.getRun('tenant-alpha', 'same-shaped-admission-run'))
+    .applicationOwned.tenantRef, 'tenant-alpha');
+  assert.equal((await admissionStore.getRun('tenant-beta', 'same-shaped-admission-run'))
+    .applicationOwned.tenantRef, 'tenant-beta');
+
   const store = new ReleaseGateRunStore();
   const alpha = makeRunRecord('tenant-alpha', 'same-shaped-run');
   const beta = makeRunRecord('tenant-beta', 'same-shaped-run');
@@ -606,10 +858,33 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
     const stream = await fetch(`${app.origin}/runs/same-shaped-run/events`, {
       headers: auth('tenant-alpha'),
     });
-    const streamBody = await stream.text();
+    const streamBody = await readSseUntil(stream, 'alpha-event-1');
     assert.match(streamBody, /alpha-event/);
     assert.doesNotMatch(streamBody, /beta-event/);
     assert.doesNotMatch(streamBody, /SYNTHETIC_SECRET/);
+    await store.appendEventForTenant('tenant-alpha', {
+      eventVersion: 1,
+      tenantRef: 'tenant-alpha',
+      runId: 'same-shaped-run',
+      logicalRunId: 'same-shaped-run',
+      seq: 2,
+      eventId: 'alpha-replayed-event-2',
+      timestampIso: '2026-12-01T00:00:02.000Z',
+      category: 'run',
+      type: 'step.completed',
+      payload: { tenantOnly: 'alpha-replayed-event' },
+    });
+    const alphaCursor = encodeRunEventCursor({
+      tenantRef: createTenantRef('tenant-alpha'),
+      runId: 'same-shaped-run',
+      seq: 1,
+    });
+    const replayedStream = await fetch(`${app.origin}/runs/same-shaped-run/events`, {
+      headers: { ...auth('tenant-alpha'), 'Last-Event-ID': alphaCursor },
+    });
+    const replayedBody = await readSseUntil(replayedStream, 'alpha-replayed-event');
+    assert.match(replayedBody, /alpha-replayed-event/);
+    assert.doesNotMatch(replayedBody, /beta-event/);
 
     const beforeForeignAppend = store.mutationCount;
     await assert.rejects(store.appendEventForTenant('tenant-alpha', {
@@ -660,6 +935,97 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
     }).then(r => r.json());
     assert.deepEqual(alphaMemory.items.map(item => item.value), ['alpha-memory']);
     assert.doesNotMatch(JSON.stringify(alphaMemory), /beta-memory/);
+
+    const vectorStore = new PgVectorStore(new RedactionEngine());
+    for (const [tenantId, text] of [
+      ['tenant-alpha', 'alpha vector document'],
+      ['tenant-beta', 'beta vector document'],
+    ]) {
+      vectorStore.upsert({
+        tenantId,
+        principalId: 'user:default/synthetic',
+        acl: ['read:shared'],
+      }, 'identically-named-collection', [{
+        chunkId: 'same-shaped-chunk',
+        sourceId: 'same-shaped-source',
+        sourceRevision: 'v1',
+        text,
+        ordinality: 0,
+      }]);
+    }
+    assert.deepEqual(vectorStore.search({
+      tenantId: 'tenant-alpha',
+      principalId: 'user:default/synthetic',
+      acl: ['read:shared'],
+    }, 'identically-named-collection', 'vector').map(chunk => chunk.text), [
+      'alpha vector document',
+    ]);
+    assert.deepEqual(vectorStore.search({
+      tenantId: 'tenant-beta',
+      principalId: 'user:default/synthetic',
+      acl: ['read:shared'],
+    }, 'identically-named-collection', 'vector').map(chunk => chunk.text), [
+      'beta vector document',
+    ]);
+
+    for (const [tenant, target] of [
+      ['tenant-alpha', 'alpha-target'],
+      ['tenant-beta', 'beta-target'],
+    ]) {
+      const created = await fetch(`${app.origin}/schedules`, {
+        method: 'POST',
+        headers: { ...auth(tenant), 'content-type': 'application/json' },
+        body: JSON.stringify({
+          scheduleId: 'same-shaped-schedule',
+          target,
+        }),
+      });
+      assert.equal(created.status, 202);
+    }
+    const alphaSchedules = await fetch(`${app.origin}/schedules`, {
+      headers: auth('tenant-alpha'),
+    }).then(response => response.json());
+    const betaSchedules = await fetch(`${app.origin}/schedules`, {
+      headers: auth('tenant-beta'),
+    }).then(response => response.json());
+    assert.deepEqual(alphaSchedules.items.map(schedule => schedule.target), ['alpha-target']);
+    assert.deepEqual(betaSchedules.items.map(schedule => schedule.target), ['beta-target']);
+    await fetch(`${app.origin}/schedules/same-shaped-schedule/pause`, {
+      method: 'POST',
+      headers: auth('tenant-alpha'),
+    });
+    const betaSchedulesAfterAlphaAction = await fetch(`${app.origin}/schedules`, {
+      headers: auth('tenant-beta'),
+    }).then(response => response.json());
+    assert.equal(betaSchedulesAfterAlphaAction.items[0].status, undefined);
+
+    for (const tenant of ['tenant-alpha', 'tenant-beta']) {
+      const cancel = await fetch(`${app.origin}/runs/same-shaped-run/cancel`, {
+        method: 'POST',
+        headers: auth(tenant),
+      });
+      assert.equal(cancel.status, 200);
+      const approval = await fetch(
+        `${app.origin}/runs/same-shaped-run/approvals/same-shaped-wait`,
+        {
+          method: 'POST',
+          headers: { ...auth(tenant), 'content-type': 'application/json' },
+          body: JSON.stringify({
+            decision: { outcome: 'approve' },
+            approvalDigest: 'same-shaped-digest',
+          }),
+        },
+      );
+      assert.equal(approval.status, 200);
+    }
+    assert.ok(temporalCalls.some(call =>
+      call[0] === 'cancel' &&
+      call[1] === deriveWorkflowId('tenant-alpha', 'idem-same-shaped-run'),
+    ));
+    assert.ok(temporalCalls.some(call =>
+      call[0] === 'cancel' &&
+      call[1] === deriveWorkflowId('tenant-beta', 'idem-same-shaped-run'),
+    ));
 
     const beforeDeniedActions = temporalCalls.length;
     for (const path of [
@@ -891,6 +1257,80 @@ test('[WB40][REQ-029][REQ-030][REQ-031][REQ-032][REQ-033][REQ-118][REQ-229][REQ-
   }
   compensationOrder.reverse();
   assert.deepEqual(compensationOrder, ['retry-write', 'child-write', 'parent-write']);
+});
+
+test('[WB40] exercises production PostgresFinOpsLedgerStore pre-flight and rollover accounting', async () => {
+  const pool = new InMemoryFinOpsPgPool();
+  const ledger = new PostgresFinOpsLedgerStore(pool);
+  const limits = {
+    maxSpend: { amountMicros: '10', currency: 'USD' },
+    maxTotalTokens: 10,
+    maxSteps: 3,
+    maxWallClockMs: 10,
+    maxFanOutWidth: 3,
+    maxConcurrentCalls: 2,
+    maxTotalAttempts: 3,
+  };
+  const request = (logicalRunId, reservationId, amountMicros = '1') => ({
+    tenantRef: 'tenant-alpha',
+    logicalRunId,
+    reservationId,
+    estimatedCost: { amountMicros, currency: 'USD' },
+    maxTokens: 1,
+    steps: 1,
+    elapsedWallClockMs: 1,
+    fanOutWidth: 3,
+    concurrentCalls: 2,
+    attempts: 1,
+  });
+
+  await assert.rejects(ledger.reserveMany(limits, [
+    request('production-preflight', 'too-expensive', '11'),
+  ]), error => error.code === 'FINOPS_BUDGET_EXCEEDED');
+  assert.equal(pool.entries.length, 0);
+
+  const nestedRequests = [
+    request('production-rollover', 'segment-1-parent'),
+    request('production-rollover', 'segment-1-child'),
+    request('production-rollover', 'segment-2-retry'),
+  ];
+  await ledger.reserveMany(limits, nestedRequests);
+  await assert.rejects(ledger.reserveMany(limits, [
+    ...nestedRequests,
+    request('production-rollover', 'segment-2-child'),
+  ]), error => error.code === 'FINOPS_BUDGET_EXCEEDED');
+  assert.equal(pool.entries.filter(entry =>
+    entry.logical_run_id === 'production-rollover' &&
+    entry.entry_type === 'reservation',
+  ).length, 3);
+
+  const unknownRequest = request('production-unknown', 'unknown-call');
+  const [reservation] = await ledger.reserveMany({
+    ...limits,
+    maxSteps: 10,
+    maxTotalAttempts: 10,
+  }, [unknownRequest]);
+  await ledger.settle({
+    ...reservation,
+    settlementId: 'unknown-settlement',
+    usage: {
+      status: 'UNKNOWN',
+      inputTokens: null,
+      outputTokens: null,
+      estimatedCost: null,
+    },
+  });
+  const usage = await ledger.getUsageSummary('tenant-alpha', 'production-unknown');
+  assert.deepEqual(usage.unknownUsage, { present: true, count: 1 });
+  assert.equal(usage.totalTokens, null);
+  assert.equal(usage.settledCost, null);
+  await assert.rejects(ledger.reserveMany({
+    ...limits,
+    maxSteps: 10,
+    maxTotalAttempts: 10,
+  }, [request('production-unknown', 'blocked-after-unknown')]), error =>
+    error.code === 'FINOPS_UNKNOWN_USAGE_LIMIT',
+  );
 });
 
 test('[S1][REQ-022][REQ-023][REQ-024][REQ-025] exports redacted model spans over local OTLP HTTP/protobuf', async () => {

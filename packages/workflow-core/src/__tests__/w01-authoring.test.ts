@@ -120,6 +120,25 @@ describe('W01 authoring acceptance matrix', () => {
         { fromRevision: 3, toRevision: 4, upcast: state => state },
       ],
     })).toThrow('contiguous');
+
+    const compiled = createWorkflow<unknown, { readonly count: number }>({
+      definitionId: 'migration',
+      inputSchema,
+      stateSchema,
+    }).addStep('noop', state => state).configureVersion({
+      currentVersion: 2,
+      migrations: [{
+        fromRevision: 1,
+        toRevision: 2,
+        upcast: state => ({ ...state, count: Number(state['count']) + 1 }),
+      }],
+    }).compile();
+    expect(compiled.manifest.stateSchemaVersion).toBe(2);
+    expect(compiled.manifest.migrations).toEqual([{
+      fromRevision: 1,
+      toRevision: 2,
+      handlerRef: 'migration:1:2',
+    }]);
   });
 
   it('T17-T22 compiles policy and resilience declarations', () => {

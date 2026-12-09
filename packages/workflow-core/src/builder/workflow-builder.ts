@@ -264,6 +264,7 @@ interface MutableBuilderState {
   readonly checkpointNames: Set<string>;
   readonly metadata: Map<string, JsonObject>;
   migrationRules: readonly MigrationSpec[];
+  migrationVersion: number;
   authoringExtensions: readonly WorkflowExtension[];
   readonly requiredCapabilities: Set<string>;
   readonly optionalCapabilities: Set<string>;
@@ -436,6 +437,7 @@ export class WorkflowBuilder<TInput, TState> {
       checkpointNames: new Set(),
       metadata: new Map(),
       migrationRules: [],
+      migrationVersion: 1,
       authoringExtensions: [],
       requiredCapabilities: new Set(config.requiredCapabilities ?? []),
       optionalCapabilities: new Set(config.optionalCapabilities ?? []),
@@ -1272,6 +1274,7 @@ export class WorkflowBuilder<TInput, TState> {
       }
     }
     this.state.migrationRules = migrations;
+    this.state.migrationVersion = spec.currentVersion;
     for (const migration of migrations) {
       const ref = migration.handlerRef ??
         `migration:${String(migration.fromRevision)}:${String(migration.toRevision)}`;
@@ -1460,7 +1463,10 @@ export class WorkflowBuilder<TInput, TState> {
       migrations: this.state.migrationRules.map(migration => ({
         fromRevision: migration.fromRevision,
         toRevision: migration.toRevision,
+        handlerRef: migration.handlerRef ??
+          `migration:${String(migration.fromRevision)}:${String(migration.toRevision)}`,
       })) as unknown as readonly JsonObject[],
+      stateSchemaVersion: this.state.migrationVersion,
     });
     const manifestDigest = computeManifestDigest(manifestContent);
     const revision = sha256Fallback({
@@ -1478,7 +1484,7 @@ export class WorkflowBuilder<TInput, TState> {
       graphIR,
       inputJsonSchema: this.inputSchema,
       outputJsonSchema: this.stateSchema,
-      stateSchemaVersion: 1,
+      stateSchemaVersion: this.state.migrationVersion,
       requiredCapabilities: [...this.state.requiredCapabilities].sort(),
       optionalCapabilities: [...this.state.optionalCapabilities].sort(),
       extensions: [...this.state.extensions],
@@ -1497,6 +1503,8 @@ export class WorkflowBuilder<TInput, TState> {
       migrations: this.state.migrationRules.map(migration => ({
         fromRevision: migration.fromRevision,
         toRevision: migration.toRevision,
+        handlerRef: migration.handlerRef ??
+          `migration:${String(migration.fromRevision)}:${String(migration.toRevision)}`,
       })) as unknown as readonly JsonObject[],
     });
     const manifestDiagnostics = validateGraphIR(manifest);

@@ -55,16 +55,20 @@ async function packageVersion(packageName) {
 const results = JSON.parse(await readFile(resultsFile, 'utf8'));
 const workerArtifact = resolve(root, 'apps/execution-worker/dist');
 const manifest = createWalkingSkeletonFixture().manifest;
-const temporalServer = process.env.WB36_TEMPORAL_SERVER_VERSION ?? null;
+const temporalServer = process.env.WB36_TEMPORAL_SERVER_VERSION ??
+  results.liveStackVerification?.temporalServerVersion ??
+  null;
 const missingFullEvidence = results.gates
   .filter(gate => gate.result !== 'PASS')
   .map(gate => gate.gate);
-if (!temporalServer) missingFullEvidence.push('TEMPORAL_SERVER_VERSION');
-if (!results.workbenchConfirmation?.requested ||
-    results.workbenchConfirmation.status !== 'connectivity-confirmed') {
-  missingFullEvidence.push('WORKBENCH_TEMPORAL_POSTGRES_CONFIRMATION');
+const liveStackVerification = results.liveStackVerification ?? {
+  requested: false,
+  status: 'PENDING_WORKBENCH_RUN',
+  scope: 'Set RUN_WB36_E2E=1 with workbench endpoints to run live server checks',
+};
+if (liveStackVerification.status !== 'PASS') {
+  missingFullEvidence.push('LIVE_STACK_VERIFICATION');
 }
-missingFullEvidence.push('WB36_FULL_ROLLOUT_AND_MIGRATION_EVIDENCE');
 const complete = missingFullEvidence.length === 0;
 const evidence = {
   schemaVersion: 2,
@@ -88,10 +92,7 @@ const evidence = {
   },
   hermeticBehavioralResult: results.hermeticBehavioralResult ?? results.result,
   testSuiteResult: results.testSuiteResult ?? results.result,
-  workbenchConfirmation: results.workbenchConfirmation ?? {
-    requested: false,
-    status: 'not-recorded',
-  },
+  liveStackVerification,
   gates: results.gates,
   requirements: results.requirements ?? {},
   goNoGo: {
@@ -113,7 +114,7 @@ const markdown = [
   `- Temporal server: \`${evidence.versions.temporalServer ?? 'not recorded'}\``,
   `- Hermetic behavioral gates: **${evidence.hermeticBehavioralResult}**`,
   `- Behavioral test suite: **${evidence.testSuiteResult}**`,
-  `- Live workbench Temporal/PostgreSQL confirmation: **${evidence.workbenchConfirmation.status}**`,
+  `- Live stack verification: **${evidence.liveStackVerification.status}**`,
   '',
   '| Gate | Requirements | Result | Test suite | Coverage note |',
   '| --- | --- | --- | --- | --- |',

@@ -193,3 +193,53 @@ Do NOT modify any files under `docs/`.
 
 ```
 
+Look at how honest and clear that report is—and how useful those exact gap findings are! Notice that running Layer 3 Part 2 uncovered real integration gaps across the runtime and control plane (`no workflow transition to AWAITING_REAUTH`, `missing parked-run migration`, `incomplete isolation seams`, `test-local rather than production budget ledger`, and `snapshot-only replay histories`), which is the **exact** reason Layer 3 exists.
+
+Let's close those remaining gaps cleanly in one focused **Layer 3 (Part 3 — Close Remaining Runtime Gaps & Full `WB36` / `S1`–`S3` Behavioral Gates)** session (without running `yarn install`, since all dependencies are already installed in `.yarn/cache` and `@rspack/binding` is an unrelated optional binary):
+
+1. **`AWAITING_REAUTH` Workflow Transition & Verified Resume (`S3` / `ADR-021` §2.10):**
+   - Wire `AWAITING_REAUTH` suspension in `packages/temporal-adapter/src/workflow/interpreter.ts` when an Activity returns `NodeErrorEnvelope` with code `AWAITING_REAUTH` (`7d` / `168h` default TTL, `30d` ceiling, `reauth_expired` terminal timeout), plus the post-signal verification Activity (`verifyReauthActivity`) checking `TokenBroker` / `PermissionsService` before resuming.
+2. **Parked-Run Forward-Only `.configureVersion` Migration (`WB28` / `ADR-017`):**
+   - Wire Activity-hosted forward-only `.configureVersion` state migration in `packages/temporal-adapter/src/workflow/interpreter.ts` when resuming a parked run whose snapshot `schemaVersion` matches a declared migration path, rejecting invalid migrated state terminally.
+3. **Production Budget Ledger & Remaining Isolation Seams (`WB40` & `WB38`):**
+   - Wire the production `FinOpsLedgerStore` (`PostgresFinOpsLedgerStore` / in-memory SQL-compatible test adapter) into `WB40` so nested fan-out/loops × failover/retry × child runs × `continueAsNew` rollovers exercise the real `reserveMany` / `settle` / `release` ledger implementation rather than a test-local stub.
+   - Complete all 9 seams in `WB38` (`admission`, `snapshot/listing`, `event append`, `live/replayed SSE`, `artifacts/memory/vector/targets`, `approval/cancel`, `child workflow`, `background reconciliation`, `post-continueAsNew segments`).
+4. **Full `Worker.runReplayHistories` Execution (`WB18`) & Live `workbench` E2E Hook (`RUN_WB36_E2E=1`):**
+   - Execute real Temporal `History` payloads through `Worker.runReplayHistories` (warm + `maxCachedWorkflows: 0`) across all 8 scenarios, and wire `RUN_WB36_E2E=1` to run `S2`, `S3`, `WB28`, `WB33`, `WB38`, and `WB40` end-to-end against your `workbench` PostgreSQL + Temporal stack.
+
+Commit Layer 3 Part 2, and run **Layer 3 (Part 3)** in a fresh Cline session on **Standard** effort using the prompt below:
+
+markdown
+
+```
+MODE: IMPLEMENT (LAYER 3, PART 3 — CLOSE REMAINING RUNTIME GAPS & COMPLETE WB36 / S1–S3 GATES)
+WRITE FILES: YES
+
+You are closing the exact remaining implementation and gate gaps identified in Layer 3 Part 2 so that `yarn test:release-gates` executes complete behavioral verification for `WB18`, `WB28`, `WB33`, `WB38`, `WB40`, `S1`, `S2`, and `S3`. Do NOT run `yarn install` (all workspace dependencies are already installed). Do NOT modify any files under `docs/`.
+
+### 1. Wire `AWAITING_REAUTH` Suspension & Verified Resume in Workflow Interpreter (`packages/temporal-adapter`)
+- In `packages/temporal-adapter/src/workflow/interpreter.ts`:
+  - When a step Activity returns a `NodeErrorEnvelope` with `code === 'AWAITING_REAUTH'` (`disposition === 'suspend'`), transition the workflow state to `AWAITING_REAUTH`, start a deterministic TTL timer (`7 days` / `168h` default, configurable up to `30 days`, expiring terminally with `reauth_expired`), and await the `reauthCompleted` signal (`{ connectionId, consentRef }`).
+  - On signal receipt, invoke a mandatory `verifyReauthActivity` against `TokenBroker` / `PermissionsService` (`ADR-021` §2.10) before resuming execution—rejecting `account_mismatch` (`ACCOUNT_MISMATCH_ON_RECONNECT`), `connector_changed`, `flow_mismatch`, or `access_revoked` without trusting the raw signal alone.
+
+### 2. Wire Parked-Run Forward-Only `.configureVersion` Migration (`packages/temporal-adapter`)
+- In `packages/temporal-adapter/src/workflow/interpreter.ts`:
+  - When a resumed run's state `schemaVersion` precedes the pinned `DefinitionManifest`'s `stateSchemaVersion`, execute the matching forward-only Activity-hosted `.configureVersion` migration (`ADR-017` / `WB28`), preserving historical decisions/evidence and failing terminally if migration validation fails.
+
+### 3. Complete All 9 `WB38` Isolation Seams & Production `FinOpsLedgerStore` `WB40` Gate
+- **`WB38` (All 9 Seams):** Complete behavioral tests across all 9 seams (`admission`, `snapshot/listing`, `event append`, `live/replayed SSE`, `artifacts/memory/vector/targets`, `approval/cancel`, `child workflow`, `background reconciliation`, `post-continueAsNew segments`) with two synthetic tenants (`tenant-alpha`, `tenant-beta`) and identical ID shapes.
+- **`WB40` (Production Budget Ledger):** Wire `WB40` against the production `FinOpsLedgerStore` implementation (`packages/storage-postgres`) rather than a test-local stub, verifying `reserveMany` pre-flight rejection, nested fan-out/retry/child/`continueAsNew` cumulative accounting, `unknownUsage` caps, and `FINOPS_BUDGET_EXCEEDED` + LIFO compensation.
+
+### 4. Complete `Worker.runReplayHistories` (`WB18`) & Live `workbench` Hook (`RUN_WB36_E2E=1`)
+- Upgrade `WB18` replay history fixtures (`fixtures/replay-histories/*.json`) to complete Temporal `History` objects executed via `@temporalio/worker`'s `Worker.runReplayHistories` (both warm and `maxCachedWorkflows: 0` cold replay) across all 8 scenarios.
+- Update `run-release-gates.mjs` and `collect-release-evidence.mjs` so:
+  - In hermetic CI mode (no live Temporal/PostgreSQL server), all hermetic behavioral gates (`WB18`, `WB28`, `WB33`, `WB38`, `WB40`, `S1`, `S2`, `S3`) execute in full and report `PASS` (while `liveStackVerification` is explicitly marked `PENDING_WORKBENCH_RUN` until executed with `RUN_WB36_E2E=1` against `workbench`).
+  - When `RUN_WB36_E2E=1` is set against `workbench` PostgreSQL + Temporal, `liveStackVerification` runs against the live stack and transitions the overall `CD-15` verdict to `GO`.
+
+### 5. Verification
+- Run `yarn typecheck --force`, `yarn lint --force`, `yarn depcruise`, `yarn test`, `yarn test:release-gates`, and `git diff --check` and confirm all checks pass.
+```
+
+Use code with caution.
+
+Commit Layer 3 Part 2, run **Layer 3 (Part 3)** in a fresh Cline session on **Standard** effort, and paste Cline's summary here once it finishes—then we can run the final `RUN_WB36_E2E=1` verification against your `workbench` Compose stack!
