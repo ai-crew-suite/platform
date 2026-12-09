@@ -66,6 +66,12 @@ function streamPart(
   } as AgentStreamPart;
 }
 
+function assertStreamText(value: unknown, name: string): asserts value is string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new TypeError(`Canonical stream ${name} must be non-empty text`);
+  }
+}
+
 /** Maps only allow-listed provider chunks and withholds private reasoning. */
 export function mapProviderChunk(
   chunk: ProviderStreamChunk,
@@ -75,6 +81,7 @@ export function mapProviderChunk(
     !scope.tenantRef.trim() ||
     !scope.runId.trim() ||
     !scope.logicalRunId.trim() ||
+    !scope.eventId.trim() ||
     !Number.isSafeInteger(scope.seq) ||
     scope.seq < 1 ||
     !Number.isFinite(Date.parse(scope.timestampIso))
@@ -84,14 +91,23 @@ export function mapProviderChunk(
 
   switch (chunk.type) {
     case 'text-delta':
+      if (typeof chunk.text !== 'string') {
+        throw new TypeError('Canonical text delta must be text');
+      }
       return streamPart(scope, 'agent.text_delta', { text: chunk.text });
     case 'tool-call':
+      assertStreamText(chunk.toolCallId, 'tool call ID');
+      assertStreamText(chunk.toolName, 'tool name');
+      assertStreamText(chunk.safeSummary, 'tool call summary');
       return streamPart(scope, 'agent.tool_call', {
         toolCallId: chunk.toolCallId,
         toolName: chunk.toolName,
         safeSummary: chunk.safeSummary,
       });
     case 'tool-result':
+      assertStreamText(chunk.toolCallId, 'tool call ID');
+      assertStreamText(chunk.toolName, 'tool name');
+      assertStreamText(chunk.safeSummary, 'tool result summary');
       return streamPart(scope, 'agent.tool_result', {
         toolCallId: chunk.toolCallId,
         toolName: chunk.toolName,
@@ -102,6 +118,8 @@ export function mapProviderChunk(
         ? undefined
         : undefined;
     case 'progress':
+      assertStreamText(chunk.phase, 'progress phase');
+      assertStreamText(chunk.status, 'progress status');
       return streamPart(scope, 'step.started', {
         phase: chunk.phase,
         status: chunk.status,
@@ -112,6 +130,7 @@ export function mapProviderChunk(
         usage: chunk.usage,
       });
     case 'error':
+      assertStreamText(chunk.code, 'error code');
       return streamPart(scope, 'run.error', { code: chunk.code });
     default: {
       const exhaustive: never = chunk;

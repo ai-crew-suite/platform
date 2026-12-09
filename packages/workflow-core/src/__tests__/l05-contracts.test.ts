@@ -453,6 +453,7 @@ describe('L0.5 canonical stream contracts', () => {
       ),
     ).toThrow(expect.objectContaining({ code: 'sequence_abandoned' }));
   });
+
 });
 
 describe('L0.5 RunStore contracts', () => {

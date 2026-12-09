@@ -28,6 +28,7 @@ import type {
   SettlementResult,
   UsageSummary,
 } from '@ai-crew-suite/workflow-core';
+import { jsonSchema } from 'ai';
 import type { LanguageModel, ToolSet } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { AiModelExecutor } from '../index.js';
@@ -234,6 +235,9 @@ function makeExecutor(
     cooldowns: overrides.cooldowns ?? new CooldownRegistry(clock),
     inCallCandidateLimit: overrides.inCallCandidateLimit ?? 2,
     classifyFailure: overrides.classifyFailure ?? (() => ({ kind: 'terminal' })),
+    ...(overrides.eligibilityPolicy === undefined
+      ? {}
+      : { eligibilityPolicy: overrides.eligibilityPolicy }),
     runtime: {
       ...baseRuntime,
       ...runtimeOverrides,
@@ -242,8 +246,10 @@ function makeExecutor(
   return { executor: new AiModelExecutor(options), ledger, options };
 }
 
-describe('W03 model adapter execution', () => {
-  it('meters and settles known provider usage without changing canonical tool descriptors', async () => {
+describe(
+  'W03 model adapter execution (REQ-022, REQ-024, REQ-032, REQ-300, REQ-301, REQ-313, REQ-320, REQ-321, REQ-322, REQ-323, REQ-324)',
+  () => {
+  it('meters known usage and preserves canonical tool descriptors (REQ-300, REQ-313, REQ-321)', async () => {
     const canonicalTools: ToolSet = {};
     let toolsSeen: ToolSet | undefined;
     const { executor, ledger } = makeExecutor({}, {
@@ -261,7 +267,8 @@ describe('W03 model adapter execution', () => {
           }),
         };
       },
-    });
+      },
+    );
     const response = await executor.generate({
       ...baseRequest,
       tools: canonicalTools,
@@ -277,7 +284,38 @@ describe('W03 model adapter execution', () => {
     });
   });
 
-  it('redirects a dependency failure once and cools only the failed endpoint (ADR-014)', async () => {
+  it('rejects inline tool execution before reservation or provider dispatch (REQ-300)', async () => {
+    let providerCalls = 0;
+    const { executor, ledger } = makeExecutor({}, {
+      async generate() {
+        providerCalls += 1;
+        return {
+          text: 'must not run',
+          toolCalls: [],
+          usage: createModelUsage(undefined),
+        };
+      },
+    });
+    const tools: ToolSet = {
+      read: {
+        description: 'Read data',
+        inputSchema: jsonSchema({
+          type: 'object',
+          properties: { key: { type: 'string' } },
+          required: ['key'],
+        }),
+        execute: async () => 'inline side effect',
+      },
+    };
+    await expect(executor.generate({
+      ...baseRequest,
+      tools,
+    })).rejects.toThrow(/may only propose tools/i);
+    expect(providerCalls).toBe(0);
+    expect(ledger.reservations).toHaveLength(0);
+  });
+
+  it('redirects a dependency failure once and cools only the failed endpoint (REQ-301, REQ-321)', async () => {
     const clock = new FakeClock();
     const cooldowns = new CooldownRegistry(clock);
     const targets = [target('endpoint-a'), target('endpoint-b')];
@@ -318,7 +356,7 @@ describe('W03 model adapter execution', () => {
     expect(ledger.settlements).toHaveLength(2);
   });
 
-  it('fails over a buffered stream before any response is emitted', async () => {
+  it('fails over a buffered stream before any response is emitted (REQ-301, REQ-323)', async () => {
     const clock = new FakeClock();
     const cooldowns = new CooldownRegistry(clock);
     const targets = [target('stream-a'), target('stream-b')];
@@ -362,7 +400,7 @@ describe('W03 model adapter execution', () => {
     ))).toBe(15_000);
   });
 
-  it('does not place principal-auth failures or policy denials on cooldown', async () => {
+  it('does not cool endpoints for principal-auth failures or policy denials (REQ-301)', async () => {
     const clock = new FakeClock();
     const cooldowns = new CooldownRegistry(clock);
     for (const kind of ['principal_auth', 'policy_denied'] as const) {
@@ -382,7 +420,151 @@ describe('W03 model adapter execution', () => {
     }
   });
 
-  it('records unknown usage and blocks further dispatches at the run allowance', async () => {
+  it('rejects spoofed tenants and sensitivity-ineligible model targets (REQ-301)', async () => {
+    let providerCalls = 0;
+    const { executor } = makeExecutor({}, {
+      async generate() {
+        providerCalls += 1;
+        return {
+          text: 'unexpected',
+          toolCalls: [],
+          usage: createModelUsage(undefined),
+        };
+      },
+    });
+    const spoofedTenant = createTenantRef('tenant-spoofed');
+    await expect(executor.generate({
+      ...baseRequest,
+      identity: { ...baseRequest.identity, tenantRef: spoofedTenant },
+    })).rejects.toMatchObject({ code: 'TENANT_MISMATCH' });
+    expect(providerCalls).toBe(0);
+
+    const lowSensitivity = target('public-only', { maximumSensitivity: 'public' });
+    const restrictedExecutor = makeExecutor({
+      resolver: {
+        async resolveCandidates() {
+          return [lowSensitivity];
+        },
+      },
+    }).executor;
+    await expect(restrictedExecutor.generate({
+      ...baseRequest,
+      dataSensitivity: 'restricted',
+    })).rejects.toMatchObject({ code: 'NO_ELIGIBLE_MODEL' });
+  });
+
+  it('honors an established-endpoint pin without using another fallback (REQ-301)', async () => {
+    const targets = [
+      target('unrelated'),
+      target('pinned', { model: 'pinned-model' }),
+    ];
+    let dispatchedModel: LanguageModel | undefined;
+    const { executor } = makeExecutor({
+      resolver: {
+        async resolveCandidates() {
+          return targets;
+        },
+      },
+      eligibilityPolicy: { establishedEndpointId: 'pinned' },
+    }, {
+      async generate(model) {
+        dispatchedModel = model;
+        return {
+          text: 'pinned response',
+          toolCalls: [],
+          usage: createModelUsage(undefined),
+        };
+      },
+    });
+    expect((await executor.generate(baseRequest)).text).toBe('pinned response');
+    expect(dispatchedModel).toBe(targets[1]?.model);
+  });
+
+  it('rotates a rejected platform credential profile without cooling it (REQ-301)', async () => {
+    const cooldowns = new CooldownRegistry(new FakeClock());
+    const targets = [target('profile-a'), target('profile-b')];
+    let calls = 0;
+    const { executor } = makeExecutor({
+      resolver: {
+        async resolveCandidates() {
+          return targets;
+        },
+      },
+      cooldowns,
+      classifyFailure(error): ModelFailure {
+        return error instanceof Error && error.message === 'profile expired'
+          ? { kind: 'platform_profile_auth' }
+          : { kind: 'terminal' };
+      },
+    }, {
+      async generate(model) {
+        calls += 1;
+        if (model === targets[0]?.model) throw new Error('profile expired');
+        return {
+          text: 'recovered with approved profile',
+          toolCalls: [],
+          usage: createModelUsage(undefined),
+        };
+      },
+    });
+    expect((await executor.generate(baseRequest)).text)
+      .toBe('recovered with approved profile');
+    expect(calls).toBe(2);
+    expect(cooldowns.remainingMs(CooldownRegistry.key(
+      'profile-a',
+      'profile-a-profile',
+    ))).toBe(0);
+  });
+
+  it('does not redispatch an already-cancelled generation (REQ-324)', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let providerCalls = 0;
+    const { executor } = makeExecutor({}, {
+      async generate() {
+        providerCalls += 1;
+        return {
+          text: 'must not run',
+          toolCalls: [],
+          usage: createModelUsage(undefined),
+        };
+      },
+    });
+    await expect(executor.generate({
+      ...baseRequest,
+      signal: controller.signal,
+    })).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(providerCalls).toBe(0);
+  });
+
+  it('does not fail over after cancellation during an upstream call (REQ-324)', async () => {
+    const controller = new AbortController();
+    const targets = [target('cancelled-a'), target('cancelled-b')];
+    let providerCalls = 0;
+    const { executor, ledger } = makeExecutor({
+      resolver: {
+        async resolveCandidates() {
+          return targets;
+        },
+      },
+      classifyFailure: () => ({ kind: 'cancelled' }),
+    }, {
+      async generate(_model, request) {
+        providerCalls += 1;
+        expect(request.signal?.aborted).toBe(false);
+        controller.abort();
+        throw new Error('upstream aborted');
+      },
+    });
+    await expect(executor.generate({
+      ...baseRequest,
+      signal: controller.signal,
+    })).rejects.toThrow('upstream aborted');
+    expect(providerCalls).toBe(1);
+    expect(ledger.settlements[0]?.usage.status).toBe('UNKNOWN');
+  });
+
+  it('records unknown usage and blocks dispatch at the run allowance (REQ-321)', async () => {
     let calls = 0;
     const { executor, ledger, options } = makeExecutor({
       accounting: {
@@ -426,7 +608,40 @@ describe('W03 model adapter execution', () => {
     expect(options.ledger).toBe(ledger);
   });
 
-  it('redacts OTel GenAI attributes before they reach the span API', async () => {
+  it('keeps already-settled rate-card snapshots unchanged (REQ-032)', async () => {
+    let activeRate = '7';
+    const { executor, ledger } = makeExecutor({
+      accounting: {
+        createDispatch(request, _target, ordinal) {
+          return {
+            limits,
+            reservation: {
+              tenantRef: request.tenantRef,
+              logicalRunId: request.logicalRunId ?? 'missing-logical-run',
+              reservationId: `rate-${request.callOrdinal ?? ordinal}`,
+              estimatedCost: zeroCost,
+              maxTokens: 1_000,
+              steps: 1,
+              elapsedWallClockMs: 0,
+              fanOutWidth: 1,
+              concurrentCalls: 1,
+              attempts: 1,
+            },
+            settlementId: `rate-settlement-${request.callOrdinal ?? ordinal}`,
+            maxUnknownUsageCalls: 10,
+            estimateCost: () => ({ amountMicros: activeRate, currency: 'USD' }),
+          };
+        },
+      },
+    });
+    await executor.generate(baseRequest);
+    activeRate = '11';
+    await executor.generate({ ...baseRequest, callOrdinal: 2 });
+    expect(ledger.settlements.map(settlement => settlement.usage.estimatedCost?.amountMicros))
+      .toEqual(['7', '11']);
+  });
+
+  it('redacts OTel GenAI attributes before they reach the span API (REQ-022, REQ-024)', async () => {
     const spanInputs: Readonly<Record<string, string | number | boolean | string[]>>[] = [];
     const { executor } = makeExecutor({
       spanRedaction: {
@@ -456,6 +671,9 @@ describe('W03 model adapter execution', () => {
     const response = await executor.generate(baseRequest);
     expect(response.traceId).toBeDefined();
     expect(JSON.stringify(spanInputs)).not.toContain('CANARY_PROMPT_DO_NOT_EXPORT');
+    expect(spanInputs.some(attributes =>
+      attributes['gen_ai.operation.name'] === 'invoke_agent',
+    )).toBe(true);
     const chatAttributes = spanInputs.find(attributes =>
       attributes['gen_ai.system'] === 'provider-stub',
     );
@@ -464,7 +682,7 @@ describe('W03 model adapter execution', () => {
     expect(chatAttributes?.['gen_ai.prompt.version']).toBe('prompt-v1');
   });
 
-  it('does not invent zero token counts for embedding usage', async () => {
+  it('does not invent zero token counts for embedding usage (REQ-321)', async () => {
     const embeddingTarget = target('endpoint-embed', {
       embeddingModel: {} as NonNullable<ResolvedModelTarget['embeddingModel']>,
     });
@@ -478,5 +696,49 @@ describe('W03 model adapter execution', () => {
     await executor.embed({ ...baseRequest, values: ['hello'] });
     expect(ledger.settlements[0]?.usage.status).toBe('UNKNOWN');
     expect(ledger.settlements[0]?.usage.inputTokens).toBeNull();
+  });
+
+  it('does not fall back to a generation model when no embedding target is eligible (REQ-322)', async () => {
+    const { executor, ledger } = makeExecutor();
+    await expect(executor.embed({
+      ...baseRequest,
+      values: ['hello'],
+    })).rejects.toMatchObject({ code: 'NO_ELIGIBLE_MODEL' });
+    expect(ledger.reservations).toHaveLength(0);
+  });
+
+  it('applies strict redaction before provider egress and response return (REQ-320)', async () => {
+    let providerInput: ModelRequest | undefined;
+    const { executor } = makeExecutor({
+      redaction: {
+        mode: 'STRICT_REDACT',
+        async redactRequest(request) {
+          return {
+            ...request,
+            messages: [{ role: 'user', content: '[REDACTED]' }],
+          };
+        },
+        async redactResponse(value) {
+          return typeof value === 'string'
+            ? value.replace('CANARY', '[REDACTED]')
+            : value;
+        },
+        async redactEmbeddingInputs(values) {
+          return values.map(value => value.replace('CANARY', '[REDACTED]'));
+        },
+      },
+    }, {
+      async generate(_model, request) {
+        providerInput = request;
+        return {
+          text: 'CANARY_RESPONSE',
+          toolCalls: [],
+          usage: createModelUsage(undefined),
+        };
+      },
+    });
+    const response = await executor.generate(baseRequest);
+    expect(JSON.stringify(providerInput?.messages)).not.toContain('CANARY_PROMPT');
+    expect(response.text).toBe('[REDACTED]_RESPONSE');
   });
 });

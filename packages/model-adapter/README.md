@@ -14,6 +14,8 @@
 - **Logical Model Routing, Auth Profile Rotation & Failover (`ADR-014` / `ADR-021`):**
   - Resolves logical model aliases (`reasoning`, `fast`, `embedding`, etc.) against verified `TenantRef` eligibility, data-sensitivity policies (`3.1.PL-06`), and optional admin-registered per-tenant provider credentials (`3.6.UR-07`).
   - Rotates provider auth profiles and executes ordered secondary-model failover on transient `429`/`5xx`/quota errors, coordinating with `@ai-crew-suite/reasoning-core` per-worker endpoint cooldowns (`[5s, 60s]`) without applying cooldowns to principal auth or policy denials.
+- **Token-Free Inference Readiness (`REQ-332`):**
+  - Exposes a provider-owned probe port that checks eligible endpoint connectivity/auth without generation, prompt forwarding, or token usage; dependency failures use bounded cooldown/failover and required failures remain not-ready.
 - **FinOps Token & Cost Metering (`ADR-009` / `RFC-005`):**
   - Records reported input/output token usage and estimated cost to `FinOpsLedgerStore`, explicitly flagging `UNKNOWN` usage/cost rather than treating missing provider telemetry as zero (`WB40`).
 - **OpenTelemetry GenAI Instrumentation & Pre-Ingestion Redaction (`ADR-003` / `ADR-008`):**

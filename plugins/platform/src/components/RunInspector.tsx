@@ -12,8 +12,10 @@
 import React, { useMemo } from 'react';
 import type { AgentStreamPart, SerializedGraphIR } from '@ai-crew-suite/workflow-core';
 import type { RunSnapshot } from '../api/platform-client.js';
+import { TraceLink } from './TraceLink.js';
 
 export type RunInspectorState =
+  | 'ready'
   | 'loading'
   | 'error'
   | 'empty'
@@ -26,6 +28,14 @@ export interface RunInspectorProps {
   readonly graphIR?: SerializedGraphIR;
   readonly events?: readonly AgentStreamPart[];
   readonly errorMessage?: string;
+  /** Authorized persisted trace ID from the control-plane projection. */
+  readonly traceId?: string;
+  /** Configured deep link derived from this authorized trace ID. */
+  readonly traceViewerHref?: string;
+  /** Separately resolved Temporal UI URL and actual workflow identity. */
+  readonly temporalUiHref?: string;
+  readonly workflowId?: string;
+  readonly onCopyTraceId?: (traceId: string) => void | Promise<void>;
 }
 
 /** Renders persisted graph topology and ordered run event outcomes. */
@@ -35,6 +45,11 @@ export function RunInspector({
   graphIR,
   events = [],
   errorMessage,
+  traceId,
+  traceViewerHref,
+  temporalUiHref,
+  workflowId,
+  onCopyTraceId,
 }: RunInspectorProps): JSX.Element {
   const orderedEvents = useMemo(
     () => [...events].sort((a, b) => a.seq - b.seq),
@@ -55,6 +70,15 @@ export function RunInspector({
           <strong>Start outcome being confirmed</strong>
           Dispatch status is being reconciled.
         </div>
+      )}
+      {traceId && (
+        <TraceLink
+          traceId={traceId}
+          traceViewerHref={traceViewerHref}
+          temporalUiHref={temporalUiHref}
+          workflowId={workflowId}
+          onCopyTraceId={onCopyTraceId}
+        />
       )}
       <h2>Graph</h2>
       <ol aria-label="Graph steps">

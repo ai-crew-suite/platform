@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { metrics } from '@opentelemetry/api';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
@@ -33,6 +34,26 @@ import {
   activityInfo,
 } from '@ai-crew-suite/temporal-adapter/worker';
 import { WorkerHealth } from './health.js';
+import { projectMetricAttributes } from './observability/metric-attributes.js';
+import { OptionalSpanProcessor } from './observability/optional-span-processor.js';
+import type { OptionalSpanProcessorOptions } from './observability/optional-span-processor.js';
+
+/** Optional collector target and finite queue bounds for worker trace export. */
+export interface WorkerTelemetryConfig extends OptionalSpanProcessorOptions {
+  readonly enabled?: boolean;
+  readonly otlpEndpoint?: string;
+}
+
+/** Token-free readiness port owned by the inference gateway adapter. */
+export interface InferenceReadinessProbe {
+  /** Checks gateway connectivity and authentication without generating output. */
+  checkConnectivityAndAuthentication(): Promise<{ readonly available: boolean }>;
+}
+
+/** Optional worker integrations supplied by the deployment composition root. */
+export interface WorkerRuntimePorts {
+  readonly inferenceReadiness?: InferenceReadinessProbe;
+}
 
 /** Standalone typed worker runtime configuration. */
 export interface WorkerRuntimeConfig {
@@ -45,6 +66,8 @@ export interface WorkerRuntimeConfig {
   readonly revisionRegisterUrl: string;
   readonly internalServiceToken: string;
   readonly workerShutdownGracePeriodMs?: number;
+  readonly inferenceReadinessRequired?: boolean;
+  readonly telemetry?: Partial<WorkerTelemetryConfig>;
 }
 
 /** Validates every worker boot invariant before service or poller startup. */
@@ -68,6 +91,11 @@ export function validateWorkerRuntimeConfig(
   if (!Number.isInteger(config.healthPort) || config.healthPort < 1 || config.healthPort > 65535) {
     throw new TypeError('healthPort must be a valid TCP port');
   }
+  if (config.inferenceReadinessRequired !== undefined &&
+      typeof config.inferenceReadinessRequired !== 'boolean') {
+    throw new TypeError('inferenceReadinessRequired must be a boolean');
+  }
+  validateWorkerTelemetryConfig(config.telemetry);
   return Object.freeze({
     ...config,
     namespace: config.namespace || 'default',
@@ -97,18 +125,122 @@ export function createWalkingSkeletonFixture(): WorkflowCompileResult {
     .compile({ handlersDigest: 'walking-skeleton-handlers-v1' });
 }
 
-/** Installs a redacting OTel SDK composition root. */
+function validateWorkerTelemetryConfig(
+  config: Partial<WorkerTelemetryConfig> | undefined,
+): void {
+  if (!config) return;
+  if (config.enabled !== undefined && typeof config.enabled !== 'boolean') {
+    throw new TypeError('Worker telemetry enabled must be a boolean');
+  }
+  if (config.otlpEndpoint !== undefined && typeof config.otlpEndpoint !== 'string') {
+    throw new TypeError('Worker OTLP endpoint must be a string');
+  }
+  const numericValues = [
+    config.maxQueueSize ?? 2048,
+    config.maxExportBatchSize ?? 512,
+    config.scheduledDelayMillis ?? 5_000,
+    config.exportTimeoutMillis ?? 10_000,
+  ];
+  if (
+    !numericValues.every(value => Number.isSafeInteger(value) && value > 0) ||
+    (config.maxExportBatchSize ?? 512) > (config.maxQueueSize ?? 2048)
+  ) {
+    throw new TypeError('Worker telemetry queue and timing bounds must be positive and finite');
+  }
+  if (config.otlpEndpoint) {
+    let endpoint: URL;
+    try {
+      endpoint = new URL(config.otlpEndpoint);
+    } catch {
+      throw new TypeError('Worker OTLP endpoint must be an absolute HTTP(S) URL');
+    }
+    if (
+      !['http:', 'https:'].includes(endpoint.protocol) ||
+      endpoint.username ||
+      endpoint.password ||
+      endpoint.search ||
+      endpoint.hash
+    ) {
+      throw new TypeError('Worker OTLP endpoint must not contain credentials, query, or fragment');
+    }
+  }
+}
+
+/** Resolves optional OTLP configuration and rejects an enabled exporter without a target. */
+export function resolveWorkerTelemetryConfig(
+  configured: Partial<WorkerTelemetryConfig> | undefined,
+): WorkerTelemetryConfig | undefined {
+  const envEndpoint =
+    process.env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT']?.trim() ||
+    process.env['OTEL_EXPORTER_OTLP_ENDPOINT']?.trim() ||
+    undefined;
+  const otlpEndpoint = configured?.otlpEndpoint ?? envEndpoint;
+  const enabled = configured?.enabled ?? Boolean(otlpEndpoint);
+  if (!enabled) return undefined;
+  if (!otlpEndpoint) {
+    throw new TypeError('OTLP export is enabled but no collector endpoint is configured');
+  }
+  const resolved: WorkerTelemetryConfig = {
+    enabled: true,
+    otlpEndpoint,
+    maxQueueSize: configured?.maxQueueSize ?? 2048,
+    maxExportBatchSize: configured?.maxExportBatchSize ?? 512,
+    scheduledDelayMillis: configured?.scheduledDelayMillis ?? 5_000,
+    exportTimeoutMillis: configured?.exportTimeoutMillis ?? 10_000,
+  };
+  validateWorkerTelemetryConfig(resolved);
+  return resolved;
+}
+
+/** Installs a redacting OTel SDK with export disabled unless explicitly configured. */
 export function installWorkerOtel(config: WorkerRuntimeConfig): NodeSDK {
+  const telemetry = resolveWorkerTelemetryConfig(config.telemetry);
+  const meter = metrics.getMeter('execution-worker');
+  const droppedSpans = meter.createCounter('otel.exporter.dropped_spans');
+  const metricOverflow = meter.createCounter('otel.metric.overflow');
+  const spanProcessors = telemetry
+    ? [new OptionalSpanProcessor(
+      new OTLPTraceExporter({
+        url: telemetry.otlpEndpoint,
+        timeoutMillis: telemetry.exportTimeoutMillis,
+      }),
+      telemetry,
+      {
+        add: (count, attributes) => droppedSpans.add(
+          count,
+          projectMetricAttributes(attributes, overflow => metricOverflow.add(overflow)),
+        ),
+      },
+    )]
+    : [];
   const sdk = new NodeSDK({
     resource: resourceFromAttributes({
       'service.name': 'execution-worker',
       'ai.crew.deployment.name': config.deploymentName,
       'ai.crew.build.id': config.buildId,
     }),
-    traceExporter: new OTLPTraceExporter(),
+    spanProcessors,
   });
   sdk.start();
   return sdk;
+}
+
+/** Fails required inference readiness before worker pollers can start. */
+export async function verifyInferenceReadiness(
+  config: WorkerRuntimeConfig,
+  probe?: InferenceReadinessProbe,
+): Promise<void> {
+  if (!config.inferenceReadinessRequired) return;
+  if (!probe) {
+    throw new Error('INFERENCE_READINESS_PROBE_REQUIRED');
+  }
+  let result: { readonly available: boolean };
+  try {
+    result = await probe.checkConnectivityAndAuthentication();
+  } catch {
+    throw new Error('INFERENCE_GATEWAY_UNAVAILABLE');
+  }
+  if (!result.available) throw new Error('INFERENCE_GATEWAY_UNAVAILABLE');
 }
 
 /** Runs the smoke Activity and verifies that the fixture digest is self-consistent. */
@@ -167,11 +299,13 @@ export function verifyRequiredQueuePollers(
 /** Creates and starts the standalone Temporal worker. */
 export async function startExecutionWorker(
   rawConfig: WorkerRuntimeConfig,
+  ports: WorkerRuntimePorts = {},
 ): Promise<{ readonly worker: Worker; readonly health: WorkerHealth }> {
   const config = validateWorkerRuntimeConfig(rawConfig);
   const fixture = createWalkingSkeletonFixture();
   await verifyWorkerBundle(fixture);
-  installWorkerOtel(config);
+  await verifyInferenceReadiness(config, ports.inferenceReadiness);
+  const otelSdk = installWorkerOtel(config);
 
   await registerManifest(config, fixture.manifest);
   for (const queue of config.taskQueues) {
@@ -210,8 +344,9 @@ export async function startExecutionWorker(
   const health = new WorkerHealth(config.healthPort);
   await health.start();
   const shutdown = async () => {
-    health.stop();
+    await health.stop();
     await worker.shutdown();
+    await otelSdk.shutdown();
   };
   process.once('SIGTERM', () => {
     void shutdown();

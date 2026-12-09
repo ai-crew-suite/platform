@@ -179,6 +179,11 @@ export async function runReasoningLoop(
       ...input.request,
       messages: messages.map(entry => entry.message),
     });
+    if (dependencies.clock.nowMs() - startMs >= input.budget.limits.maxWallClockMs) {
+      throw new PlatformError('FINOPS_BUDGET_EXCEEDED', {
+        params: { budget: 'maxWallClockMs' },
+      });
+    }
     if (response.usage.unknownUsage || response.usage.costMicros === undefined) {
       unknownUsageCalls += 1;
       if (unknownUsageCalls > input.budget.maxUnknownUsageCalls) {

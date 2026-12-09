@@ -49,6 +49,14 @@ export interface PlatformClientDependencies {
   };
 }
 
+/** Read-only run evidence capabilities for diagnostics and inspection consumers. */
+export interface PlatformRunEvidenceReader {
+  /** Reads the caller-authorized run snapshot through Backstage auth. */
+  getRun(runId: string): Promise<RunSnapshot>;
+  /** Reads the caller-authorized durable event stream from its cursor. */
+  streamRunEvents(runId: string, lastEventId?: string): AsyncGenerator<AgentStreamPart>;
+}
+
 /** Typed HTTP and Server-Sent Events client for the platform plugin. */
 export class PlatformClient {
   constructor(private readonly deps: PlatformClientDependencies) {}
@@ -134,6 +142,20 @@ export class PlatformClient {
       }
     }
   }
+}
+
+/**
+ * Narrows a platform client to authorized reads for diagnostic evidence.
+ * The server still enforces tenant and principal scope on each request.
+ */
+export function createPlatformRunEvidenceReader(
+  client: PlatformClient,
+): PlatformRunEvidenceReader {
+  return Object.freeze({
+    getRun: (runId: string) => client.getRun(runId),
+    streamRunEvents: (runId: string, lastEventId?: string) =>
+      client.streamRunEvents(runId, lastEventId),
+  });
 }
 
 /** Typed HTTP error carrying a stable status and sanitized response payload. */

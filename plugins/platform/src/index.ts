@@ -16,14 +16,28 @@
 import { createFrontendPlugin, PageBlueprint } from '@backstage/frontend-plugin-api';
 import React from 'react';
 
-export { PlatformClient, PlatformApiError } from './api/platform-client.js';
+export {
+  PlatformClient,
+  PlatformApiError,
+  createPlatformRunEvidenceReader,
+} from './api/platform-client.js';
 export type {
   PlatformClientDependencies,
+  PlatformRunEvidenceReader,
   RunAdmissionResponse,
   RunSnapshot,
 } from './api/platform-client.js';
 export { RunInspector } from './components/RunInspector.js';
 export type { RunInspectorProps, RunInspectorState } from './components/RunInspector.js';
+export { TraceLink } from './components/TraceLink.js';
+export type { TraceLinkProps } from './components/TraceLink.js';
+export { FollowUpSuggestions } from './components/FollowUpSuggestions.js';
+export type {
+  FollowUpSuggestion,
+  FollowUpSuggestionsProps,
+} from './components/FollowUpSuggestions.js';
+export { VoiceResponse } from './components/VoiceResponse.js';
+export type { VoiceResponseProps } from './components/VoiceResponse.js';
 
 export default createFrontendPlugin({
   pluginId: 'platform',

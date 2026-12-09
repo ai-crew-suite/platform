@@ -406,6 +406,7 @@ export class AiModelExecutor implements ModelExecutor {
 
   /** Generates one turn, redirecting only through bounded eligible candidates. */
   async generate(request: ModelRequest): Promise<ModelResponse> {
+    assertProposalOnlyTools(request.tools);
     return this.withAgentSpan(request, () => this.generateOneTurn(request));
   }
 
@@ -504,6 +505,7 @@ export class AiModelExecutor implements ModelExecutor {
 
   /** Buffers each target until redaction so no partial output escapes on failover. */
   async *stream(request: ModelRequest): AsyncIterable<ModelResponse> {
+    assertProposalOnlyTools(request.tools);
     const response = await this.withAgentSpan(request, () => this.streamOneTurn(request));
     yield response;
   }
@@ -948,3 +950,5 @@ export function canonicalStreamSpanOptions(
     'gen_ai.prompt.version': request.promptVersion ?? 'unknown',
   };
 }
+
+export * from './readiness.js';
