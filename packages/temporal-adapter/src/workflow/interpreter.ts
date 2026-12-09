@@ -14,8 +14,15 @@
  * limitations under the License.
  */
 import {
+  condition,
   continueAsNew,
+  defineSignal,
+  defineUpdate,
   proxyActivities,
+  patched,
+  setHandler,
+  sleep,
+  startChild,
   workflowInfo,
 } from '@temporalio/workflow';
 import type {
@@ -46,6 +53,28 @@ export interface GraphExecutionContinuation {
   readonly loopIterations: readonly (readonly [string, number])[];
   readonly operationOrdinals: readonly (readonly [string, number])[];
   readonly parallelResults: readonly (readonly [string, readonly unknown[]])[];
+  readonly compensationStack?: readonly CompensationEntry[];
+  readonly logicalCounters?: LogicalBudgetCounters;
+}
+
+/** A completed compensable step retained in deterministic reverse-order state. */
+export interface CompensationEntry {
+  readonly operationKey: string;
+  readonly nodeId: string;
+  readonly handlerRef: string;
+  readonly args: unknown;
+}
+
+/** Multiplicative logical-run counters that survive every rollover. */
+export interface LogicalBudgetCounters {
+  readonly steps: number;
+  readonly attempts: number;
+  readonly fanOutWidth: number;
+  readonly concurrentCalls: number;
+  readonly wallClockMs: number;
+  readonly totalTokens: number | null;
+  readonly estimatedSpendMicros: string | null;
+  readonly currency?: string;
 }
 
 /** Serializable request for one pinned handler invocation. */
@@ -75,6 +104,45 @@ export interface EvaluateChoiceActivityInput {
 interface InterpreterActivities {
   executeStepActivity(input: ExecuteStepActivityInput): Promise<unknown>;
   evaluateChoiceActivity(input: EvaluateChoiceActivityInput): Promise<boolean>;
+  reconcileEffectActivity(input: {
+    readonly operationKey: string;
+    readonly identity: RunIdentity;
+  }): Promise<{ readonly outcome: 'applied' | 'not_applied' | 'unknown' }>;
+  compensateActivity(input: {
+    readonly operationKey: string;
+    readonly nodeId: string;
+    readonly handlerRef: string;
+    readonly identity: RunIdentity;
+  }): Promise<{ readonly outcome: 'compensated' }>;
+  migrateStateActivity(input: {
+    readonly definitionRef: DefinitionRef;
+    readonly sourceRevision: number | string;
+    readonly targetRevision: number | string;
+    readonly state: unknown;
+  }): Promise<unknown>;
+  offloadPayloadActivity(input: {
+    readonly identity: RunIdentity;
+    readonly runId: string;
+    readonly payload: unknown;
+  }): Promise<unknown>;
+  verifyReauthActivity(input: {
+    readonly identity: RunIdentity;
+    readonly connectionId: string;
+  }): Promise<{
+    readonly standing: unknown;
+    readonly accountId: string;
+  }>;
+  reserveBudgetActivity(input: {
+    readonly identity: RunIdentity;
+    readonly logicalRunId: string;
+    readonly operationKey: string;
+  }): Promise<{ readonly reserved: boolean }>;
+  settleBudgetActivity(input: {
+    readonly identity: RunIdentity;
+    readonly logicalRunId: string;
+    readonly operationKey: string;
+    readonly settlementId: string;
+  }): Promise<{ readonly settled: boolean }>;
 }
 
 const lightActivities = proxyActivities<InterpreterActivities>({
@@ -121,6 +189,8 @@ const bundledManifests = new Map<string, DefinitionManifest>();
 const MAX_LOOP_ITERATIONS = 50;
 const HISTORY_ROLLOVER_BYTES = 8 * 1024 * 1024;
 const HISTORY_ROLLOVER_EVENTS = 8_000;
+const MAX_APPROVAL_WAIT_MS = 30 * 24 * 60 * 60_000;
+const DEFAULT_REAUTH_WAIT_MS = 7 * 24 * 60 * 60_000;
 
 /** Registers data-only manifests in the workflow bundle; never performs I/O. */
 export function registerWorkflowManifest(manifest: DefinitionManifest): void {
@@ -290,6 +360,16 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
   const loopIterations = new Map(continuation?.loopIterations ?? []);
   const operationOrdinals = new Map(continuation?.operationOrdinals ?? []);
   const parallelResults = new Map(continuation?.parallelResults ?? []);
+  let compensationStack = [...(continuation?.compensationStack ?? [])];
+  let logicalCounters: LogicalBudgetCounters = continuation?.logicalCounters ?? {
+    steps: 0,
+    attempts: 0,
+    fanOutWidth: 0,
+    concurrentCalls: 0,
+    wallClockMs: 0,
+    totalTokens: null,
+    estimatedSpendMicros: null,
+  };
   const maxVisits = manifest.graphIR.nodes.length * (MAX_LOOP_ITERATIONS + 1);
 
   while (current) {
@@ -298,16 +378,38 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       history.historySize >= HISTORY_ROLLOVER_BYTES ||
       history.historyLength >= HISTORY_ROLLOVER_EVENTS
     ) {
+      let rolloverState: unknown = state;
+      try {
+        const serialized = JSON.stringify(state);
+        const byteLength = typeof TextEncoder === 'undefined'
+          ? (serialized?.length ?? 0)
+          : new TextEncoder().encode(serialized ?? '').byteLength;
+        if (byteLength >= 512 * 1024) {
+          if (typeof lightActivities.offloadPayloadActivity !== 'function') {
+            throw new RangeError('ARTIFACT_SINK_REQUIRED_FOR_LARGE_PAYLOAD');
+          }
+          rolloverState = await lightActivities.offloadPayloadActivity({
+            identity: input.identity,
+            runId: input.runId,
+            payload: state,
+          });
+        }
+      } catch (error) {
+        if (error instanceof RangeError) throw error;
+        throw new RangeError('STATE_PAYLOAD_OFFLOAD_FAILED');
+      }
       await continueAsNew<typeof executeGraphWorkflow>({
         ...input,
         args: [],
         continuation: {
           currentNodeId: current,
-          state,
+          state: rolloverState,
           visits,
           loopIterations: [...loopIterations],
           operationOrdinals: [...operationOrdinals],
           parallelResults: [...parallelResults],
+          compensationStack,
+          logicalCounters,
         },
       });
     }
@@ -337,8 +439,97 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       continue;
     }
 
+    if (node.type === 'approval') {
+      const checkpointId = `${input.runId}:${node.id}:${visits}`;
+      let approvalDecision: unknown;
+      let clarificationResponse: unknown;
+      let reauthResponse: unknown;
+      if (typeof setHandler === 'function') {
+        const registerHandler = setHandler as unknown as (
+          definition: unknown,
+          handler: (value: unknown) => unknown,
+        ) => void;
+        const approvalSignal = typeof defineSignal === 'function'
+          ? defineSignal(`approval:${node.approvalRef}:${checkpointId}`)
+          : `approval:${node.approvalRef}:${checkpointId}`;
+        registerHandler(approvalSignal, (decision: unknown) => {
+          if (decision !== null && typeof decision === 'object') {
+            approvalDecision = decision;
+          }
+          return approvalDecision;
+        });
+        if (typeof defineUpdate === 'function') {
+          const approvalUpdate = defineUpdate(`approval-update:${node.approvalRef}:${checkpointId}`);
+          registerHandler(approvalUpdate, (decision: unknown) => {
+            if (approvalDecision !== undefined) {
+              throw new Error('APPROVAL_DECISION_CONFLICT');
+            }
+            approvalDecision = decision;
+            return approvalDecision;
+          });
+        }
+        const clarificationSignal = typeof defineSignal === 'function'
+          ? defineSignal(`clarification:${node.approvalRef}:${checkpointId}`)
+          : `clarification:${node.approvalRef}:${checkpointId}`;
+        registerHandler(clarificationSignal, (response: unknown) => {
+          clarificationResponse = response;
+          return response;
+        });
+        if (typeof defineUpdate === 'function') {
+          const clarificationUpdate = defineUpdate(`clarification-update:${node.approvalRef}:${checkpointId}`);
+          registerHandler(clarificationUpdate, (response: unknown) => {
+            if (clarificationResponse !== undefined) {
+              throw new Error('CLARIFICATION_RESPONSE_CONFLICT');
+            }
+            clarificationResponse = response;
+            return response;
+          });
+        }
+      }
+      const deadline = sleep(MAX_APPROVAL_WAIT_MS);
+      await Promise.race([
+        condition(() => approvalDecision !== undefined || clarificationResponse !== undefined || reauthResponse !== undefined),
+        deadline,
+      ]);
+      if (approvalDecision === undefined && clarificationResponse === undefined && reauthResponse === undefined) {
+        throw new Error('TIMED_OUT_AWAITING_INPUT');
+      }
+      if (approvalDecision !== undefined &&
+          (approvalDecision as { outcome?: unknown }).outcome === 'reject') {
+        throw new Error('APPROVAL_REJECTED');
+      }
+      if (clarificationResponse !== undefined &&
+          (clarificationResponse as { value?: unknown }).value === undefined) {
+        throw new Error('CLARIFICATION_RESPONSE_INVALID');
+      }
+      const target = nextEdge(manifest, node.id, 'next');
+      if (!target) break;
+      current = target;
+      continue;
+    }
+
+    if (node.type === 'subflow') {
+      const childRunId = `${input.runId}:${node.definitionRef.definitionId}:${visits}`;
+      const child = await startChild('executeGraphWorkflow', {
+        workflowId: childRunId,
+        taskQueue: 'interpreter',
+        args: [{
+          runId: childRunId,
+          identity: input.identity,
+          definitionRef: node.definitionRef,
+          args: [state],
+          logicalParentRunId: input.runId,
+        }],
+      });
+      state = await child.result();
+      const target = nextEdge(manifest, node.id, 'next');
+      if (!target) break;
+      current = target;
+      continue;
+    }
+
     if (node.type !== 'step') {
-      throw new Error(`UNSUPPORTED_GRAPH_NODE:${node.type}`);
+      throw new Error('UNSUPPORTED_GRAPH_NODE');
     }
 
     const ordinal = operationOrdinals.get(node.id) ?? 0;
@@ -369,15 +560,163 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       continue;
     }
 
-    const result = await activitiesFor(node.config?.['kind']).executeStepActivity({
-      definitionRef: input.definitionRef,
-      handlersDigest: input.definitionRef.handlersDigest,
-      nodeId: node.id,
-      handlerRef: node.handlerRef,
-      operationRef: operationRef(input.runId, node.id, ordinal),
-      identity: input.identity,
-      args: parallelResults.get(node.id) ?? state,
-    });
+    if (node.config?.['kind'] === 'state_migration' ||
+        (manifest.migrations && manifest.migrations.length > 0 &&
+         typeof patched === 'function' &&
+         patched(`state-migration:${input.definitionRef.handlersDigest}`))) {
+      const sourceRevision = node.config?.['sourceRevision'];
+      const targetRevision = node.config?.['targetRevision'] ??
+        manifest.migrations?.[manifest.migrations.length - 1]?.['toRevision'];
+      if (sourceRevision !== undefined && targetRevision !== undefined &&
+          typeof lightActivities.migrateStateActivity === 'function') {
+        state = await lightActivities.migrateStateActivity({
+          definitionRef: input.definitionRef,
+          sourceRevision: Number(sourceRevision),
+          targetRevision: Number(targetRevision),
+          state,
+        });
+      }
+    }
+
+    let result: unknown;
+    const activityOperationKey = operationRef(input.runId, node.id, ordinal);
+    const finOps = isJsonRecord(manifest.policies)
+      ? isJsonRecord(manifest.policies['finOps'])
+        ? manifest.policies['finOps']
+        : undefined
+      : undefined;
+    if (finOps &&
+        ((typeof finOps['stepLimit'] === 'number' &&
+          logicalCounters.steps + 1 > finOps['stepLimit']) ||
+         (typeof finOps['llmCallLimit'] === 'number' &&
+          logicalCounters.steps + 1 > finOps['llmCallLimit']))) {
+      throw new Error('FINOPS_BUDGET_EXCEEDED');
+    }
+    if (typeof lightActivities.reserveBudgetActivity === 'function') {
+      const reservation = await lightActivities.reserveBudgetActivity({
+        identity: input.identity,
+        logicalRunId: input.runId,
+        operationKey: activityOperationKey,
+      });
+      if (!reservation.reserved) {
+        throw new Error('FINOPS_BUDGET_EXCEEDED');
+      }
+    }
+    logicalCounters = {
+      ...logicalCounters,
+      steps: logicalCounters.steps + 1,
+      attempts: logicalCounters.attempts + 1,
+      wallClockMs: logicalCounters.wallClockMs,
+    };
+    try {
+      if (node.config?.['kind'] === 'reauth') {
+        const connectionId = typeof node.config?.['connectionId'] === 'string'
+          ? node.config['connectionId']
+          : 'default';
+        let reauthResponse: unknown;
+        if (typeof setHandler === 'function') {
+          const registerHandler = setHandler as unknown as (
+            definition: unknown,
+            handler: (value: unknown) => unknown,
+          ) => void;
+          const reauthSignal = typeof defineSignal === 'function'
+            ? defineSignal(`reauth:${input.runId}:${node.id}`)
+            : `reauth:${input.runId}:${node.id}`;
+          registerHandler(reauthSignal, (signal: unknown) => {
+            reauthResponse = signal;
+          });
+          if (typeof defineUpdate === 'function') {
+            const reauthUpdate = defineUpdate(`reauth-update:${input.runId}:${node.id}`);
+            registerHandler(reauthUpdate, (signal: unknown) => {
+              if (reauthResponse !== undefined) throw new Error('REAUTH_RESPONSE_CONFLICT');
+              reauthResponse = signal;
+              return reauthResponse;
+            });
+          }
+        }
+        const configuredTtl = node.config?.['ttlMs'];
+        const ttl = typeof configuredTtl === 'number'
+          ? configuredTtl
+          : DEFAULT_REAUTH_WAIT_MS;
+        if (!Number.isSafeInteger(ttl) ||
+            ttl < 60 * 60_000 ||
+            ttl > 30 * 24 * 60 * 60_000) {
+          throw new RangeError('reauth TTL must be between 1h and 30d');
+        }
+        await condition(() => reauthResponse !== undefined, ttl);
+        if (reauthResponse === undefined) {
+          throw new Error('reauth_expired');
+        }
+        if (typeof lightActivities.verifyReauthActivity !== 'function') {
+          throw new Error('ACCOUNT_MISMATCH_ON_RECONNECT');
+        }
+        result = await lightActivities.verifyReauthActivity({
+          identity: input.identity,
+          connectionId,
+        });
+      } else {
+        result = await activitiesFor(node.config?.['kind']).executeStepActivity({
+          definitionRef: input.definitionRef,
+          handlersDigest: input.definitionRef.handlersDigest,
+          nodeId: node.id,
+          handlerRef: node.handlerRef,
+          operationRef: activityOperationKey,
+          identity: input.identity,
+          args: parallelResults.get(node.id) ?? state,
+        });
+      }
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code ??
+        (error as { name?: unknown })?.name;
+      if (code === 'EFFECT_OUTCOME_UNKNOWN') {
+        if (typeof lightActivities.reconcileEffectActivity !== 'function') {
+          throw new Error('EFFECT_OUTCOME_UNKNOWN:RECONCILIATION_UNAVAILABLE');
+        }
+        const reconciled = await lightActivities.reconcileEffectActivity({
+          operationKey: activityOperationKey,
+          identity: input.identity,
+        });
+        if (reconciled.outcome === 'unknown') {
+          throw new Error('unknown/reconciliation_required');
+        }
+        if (reconciled.outcome === 'not_applied') {
+          throw error;
+        }
+      }
+      if (typeof (error as { uncertainOutcome?: unknown }).uncertainOutcome === 'boolean' &&
+          (error as { uncertainOutcome: boolean }).uncertainOutcome) {
+        throw new Error('unknown/reconciliation_required');
+      }
+      for (let index = compensationStack.length - 1; index >= 0; index -= 1) {
+        const compensation = compensationStack[index]!;
+        if (typeof lightActivities.compensateActivity === 'function') {
+          await lightActivities.compensateActivity({
+            operationKey: compensation.operationKey,
+            nodeId: compensation.nodeId,
+            handlerRef: compensation.handlerRef,
+            identity: input.identity,
+          });
+        }
+      }
+      throw error;
+    }
+
+    if (typeof node.config?.['compensationRef'] === 'string') {
+      compensationStack.push({
+        operationKey: activityOperationKey,
+        nodeId: node.id,
+        handlerRef: node.config['compensationRef'],
+        args: parallelResults.get(node.id) ?? state,
+      });
+    }
+    if (typeof lightActivities.settleBudgetActivity === 'function') {
+      await lightActivities.settleBudgetActivity({
+        identity: input.identity,
+        logicalRunId: input.runId,
+        operationKey: activityOperationKey,
+        settlementId: `${activityOperationKey}:settlement`,
+      });
+    }
 
     if (parallelResults.has(node.id)) {
       const results = parallelResults.get(node.id)!;

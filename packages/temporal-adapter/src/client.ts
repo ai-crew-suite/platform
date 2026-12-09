@@ -103,6 +103,51 @@ export class TemporalRunGateway {
     await this.client.workflow.getHandle(workflowId).cancel();
   }
 
+  /** Creates a native Temporal schedule without activating an arbitrary second scheduler. */
+  public async createSchedule(input: {
+    readonly scheduleId: string;
+    readonly spec: unknown;
+    readonly action: unknown;
+  }): Promise<{ readonly scheduleId: string }> {
+    await this.client.schedule.create({
+      scheduleId: input.scheduleId,
+      spec: input.spec,
+      action: input.action,
+    } as never);
+    return Object.freeze({ scheduleId: input.scheduleId });
+  }
+
+  /** Reads or changes a native schedule through the pinned control-plane client. */
+  public async controlSchedule(
+    scheduleId: string,
+    action: 'pause' | 'unpause' | 'trigger' | 'delete',
+  ): Promise<void> {
+    const handle = this.client.schedule.getHandle(scheduleId);
+    if (action === 'pause') await handle.pause();
+    else if (action === 'unpause') await handle.unpause();
+    else if (action === 'trigger') await handle.trigger();
+    else await handle.delete();
+  }
+
+  /** Bridges only an authorized, redacted voice control intent into Temporal. */
+  public async bridgeVoiceControl(input: {
+    readonly workflowId: string;
+    readonly voiceSessionId: string;
+    readonly intent: 'steer' | 'abort';
+    readonly transcriptDigest: string;
+  }): Promise<void> {
+    if (!input.voiceSessionId.trim() || !input.transcriptDigest.trim()) {
+      throw new TypeError('VOICE_CONTROL_AUTHORIZATION_REQUIRED');
+    }
+    await this.client.workflow.getHandle(input.workflowId).signal(
+      input.intent === 'abort' ? 'voice-abort' : 'voice-steer',
+      Object.freeze({
+        voiceSessionId: input.voiceSessionId,
+        transcriptDigest: input.transcriptDigest,
+      }),
+    );
+  }
+
   /** Exposes the namespace for operational diagnostics only. */
   public getNamespace(): string {
     return this.namespace;

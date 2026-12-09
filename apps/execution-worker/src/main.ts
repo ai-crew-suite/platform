@@ -27,6 +27,8 @@ import type {
 import {
   validateTemporalConnectionConfig,
   toNativeConnectionOptions,
+  resolveWorkflowRetentionDays,
+  validateRequiredQueuePollerFloor,
   type TemporalConnectionConfig,
 } from '@ai-crew-suite/temporal-adapter';
 import {
@@ -58,6 +60,9 @@ export interface WorkerRuntimePorts {
   readonly inferenceReadiness?: InferenceReadinessProbe;
 }
 
+export const WORKER_DRAIN_GRACE_MS = 25_000;
+export const REQUIRED_QUEUE_POLLER_FLOOR = 1;
+
 /** Standalone typed worker runtime configuration. */
 export interface WorkerRuntimeConfig {
   readonly temporal: TemporalConnectionConfig;
@@ -71,6 +76,9 @@ export interface WorkerRuntimeConfig {
   readonly workerShutdownGracePeriodMs?: number;
   readonly inferenceReadinessRequired?: boolean;
   readonly telemetry?: Partial<WorkerTelemetryConfig>;
+  readonly maxSuspensionTtlDays?: number;
+  readonly workflowRetentionDays?: number;
+  readonly pollerReplicasByQueue?: Readonly<Record<string, number>>;
 }
 
 /** Validates every worker boot invariant before service or poller startup. */
@@ -115,6 +123,19 @@ export function validateWorkerRuntimeConfig(
     throw new TypeError('inferenceReadinessRequired must be a boolean');
   }
   validateWorkerTelemetryConfig(config.telemetry);
+  if (config.maxSuspensionTtlDays !== undefined ||
+      config.workflowRetentionDays !== undefined) {
+    resolveWorkflowRetentionDays(
+      config.maxSuspensionTtlDays ?? 30,
+      config.workflowRetentionDays,
+    );
+  }
+  if (config.pollerReplicasByQueue) {
+    validateRequiredQueuePollerFloor(
+      config.taskQueues,
+      config.pollerReplicasByQueue,
+    );
+  }
   return Object.freeze({
     ...config,
     namespace: config.namespace || 'default',

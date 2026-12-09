@@ -14,3 +14,4 @@
  * limitations under the License.
  */
 export * from './connection.js';
+export * from './durable-runtime.js';
