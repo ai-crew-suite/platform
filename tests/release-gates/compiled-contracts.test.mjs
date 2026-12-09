@@ -192,6 +192,8 @@ test('S2 worker configuration preserves required queue poller floor', () => {
     healthPort: 19080,
     revisionRegisterUrl: 'http://127.0.0.1:19081/internal/v1/revisions/register',
     internalServiceToken: 'synthetic-only',
+    tokenBrokerVerificationUrl: 'http://127.0.0.1:19082/internal/v1/connections/verify-reauth',
+    authorizationEvaluateUrl: 'http://127.0.0.1:19081/internal/v1/authorize/evaluate',
     pollerReplicasByQueue: { interpreter: 1, 'act.capability': 1 },
   });
   assert.equal(REQUIRED_QUEUE_POLLER_FLOOR, 1);

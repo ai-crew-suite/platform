@@ -44,6 +44,8 @@ describe('execution worker Layer 1 fixture', () => {
       healthPort: 8080,
       revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
       internalServiceToken: 'internal-token',
+      tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
+      authorizationEvaluateUrl: 'http://control/internal/v1/authorize/evaluate',
       workerShutdownGracePeriodMs: 30_000,
     })).toThrow(/30000/);
     expect(() => validateWorkerRuntimeConfig({
@@ -55,6 +57,8 @@ describe('execution worker Layer 1 fixture', () => {
       healthPort: 8080,
       revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
       internalServiceToken: 'internal-token',
+      tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
+      authorizationEvaluateUrl: 'http://control/internal/v1/authorize/evaluate',
     })).toThrow(/supported queue classes/);
     expect(() => verifyRequiredQueuePollers(
       ['interpreter', 'act.capability'],
@@ -73,6 +77,8 @@ describe('execution worker boot and health contracts', () => {
     healthPort: 8080,
     revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
     internalServiceToken: 'internal-token',
+    tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
+    authorizationEvaluateUrl: 'http://control/internal/v1/authorize/evaluate',
   } as const;
 
   it('[REQ-022] applies safe boot defaults and rejects an empty required queue set', () => {
@@ -84,6 +90,10 @@ describe('execution worker boot and health contracts', () => {
       ...config,
       taskQueues: [],
     })).toThrow(/at least one required task queue/);
+    expect(() => validateWorkerRuntimeConfig({
+      ...config,
+      authorizationEvaluateUrl: 'http://user:pass@control/internal/v1/authorize/evaluate',
+    })).toThrow(/credentials, query, or fragment/);
   });
 
   it('[REQ-023] registers the manifest once with deployment identity and bearer authentication', async () => {

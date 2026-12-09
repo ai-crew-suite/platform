@@ -13,8 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
-import { validateTokenBrokerRuntimeConfig } from '../main.js';
+import { createTokenBrokerApp, validateTokenBrokerRuntimeConfig } from '../main.js';
 
 describe('token broker runtime configuration', () => {
   it('requires a separate break-glass token and an authenticator when mTLS is required', () => {
@@ -37,5 +38,105 @@ describe('token broker runtime configuration', () => {
       breakGlassToken: 'admin-token',
       mtlsRequired: true,
     }, true).mtlsRequired).toBe(true);
+  });
+});
+
+describe('token broker reauthentication verification', () => {
+  it('checks run binding, account, completed consent pins, and granted scopes', async () => {
+    let providerAccountId = 'account-1';
+    let connectionStatus = 'connected';
+    let flowScopes = ['repo', 'read:user'];
+    const app = createTokenBrokerApp({
+      config: {
+        port: 8080,
+        internalServiceToken: 'worker-token',
+        breakGlassToken: 'admin-token',
+      },
+      runStore: {
+        getRun: async () => ({
+          applicationOwned: {
+            runId: 'run-1',
+            tenantRef: 'tenant-a',
+            principalRef: 'user:user:default/alice',
+          },
+        }),
+      } as never,
+      credentialStore: {
+        getMetadata: async () => ({
+          connectionId: 'connection-1',
+          tenantRef: 'tenant-a',
+          principal: { kind: 'user', entityRef: 'user:default/alice' },
+          providerInstanceId: 'github',
+          providerAccountId,
+          status: connectionStatus,
+          generation: 1,
+          grantedPermissions: ['repo', 'read:user'],
+        }),
+      } as never,
+      oauthConsentFlowStore: {
+        get: async () => ({
+          tenantId: 'tenant-a',
+          principalId: 'user:user:default/alice',
+          connectorId: 'github',
+          connectorRevisionDigest: 'sha256:connector-1',
+          requestedScopes: flowScopes,
+          callbackNonce: 'consent-1',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          providerAccountId: 'account-1',
+          status: 'completed',
+        }),
+      } as never,
+      exchangeAdapter: {} as never,
+      auditLogSink: {} as never,
+      engine: {} as never,
+    });
+    const server = createServer(app);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    const endpoint = `http://127.0.0.1:${address.port}/internal/v1/connections/verify-reauth`;
+    const request = async () => await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer worker-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        runId: 'run-1',
+        tenantRef: 'tenant-a',
+        principal: { kind: 'user', entityRef: 'user:default/alice' },
+        connectionId: 'connection-1',
+        consentRef: 'consent-1',
+        providerInstanceId: 'github',
+        providerAccountId: 'account-1',
+        connectorId: 'github',
+        connectorRevisionDigest: 'sha256:connector-1',
+        requestedScopes: ['read:user', 'repo'],
+      }),
+    });
+    try {
+      const verified = await request();
+      expect(verified.status).toBe(200);
+      expect(await verified.json()).toEqual({ outcome: 'verified' });
+
+      providerAccountId = 'different-account';
+      const accountMismatch = await request();
+      expect(await accountMismatch.json()).toEqual({ outcome: 'account_mismatch' });
+
+      providerAccountId = 'account-1';
+      flowScopes = ['repo'];
+      const scopeMismatch = await request();
+      expect(await scopeMismatch.json()).toEqual({ outcome: 'not_completed' });
+
+      flowScopes = ['repo', 'read:user'];
+      connectionStatus = 'revoked';
+      const revoked = await request();
+      expect(revoked.status).toBe(403);
+      expect(await revoked.json()).toEqual({ outcome: 'access_revoked' });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close(error =>
+        error ? reject(error) : resolve(),
+      ));
+    }
   });
 });

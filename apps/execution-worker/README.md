@@ -17,6 +17,7 @@
 - **Activity Execution, Lane 1-4 Middleware & B2 Broker Client (`ADR-019` / `ADR-021`):**
   - Hydrates tenant-scoped `StepExecutionContext` per attempt from `RunIdentity` and worker-bound Zone A/C ports (`RunStore`, `SessionStore`, `ArtifactSink`, `AuditLogSink`, `FinOpsLedgerStore`, `ModelExecutor`, `CapabilityGateway`), re-validates authoritative input schemas, and wraps step execution in Lane 1 `.extend({ execution })` hooks inside the Activity attempt (`ADR-019`).
   - Acquires short-lived, destination-bound `SecretEnvelope`s exclusively over RPC from the isolated `B2` Token Broker (`POST /internal/v1/tokens/exchange`), discarding them when the attempt ends.
+  - Verifies re-consent before resume through the configured Token Broker `POST /internal/v1/connections/verify-reauth` and Backstage `POST /internal/v1/authorize/evaluate` URLs. The Activity requires the run's pinned account, connector revision, and scopes; missing pins, incomplete consent, and dependency failures never resume execution.
 - **OpenTelemetry Bootstrap & Graceful Drain (`src/health.ts` — `ADR-003` / `ADR-008` / `ADR-020` §2.10):**
   - Installs the OTel SDK once at process startup with mandatory `RedactionEngine` span processing and required worker resource attributes (`service.name`, deployment name, build ID, task-queue class, pod pool, `3.7.PL-11`).
   - Exposes a cluster-internal pod-local `/healthz` and `/metrics` endpoint (zero public ingress) and executes bounded graceful shutdown (`workerShutdownGracePeriodMs < terminationGracePeriodSeconds`, default `25s < 30s`) on `SIGTERM`.
@@ -28,6 +29,7 @@ Per `SD-02`, `ADR-019`, `ADR-020`, `ADR-021`, and `3.7.PL-17`:
 - **Zero Backstage Server Coupling (`SD-02`):** Must **never** import `@backstage/backend-defaults`, `@backstage/backend-plugin-api` `coreServices`, or `@ai-crew-suite/plugin-platform-backend`.
 - **No Custody Store or KEK Decrypt Rights (`ADR-021` Q5):** Must **never** import `@ai-crew-suite/storage-postgres/broker`, `@ai-crew-suite/capability-adapter/broker`, or hold OAuth client secrets, user refresh tokens, or KEK decrypt permissions.
 - **No Zone D-to-D Imports (`3.7.PL-17`):** Must **never** import directly from `apps/token-broker` (communicates strictly over the authenticated internal HTTP/mTLS API).
+- **Explicit Reauth Endpoints:** `WorkerRuntimeConfig` must provide absolute HTTP(S) `tokenBrokerVerificationUrl` and `authorizationEvaluateUrl` endpoints, plus the internal service token; the worker does not infer either service URL.
 
 ## Related Specifications
 

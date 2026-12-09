@@ -27,6 +27,14 @@ export {
   verifyFrozenRevision,
 } from './activities/step-activity.js';
 export {
+  createReauthVerificationActivity,
+} from './activities/reauth-activity.js';
+export type {
+  ReauthVerificationActivityOptions,
+  ReauthVerificationOutcome,
+  VerifyReauthActivityInput,
+} from './activities/reauth-activity.js';
+export {
   DEFAULT_NODE_ACTIVITY_PROFILES,
   validateNodeActivityProfiles,
 } from './activities/profile.js';

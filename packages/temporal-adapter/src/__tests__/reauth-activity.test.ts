@@ -1,0 +1,107 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import { createReauthVerificationActivity } from '../activities/reauth-activity.js';
+
+const input = {
+  runId: 'run-1',
+  identity: {
+    identityVersion: 1 as const,
+    tenantRef: createTenantRef('tenant-a'),
+    initiator: { kind: 'user' as const, entityRef: 'user:default/alice' },
+    connectionBindings: [{
+      connectionId: 'connection-1',
+      providerInstanceId: 'github',
+      providerAccountId: 'account-1',
+      connectorId: 'github',
+      connectorRevisionDigest: 'sha256:connector-1',
+      requestedScopes: ['repo'],
+      standing: 'user' as const,
+    }],
+  },
+  connectionId: 'connection-1',
+  consentRef: 'consent-1',
+  expectedConnectionId: 'connection-1',
+};
+
+const options = {
+  tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
+  authorizationEvaluateUrl: 'http://control/internal/v1/authorize/evaluate',
+  internalServiceToken: 'worker-token',
+};
+
+describe('createReauthVerificationActivity', () => {
+  it('requires broker pin verification and live Backstage authorization', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ outcome: 'verified' })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authorized: true })));
+    const verify = createReauthVerificationActivity({ ...options, fetchImpl });
+
+    await expect(verify(input)).resolves.toEqual({ outcome: 'verified' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toMatchObject({
+      runId: 'run-1',
+      providerAccountId: 'account-1',
+      connectorRevisionDigest: 'sha256:connector-1',
+      requestedScopes: ['repo'],
+    });
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body))).toMatchObject({
+      action: 'reauth.resume',
+      principalId: 'user:user:default/alice',
+      standing: 'named-user',
+    });
+  });
+
+  it('does not continue to Backstage when the broker finds an account mismatch', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ outcome: 'account_mismatch' })),
+    );
+    const verify = createReauthVerificationActivity({ ...options, fetchImpl });
+
+    await expect(verify(input)).resolves.toEqual({ outcome: 'account_mismatch' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed without complete run-bound connection pins', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const verify = createReauthVerificationActivity({ ...options, fetchImpl });
+
+    await expect(verify({
+      ...input,
+      identity: {
+        ...input.identity,
+        connectionBindings: [{
+          connectionId: 'connection-1',
+          providerInstanceId: 'github',
+          standing: 'user',
+        }],
+      },
+    })).resolves.toEqual({ outcome: 'not_completed' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('treats a live Backstage denial as revoked access', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ outcome: 'verified' })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authorized: false }), {
+        status: 403,
+      }));
+    const verify = createReauthVerificationActivity({ ...options, fetchImpl });
+
+    await expect(verify(input)).resolves.toEqual({ outcome: 'access_revoked' });
+  });
+});

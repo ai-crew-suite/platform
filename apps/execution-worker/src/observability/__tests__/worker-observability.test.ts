@@ -37,6 +37,8 @@ const config: WorkerRuntimeConfig = {
   healthPort: 8080,
   revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
   internalServiceToken: 'internal-token',
+  tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
+  authorizationEvaluateUrl: 'http://control/internal/v1/authorize/evaluate',
 };
 
 describe('worker optional telemetry and readiness', () => {

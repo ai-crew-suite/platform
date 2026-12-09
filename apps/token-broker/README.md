@@ -11,6 +11,8 @@
   - Accepts destination-bound `CredentialIntent` requests from authorized capability-execution worker pools (`act.capability` / `act.provider.*`), authenticated via workload mTLS or short-lived signed service JWTs.
   - Verifies the run's authoritative binding (`runId`, `tenantRef`, `initiator`, `connectionId`, non-terminal run status) against `RunStore` before decrypting or refreshing any credential (`I2` / `ADR-021`).
   - Returns short-lived, single-origin `SecretEnvelope` leases bound to the current Activity attempt—never returning long-lived refresh tokens or raw KEK/DEK material.
+- **Resume Verification API (`POST /internal/v1/connections/verify-reauth` — `ADR-021` §2.10):**
+  - Confirms the run/principal binding, current connection status and provider account, completed consent flow, connector revision digest, and requested scopes against broker-owned metadata. Revoked access, account changes, missing flows, or pin mismatches fail closed.
 - **Layered Custody Modes & Zero-External-KMS Default (`ADR-015` / `ADR-021` Q5):**
   - Supports `ephemeral-interactive` (default when server-side refresh storage is disabled; suspends runs to `AWAITING_REAUTH` on expiry), `external-broker` (enterprise OIDC / RFC 8693 token exchange), and opt-in `kms-envelope-custody` (`M4`).
   - Ships with the built-in zero-dependency **`LocalNodeCryptoKeyProvider`** (`node:crypto` AES-256-GCM + HKDF, enabled by default in `development`/`test` and gated behind `allowLocalMasterKeyInProduction: true` in production) plus optional cloud KMS / Vault Transit infrastructure adapters—requiring zero external KMS product dependencies out of the box.

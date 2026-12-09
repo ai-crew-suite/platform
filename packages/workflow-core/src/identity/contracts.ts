@@ -44,6 +44,10 @@ export interface ConnectionBinding {
   readonly connectionId: string;
   readonly providerInstanceId: string;
   readonly standing: StandingMode;
+  readonly providerAccountId?: string;
+  readonly connectorId?: string;
+  readonly connectorRevisionDigest?: string;
+  readonly requestedScopes?: readonly string[];
 }
 
 /** Immutable run identity, including across continue-as-new and child runs. */

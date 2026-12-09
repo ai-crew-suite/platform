@@ -131,6 +131,7 @@ interface InterpreterActivities {
     readonly payload: unknown;
   }): Promise<unknown>;
   verifyReauthActivity(input: {
+    readonly runId: string;
     readonly identity: RunIdentity;
     readonly connectionId: string;
     readonly consentRef: string;
@@ -139,8 +140,7 @@ interface InterpreterActivities {
     readonly outcome:
       | 'verified'
       | 'account_mismatch'
-      | 'connector_changed'
-      | 'flow_mismatch'
+      | 'not_completed'
       | 'access_revoked';
   }>;
   reserveBudgetActivity(input: {
@@ -434,6 +434,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       throw new Error('connector_changed');
     }
     const verified = await lightActivities.verifyReauthActivity({
+      runId: input.runId,
       identity: input.identity,
       connectionId: completion.connectionId,
       consentRef: completion.consentRef,

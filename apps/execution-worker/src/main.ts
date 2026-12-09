@@ -35,6 +35,7 @@ import {
 import {
   createChoiceActivity,
   createMigrationActivity,
+  createReauthVerificationActivity,
   createStepActivity,
   activityInfo,
   DEFAULT_NODE_ACTIVITY_PROFILES,
@@ -61,6 +62,7 @@ export interface InferenceReadinessProbe {
 export interface ReauthVerificationService {
   /** Re-reads the bound connection and re-checks run standing and consent ownership. */
   verify(input: {
+    readonly runId: string;
     readonly identity: RunIdentity;
     readonly connectionId: string;
     readonly consentRef: string;
@@ -69,8 +71,7 @@ export interface ReauthVerificationService {
     readonly outcome:
       | 'verified'
       | 'account_mismatch'
-      | 'connector_changed'
-      | 'flow_mismatch'
+      | 'not_completed'
       | 'access_revoked';
   }>;
 }
@@ -94,6 +95,8 @@ export interface WorkerRuntimeConfig {
   readonly healthPort: number;
   readonly revisionRegisterUrl: string;
   readonly internalServiceToken: string;
+  readonly tokenBrokerVerificationUrl: string;
+  readonly authorizationEvaluateUrl: string;
   readonly workerShutdownGracePeriodMs?: number;
   readonly inferenceReadinessRequired?: boolean;
   readonly telemetry?: Partial<WorkerTelemetryConfig>;
@@ -131,6 +134,26 @@ export function validateWorkerRuntimeConfig(
   }
   if (!config.revisionRegisterUrl?.trim() || !config.internalServiceToken?.trim()) {
     throw new TypeError('revision registration URL and service token are required');
+  }
+  for (const [name, endpoint] of [
+    ['tokenBrokerVerificationUrl', config.tokenBrokerVerificationUrl],
+    ['authorizationEvaluateUrl', config.authorizationEvaluateUrl],
+  ] as const) {
+    let parsed: URL;
+    try {
+      parsed = new URL(endpoint);
+    } catch {
+      throw new TypeError(`${name} must be an absolute HTTP(S) URL`);
+    }
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      throw new TypeError(`${name} must not contain credentials, query, or fragment`);
+    }
   }
   const grace = config.workerShutdownGracePeriodMs ?? 25_000;
   if (!Number.isFinite(grace) || grace <= 0 || grace >= 30_000) {
@@ -400,6 +423,13 @@ export async function startExecutionWorker(
   const workflowBundle = await bundleWorkflowCode({
     workflowsPath: import.meta.resolve('@ai-crew-suite/temporal-adapter/workflow'),
   });
+  const verifyReauthActivity = ports.reauthVerification
+    ? ports.reauthVerification.verify.bind(ports.reauthVerification)
+    : createReauthVerificationActivity({
+      tokenBrokerVerificationUrl: config.tokenBrokerVerificationUrl,
+      authorizationEvaluateUrl: config.authorizationEvaluateUrl,
+      internalServiceToken: config.internalServiceToken,
+    });
   const activities = {
     executeStepActivity: createStepActivity(
       fixture.manifest.handlersDigest,
@@ -419,12 +449,7 @@ export async function startExecutionWorker(
       fixture.manifest.handlersDigest,
       fixture.handlers.migrationHandlers,
     ),
-    verifyReauthActivity: async (input: Parameters<ReauthVerificationService['verify']>[0]) => {
-      if (!ports.reauthVerification) {
-        throw new Error('REAUTH_VERIFICATION_UNAVAILABLE');
-      }
-      return ports.reauthVerification.verify(input);
-    },
+    verifyReauthActivity,
     activityInfo,
   };
   const workers = await Promise.all(config.taskQueues.map(async taskQueue =>

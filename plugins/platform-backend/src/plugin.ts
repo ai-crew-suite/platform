@@ -179,6 +179,24 @@ export default createBackendPlugin({
           runStore,
           verifyServiceAuth: async req =>
             Boolean(req.header('X-AI-Crew-Service-Token')),
+          authorizeReauth: async (input, req) => {
+            const credentials = await httpAuth.credentials(req, {
+              allow: ['service'],
+            } as never);
+            const [decision] = await permissions.authorize(
+              [{
+                permission: {
+                  name: input.standing === 'service'
+                    ? 'ai-crew-suite.run.reauth.service'
+                    : 'ai-crew-suite.run.reauth.named-user',
+                  type: 'basic',
+                  attributes: { action: 'update' },
+                },
+              }],
+              { credentials },
+            );
+            return decision?.result === 'ALLOW';
+          },
         });
 
         httpRouter.use(publicRouter);

@@ -354,6 +354,7 @@ describe('W02 deterministic interpreter', () => {
     await expect(executeGraphWorkflow(workflowInput(manifest)))
       .resolves.toEqual({ resumed: true });
     expect(activities.verifyReauthActivity).toHaveBeenCalledWith({
+      runId: 'run-1',
       identity,
       connectionId: 'connection-1',
       consentRef: 'consent-1',
@@ -450,8 +451,7 @@ describe('W02 deterministic interpreter', () => {
 
   it.each([
     ['account_mismatch', 'ACCOUNT_MISMATCH_ON_RECONNECT'],
-    ['connector_changed', 'connector_changed'],
-    ['flow_mismatch', 'flow_mismatch'],
+    ['not_completed', 'not_completed'],
     ['access_revoked', 'access_revoked'],
   ] as const)('[S3] fails closed when reauth verification reports %s', async (outcome, error) => {
     const manifest = createManifest(

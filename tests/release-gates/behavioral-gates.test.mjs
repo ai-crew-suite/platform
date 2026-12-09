@@ -521,6 +521,7 @@ test('[WB18][REQ-037][REQ-205] replays all immutable synthetic histories warm an
   assert.equal(index.scenarios.length, 8);
 
   const histories = [];
+  const expectedReplayFailures = [];
   for (const scenario of index.scenarios) {
     const fixture = JSON.parse(await readFile(resolve(fixtureDirectory, scenario.path), 'utf8'));
     assert.equal(fixture.fixtureVersion, 1);
@@ -531,22 +532,56 @@ test('[WB18][REQ-037][REQ-205] replays all immutable synthetic histories warm an
       started.input.payloads[0].data,
       'base64',
     ).toString('utf8'));
-    assert.equal(input.continuation.currentNodeId, '');
-    assert.deepEqual(input.continuation.state, fixture.expected.preContinuationState);
-    const completion = fixture.history.events.at(-1)
-      .workflowExecutionCompletedEventAttributes.result.payloads[0];
-    const workflowResult = JSON.parse(
-      Buffer.from(completion.data, 'base64').toString('utf8'),
-    );
-    assert.deepEqual(
-      workflowResult,
-      fixture.expected.preContinuationState,
-    );
-    assert.deepEqual(workflowResult, fixture.expected.workflowResult);
+    assert.equal(input.continuation.currentNodeId, input.manifests[0].graphIR.entryNodeId);
+    assert.deepEqual(input.continuation.state, fixture.expected.initialState);
+    assert.ok(fixture.history.events.length > 5);
+    const eventTypes = new Set(fixture.history.events.map(event => event.eventType));
+    for (const requiredType of fixture.expected.requiredEventTypes) {
+      assert.ok(eventTypes.has(requiredType), `${scenario.id} must include ${requiredType}`);
+    }
+    if (fixture.expected.retryAttempt !== undefined) {
+      const retryAttempt = fixture.history.events.find(event =>
+        event.activityTaskStartedEventAttributes?.attempt === fixture.expected.retryAttempt,
+      );
+      assert.equal(
+        retryAttempt.activityTaskStartedEventAttributes.lastFailure.message,
+        fixture.expected.retryFailure,
+      );
+    }
+    if (fixture.expected.workflowResult !== undefined) {
+      const completion = fixture.history.events.find(event =>
+        event.eventType === 'EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED',
+      ).workflowExecutionCompletedEventAttributes.result.payloads[0];
+      assert.deepEqual(
+        JSON.parse(Buffer.from(completion.data, 'base64').toString('utf8')),
+        fixture.expected.workflowResult,
+      );
+    }
+    if (fixture.expected.workflowFailure !== undefined) {
+      const failure = fixture.history.events.find(event =>
+        event.eventType === 'EVENT_TYPE_WORKFLOW_EXECUTION_FAILED',
+      ).workflowExecutionFailedEventAttributes.failure;
+      assert.equal(failure.message, fixture.expected.workflowFailure);
+    }
+    if (fixture.expected.workflowCancelled) {
+      assert.equal(fixture.history.events.at(-1).eventType, 'EVENT_TYPE_WORKFLOW_EXECUTION_CANCELED');
+    }
+    if (fixture.expected.continuedAsNewNodeId !== undefined) {
+      assert.ok(fixture.history.events.length > 8_000);
+      const rollover = fixture.history.events.at(-1)
+        .workflowExecutionContinuedAsNewEventAttributes;
+      const continuedInput = JSON.parse(
+        Buffer.from(rollover.input.payloads[0].data, 'base64').toString('utf8'),
+      );
+      assert.equal(continuedInput.continuation.currentNodeId,
+        fixture.expected.continuedAsNewNodeId);
+    }
     histories.push({
       workflowId: `wb18-${scenario.id}`,
       history: fixture.history,
     });
+    expectedReplayFailures.push(fixture.expected.workflowFailure);
+
   }
 
   const bundlePath = fileURLToPath(
@@ -563,7 +598,64 @@ test('[WB18][REQ-037][REQ-205] replays all immutable synthetic histories warm an
       results.push(result);
     }
     assert.equal(results.length, 8);
-    assert.deepEqual(results.map(result => result.error?.message ?? null), Array(8).fill(null));
+    assert.deepEqual(
+      results.map((result, index) => {
+        const expectedFailure = expectedReplayFailures[index];
+        if (expectedFailure === undefined) return result.error?.message ?? null;
+        return result.error?.message?.includes(expectedFailure) ? expectedFailure : null;
+      }),
+      expectedReplayFailures.map(expectedFailure => expectedFailure ?? null),
+    );
+  }
+});
+
+test('Backstage reauthentication requires a live PermissionsService decision', async () => {
+  const authorizationChecks = [];
+  const app = express();
+  app.use(createInternalRouter({
+    revisionStore: {},
+    runStore: {
+      async getRun(tenantRef, runId) {
+        return makeRunRecord(tenantRef, runId);
+      },
+    },
+    verifyServiceAuth: async () => true,
+    authorizeReauth: async input => {
+      authorizationChecks.push(input);
+      return input.standing === 'named-user';
+    },
+  }));
+  const server = createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  try {
+    const endpoint = `http://127.0.0.1:${address.port}/internal/v1/authorize/evaluate`;
+    const request = standing => fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        tenantId: 'tenant-alpha',
+        runId: 'reauth-run',
+        action: 'reauth.resume',
+        principalId: 'user:user:default/synthetic',
+        principalType: 'user',
+        standing,
+        connectionId: 'connection-1',
+      }),
+    });
+    const allowed = await request('named-user');
+    assert.equal(allowed.status, 200);
+    assert.equal((await allowed.json()).authorized, true);
+    const denied = await request('service');
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).authorized, false);
+    assert.equal(authorizationChecks.length, 2);
+    assert.equal(authorizationChecks[0].principalId, 'user:user:default/synthetic');
+  } finally {
+    await new Promise((resolve, reject) => server.close(error =>
+      error ? reject(error) : resolve(),
+    ));
   }
 });
 
@@ -1363,6 +1455,8 @@ test('[S1][REQ-022][REQ-023][REQ-024][REQ-025] exports redacted model spans over
     healthPort: 19080,
     revisionRegisterUrl: 'http://127.0.0.1:19081/internal/v1/revisions/register',
     internalServiceToken: 'synthetic-only',
+    tokenBrokerVerificationUrl: 'http://127.0.0.1:19082/internal/v1/connections/verify-reauth',
+    authorizationEvaluateUrl: 'http://127.0.0.1:19081/internal/v1/authorize/evaluate',
     telemetry: {
       enabled: true,
       otlpEndpoint: `http://127.0.0.1:${address.port}/v1/traces`,
@@ -1587,6 +1681,8 @@ test('[S2][REQ-203][REQ-205][REQ-234] enforces pinned rollout constraints and qu
     healthPort: 19080,
     revisionRegisterUrl: 'http://127.0.0.1:19081/internal/v1/revisions/register',
     internalServiceToken: 'synthetic-only',
+    tokenBrokerVerificationUrl: 'http://127.0.0.1:19082/internal/v1/connections/verify-reauth',
+    authorizationEvaluateUrl: 'http://127.0.0.1:19081/internal/v1/authorize/evaluate',
     pollerReplicasByQueue: Object.fromEntries(queues.map(queue => [queue, 1])),
   };
   assert.deepEqual(validateWorkerRuntimeConfig(config).pollerReplicasByQueue,

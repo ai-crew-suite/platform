@@ -27,6 +27,14 @@ export interface InternalRouteDependencies {
   readonly revisionStore: RevisionCatalogStore;
   readonly runStore: RunStore;
   readonly verifyServiceAuth: (req: express.Request) => Promise<boolean>;
+  readonly authorizeReauth?: (input: {
+    readonly tenantId: string;
+    readonly runId: string;
+    readonly principalId: string;
+    readonly principalType: 'user' | 'service';
+    readonly standing: 'named-user' | 'service';
+    readonly connectionId: string;
+  }, req: express.Request) => Promise<boolean>;
 }
 
 /** Creates exactly the two launch internal routes. */
@@ -95,6 +103,45 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
     if (!runs || runs.applicationOwned.runId !== body.runId ||
         runs.applicationOwned.tenantRef !== body.tenantId) {
       res.status(404).json({ code: 'RUN_NOT_FOUND', authorized: false });
+      return;
+    }
+    if (body.action === 'reauth.resume') {
+      const request = req.body as {
+        tenantId?: string;
+        runId?: string;
+        action?: string;
+        principalId?: string;
+        principalType?: 'user' | 'service';
+        standing?: 'named-user' | 'service';
+        connectionId?: string;
+      };
+      if (
+        !deps.authorizeReauth ||
+        typeof request.principalId !== 'string' ||
+        (request.principalType !== 'user' && request.principalType !== 'service') ||
+        (request.standing !== 'named-user' && request.standing !== 'service') ||
+        typeof request.connectionId !== 'string' ||
+        runs.applicationOwned.principalRef !== request.principalId
+      ) {
+        res.status(403).json({ authorized: false });
+        return;
+      }
+      const authorized = await deps.authorizeReauth({
+        tenantId: body.tenantId,
+        runId: body.runId,
+        principalId: request.principalId,
+        principalType: request.principalType,
+        standing: request.standing,
+        connectionId: request.connectionId,
+      }, req);
+      res.status(authorized ? 200 : 403).json({
+        authorized,
+        tenantId: body.tenantId,
+        runId: body.runId,
+        standingDisclosure: request.standing === 'service'
+          ? 'service standing is disclosed and may not substitute named-user authority'
+          : 'named-user standing',
+      });
       return;
     }
     const usesServiceStanding =
