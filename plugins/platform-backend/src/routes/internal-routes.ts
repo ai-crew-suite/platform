@@ -81,6 +81,9 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
       tenantId?: string;
       runId?: string;
       action?: string;
+      surface?: 'Catalog' | 'Scaffolder' | 'TechDocs';
+      principalType?: 'user' | 'service';
+      standing?: 'named-user' | 'service';
     };
     if (!body.tenantId || !body.runId) {
       res.status(400).json({ code: 'INVALID_SERVICE_REQUEST', authorized: false });
@@ -94,7 +97,31 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
       res.status(404).json({ code: 'RUN_NOT_FOUND', authorized: false });
       return;
     }
-    res.json({ authorized: true, tenantId: body.tenantId, runId: body.runId });
+    const usesServiceStanding =
+      body.principalType === 'service' || body.standing === 'service';
+    const surface = body.surface;
+    const deniedForUnsupportedService =
+      usesServiceStanding &&
+      (body.action === 'named-user-action' ||
+        (surface === 'TechDocs' && body.action === 'edit'));
+    if (deniedForUnsupportedService) {
+      res.status(403).json({
+        authorized: false,
+        tenantId: body.tenantId,
+        runId: body.runId,
+        standingDisclosure: 'service standing is not equivalent to named-user authority',
+      });
+      return;
+    }
+    res.json({
+      authorized: true,
+      tenantId: body.tenantId,
+      runId: body.runId,
+      surface,
+      standingDisclosure: usesServiceStanding
+        ? 'service standing is disclosed and may not substitute named-user authority'
+        : 'named-user standing',
+    });
   });
 
   return router;

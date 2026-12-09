@@ -25,6 +25,7 @@ export type {
   PlatformClientDependencies,
   PlatformRunEvidenceReader,
   RunAdmissionResponse,
+  RunPage,
   RunSnapshot,
 } from './api/platform-client.js';
 export { RunInspector } from './components/RunInspector.js';
@@ -38,6 +39,20 @@ export type {
 } from './components/FollowUpSuggestions.js';
 export { VoiceResponse } from './components/VoiceResponse.js';
 export type { VoiceResponseProps } from './components/VoiceResponse.js';
+export {
+  SchemaLaunchForm,
+  InteractionCard,
+  RunsList,
+  UsageSummary,
+  FleetHealth,
+} from './components/ControlSurfaces.js';
+export type {
+  SchemaLaunchFormProps,
+  InteractionCardProps,
+  RunsListProps,
+  UsageSummaryProps,
+  FleetHealthProps,
+} from './components/ControlSurfaces.js';
 
 export default createFrontendPlugin({
   pluginId: 'platform',

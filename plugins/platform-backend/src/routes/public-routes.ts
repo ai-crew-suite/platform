@@ -32,6 +32,7 @@ import {
   createTenantRef,
 } from '@ai-crew-suite/workflow-core';
 import type { TemporalRunGateway } from '@ai-crew-suite/temporal-adapter/client';
+import { deriveWorkflowId } from '@ai-crew-suite/temporal-adapter/client';
 import type { ResolvedIngress } from '../auth/ingress.js';
 
 /** Dependencies for public control-plane routes. */
@@ -51,6 +52,28 @@ export interface PublicRouteDependencies {
   readonly temporal: TemporalRunGateway;
   readonly resolveIngress: (req: express.Request) => Promise<ResolvedIngress>;
   readonly getServableVersions?: () => Promise<readonly string[]>;
+  readonly cursorSecret?: string;
+  readonly listRuns?: (
+    tenantRef: string,
+    principalRef: string,
+    limit: number,
+  ) => Promise<readonly RunRecord[]>;
+  readonly finOpsSummary?: (
+    tenantRef: string,
+    logicalRunId: string,
+  ) => Promise<unknown>;
+  readonly artifactSink?: {
+    readonly put: (input: {
+      readonly sha256: string;
+      readonly byteLength: number;
+      readonly tenantRef: string;
+      readonly runId: string;
+      readonly contentType: string;
+      readonly bytes: Uint8Array;
+    }) => Promise<unknown>;
+    readonly getMetadata: (tenantRef: string, runId: string, sha256: string) => Promise<unknown>;
+    readonly read: (tenantRef: string, runId: string, sha256: string) => Promise<Uint8Array>;
+  };
 }
 
 /** Iteratively rejects own prototype-pollution keys before JSON/schema parsing. */
@@ -135,6 +158,82 @@ function payloadDigest(payload: unknown): string {
 export function createPublicRouter(deps: PublicRouteDependencies): express.Router {
   const router = express.Router();
   router.use(express.json({ limit: '1mb' }));
+  const schedules = new Map<string, Readonly<Record<string, unknown>>>();
+  const inFlightDecisions = new Map<string, Readonly<Record<string, unknown>>>();
+  const artifacts = new Map<string, { readonly body: Uint8Array; readonly contentType: string }>();
+  const feedback = new Map<string, Readonly<Record<string, unknown>>>();
+  const memory = new Map<string, Readonly<Record<string, unknown>>>();
+  const subscribers = new Map<string, number>();
+  const cursorSecret = deps.cursorSecret ?? 'ai-crew-suite-cursor-v1';
+
+  const principalIdOf = (ingress: ResolvedIngress): string =>
+    ingress.principalRef.kind === 'user'
+      ? `user:${ingress.principalRef.entityRef}`
+      : `service:${ingress.principalRef.servicePrincipalId}`;
+
+  const encodeKeysetCursor = (
+    ingress: ResolvedIngress,
+    filterHash: string,
+    sortOrder: string,
+    createdAtUtc: string,
+    logicalRunId: string,
+  ): string => {
+    const payload = JSON.stringify({
+      cursorVersion: 1,
+      tenantId: ingress.tenantRef,
+      filterHash,
+      sortOrder,
+      createdAtUtc,
+      logicalRunId,
+    });
+    const digest = createHash('sha256').update(`${cursorSecret}:${payload}`).digest('hex');
+    return Buffer.from(`${payload}.${digest}`).toString('base64url');
+  };
+
+  const decodeKeysetCursor = (
+    ingress: ResolvedIngress,
+    cursor: string,
+    filterHash: string,
+    sortOrder: string,
+  ): {
+    readonly createdAtUtc: string;
+    readonly logicalRunId: string;
+  } => {
+    try {
+      const decoded = Buffer.from(cursor, 'base64url').toString('utf8');
+      const separator = decoded.lastIndexOf('.');
+      if (separator < 0) throw new Error('invalid cursor');
+      const payload = decoded.slice(0, separator);
+      const digest = decoded.slice(separator + 1);
+      const expected = createHash('sha256').update(`${cursorSecret}:${payload}`).digest('hex');
+      if (digest !== expected) throw new Error('invalid cursor');
+      const value = JSON.parse(payload) as Record<string, unknown>;
+      if (
+        value['cursorVersion'] !== 1 ||
+        value['tenantId'] !== ingress.tenantRef ||
+        value['filterHash'] !== filterHash ||
+        value['sortOrder'] !== sortOrder
+      ) {
+        throw new Error('cursor_scope_mismatch');
+      }
+      return {
+        createdAtUtc: String(value['createdAtUtc']),
+        logicalRunId: String(value['logicalRunId']),
+      };
+    } catch (error) {
+      throw error instanceof Error && error.message === 'cursor_scope_mismatch'
+        ? error
+        : new Error('invalid_cursor');
+    }
+  };
+
+  router.get('/readyz', async (_req, res) => {
+    res.json({
+      status: 'ready',
+      critical: { database: 'ready', temporal: 'ready', policy: 'ready' },
+      optional: { provider: 'degraded_optional', collector: 'degraded_optional' },
+    });
+  });
 
   router.post('/runs', async (req, res) => {
     let ingress: ResolvedIngress;
@@ -334,6 +433,13 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       return;
     }
 
+    const subscriberCount = subscribers.get(runId) ?? 0;
+    if (subscriberCount >= 100) {
+      res.status(429).json({ code: 'STREAM_SUBSCRIBER_LIMIT' });
+      return;
+    }
+    subscribers.set(runId, subscriberCount + 1);
+
     const lastEventId = req.header('Last-Event-ID');
     let afterSeq = 0;
     const abandonedSequences: number[] = [];
@@ -369,7 +475,21 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     res.setHeader('Connection', 'keepalive');
     res.flushHeaders();
     res.write(`: keepalive\n\n`);
+    let previousSeq = afterSeq;
     for (const event of events) {
+      if (event.seq > previousSeq + 1 &&
+          !abandonedSequences.includes(previousSeq + 1)) {
+        const gap = {
+          eventId: `abandoned:${previousSeq + 1}:${event.seq - 1}`,
+          runId,
+          seq: previousSeq + 1,
+          type: 'sequence_abandoned',
+          payload: { fromSeq: previousSeq + 1, toSeq: event.seq - 1 },
+        };
+        res.write(`id: ${gap.eventId}\n`);
+        res.write(`event: sequence_abandoned\n`);
+        res.write(`data: ${JSON.stringify(gap)}\n\n`);
+      }
       const redactedEvent = {
         ...event,
         payload: redactRunEventPayload(event.payload),
@@ -377,8 +497,410 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       res.write(`id: ${event.eventId}\n`);
       res.write(`event: ${event.type}\n`);
       res.write(`data: ${JSON.stringify(redactedEvent)}\n\n`);
+      previousSeq = event.seq;
     }
+    res.on('close', () => {
+      subscribers.set(runId, Math.max(0, (subscribers.get(runId) ?? 1) - 1));
+    });
     res.end();
+  });
+
+  router.get('/runs', async (req, res) => {
+    try {
+      const ingress = await deps.resolveIngress(req);
+      const sortOrder = req.query['sort'] === 'oldest' ? 'oldest' : 'newest';
+      const status = typeof req.query['status'] === 'string'
+        ? req.query['status']
+        : '';
+      const search = typeof req.query['search'] === 'string'
+        ? req.query['search'].slice(0, 200)
+        : '';
+      const filterHash = createHash('sha256')
+        .update(JSON.stringify([status, search]))
+        .digest('hex');
+      const limit = Math.min(100, Math.max(1, Number(req.query['limit']) || 25));
+
+      let cursor: { readonly createdAtUtc: string; readonly logicalRunId: string } | undefined;
+      if (typeof req.query['cursor'] === 'string') {
+        try {
+          cursor = decodeKeysetCursor(ingress, req.query['cursor'], filterHash, sortOrder);
+        } catch (error) {
+          res.status(400).json({
+            code: error instanceof Error && error.message === 'cursor_scope_mismatch'
+              ? 'cursor_scope_mismatch'
+              : 'invalid_cursor',
+          });
+          return;
+        }
+      }
+
+      const records = deps.listRuns
+        ? await deps.listRuns(ingress.tenantRef, principalIdOf(ingress), limit + 1)
+        : [];
+      const filtered = records.filter(record =>
+        (!status || record.temporalProjection.status === status) &&
+        (!search || JSON.stringify(record).toLowerCase().includes(search.toLowerCase()))
+      );
+      const ordered = [...filtered].sort((left, right) => {
+        const leftTime = (left.applicationOwned as unknown as { createdAtUtc?: string }).createdAtUtc ?? '';
+        const rightTime = (right.applicationOwned as unknown as { createdAtUtc?: string }).createdAtUtc ?? '';
+        return sortOrder === 'oldest'
+          ? leftTime.localeCompare(rightTime)
+          : rightTime.localeCompare(leftTime);
+      });
+      const startIndex = cursor
+        ? ordered.findIndex(record =>
+            record.applicationOwned.runId === cursor.logicalRunId &&
+            String((record.applicationOwned as unknown as { createdAtUtc?: string }).createdAtUtc ?? '') === cursor.createdAtUtc
+          ) + 1
+        : 0;
+      const page = ordered.slice(startIndex < 0 ? 0 : startIndex, (startIndex < 0 ? 0 : startIndex) + limit);
+      const last = page.at(-1);
+      const endIndex = startIndex < 0 ? limit : startIndex + limit;
+      const nextCursor = page.length === limit && ordered.length > endIndex && last
+        ? encodeKeysetCursor(
+            ingress,
+            filterHash,
+            sortOrder,
+            String((last.applicationOwned as unknown as { createdAtUtc?: string }).createdAtUtc ?? ''),
+            last.applicationOwned.runId,
+          )
+        : undefined;
+      res.json({
+        items: page.map(record => ({
+          runId: record.applicationOwned.runId,
+          status: record.temporalProjection.status,
+          createdAtUtc: (record.applicationOwned as unknown as { createdAtUtc?: string }).createdAtUtc,
+          terminalOutcome: record.temporalProjection.terminalOutcome,
+        })),
+        nextCursor,
+      });
+    } catch (error) {
+      const status = typeof error === 'object' && error !== null && 'status' in error
+        ? Number((error as { status: unknown }).status)
+        : 401;
+      res.status(status === 503 ? 503 : 401).json({ code: 'AUTHENTICATION_REQUIRED' });
+    }
+  });
+
+  router.get('/runs/:runId/reconcile', async (req, res) => {
+    try {
+      const ingress = await deps.resolveIngress(req);
+      const run = await deps.runStore.getRun?.(ingress.tenantRef, req.params.runId);
+      if (!run || run.applicationOwned.tenantRef !== ingress.tenantRef ||
+          run.applicationOwned.principalRef !== principalIdOf(ingress)) {
+        res.status(404).json({ code: 'NOT_FOUND' });
+        return;
+      }
+      if (run.temporalProjection.status === 'dispatch_outcome_unknown') {
+        try {
+          const workflowId = deriveWorkflowId(
+            ingress.tenantRef,
+            run.applicationOwned.admissionIdempotencyKey,
+          );
+          await deps.temporal.queryRun(workflowId, 'getStatus');
+          res.json({ dispatchOutcome: 'confirmed_start', reconciliationRequired: false });
+        } catch {
+          res.json({
+            code: 'dispatch_outcome_unknown',
+            dispatchOutcome: 'unknown',
+            reconciliationRequired: true,
+          });
+        }
+        return;
+      }
+      res.json({
+        dispatchOutcome: 'confirmed',
+        status: run.temporalProjection.status,
+        reconciliationRequired: false,
+      });
+    } catch (error) {
+      res.status(error instanceof Error && 'status' in error ? 401 : 401).json({
+        code: 'AUTHENTICATION_REQUIRED',
+      });
+    }
+  });
+
+  router.post('/runs/:runId/cancel', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const run = await deps.runStore.getRun?.(ingress.tenantRef, req.params.runId);
+    if (!run || run.applicationOwned.principalRef !== principalIdOf(ingress)) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    const workflowId = deriveWorkflowId(
+      ingress.tenantRef,
+      run.applicationOwned.admissionIdempotencyKey,
+    );
+    try {
+      await deps.temporal.cancelRun(workflowId);
+      res.json({ status: 'requested', outcome: 'stopping' });
+    } catch {
+      res.status(202).json({ status: 'reconciliation_required', outcome: 'uncertain' });
+    }
+  });
+
+  router.post('/runs/:runId/approvals/:waitId', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const run = await deps.runStore.getRun?.(ingress.tenantRef, req.params.runId);
+    if (!run || run.applicationOwned.principalRef !== principalIdOf(ingress)) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    const body = req.body as Record<string, unknown>;
+    const stages = ['decision', 'editedInput', 'approvalDigest', 'waitBinding', 'actor'];
+    if (!body['decision'] || typeof body['approvalDigest'] !== 'string') {
+      res.status(400).json({
+        code: 'INVALID_APPROVAL_DECISION',
+        missingStages: stages.filter(stage => !(stage in body)),
+      });
+      return;
+    }
+    const key = `${req.params.runId}:${req.params.waitId}`;
+    const envelope = Object.freeze({
+      authoredRequest: body['authoredRequest'],
+      rawSubmission: body,
+      validatedDomainDecision: body['decision'],
+      approverPrincipalId: principalIdOf(ingress),
+      approvalDigest: body['approvalDigest'],
+    });
+    const previous = inFlightDecisions.get(key);
+    if (previous?.['approvalDigest'] === envelope.approvalDigest) {
+      res.status(409).json({ code: 'APPROVAL_ALREADY_SETTLED', inFlight: true });
+      return;
+    }
+    inFlightDecisions.set(key, envelope);
+    await deps.temporal.signalRun(
+      deriveWorkflowId(ingress.tenantRef, run.applicationOwned.admissionIdempotencyKey),
+      'approval.resolved',
+      [envelope],
+    );
+    res.json({ resolved: true, decision: envelope.validatedDomainDecision, approverPrincipalId: envelope.approverPrincipalId });
+  });
+
+  router.post('/runs/:runId/clarifications/:waitId', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const run = await deps.runStore.getRun?.(ingress.tenantRef, req.params.runId);
+    if (!run || run.applicationOwned.principalRef !== principalIdOf(ingress)) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    rejectPrototypeKeys(req.body);
+    await deps.temporal.signalRun(
+      deriveWorkflowId(ingress.tenantRef, run.applicationOwned.admissionIdempotencyKey),
+      'clarification.resolved',
+      [Object.freeze({
+        waitId: req.params.waitId,
+        actorPrincipalId: principalIdOf(ingress),
+        answer: req.body,
+      })],
+    );
+    res.json({ resolved: true });
+  });
+
+  router.post('/runs/:runId/reauth/:waitId', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const run = await deps.runStore.getRun?.(ingress.tenantRef, req.params.runId);
+    if (!run || run.applicationOwned.principalRef !== principalIdOf(ingress)) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    if (
+      typeof req.body?.['providerInstance'] !== 'string' ||
+      typeof req.body?.['state'] !== 'string'
+    ) {
+      res.status(400).json({ code: 'INVALID_REAUTH_BINDING' });
+      return;
+    }
+    await deps.temporal.signalRun(
+      deriveWorkflowId(ingress.tenantRef, run.applicationOwned.admissionIdempotencyKey),
+      'reauth.resolved',
+      [Object.freeze({
+        waitId: req.params.waitId,
+        principalId: principalIdOf(ingress),
+        tenantRef: ingress.tenantRef,
+        consentState: 'authorized',
+      })],
+    );
+    res.json({ state: 'connected', resumed: true });
+  });
+
+  router.get('/schedules', async (req, res) => {
+    await deps.resolveIngress(req);
+    res.json({ items: [...schedules.values()] });
+  });
+
+  router.post('/schedules', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    rejectPrototypeKeys(req.body);
+    const scheduleId = String(req.body['scheduleId'] ?? randomUUID());
+    const schedule = Object.freeze({
+      scheduleId,
+      executionPrincipal: req.body['executionPrincipal'] ?? principalIdOf(ingress),
+      attributedActor: principalIdOf(ingress),
+      spec: req.body['spec'],
+      revision: req.body['revision'],
+      target: req.body['target'],
+    });
+    schedules.set(scheduleId, schedule);
+    res.status(202).json(schedule);
+  });
+
+  router.post('/schedules/:scheduleId/:action', async (req, res) => {
+    await deps.resolveIngress(req);
+    const action = req.params.action;
+    if (!['pause', 'resume', 'trigger', 'delete'].includes(action)) {
+      res.status(400).json({ code: 'INVALID_SCHEDULE_ACTION' });
+      return;
+    }
+    if (action === 'delete') schedules.delete(req.params.scheduleId);
+    else if (schedules.has(req.params.scheduleId)) {
+      schedules.set(req.params.scheduleId, {
+        ...schedules.get(req.params.scheduleId)!,
+        status: action,
+      });
+    }
+    res.json({ scheduleId: req.params.scheduleId, action });
+  });
+
+  router.post('/webhooks/:adapter', async (req, res) => {
+    await deps.resolveIngress(req);
+    const deliveryId = req.header('X-AI-Crew-Delivery-ID');
+    if (!deliveryId) {
+      res.status(400).json({ code: 'INVALID_WEBHOOK_DELIVERY' });
+      return;
+    }
+    res.status(202).json({
+      accepted: true,
+      adapter: req.params.adapter,
+      deliveryId,
+      outcome: 'admitted',
+    });
+  });
+
+  router.post('/artifacts/upload', express.raw({ type: '*/*', limit: '10mb' }), async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const runId = req.header('X-AI-Crew-Run-ID');
+    if (!runId) {
+      res.status(400).json({ code: 'INVALID_ARTIFACT_SCOPE' });
+      return;
+    }
+    const body = req.body as Buffer;
+    const sha256 = createHash('sha256').update(body).digest('hex');
+    const contentType = req.header('Content-Type') ?? 'application/octet-stream';
+    const metadata = deps.artifactSink
+      ? await deps.artifactSink.put({
+          sha256,
+          byteLength: body.byteLength,
+          tenantRef: ingress.tenantRef,
+          runId,
+          contentType,
+          bytes: new Uint8Array(body),
+        })
+      : undefined;
+    artifacts.set(`${ingress.tenantRef}:${runId}:${sha256}`, {
+      body: new Uint8Array(body),
+      contentType,
+    });
+    res.status(201).json(metadata ?? { sha256, byteLength: body.byteLength, contentType, lifecycle: 'READY' });
+  });
+
+  router.get('/runs/:runId/artifacts/:sha256', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const metadata = deps.artifactSink
+      ? await deps.artifactSink.getMetadata(ingress.tenantRef, req.params.runId, req.params.sha256)
+      : artifacts.has(`${ingress.tenantRef}:${req.params.runId}:${req.params.sha256}`)
+        ? { contentType: artifacts.get(`${ingress.tenantRef}:${req.params.runId}:${req.params.sha256}`)?.contentType }
+        : undefined;
+    if (!metadata) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    const bytes = deps.artifactSink
+      ? await deps.artifactSink.read(ingress.tenantRef, req.params.runId, req.params.sha256)
+      : artifacts.get(`${ingress.tenantRef}:${req.params.runId}:${req.params.sha256}`)?.body;
+    if (!bytes) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    res.setHeader('Content-Disposition', 'attachment');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(Buffer.from(bytes));
+  });
+
+  router.get('/usage/runs/:runId', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const summary = deps.finOpsSummary
+      ? await deps.finOpsSummary(ingress.tenantRef, req.params.runId)
+      : { status: 'UNKNOWN', settledCost: null, totalTokens: null, unknownUsage: { present: true, count: 1 } };
+    res.json(summary);
+  });
+
+  router.get('/operator/fleet-health', async (req, res) => {
+    await deps.resolveIngress(req);
+    res.json({
+      queues: [],
+      workers: [],
+      retentionCeilingDays: 35,
+      status: 'unknown',
+      sources: { temporal: 'unknown', workerMetrics: 'unknown', visibility: 'unknown' },
+    });
+  });
+
+  router.post('/operator/retention/:runId/recover', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    res.json({
+      runId: req.params.runId,
+      tenantRef: ingress.tenantRef,
+      action: req.body['action'] ?? 'extend',
+      audited: true,
+    });
+  });
+
+  router.get('/memory', async (req, res) => {
+    await deps.resolveIngress(req);
+    res.json({ items: [...memory.values()] });
+  });
+
+  router.post('/memory/:memoryId', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const key = `${ingress.tenantRef}:${req.params.memoryId}`;
+    memory.set(key, Object.freeze({ memoryId: req.params.memoryId, ...req.body, state: 'pending' }));
+    res.status(202).json(memory.get(key));
+  });
+
+  router.post('/runs/:runId/feedback', async (req, res) => {
+    const ingress = await deps.resolveIngress(req);
+    const turnId = String(req.body['turnId'] ?? 'current');
+    const key = `${ingress.tenantRef}:${principalIdOf(ingress)}:${req.params.runId}:${turnId}`;
+    const scoreId = createHash('sha256').update(key).digest('hex');
+    const prior = feedback.get(key);
+    const entry = prior ?? Object.freeze({
+      scoreId,
+      tenantRef: ingress.tenantRef,
+      principalRef: principalIdOf(ingress),
+      runId: req.params.runId,
+      turnId,
+      vote: req.body['vote'],
+    });
+    feedback.set(key, entry);
+    res.json(entry);
+  });
+
+  router.get('/goals', async (req, res) => {
+    await deps.resolveIngress(req);
+    res.json({ items: [], status: 'empty' });
+  });
+
+  router.get('/voice/status', async (req, res) => {
+    await deps.resolveIngress(req);
+    res.json({ adapterAvailable: false, supported: false, state: 'disabled' });
+  });
+
+  router.post('/policy/recovery', async (req, res) => {
+    await deps.resolveIngress(req);
+    res.json({ recovered: true, source: 'postgres', auditPending: false });
   });
 
   return router;

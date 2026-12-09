@@ -39,6 +39,12 @@ export interface RunAdmissionResponse {
   readonly message?: string;
 }
 
+/** Scope-bound keyset page of run summaries. */
+export interface RunPage {
+  readonly items: readonly Readonly<Record<string, unknown>>[];
+  readonly nextCursor?: string;
+}
+
 /** Typed Backstage discovery/fetch dependencies used by the platform client. */
 export interface PlatformClientDependencies {
   readonly discoveryApi: {
@@ -82,6 +88,67 @@ export class PlatformClient {
       throw new PlatformApiError(response.status, await response.json());
     }
     return await response.json() as RunAdmissionResponse;
+  }
+
+  /** Lists authorized run summaries with a scope-bound keyset cursor. */
+  public async listRuns(
+    cursor?: string,
+    limit = 25,
+  ): Promise<RunPage> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (cursor) params.set('cursor', cursor);
+    const response = await this.deps.fetchApi.fetch(
+      `${await this.baseUrl()}/runs?${params.toString()}`,
+    );
+    if (!response.ok) throw new PlatformApiError(response.status, await response.json());
+    return await response.json() as RunPage;
+  }
+
+  /** Reconciles uncertain dispatch outcome against Temporal Visibility. */
+  public async reconcileRun(runId: string): Promise<Readonly<Record<string, unknown>>> {
+    const response = await this.deps.fetchApi.fetch(
+      `${await this.baseUrl()}/runs/${encodeURIComponent(runId)}/reconcile`,
+    );
+    if (!response.ok) throw new PlatformApiError(response.status, await response.json());
+    return await response.json() as Readonly<Record<string, unknown>>;
+  }
+
+  /** Requests cancellation for an authorized run. */
+  public async cancelRun(runId: string): Promise<Readonly<Record<string, unknown>>> {
+    const response = await this.deps.fetchApi.fetch(
+      `${await this.baseUrl()}/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: 'POST' },
+    );
+    if (!response.ok) throw new PlatformApiError(response.status, await response.json());
+    return await response.json() as Readonly<Record<string, unknown>>;
+  }
+
+  /** Resolves an approval or clarification wait with a server-enveloped decision. */
+  public async resolveInteraction(
+    runId: string,
+    kind: 'approvals' | 'clarifications',
+    waitId: string,
+    payload: Readonly<Record<string, unknown>>,
+  ): Promise<Readonly<Record<string, unknown>>> {
+    const response = await this.deps.fetchApi.fetch(
+      `${await this.baseUrl()}/runs/${encodeURIComponent(runId)}/${kind}/${encodeURIComponent(waitId)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!response.ok) throw new PlatformApiError(response.status, await response.json());
+    return await response.json() as Readonly<Record<string, unknown>>;
+  }
+
+  /** Reads authorized FinOps usage and preserves UNKNOWN measurements. */
+  public async getUsage(runId: string): Promise<unknown> {
+    const response = await this.deps.fetchApi.fetch(
+      `${await this.baseUrl()}/usage/runs/${encodeURIComponent(runId)}`,
+    );
+    if (!response.ok) throw new PlatformApiError(response.status, await response.json());
+    return await response.json();
   }
 
   /** Reads an authorized run snapshot. */

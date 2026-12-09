@@ -23,13 +23,18 @@ import type {
   AuditLogSink,
   RunStore,
   RevisionCatalogStore,
+  SessionStore,
+  ArtifactSink,
   TenantResolver,
   VerifiedCaller,
 } from '@ai-crew-suite/workflow-core';
 import {
   PostgresAuditLogSink,
+  PostgresArtifactSink,
+  PostgresFinOpsLedgerStore,
   PostgresRevisionCatalogStore,
   PostgresRunStore,
+  PostgresSessionStore,
 } from '@ai-crew-suite/storage-postgres';
 import {
   TemporalRunGateway,
@@ -42,6 +47,8 @@ import { createInternalRouter } from './routes/internal-routes.js';
 /** Runtime store registrations exposed by the fixed Backstage store extension point. */
 export interface RuntimeStoreExtensionPoint {
   readonly registerRunStore: (store: RunStore) => void;
+  readonly registerSessionStore: (store: SessionStore) => void;
+  readonly registerArtifactSink: (store: ArtifactSink) => void;
   readonly registerRevisionCatalogStore: (store: RevisionCatalogStore) => void;
 }
 
@@ -128,7 +135,11 @@ export default createBackendPlugin({
         const runStore = new PostgresRunStore(pool);
         const revisionStore = new PostgresRevisionCatalogStore(pool);
         const auditSink = new PostgresAuditLogSink(pool);
+        const sessionStore = new PostgresSessionStore(pool);
+        const artifactSink = new PostgresArtifactSink(pool);
+        const finOpsStore = new PostgresFinOpsLedgerStore(pool);
         void auditSink;
+        void sessionStore;
         const temporal = await TemporalRunGateway.create(validated, runStore);
         const tenantResolver = createConfiguredTenantResolver(tenantId);
 
@@ -136,6 +147,9 @@ export default createBackendPlugin({
           runStore,
           revisionStore,
           temporal,
+          artifactSink,
+          finOpsSummary: async (tenantRef, logicalRunId) =>
+            await finOpsStore.getUsageSummary(tenantRef, logicalRunId),
           resolveIngress: async (req: express.Request) => {
             let credentials: Awaited<ReturnType<typeof httpAuth.credentials>>;
             try {
