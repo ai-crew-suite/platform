@@ -23,9 +23,13 @@
     "storybook": "crew storybook",
     "storybook:build": "crew storybook:build",
     "sync": "crew sync:refs",
-    "test": "yarn test:unit && yarn test:unit:coverage",
+    "test": "yarn test:unit && yarn test:unit:coverage && yarn test:release-gates:contracts",
     "test:unit": "turbo run test:unit",
     "test:unit:coverage": "turbo run test:unit -- --coverage",
+    "test:release-gates": "node scripts/run-release-gates.mjs",
+    "test:release-gates:contracts": "node scripts/run-release-gates.mjs --contracts-only",
+    "test:release-gates:workbench": "node scripts/run-release-gates.mjs --workbench",
+    "collect:release-evidence": "node scripts/collect-release-evidence.mjs",
     "typecheck": "turbo typecheck"
   },
   "devDependencies": {
