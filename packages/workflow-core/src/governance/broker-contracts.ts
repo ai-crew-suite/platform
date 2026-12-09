@@ -114,6 +114,15 @@ export type ConnectionStatus =
   | 'revoked'
   | 'reconnect_required';
 
+/** Safe connection projection used to bind a run without exposing account pins. */
+export interface ConnectionBindingMetadata {
+  readonly connectionId: string;
+  readonly tenantRef: TenantRef;
+  readonly principal: PrincipalRef;
+  readonly providerInstanceId: string;
+  readonly status: ConnectionStatus;
+}
+
 /** Deployment-configured credential custody mode. */
 export type CustodyMode =
   | 'ephemeral-interactive'
@@ -147,6 +156,10 @@ export interface CredentialStore {
     tenantRef: TenantRef,
     connectionId: string,
   ): Promise<ConnectionMetadata | undefined>;
+  listBindingMetadata?(
+    tenantRef: TenantRef,
+    principal: PrincipalRef,
+  ): Promise<readonly ConnectionBindingMetadata[]>;
   readSecret(
     tenantRef: TenantRef,
     connectionId: string,

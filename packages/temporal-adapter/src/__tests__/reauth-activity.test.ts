@@ -26,10 +26,6 @@ const input = {
     connectionBindings: [{
       connectionId: 'connection-1',
       providerInstanceId: 'github',
-      providerAccountId: 'account-1',
-      connectorId: 'github',
-      connectorRevisionDigest: 'sha256:connector-1',
-      requestedScopes: ['repo'],
       standing: 'user' as const,
     }],
   },
@@ -55,9 +51,8 @@ describe('createReauthVerificationActivity', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toMatchObject({
       runId: 'run-1',
-      providerAccountId: 'account-1',
-      connectorRevisionDigest: 'sha256:connector-1',
-      requestedScopes: ['repo'],
+      connectionId: 'connection-1',
+      providerInstanceId: 'github',
     });
     expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body))).toMatchObject({
       action: 'reauth.resume',
@@ -76,7 +71,7 @@ describe('createReauthVerificationActivity', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('fails closed without complete run-bound connection pins', async () => {
+  it('fails closed without an admission-bound connection', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const verify = createReauthVerificationActivity({ ...options, fetchImpl });
 
@@ -84,11 +79,7 @@ describe('createReauthVerificationActivity', () => {
       ...input,
       identity: {
         ...input.identity,
-        connectionBindings: [{
-          connectionId: 'connection-1',
-          providerInstanceId: 'github',
-          standing: 'user',
-        }],
+        connectionBindings: [],
       },
     })).resolves.toEqual({ outcome: 'not_completed' });
     expect(fetchImpl).not.toHaveBeenCalled();

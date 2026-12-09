@@ -16,5 +16,6 @@
 export { default } from './plugin.js';
 export { runtimeStoreExtensionPoint, auditLogSinkExtensionPoint } from './plugin.js';
 export * from './auth/ingress.js';
+export * from './auth/connection-bindings.js';
 export * from './routes/public-routes.js';
 export * from './routes/internal-routes.js';

@@ -34,10 +34,13 @@ import { createTenantRef, encodeRunEventCursor, computeManifestDigest, PlatformE
 import {
   createPublicRouter,
   createInternalRouter,
+  createTokenBrokerConnectionLookup,
 } from '@ai-crew-suite/plugin-platform-backend';
+import { createTokenBrokerApp } from '@ai-crew-suite/token-broker';
 import {
   deriveWorkflowId,
 } from '@ai-crew-suite/temporal-adapter/client';
+import { createReauthVerificationActivity } from '@ai-crew-suite/temporal-adapter/worker';
 import { PostgresFinOpsLedgerStore } from '@ai-crew-suite/storage-postgres';
 import {
   OAuthRevisionPinStore,
@@ -259,7 +262,10 @@ function ingressFor(req) {
   const token = req.header('authorization');
   const tenantRef = token === 'Bearer beta' ? 'tenant-beta' : 'tenant-alpha';
   const tenant = createTenantRef(tenantRef);
-  const principalRef = { kind: 'user', entityRef: 'user:default/synthetic' };
+  const principalRef = {
+    kind: 'user',
+    entityRef: token === 'Bearer bob' ? 'user:default/bob' : 'user:default/synthetic',
+  };
   return Promise.resolve({
     tenantRef: tenant,
     principalRef,
@@ -273,16 +279,24 @@ function ingressFor(req) {
   });
 }
 
-async function openPublicRouter({ manifests = [], store = new ReleaseGateRunStore(), temporal = {} } = {}) {
+async function openPublicRouter({
+  manifests = [],
+  store = new ReleaseGateRunStore(),
+  temporal = {},
+  connectionLookup,
+  capabilityCatalog,
+  resolveIngress = ingressFor,
+  tenantRefs = ['tenant-alpha'],
+} = {}) {
   const app = express();
-  const revisionRecords = manifests.map(manifest => ({
-    tenantRef: 'tenant-alpha',
+  const revisionRecords = manifests.flatMap(manifest => tenantRefs.map(tenantRef => ({
+    tenantRef,
     definitionId: manifest.definitionId,
     revision: manifest.revision,
     manifestDigest: manifest.manifestDigest,
     handlersDigest: manifest.handlersDigest,
     manifest,
-  }));
+  })));
   app.use('/api', createPublicRouter({
     runStore: store,
     revisionStore: {
@@ -299,7 +313,9 @@ async function openPublicRouter({ manifests = [], store = new ReleaseGateRunStor
       async signalRun() {},
       ...temporal,
     },
-    resolveIngress: ingressFor,
+    resolveIngress,
+    ...(connectionLookup ? { connectionLookup } : {}),
+    ...(capabilityCatalog ? { capabilityCatalog } : {}),
     getServableVersions: async () => manifests.map(manifest => manifest.revision),
     listRuns: async () => [...store.records.values()].map(record => structuredClone(record)),
   }));
@@ -1729,6 +1745,11 @@ test('[S3][REQ-414][REQ-415][REQ-416][REQ-417][REQ-608] pins OAuth custody and d
   let released = 0;
   const tenantRef = createTenantRef('tenant-alpha');
   const record = makeRunRecord(tenantRef, 'oauth-run');
+  record.applicationOwned.runIdentity.connectionBindings = [{
+    connectionId: 'connector-1',
+    providerInstanceId: 'synthetic-provider',
+    standing: 'user',
+  }];
   const connection = {
     connectionId: 'connector-1',
     tenantRef,
@@ -1842,6 +1863,261 @@ test('[S3][REQ-414][REQ-415][REQ-416][REQ-417][REQ-608] pins OAuth custody and d
   assert.equal(expired.status, 'access_lost');
   assert.equal(expired.reason, 'expired_no_refresh');
   assert.equal(exchangesAfterExpiry, 1);
+
+  await (async () => {
+    const tenantRef = createTenantRef('tenant-alpha');
+    const principal = { kind: 'user', entityRef: 'user:default/synthetic' };
+    const connections = [
+      {
+        connectionId: 'connection-alpha',
+        tenantRef,
+        principal,
+        providerInstanceId: 'synthetic-provider',
+        providerAccountId: 'account-pinned',
+        status: 'connected',
+        generation: 1,
+        grantedPermissions: ['read'],
+      },
+      {
+        connectionId: 'connection-beta',
+        tenantRef: createTenantRef('tenant-beta'),
+        principal,
+        providerInstanceId: 'synthetic-provider',
+        providerAccountId: 'account-pinned',
+        status: 'connected',
+        generation: 1,
+        grantedPermissions: ['read'],
+      },
+    ];
+    const store = new ReleaseGateRunStore();
+    const brokerExchanges = [];
+    const brokerApp = createTokenBrokerApp({
+      config: {
+        port: 8080,
+        internalServiceToken: 'worker-token',
+        breakGlassToken: 'admin-token',
+      },
+      runStore: store,
+      credentialStore: {
+        async getMetadata(scope, connectionId) {
+          return connections.find(connection =>
+            connection.tenantRef === scope && connection.connectionId === connectionId,
+          );
+        },
+        async listBindingMetadata(scope, requestedPrincipal) {
+          return connections
+            .filter(connection =>
+              connection.tenantRef === scope &&
+              connection.principal.kind === requestedPrincipal.kind &&
+              connection.principal.entityRef === requestedPrincipal.entityRef,
+            )
+            .map(({
+              connectionId,
+              tenantRef: connectionTenant,
+              principal: connectionPrincipal,
+              providerInstanceId,
+              status,
+            }) => ({
+              connectionId,
+              tenantRef: connectionTenant,
+              principal: connectionPrincipal,
+              providerInstanceId,
+              status,
+            }));
+        },
+        async readSecret() { return undefined; },
+        async compareAndSwapSecret() { return 'ok'; },
+        async setStatus() {},
+        async purge() {},
+      },
+      oauthConsentFlowStore: {
+        async get(scope, principalId, consentRef) {
+          return scope === tenantRef &&
+            principalId === 'user:user:default/synthetic' &&
+            consentRef === 'consent-complete'
+            ? {
+              tenantId: tenantRef,
+              principalId,
+              connectorId: 'synthetic-provider',
+              connectorRevisionDigest: 'sha256:connector-v1',
+              requestedScopes: ['read'],
+              callbackNonce: consentRef,
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              providerAccountId: 'account-pinned',
+              status: 'completed',
+            }
+            : undefined;
+        },
+      },
+      exchangeAdapter: {
+        providerId: 'synthetic-oauth',
+        async exchange(exchangeIntent) {
+          brokerExchanges.push(exchangeIntent);
+          return {
+            status: 'granted',
+            credential: {
+              referenceId: 'synthetic-lease',
+              expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+            },
+            expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+          };
+        },
+      },
+      auditLogSink: {
+        async append(entry) {
+          return { durableRecordedAt: entry.occurredAt };
+        },
+      },
+    });
+    const authorizationChecks = [];
+    const services = express();
+    services.use(brokerApp);
+    services.use(createInternalRouter({
+      revisionStore: {},
+      runStore: store,
+      verifyServiceAuth: async request =>
+        request.header('x-ai-crew-service-token') === 'worker-token',
+      authorizeReauth: async authorization => {
+        authorizationChecks.push(authorization);
+        return true;
+      },
+    }));
+    const serviceServer = createServer(services);
+    await new Promise(resolveListen => serviceServer.listen(0, '127.0.0.1', resolveListen));
+    const serviceAddress = serviceServer.address();
+    assert.ok(serviceAddress && typeof serviceAddress !== 'string');
+    const serviceOrigin = `http://127.0.0.1:${serviceAddress.port}`;
+    const manifest = validManifest();
+    manifest.requiredCapabilities = ['repo.read'];
+    let temporalStarts = 0;
+    const publicRouter = await openPublicRouter({
+      manifests: [manifest],
+      store,
+      temporal: {
+        async startRun() { temporalStarts += 1; },
+      },
+      connectionLookup: createTokenBrokerConnectionLookup({
+        url: `${serviceOrigin}/internal/v1/connections/lookup`,
+        internalServiceToken: 'worker-token',
+      }),
+      capabilityCatalog: {
+        get(capabilityId) {
+          return capabilityId === 'repo.read'
+            ? { supportedStandings: ['user'] }
+            : undefined;
+        },
+      },
+    });
+    try {
+      const admission = await fetch(`${publicRouter.origin}/runs`, {
+        method: 'POST',
+        headers: {
+          ...auth('tenant-alpha'),
+          'content-type': 'application/json',
+          'idempotency-key': 'admitted-with-connection',
+        },
+        body: JSON.stringify({
+          definitionId: manifest.definitionId,
+          revision: manifest.revision,
+          input: {},
+        }),
+      });
+      assert.equal(admission.status, 202);
+      const admitted = await admission.json();
+      assert.equal(temporalStarts, 1);
+      const run = await store.getRun(tenantRef, admitted.runId);
+      assert.deepEqual(run.applicationOwned.runIdentity.connectionBindings, [{
+        connectionId: 'connection-alpha',
+        providerInstanceId: 'synthetic-provider',
+        standing: 'user',
+      }]);
+
+      const exchange = await fetch(`${serviceOrigin}/internal/v1/tokens/exchange`, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer worker-token',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          runId: admitted.runId,
+          operationKey: 'reauth-exchange',
+          attempt: 1,
+          tenantRef,
+          principal,
+          capabilityId: 'repo.read',
+          standing: 'user',
+          connectionId: 'connection-alpha',
+          providerAccountId: 'account-pinned',
+          destination: {
+            providerInstanceId: 'synthetic-provider',
+            origin: 'https://provider.invalid',
+          },
+          requiredPermissions: ['read'],
+        }),
+      });
+      assert.equal(exchange.status, 200);
+      assert.equal((await exchange.json()).status, 'granted');
+      assert.equal(brokerExchanges.length, 1);
+
+      const verifyReauth = createReauthVerificationActivity({
+        tokenBrokerVerificationUrl:
+          `${serviceOrigin}/internal/v1/connections/verify-reauth`,
+        authorizationEvaluateUrl:
+          `${serviceOrigin}/internal/v1/authorize/evaluate`,
+        internalServiceToken: 'worker-token',
+      });
+      assert.deepEqual(await verifyReauth({
+        runId: admitted.runId,
+        identity: run.applicationOwned.runIdentity,
+        connectionId: 'connection-alpha',
+        expectedConnectionId: 'connection-alpha',
+        consentRef: 'consent-complete',
+      }), { outcome: 'verified' });
+      assert.deepEqual(authorizationChecks, [{
+        tenantId: tenantRef,
+        runId: admitted.runId,
+        principalId: 'user:user:default/synthetic',
+        principalType: 'user',
+        standing: 'named-user',
+        connectionId: 'connection-alpha',
+      }]);
+
+      const rejected = async (idempotencyKey, body, authorization = 'Bearer alpha') =>
+        await fetch(`${publicRouter.origin}/runs`, {
+          method: 'POST',
+          headers: {
+            authorization,
+            'content-type': 'application/json',
+            'idempotency-key': idempotencyKey,
+          },
+          body: JSON.stringify({
+            definitionId: manifest.definitionId,
+            revision: manifest.revision,
+            input: {},
+            ...body,
+          }),
+        });
+      assert.equal((await rejected('foreign-tenant-connection', {
+        connectionIds: ['connection-beta'],
+      })).status, 404);
+      assert.equal((await rejected('foreign-user-connection', {
+        connectionIds: ['connection-alpha'],
+      }, 'Bearer bob')).status, 404);
+      assert.equal((await rejected('forged-binding', {
+        connectionBindings: [{
+          connectionId: 'connection-alpha',
+          providerInstanceId: 'forged',
+          standing: 'user',
+        }],
+      })).status, 400);
+      assert.equal(temporalStarts, 1);
+    } finally {
+      await publicRouter.close();
+      await new Promise((resolveClose, reject) => serviceServer.close(error =>
+        error ? reject(error) : resolveClose(),
+      ));
+    }
+  })();
 
   const app = express();
   app.use(createInternalRouter({

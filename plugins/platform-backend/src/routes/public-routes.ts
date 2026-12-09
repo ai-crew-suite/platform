@@ -20,7 +20,9 @@ import {
 } from 'node:crypto';
 import type {
   DefinitionManifest,
+  PrincipalRef,
   RunEventEnvelope,
+  RevisionRecord,
   RunRecord,
   RunStore,
   RevisionCatalogStore,
@@ -34,6 +36,15 @@ import {
 } from '@ai-crew-suite/workflow-core';
 import type { TemporalRunGateway } from '@ai-crew-suite/temporal-adapter/client';
 import { deriveWorkflowId } from '@ai-crew-suite/temporal-adapter/client';
+import type {
+  CapabilityStandingCatalogPort,
+  ConnectionLookupPort,
+} from '../auth/connection-bindings.js';
+import {
+  ConnectionBindingResolutionError,
+  parseConnectionIds,
+  resolveRunConnectionBindings,
+} from '../auth/connection-bindings.js';
 import type { ResolvedIngress } from '../auth/ingress.js';
 
 /** Dependencies for public control-plane routes. */
@@ -52,6 +63,8 @@ export interface PublicRouteDependencies {
   readonly revisionStore: RevisionCatalogStore;
   readonly temporal: TemporalRunGateway;
   readonly resolveIngress: (req: express.Request) => Promise<ResolvedIngress>;
+  readonly connectionLookup?: ConnectionLookupPort;
+  readonly capabilityCatalog?: CapabilityStandingCatalogPort;
   readonly getServableVersions?: () => Promise<readonly string[]>;
   readonly cursorSecret?: string;
   readonly listRuns?: (
@@ -75,6 +88,125 @@ export interface PublicRouteDependencies {
     readonly getMetadata: (tenantRef: string, runId: string, sha256: string) => Promise<unknown>;
     readonly read: (tenantRef: string, runId: string, sha256: string) => Promise<Uint8Array>;
   };
+}
+
+interface RunAdmissionInput {
+  readonly ingress: ResolvedIngress;
+  readonly manifest: DefinitionManifest;
+  readonly manifestRecord: RevisionRecord;
+  readonly definitionId: string;
+  readonly input: unknown;
+  readonly idempotencyKey: string;
+  readonly connectionIds?: readonly string[];
+  readonly scheduleId?: string;
+}
+
+interface RunAdmissionOutcome {
+  readonly runId: string;
+  readonly replayed: boolean;
+  readonly status: 'accepted_locally' | 'dispatch_confirmed' | 'dispatch_outcome_unknown';
+}
+
+interface ScheduleRecord {
+  readonly scheduleId: string;
+  readonly tenantRef: string;
+  readonly executionPrincipal: string;
+  readonly ownerPrincipal: PrincipalRef;
+  readonly attributedActor: string;
+  readonly spec?: unknown;
+  readonly revision?: unknown;
+  readonly target?: unknown;
+  readonly connectionIds?: readonly string[];
+  readonly status?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function containsCallerIdentity(body: Record<string, unknown>): boolean {
+  return ['identity', 'runIdentity', 'connectionBindings'].some(key =>
+    Object.hasOwn(body, key),
+  );
+}
+
+function principalIdOf(ingress: ResolvedIngress): string {
+  return ingress.principalRef.kind === 'user'
+    ? `user:${ingress.principalRef.entityRef}`
+    : `service:${ingress.principalRef.servicePrincipalId}`;
+}
+
+async function admitRun(
+  deps: PublicRouteDependencies,
+  request: RunAdmissionInput,
+): Promise<RunAdmissionOutcome> {
+  const identity = request.scheduleId
+    ? Object.freeze({
+      ...request.ingress.identity,
+      triggerRef: Object.freeze({ scheduleId: request.scheduleId }),
+    })
+    : request.ingress.identity;
+  const runIdentity = await resolveRunConnectionBindings({
+    identity,
+    requiredCapabilities: request.manifest.requiredCapabilities,
+    tenantRef: request.ingress.tenantRef,
+    principal: request.ingress.principalRef,
+    connectionIds: request.connectionIds,
+    capabilityCatalog: deps.capabilityCatalog,
+    connectionLookup: deps.connectionLookup,
+  });
+  const runId = randomUUID();
+  const principalId = principalIdOf(request.ingress);
+  const admissionDigest = payloadDigest({
+    definitionId: request.definitionId,
+    revision: request.manifestRecord.revision,
+    input: request.input,
+    connectionBindings: runIdentity.connectionBindings,
+    scheduleId: request.scheduleId,
+  });
+  const admitted = await deps.runStore.insertAdmission({
+    tenantRef: request.ingress.tenantRef,
+    principalRef: principalId,
+    idempotencyKey: request.idempotencyKey,
+    runId,
+    requestPayloadDigest: admissionDigest,
+    runIdentity,
+    approvalState: {},
+    policySnapshot: {},
+    pinnedManifestRef:
+      `${request.definitionId}:${request.manifestRecord.revision}:${request.manifestRecord.manifestDigest}`,
+  });
+  if (admitted.outcome === 'replayed') {
+    return {
+      runId: admitted.runId,
+      replayed: true,
+      status: 'accepted_locally',
+    };
+  }
+
+  try {
+    await deps.temporal.startRun({
+      tenantId: request.ingress.tenantRef,
+      idempotencyKey: request.idempotencyKey,
+      runId,
+      identity: runIdentity,
+      definitionRef: {
+        definitionId: request.definitionId,
+        manifestDigest: request.manifestRecord.manifestDigest,
+        handlersDigest: request.manifestRecord.handlersDigest,
+      },
+      taskQueue: 'interpreter',
+      args: [{ definitionRef: request.manifestRecord, input: request.input }],
+    });
+    await deps.runStore.transitionDispatch(
+      request.ingress.tenantRef,
+      runId,
+      { from: 'dispatch_confirmed', to: 'running' },
+    );
+    return { runId, replayed: false, status: 'dispatch_confirmed' };
+  } catch {
+    return { runId, replayed: false, status: 'dispatch_outcome_unknown' };
+  }
 }
 
 /** Iteratively rejects own prototype-pollution keys before JSON/schema parsing. */
@@ -159,18 +291,13 @@ function payloadDigest(payload: unknown): string {
 export function createPublicRouter(deps: PublicRouteDependencies): express.Router {
   const router = express.Router();
   router.use(express.json({ limit: '1mb' }));
-  const schedules = new Map<string, Readonly<Record<string, unknown>>>();
+  const schedules = new Map<string, ScheduleRecord>();
   const inFlightDecisions = new Map<string, Readonly<Record<string, unknown>>>();
   const artifacts = new Map<string, { readonly body: Uint8Array; readonly contentType: string }>();
   const feedback = new Map<string, Readonly<Record<string, unknown>>>();
   const memory = new Map<string, Readonly<Record<string, unknown>>>();
   const subscribers = new Map<string, number>();
   const cursorSecret = deps.cursorSecret ?? 'ai-crew-suite-cursor-v1';
-
-  const principalIdOf = (ingress: ResolvedIngress): string =>
-    ingress.principalRef.kind === 'user'
-      ? `user:${ingress.principalRef.entityRef}`
-      : `service:${ingress.principalRef.servicePrincipalId}`;
 
   const encodeKeysetCursor = (
     ingress: ResolvedIngress,
@@ -257,7 +384,25 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       return;
     }
 
-    const body = req.body as Record<string, unknown>;
+    if (!isRecord(req.body)) {
+      res.status(400).json({ code: 'INVALID_PAYLOAD', runStarted: false });
+      return;
+    }
+    const body = req.body;
+    if (containsCallerIdentity(body)) {
+      res.status(400).json({ code: 'CALLER_IDENTITY_FORBIDDEN', runStarted: false });
+      return;
+    }
+    let connectionIds: readonly string[] | undefined;
+    try {
+      connectionIds = parseConnectionIds(body['connectionIds']);
+    } catch (error) {
+      if (error instanceof ConnectionBindingResolutionError) {
+        res.status(error.status).json({ code: error.code, runStarted: false });
+        return;
+      }
+      throw error;
+    }
     const idempotencyKey = typeof body['idempotencyKey'] === 'string'
       ? body['idempotencyKey']
       : typeof req.header('Idempotency-Key') === 'string'
@@ -329,63 +474,35 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       return;
     }
 
-    const runId = randomUUID();
-    const principalId = ingress.principalRef.kind === 'user'
-      ? `user:${ingress.principalRef.entityRef}`
-      : `service:${ingress.principalRef.servicePrincipalId}`;
-    const admissionDigest = payloadDigest({ definitionId, revision, input: body['input'] });
     try {
-      const admitted = await deps.runStore.insertAdmission({
-        tenantRef: ingress.tenantRef,
-        principalRef: principalId,
+      const outcome = await admitRun(deps, {
+        ingress,
+        manifest,
+        manifestRecord: active,
+        definitionId,
+        input: body['input'],
         idempotencyKey,
-        runId,
-        requestPayloadDigest: admissionDigest,
-        runIdentity: ingress.identity,
-        approvalState: {},
-        policySnapshot: {},
-        pinnedManifestRef: `${definitionId}:${revision}:${active.manifestDigest}`,
+        connectionIds,
       });
-      if (admitted.outcome === 'replayed') {
-        res.status(202).json({ runId: admitted.runId, replayed: true, status: 'accepted_locally' });
+      res.status(202).json({
+        runId: outcome.runId,
+        replayed: outcome.replayed,
+        status: outcome.status,
+        ...(outcome.status === 'dispatch_outcome_unknown'
+          ? { message: 'Start outcome being confirmed' }
+          : {}),
+      });
+    } catch (error) {
+      if (error instanceof ConnectionBindingResolutionError) {
+        res.status(error.status).json({ code: error.code, runStarted: false });
         return;
       }
-    } catch (error) {
       if (typeof error === 'object' && error !== null && 'code' in error &&
           (error as { code: unknown }).code === 'IDEMPOTENCY_CONFLICT') {
         res.status(409).json({ code: 'IDEMPOTENCY_KEY_CONFLICT', runStarted: false });
         return;
       }
       throw error;
-    }
-
-    try {
-      await deps.temporal.startRun({
-        tenantId: ingress.tenantRef,
-        idempotencyKey,
-        runId,
-        identity: ingress.identity,
-        definitionRef: {
-          definitionId,
-          manifestDigest: active.manifestDigest,
-          handlersDigest: active.handlersDigest,
-        },
-        taskQueue: 'interpreter',
-        args: [{ definitionRef: active, input: body['input'] }],
-      });
-      await deps.runStore.transitionDispatch(
-        ingress.tenantRef,
-        runId,
-        { from: 'dispatch_confirmed', to: 'running' },
-      );
-      res.status(202).json({ runId, replayed: false, status: 'dispatch_confirmed' });
-    } catch {
-      res.status(202).json({
-        runId,
-        replayed: false,
-        status: 'dispatch_outcome_unknown',
-        message: 'Start outcome being confirmed',
-      });
     }
   });
 
@@ -754,16 +871,41 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
   router.post('/schedules', async (req, res) => {
     const ingress = await deps.resolveIngress(req);
     rejectPrototypeKeys(req.body);
-    const scheduleId = String(req.body['scheduleId'] ?? randomUUID());
+    if (!isRecord(req.body)) {
+      res.status(400).json({ code: 'INVALID_SCHEDULE', runStarted: false });
+      return;
+    }
+    if (
+      containsCallerIdentity(req.body) ||
+      Object.hasOwn(req.body, 'executionPrincipal')
+    ) {
+      res.status(400).json({ code: 'CALLER_IDENTITY_FORBIDDEN', runStarted: false });
+      return;
+    }
+    let connectionIds: readonly string[] | undefined;
+    try {
+      connectionIds = parseConnectionIds(req.body['connectionIds']);
+    } catch (error) {
+      if (error instanceof ConnectionBindingResolutionError) {
+        res.status(error.status).json({ code: error.code, runStarted: false });
+        return;
+      }
+      throw error;
+    }
+    const scheduleId = typeof req.body['scheduleId'] === 'string'
+      ? req.body['scheduleId']
+      : randomUUID();
     const key = `${ingress.tenantRef}:${scheduleId}`;
     const schedule = Object.freeze({
       scheduleId,
       tenantRef: ingress.tenantRef,
-      executionPrincipal: req.body['executionPrincipal'] ?? principalIdOf(ingress),
+      executionPrincipal: principalIdOf(ingress),
+      ownerPrincipal: ingress.principalRef,
       attributedActor: principalIdOf(ingress),
       spec: req.body['spec'],
       revision: req.body['revision'],
       target: req.body['target'],
+      connectionIds,
     });
     schedules.set(key, schedule);
     res.status(202).json(schedule);
@@ -777,10 +919,98 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       return;
     }
     const key = `${ingress.tenantRef}:${req.params.scheduleId}`;
+    const schedule = schedules.get(key);
+    if (!schedule) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    if (schedule['executionPrincipal'] !== principalIdOf(ingress)) {
+      res.status(404).json({ code: 'NOT_FOUND' });
+      return;
+    }
+    if (action === 'trigger') {
+      if (schedule['status'] === 'pause') {
+        res.status(409).json({ code: 'SCHEDULE_PAUSED', runStarted: false });
+        return;
+      }
+      const target = schedule['target'];
+      if (
+        !isRecord(target) ||
+        typeof target['definitionId'] !== 'string' ||
+        typeof schedule['revision'] !== 'string' ||
+        !Object.hasOwn(target, 'input')
+      ) {
+        res.status(400).json({ code: 'INVALID_SCHEDULE_TARGET', runStarted: false });
+        return;
+      }
+      const revisions = await deps.revisionStore.listRevisions(
+        ingress.tenantRef,
+        target['definitionId'],
+      );
+      const active = revisions.find(record =>
+        record.revision === schedule['revision'] &&
+        (typeof target['manifestDigest'] !== 'string' ||
+          record.manifestDigest === target['manifestDigest'])
+      );
+      if (
+        !active ||
+        !verifyDefinitionManifestDigest(active.manifest as unknown as DefinitionManifest)
+      ) {
+        res.status(409).json({ code: 'REVISION_UNAVAILABLE', runStarted: false });
+        return;
+      }
+      const manifest = active.manifest as unknown as DefinitionManifest;
+      if (validateGraphIR(manifest).length > 0) {
+        res.status(409).json({ code: 'INVALID_DEFINITION', runStarted: false });
+        return;
+      }
+      try {
+        validateManifestPayload(manifest, target['input']);
+        assertCredentialFreePayload(target['input'], 'schedule run admission payload');
+      } catch {
+        res.status(400).json({ code: 'INVALID_PAYLOAD', runStarted: false });
+        return;
+      }
+      const scheduleIngress: ResolvedIngress = {
+        ...ingress,
+        identity: Object.freeze({
+          ...ingress.identity,
+          initiator: schedule.ownerPrincipal,
+          triggerRef: Object.freeze({ scheduleId: req.params.scheduleId }),
+        }),
+      };
+      const fireKey = req.header('Idempotency-Key') ??
+        (typeof req.body?.['fireId'] === 'string' ? req.body['fireId'] : randomUUID());
+      try {
+        const outcome = await admitRun(deps, {
+          ingress: scheduleIngress,
+          manifest,
+          manifestRecord: active,
+          definitionId: target['definitionId'],
+          input: target['input'],
+          idempotencyKey: `schedule:${req.params.scheduleId}:${fireKey}`,
+          connectionIds: schedule.connectionIds,
+          scheduleId: req.params.scheduleId,
+        });
+        res.status(202).json(outcome);
+      } catch (error) {
+        if (error instanceof ConnectionBindingResolutionError) {
+          res.status(error.status).json({ code: error.code, runStarted: false });
+          return;
+        }
+        if (typeof error === 'object' && error !== null && 'code' in error &&
+            (error as { code: unknown }).code === 'IDEMPOTENCY_CONFLICT') {
+          res.status(409).json({ code: 'IDEMPOTENCY_KEY_CONFLICT', runStarted: false });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
     if (action === 'delete') schedules.delete(key);
-    else if (schedules.has(key)) {
+    else {
       schedules.set(key, {
-        ...schedules.get(key)!,
+        ...schedule,
         status: action,
       });
     }

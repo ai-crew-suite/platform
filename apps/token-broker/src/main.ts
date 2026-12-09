@@ -17,7 +17,11 @@ import express, { type Request, type Response } from 'express';
 import type { Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { TokenBrokerEngine } from '@ai-crew-suite/capability-adapter/broker';
-import { createTenantRef, assertValidCredentialIntent } from '@ai-crew-suite/workflow-core';
+import {
+  createTenantRef,
+  assertValidCredentialIntent,
+  standingKind,
+} from '@ai-crew-suite/workflow-core';
 import type { AuditLogSink } from '@ai-crew-suite/workflow-core';
 import {
   PostgresAuditLogSink,
@@ -62,13 +66,6 @@ function samePrincipal(left: PrincipalRef, right: PrincipalRef): boolean {
     ? right.kind === 'user' && left.entityRef === right.entityRef
     : right.kind === 'service' &&
       left.servicePrincipalId === right.servicePrincipalId);
-}
-
-function sameScopes(left: readonly string[], right: readonly string[]): boolean {
-  const sortedLeft = [...left].sort();
-  const sortedRight = [...right].sort();
-  return sortedLeft.length === sortedRight.length &&
-    sortedLeft.every((scope, index) => scope === sortedRight[index]);
 }
 
 function includesScopes(
@@ -205,6 +202,59 @@ export function createTokenBrokerApp(options: {
     }
     response.status(403).json(lease);
   }));
+  app.post('/internal/v1/connections/lookup', route(async (request, response) => {
+    if (!await authenticate(request)) {
+      response.status(401).json({ code: 'UNAUTHENTICATED' });
+      return;
+    }
+    const body = request.body as {
+      readonly tenantRef?: unknown;
+      readonly principal?: unknown;
+      readonly connectionIds?: unknown;
+    };
+    const principal = body?.principal;
+    if (
+      typeof body?.tenantRef !== 'string' ||
+      !isPrincipalRef(principal) ||
+      (body.connectionIds !== undefined &&
+        (!Array.isArray(body.connectionIds) ||
+          !body.connectionIds.every(id =>
+            typeof id === 'string' && id.trim().length > 0,
+          ) ||
+          new Set(body.connectionIds).size !== body.connectionIds.length))
+    ) {
+      response.status(400).json({ code: 'INVALID_CONNECTION_LOOKUP' });
+      return;
+    }
+    let tenantRef: ReturnType<typeof createTenantRef>;
+    try {
+      tenantRef = createTenantRef(body.tenantRef);
+    } catch {
+      response.status(400).json({ code: 'INVALID_CONNECTION_LOOKUP' });
+      return;
+    }
+    if (!credentialStore.listBindingMetadata) {
+      response.status(503).json({ code: 'CONNECTION_LOOKUP_UNAVAILABLE' });
+      return;
+    }
+    const owned = await credentialStore.listBindingMetadata(tenantRef, principal);
+    if (owned.some(connection =>
+      connection.tenantRef !== tenantRef ||
+      !samePrincipal(connection.principal, principal)
+    )) {
+      response.status(503).json({ code: 'CONNECTION_LOOKUP_UNAVAILABLE' });
+      return;
+    }
+    const requestedIds = body.connectionIds as string[] | undefined;
+    const connections = requestedIds
+      ? owned.filter(connection => requestedIds.includes(connection.connectionId))
+      : owned;
+    if (requestedIds && connections.length !== requestedIds.length) {
+      response.status(404).json({ code: 'CONNECTION_NOT_FOUND' });
+      return;
+    }
+    response.status(200).json({ connections });
+  }));
   app.post('/internal/v1/connections/verify-reauth', route(async (request, response) => {
     if (!await authenticate(request)) {
       response.status(401).json({ code: 'UNAUTHENTICATED' });
@@ -221,10 +271,6 @@ export function createTokenBrokerApp(options: {
       readonly connectionId?: unknown;
       readonly consentRef?: unknown;
       readonly providerInstanceId?: unknown;
-      readonly providerAccountId?: unknown;
-      readonly connectorId?: unknown;
-      readonly connectorRevisionDigest?: unknown;
-      readonly requestedScopes?: unknown;
     };
     if (
       typeof body?.runId !== 'string' ||
@@ -236,18 +282,7 @@ export function createTokenBrokerApp(options: {
       typeof body.consentRef !== 'string' ||
       body.consentRef.trim().length === 0 ||
       typeof body.providerInstanceId !== 'string' ||
-      body.providerInstanceId.trim().length === 0 ||
-      typeof body.providerAccountId !== 'string' ||
-      body.providerAccountId.trim().length === 0 ||
-      typeof body.connectorId !== 'string' ||
-      body.connectorId.trim().length === 0 ||
-      typeof body.connectorRevisionDigest !== 'string' ||
-      body.connectorRevisionDigest.trim().length === 0 ||
-      !Array.isArray(body.requestedScopes) ||
-      !body.requestedScopes.every(scope =>
-        typeof scope === 'string' && scope.trim().length > 0,
-      ) ||
-      new Set(body.requestedScopes).size !== body.requestedScopes.length
+      body.providerInstanceId.trim().length === 0
     ) {
       response.status(400).json({ code: 'INVALID_REAUTH_REQUEST' });
       return;
@@ -277,6 +312,18 @@ export function createTokenBrokerApp(options: {
       return;
     }
 
+    const binding = currentRun.applicationOwned.runIdentity.connectionBindings.find(
+      candidate => candidate.connectionId === body.connectionId,
+    );
+    if (
+      !binding ||
+      binding.providerInstanceId !== body.providerInstanceId ||
+      standingKind(binding.standing) !== 'user'
+    ) {
+      response.json({ outcome: 'not_completed' });
+      return;
+    }
+
     const metadata = await credentialStore.getMetadata(tenantRef, body.connectionId);
     if (!metadata) {
       response.json({ outcome: 'not_completed' });
@@ -294,12 +341,6 @@ export function createTokenBrokerApp(options: {
       response.json({ outcome: 'not_completed' });
       return;
     }
-    if (metadata.providerAccountId !== body.providerAccountId) {
-      response.json({ outcome: 'account_mismatch' });
-      return;
-    }
-
-    const requestedScopes = body.requestedScopes as string[];
     const flow = await oauthConsentFlowStore.get(
       body.tenantRef,
       expectedPrincipalId,
@@ -315,16 +356,11 @@ export function createTokenBrokerApp(options: {
       response.json({ outcome: 'not_completed' });
       return;
     }
-    if (flow.providerAccountId !== body.providerAccountId) {
+    if (flow.providerAccountId !== metadata.providerAccountId) {
       response.json({ outcome: 'account_mismatch' });
       return;
     }
-    if (
-      flow.connectorId !== body.connectorId ||
-      flow.connectorRevisionDigest !== body.connectorRevisionDigest ||
-      !sameScopes(flow.requestedScopes, requestedScopes) ||
-      !includesScopes(metadata.grantedPermissions, requestedScopes)
-    ) {
+    if (!includesScopes(metadata.grantedPermissions, flow.requestedScopes)) {
       response.json({ outcome: 'not_completed' });
       return;
     }

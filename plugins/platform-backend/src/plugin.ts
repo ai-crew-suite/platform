@@ -21,6 +21,8 @@ import {
 import type express from 'express';
 import type {
   AuditLogSink,
+  CapabilityDescriptor,
+  StandingMode,
   RunStore,
   RevisionCatalogStore,
   SessionStore,
@@ -41,6 +43,7 @@ import {
 } from '@ai-crew-suite/temporal-adapter/client';
 import { validateTemporalConnectionConfig } from '@ai-crew-suite/temporal-adapter';
 import { resolveIngress } from './auth/ingress.js';
+import { createTokenBrokerConnectionLookup } from './auth/connection-bindings.js';
 import { createPublicRouter } from './routes/public-routes.js';
 import { createInternalRouter } from './routes/internal-routes.js';
 
@@ -142,12 +145,65 @@ export default createBackendPlugin({
         void sessionStore;
         const temporal = await TemporalRunGateway.create(validated, runStore);
         const tenantResolver = createConfiguredTenantResolver(tenantId);
+        const brokerLookupUrl = config.getOptionalString(
+          'aiCrewSuite.tokenBroker.connectionLookupUrl',
+        );
+        const brokerServiceToken = config.getOptionalString(
+          'aiCrewSuite.tokenBroker.internalServiceToken',
+        );
+        if (Boolean(brokerLookupUrl) !== Boolean(brokerServiceToken)) {
+          throw new Error(
+            'Token Broker connection lookup URL and service token must be configured together',
+          );
+        }
+        const connectionLookup = brokerLookupUrl && brokerServiceToken
+          ? createTokenBrokerConnectionLookup({
+            url: brokerLookupUrl,
+            internalServiceToken: brokerServiceToken,
+          })
+          : undefined;
+        const capabilityDescriptors = new Map<
+          string,
+          Pick<CapabilityDescriptor, 'supportedStandings'>
+        >();
+        for (const entry of config.getOptionalConfigArray(
+          'aiCrewSuite.capabilityCatalog',
+        ) ?? []) {
+          const capabilityId = entry.getString('capabilityId');
+          const supportedStandings = entry.getStringArray('supportedStandings');
+          const parsedStandings: StandingMode[] = [];
+          for (const standing of supportedStandings) {
+            if (
+              standing !== 'user' &&
+              standing !== 'service' &&
+              standing !== 'service+actor'
+            ) {
+              throw new Error(`Invalid capability standing for ${capabilityId}`);
+            }
+            parsedStandings.push(standing);
+          }
+          if (
+            !capabilityId.trim() ||
+            parsedStandings.length === 0 ||
+            capabilityDescriptors.has(capabilityId)
+          ) {
+            throw new Error(`Invalid capability catalog entry: ${capabilityId}`);
+          }
+          capabilityDescriptors.set(capabilityId, {
+            supportedStandings: Object.freeze(parsedStandings),
+          });
+        }
+        const capabilityCatalog = {
+          get: (capabilityId: string) => capabilityDescriptors.get(capabilityId),
+        };
 
         const publicRouter = createPublicRouter({
           runStore,
           revisionStore,
           temporal,
           artifactSink,
+          connectionLookup,
+          capabilityCatalog,
           finOpsSummary: async (tenantRef, logicalRunId) =>
             await finOpsStore.getUsageSummary(tenantRef, logicalRunId),
           resolveIngress: async (req: express.Request) => {

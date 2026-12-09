@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 import type {
+  ConnectionBindingMetadata,
   ConnectionMetadata,
   ConnectionStatus,
   CredentialStore,
   EncryptedCredentialRecord,
   KeyProtectionProvider,
+  PrincipalRef,
 } from '@ai-crew-suite/workflow-core';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import { fromJson, inTenantTransaction, toJson } from './database.js';
@@ -73,6 +75,36 @@ function connectionMetadata(row: Record<string, unknown>): ConnectionMetadata {
 /** Broker-only PostgreSQL implementation of credential custody. */
 export class PostgresCredentialStore implements CredentialStore {
   constructor(private readonly pool: PgPool) {}
+
+  /** Lists only non-secret binding fields for connections owned by one principal. */
+  async listBindingMetadata(
+    tenantRef: string,
+    principal: PrincipalRef,
+  ): Promise<readonly ConnectionBindingMetadata[]> {
+    const principalKind = principal.kind;
+    const principalId = principal.kind === 'user'
+      ? principal.entityRef
+      : principal.servicePrincipalId;
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query(
+        `SELECT connection_id, tenant_id, principal_kind, principal_id,
+                provider_instance_id, status
+         FROM public.connections
+         WHERE tenant_id = $1 AND principal_kind = $2 AND principal_id = $3
+         ORDER BY connection_id`,
+        [tenantRef, principalKind, principalId],
+      );
+      return result.rows.map(row => ({
+        connectionId: String(row['connection_id']),
+        tenantRef: createTenantRef(String(row['tenant_id'])),
+        principal: principalKind === 'user'
+          ? { kind: 'user' as const, entityRef: String(row['principal_id']) }
+          : { kind: 'service' as const, servicePrincipalId: String(row['principal_id']) },
+        providerInstanceId: String(row['provider_instance_id']),
+        status: row['status'] as ConnectionStatus,
+      }));
+    });
+  }
 
   /** Acquires a cross-replica refresh lease or reports an active holder. */
   async acquireRefreshLease(

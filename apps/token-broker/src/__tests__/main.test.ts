@@ -45,7 +45,7 @@ describe('token broker reauthentication verification', () => {
   it('checks run binding, account, completed consent pins, and granted scopes', async () => {
     let providerAccountId = 'account-1';
     let connectionStatus = 'connected';
-    let flowScopes = ['repo', 'read:user'];
+    let grantedScopes = ['repo', 'read:user'];
     const app = createTokenBrokerApp({
       config: {
         port: 8080,
@@ -58,6 +58,16 @@ describe('token broker reauthentication verification', () => {
             runId: 'run-1',
             tenantRef: 'tenant-a',
             principalRef: 'user:user:default/alice',
+            runIdentity: {
+              identityVersion: 1,
+              tenantRef: 'tenant-a',
+              initiator: { kind: 'user', entityRef: 'user:default/alice' },
+              connectionBindings: [{
+                connectionId: 'connection-1',
+                providerInstanceId: 'github',
+                standing: 'user',
+              }],
+            },
           },
         }),
       } as never,
@@ -70,8 +80,15 @@ describe('token broker reauthentication verification', () => {
           providerAccountId,
           status: connectionStatus,
           generation: 1,
-          grantedPermissions: ['repo', 'read:user'],
+          grantedPermissions: grantedScopes,
         }),
+        listBindingMetadata: async () => [{
+          connectionId: 'connection-1',
+          tenantRef: 'tenant-a',
+          principal: { kind: 'user' as const, entityRef: 'user:default/alice' },
+          providerInstanceId: 'github',
+          status: connectionStatus as 'connected' | 'revoked',
+        }],
       } as never,
       oauthConsentFlowStore: {
         get: async () => ({
@@ -79,7 +96,7 @@ describe('token broker reauthentication verification', () => {
           principalId: 'user:user:default/alice',
           connectorId: 'github',
           connectorRevisionDigest: 'sha256:connector-1',
-          requestedScopes: flowScopes,
+          requestedScopes: ['repo', 'read:user'],
           callbackNonce: 'consent-1',
           expiresAt: new Date(Date.now() + 60_000).toISOString(),
           providerAccountId: 'account-1',
@@ -95,6 +112,29 @@ describe('token broker reauthentication verification', () => {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Expected TCP address');
     const endpoint = `http://127.0.0.1:${address.port}/internal/v1/connections/verify-reauth`;
+    const lookupEndpoint = `http://127.0.0.1:${address.port}/internal/v1/connections/lookup`;
+    const principal = { kind: 'user', entityRef: 'user:default/alice' };
+    const lookup = await fetch(lookupEndpoint, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer worker-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        tenantRef: 'tenant-a',
+        principal,
+      }),
+    });
+    expect(lookup.status).toBe(200);
+    expect(await lookup.json()).toEqual({
+      connections: [{
+        connectionId: 'connection-1',
+        tenantRef: 'tenant-a',
+        principal,
+        providerInstanceId: 'github',
+        status: 'connected',
+      }],
+    });
     const request = async () => await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -104,14 +144,10 @@ describe('token broker reauthentication verification', () => {
       body: JSON.stringify({
         runId: 'run-1',
         tenantRef: 'tenant-a',
-        principal: { kind: 'user', entityRef: 'user:default/alice' },
+        principal,
         connectionId: 'connection-1',
         consentRef: 'consent-1',
         providerInstanceId: 'github',
-        providerAccountId: 'account-1',
-        connectorId: 'github',
-        connectorRevisionDigest: 'sha256:connector-1',
-        requestedScopes: ['read:user', 'repo'],
       }),
     });
     try {
@@ -124,11 +160,11 @@ describe('token broker reauthentication verification', () => {
       expect(await accountMismatch.json()).toEqual({ outcome: 'account_mismatch' });
 
       providerAccountId = 'account-1';
-      flowScopes = ['repo'];
+      grantedScopes = ['repo'];
       const scopeMismatch = await request();
       expect(await scopeMismatch.json()).toEqual({ outcome: 'not_completed' });
 
-      flowScopes = ['repo', 'read:user'];
+      grantedScopes = ['repo', 'read:user'];
       connectionStatus = 'revoked';
       const revoked = await request();
       expect(revoked.status).toBe(403);

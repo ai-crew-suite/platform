@@ -76,15 +76,8 @@ export function createReauthVerificationActivity(
     );
     if (
       !binding ||
-      !binding.providerAccountId ||
-      binding.providerAccountId.trim().length === 0 ||
-      !binding.connectorId ||
-      binding.connectorId.trim().length === 0 ||
-      !binding.connectorRevisionDigest ||
-      binding.connectorRevisionDigest.trim().length === 0 ||
-      !binding.requestedScopes ||
-      binding.requestedScopes.length === 0 ||
-      binding.requestedScopes.some(scope => scope.trim().length === 0)
+      !binding.providerInstanceId ||
+      binding.providerInstanceId.trim().length === 0
     ) {
       return { outcome: 'not_completed' };
     }
@@ -105,10 +98,6 @@ export function createReauthVerificationActivity(
         connectionId: input.connectionId,
         consentRef: input.consentRef,
         providerInstanceId: binding.providerInstanceId,
-        providerAccountId: binding.providerAccountId,
-        connectorId: binding.connectorId,
-        connectorRevisionDigest: binding.connectorRevisionDigest,
-        requestedScopes: binding.requestedScopes,
       }),
     });
     if (brokerResponse.status === 403) return { outcome: 'access_revoked' };

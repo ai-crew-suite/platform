@@ -84,7 +84,11 @@ describe('B2 TokenBroker', () => {
           identityVersion: 1,
           tenantRef,
           initiator: { kind: 'user', entityRef: 'user:a' },
-          connectionBindings: [],
+          connectionBindings: [{
+            connectionId: 'synthetic-read-connection',
+            providerInstanceId: 'synthetic-provider',
+            standing: 'user',
+          }],
         },
         approvalState: {},
         policySnapshot: {},
@@ -121,6 +125,12 @@ describe('B2 TokenBroker', () => {
       expect(JSON.stringify(granted.credential)).not.toContain('secret');
       expect(granted.credential.toString()).toBe('[REDACTED SecretEnvelope]');
     }
+
+    const unbound = await engine.acquire({
+      ...intent,
+      connectionId: 'another-owned-connection',
+    }, new AbortController().signal);
+    expect(unbound).toEqual({ status: 'denied', reason: 'binding_mismatch' });
 
     const denied = await engine.acquire({
       ...intent,

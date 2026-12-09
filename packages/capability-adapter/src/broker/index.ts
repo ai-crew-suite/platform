@@ -134,6 +134,18 @@ export class TokenBrokerEngine implements TokenBroker {
     ) {
       return { status: 'denied', reason: 'binding_mismatch' };
     }
+    if (intent.connectionId) {
+      const binding = record.applicationOwned.runIdentity.connectionBindings.find(
+        candidate => candidate.connectionId === intent.connectionId,
+      );
+      if (
+        !binding ||
+        binding.providerInstanceId !== intent.destination.providerInstanceId ||
+        standingKind(binding.standing) !== standingKind(intent.standing)
+      ) {
+        return { status: 'denied', reason: 'binding_mismatch' };
+      }
+    }
     const metadata = intent.connectionId
       ? await this.options.credentialStore.getMetadata(intent.tenantRef, intent.connectionId)
       : undefined;
