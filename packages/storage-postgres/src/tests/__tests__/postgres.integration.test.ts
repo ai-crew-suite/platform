@@ -158,6 +158,8 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
     );
     expect(invisible.rows).toHaveLength(0);
     await expect(appPool.query('INSERT INTO public.runs (run_id) VALUES ($1)', ['missing-tenant']))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(ownerPool.query('INSERT INTO public.runs (run_id) VALUES ($1)', ['missing-tenant']))
       .rejects.toMatchObject({ code: '23502' });
   });
 
@@ -284,14 +286,17 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
       attempts: 1,
     };
     const limits: BudgetLimits = {
-      maxSpend: { amountMicros: '1000000000', currency: 'USD' },
-      maxTotalTokens: 1000,
+      maxSpend: { amountMicros: '100000000', currency: 'USD' },
+      maxTotalTokens: 100,
       maxSteps: 10,
       maxWallClockMs: 10_000,
       maxFanOutWidth: 10,
       maxConcurrentCalls: 10,
       maxTotalAttempts: 10,
     };
+    await expect(
+      ledger.reserveMany(limits, [request, { ...request, maxTokens: 99 }]),
+    ).rejects.toThrow('Reservation id is duplicated with conflicting request data');
     await ledger.reserveMany(limits, [request, request]);
     await ledger.reserveMany(limits, [request]);
     const entries = await withAppTenant(tenantA, client =>

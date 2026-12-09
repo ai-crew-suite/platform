@@ -852,6 +852,7 @@ export class PostgresFinOpsLedgerStore implements FinOpsLedgerStore {
       let freshElapsed = 0n;
       let freshAttempts = 0n;
       let freshReservation = false;
+      const freshAdditions: typeof additions = [];
       for (const { request, amount } of additions) {
         if (amount < 0n) {
           throw new TypeError('Reservation cost must not be negative');
@@ -891,6 +892,7 @@ export class PostgresFinOpsLedgerStore implements FinOpsLedgerStore {
         }
         freshAmount += amount;
         freshReservation = true;
+        freshAdditions.push({ request, amount });
         freshTokens += count(request.maxTokens, 'maxTokens');
         freshSteps += count(request.steps, 'steps');
         freshElapsed += count(request.elapsedWallClockMs, 'elapsedWallClockMs');
@@ -1072,10 +1074,7 @@ export class PostgresFinOpsLedgerStore implements FinOpsLedgerStore {
         throw new PlatformError('FINOPS_BUDGET_EXCEEDED');
       }
 
-      for (const { request, amount } of additions) {
-        if (byId.has(request.reservationId)) {
-          continue;
-        }
+      for (const { request, amount } of freshAdditions) {
         await client.query(
           `INSERT INTO public.finops_ledger (
              tenant_id, logical_run_id, reservation_id, entry_type, currency,

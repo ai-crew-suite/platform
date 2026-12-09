@@ -29,6 +29,7 @@ import {
 } from '@ai-crew-suite/workflow-core';
 import {
   PostgresFinOpsLedgerStore,
+  PostgresRunStore,
   migrate,
 } from '@ai-crew-suite/storage-postgres';
 import { createMigrationActivity } from '@ai-crew-suite/temporal-adapter/worker';
@@ -95,8 +96,25 @@ test('WB36 live workbench migrates parked state, verifies reauth, and uses the p
     assert.equal((await pool.query('SELECT 1 AS wb36_ready')).rows[0]?.wb36_ready, 1);
 
     const ledger = new PostgresFinOpsLedgerStore(pool);
+    const runStore = new PostgresRunStore(pool);
     const tenantRef = `tenant-wb36-${randomUUID()}`;
     const logicalRunId = `wb36-ledger-${randomUUID()}`;
+    await runStore.insertAdmission({
+      tenantRef,
+      principalRef: 'user:default/wb36-ledger',
+      idempotencyKey: `wb36-ledger-${randomUUID()}`,
+      runId: logicalRunId,
+      requestPayloadDigest: 'wb36-ledger-request',
+      runIdentity: {
+        identityVersion: 1,
+        tenantRef,
+        initiator: { kind: 'user', entityRef: 'user:default/wb36-ledger' },
+        connectionBindings: [],
+      },
+      approvalState: {},
+      policySnapshot: {},
+      pinnedManifestRef: 'wb36-ledger:v1',
+    });
     const limits = {
       maxSpend: { amountMicros: '10', currency: 'USD' },
       maxTotalTokens: 10,
@@ -150,6 +168,8 @@ test('WB36 live workbench migrates parked state, verifies reauth, and uses the p
 
     let reauthActivityCalls = 0;
     const activities = {
+      reserveBudgetActivity: async () => ({ reserved: true }),
+      settleBudgetActivity: async () => ({ settled: true }),
       executeStepActivity: async input => {
         if (input.nodeId === 'reauth-step' && reauthActivityCalls++ === 0) {
           return toNodeErrorEnvelope(new PlatformError('AWAITING_REAUTH'));
