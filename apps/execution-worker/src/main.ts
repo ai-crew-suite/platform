@@ -15,7 +15,7 @@
  */
 import { metrics } from '@opentelemetry/api';
 import { NodeSDK } from '@opentelemetry/sdk-node';
-import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { NativeConnection, Worker, bundleWorkflowCode } from '@temporalio/worker';
 import { VersioningBehavior } from '@temporalio/common';

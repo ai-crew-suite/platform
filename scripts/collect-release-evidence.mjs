@@ -57,12 +57,17 @@ const workerArtifact = resolve(root, 'apps/execution-worker/dist');
 const manifest = createWalkingSkeletonFixture().manifest;
 const temporalServer = process.env.WB36_TEMPORAL_SERVER_VERSION ?? null;
 const missingFullEvidence = results.gates
-  .filter(gate => gate.result !== 'pass')
+  .filter(gate => gate.result !== 'PASS')
   .map(gate => gate.gate);
 if (!temporalServer) missingFullEvidence.push('TEMPORAL_SERVER_VERSION');
+if (!results.workbenchConfirmation?.requested ||
+    results.workbenchConfirmation.status !== 'connectivity-confirmed') {
+  missingFullEvidence.push('WORKBENCH_TEMPORAL_POSTGRES_CONFIRMATION');
+}
+missingFullEvidence.push('WB36_FULL_ROLLOUT_AND_MIGRATION_EVIDENCE');
 const complete = missingFullEvidence.length === 0;
 const evidence = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   generatedAt: new Date().toISOString(),
   mode: results.mode,
   decision: complete ? 'GO' : 'NO_GO_EVIDENCE_INCOMPLETE',
@@ -71,6 +76,7 @@ const evidence = {
     handlersDigest: await hashDirectory(workerArtifact),
     bundles: {
       pluginPlatformBackend: await hashDirectory(resolve(root, 'plugins/platform-backend/dist')),
+      pluginPlatform: await hashDirectory(resolve(root, 'plugins/platform/dist')),
       executionWorker: await hashDirectory(workerArtifact),
       tokenBroker: await hashDirectory(resolve(root, 'apps/token-broker/dist')),
       temporalAdapter: await hashDirectory(resolve(root, 'packages/temporal-adapter/dist')),
@@ -80,7 +86,14 @@ const evidence = {
     temporalSdk: await packageVersion('@temporalio/worker'),
     temporalServer,
   },
+  hermeticBehavioralResult: results.hermeticBehavioralResult ?? results.result,
+  testSuiteResult: results.testSuiteResult ?? results.result,
+  workbenchConfirmation: results.workbenchConfirmation ?? {
+    requested: false,
+    status: 'not-recorded',
+  },
   gates: results.gates,
+  requirements: results.requirements ?? {},
   goNoGo: {
     complete,
     missingFullEvidence,
@@ -98,11 +111,14 @@ const markdown = [
   `- Handler bundle digest: \`${evidence.artifacts.handlersDigest}\``,
   `- Temporal SDK: \`${evidence.versions.temporalSdk}\``,
   `- Temporal server: \`${evidence.versions.temporalServer ?? 'not recorded'}\``,
+  `- Hermetic behavioral gates: **${evidence.hermeticBehavioralResult}**`,
+  `- Behavioral test suite: **${evidence.testSuiteResult}**`,
+  `- Live workbench Temporal/PostgreSQL confirmation: **${evidence.workbenchConfirmation.status}**`,
   '',
-  '| Gate | Requirements | Result |',
-  '| --- | --- | --- |',
+  '| Gate | Requirements | Result | Test suite | Coverage note |',
+  '| --- | --- | --- | --- | --- |',
   ...evidence.gates.map(gate =>
-    `| ${gate.gate} | ${gate.requirements.join(', ')} | ${gate.result} |`,
+    `| ${gate.gate} | ${gate.requirements.join(', ')} | ${gate.result} | ${gate.testResult} | ${gate.coverageNote} |`,
   ),
   '',
   `GO evidence complete: **${evidence.goNoGo.complete ? 'yes' : 'no'}**`,

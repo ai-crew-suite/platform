@@ -75,47 +75,141 @@ function run(command, args, env) {
   return result.status ?? 1;
 }
 
-const integration = process.argv.includes('--workbench');
+const contractsOnly = process.argv.includes('--contracts-only');
+const integration = !contractsOnly &&
+  (process.argv.includes('--workbench') || process.env.RUN_WB36_E2E === '1');
 const environment = buildEnvironment(integration);
 const buildStatus = run('yarn', [
   'turbo',
   'run',
   'build',
   '--filter=@ai-crew-suite/plugin-platform-backend',
+  '--filter=@ai-crew-suite/plugin-platform',
   '--filter=@ai-crew-suite/execution-worker',
   '--filter=@ai-crew-suite/token-broker',
   '--filter=@ai-crew-suite/temporal-adapter',
   '--filter=@ai-crew-suite/workflow-core',
+  '--filter=@ai-crew-suite/model-adapter',
+  '--filter=@ai-crew-suite/storage-postgres',
+  '--filter=@ai-crew-suite/capability-adapter',
 ], environment);
 
 let testStatus = buildStatus;
+let fixtureStatus = 0;
 if (buildStatus === 0) {
+  if (!contractsOnly) {
+    fixtureStatus = run('yarn', ['node', 'scripts/generate-replay-history-fixtures.mjs'], environment);
+  }
+}
+if (buildStatus === 0 && fixtureStatus === 0) {
   const testArgs = [
     '--import',
     './tests/release-gates/egress-guard.mjs',
     '--test',
     './tests/release-gates/compiled-contracts.test.mjs',
   ];
+  if (!contractsOnly) testArgs.push('./tests/release-gates/behavioral-gates.test.mjs');
   if (integration) testArgs.push('./tests/release-gates/workbench-prerequisites.test.mjs');
   testStatus = run('yarn', ['node', ...testArgs], environment);
 }
+if (fixtureStatus !== 0) testStatus = fixtureStatus;
 
 await mkdir(resolve(root, 'artifacts/release-gates'), { recursive: true });
+const requirementsByGate = [
+  { gate: 'WB18', requirements: ['REQ-037', 'REQ-205'] },
+  { gate: 'WB28', requirements: ['REQ-115', 'REQ-135', 'REQ-136', 'REQ-535', 'REQ-601'] },
+  { gate: 'WB33', requirements: ['REQ-209', 'REQ-502', 'REQ-508', 'REQ-601', 'REQ-616'] },
+  { gate: 'WB38', requirements: ['REQ-014', 'REQ-240', 'REQ-515', 'REQ-527', 'REQ-605', 'REQ-606'] },
+  { gate: 'WB40', requirements: ['REQ-029', 'REQ-030', 'REQ-031', 'REQ-032', 'REQ-033', 'REQ-118', 'REQ-229', 'REQ-230', 'REQ-231', 'REQ-321'] },
+  { gate: 'S1', requirements: ['REQ-022', 'REQ-023', 'REQ-024', 'REQ-025'] },
+  { gate: 'S2', requirements: ['REQ-203', 'REQ-205', 'REQ-234'] },
+  { gate: 'S3', requirements: ['REQ-414', 'REQ-415', 'REQ-416', 'REQ-417', 'REQ-608'] },
+  { gate: 'CD-15', requirements: ['REQ-101', 'REQ-115', 'REQ-135', 'REQ-136', 'REQ-203', 'REQ-205', 'REQ-601'] },
+];
+const coverageNotes = {
+  WB18: 'Replays completed pre-continuation snapshots; command histories for each named scenario are not yet represented.',
+  WB28: 'Tests fresh-run Graph IR rejection; parked-v1 resume and Activity-hosted configureVersion migration are not exercised.',
+  WB33: 'Exercises public reconciliation with in-memory run storage and Temporal stubs, not a live Temporal execution.',
+  WB38: 'Exercises route and in-memory-store fences; vector, child-workflow, and replayed-SSE seams remain uncovered.',
+  WB40: 'Uses a test-local ledger model; production reserveMany, rollover accounting, and interpreter compensation are not exercised.',
+  S1: 'Exercises the compiled model adapter and worker OTLP protobuf exporter against a local receiver.',
+  S2: 'Checks worker configuration and modeled routing; Worker Deployment rollout and migration behavior are not exercised.',
+  S3: 'Exercises broker pinning with provider stubs; workflow transition to AWAITING_REAUTH is not exercised.',
+  'CD-15': 'Requires complete gate coverage and live workbench evidence before a GO decision.',
+};
+const testSuiteResult = testStatus === 0 && !contractsOnly ? 'PASS' : 'FAIL';
+const completeGateCoverage = new Set(['S1']);
+const gateResults = new Map(requirementsByGate.map(({ gate }) => [
+  gate,
+  contractsOnly
+    ? 'contract_only'
+    : testSuiteResult === 'FAIL'
+      ? 'FAIL'
+      : completeGateCoverage.has(gate)
+        ? 'PASS'
+        : 'INCOMPLETE',
+]));
+const hermeticBehavioralResult = contractsOnly
+  ? 'not-run'
+  : testSuiteResult === 'FAIL'
+    ? 'FAIL'
+    : requirementsByGate.every(({ gate }) => gate === 'CD-15' || gateResults.get(gate) === 'PASS')
+      ? 'PASS'
+      : 'INCOMPLETE';
+const gateResult = gate => gateResults.get(gate);
+const gates = requirementsByGate.map(gate => ({
+  ...gate,
+  result: gateResult(gate.gate),
+  testResult: contractsOnly ? 'not-run' : testSuiteResult,
+  coverageNote: coverageNotes[gate.gate],
+  evidence: contractsOnly ? 'contract-only' : 'hermetic-behavioral',
+}));
+const requirements = Object.fromEntries(
+  [...new Set(requirementsByGate.flatMap(gate => gate.requirements))].map(requirement => [
+    requirement,
+    {
+      gates: requirementsByGate
+        .filter(gate => gate.requirements.includes(requirement))
+        .map(gate => gate.gate),
+      result: contractsOnly
+        ? 'contract_only'
+        : testSuiteResult === 'FAIL'
+          ? 'FAIL'
+          : requirementsByGate
+              .filter(gate => gate.requirements.includes(requirement))
+              .every(gate => gateResults.get(gate.gate) === 'PASS')
+            ? 'PASS'
+            : 'INCOMPLETE',
+    },
+  ]),
+);
+const workbenchConfirmation = integration
+  ? {
+      requested: true,
+      status: testStatus === 0 ? 'connectivity-confirmed' : 'failed',
+      scope: 'Temporal/PostgreSQL connectivity preflight; full WB36 rollout evidence remains separate',
+    }
+  : {
+      requested: false,
+      status: 'not-requested',
+      scope: 'Set RUN_WB36_E2E=1 with workbench endpoints to run live server checks',
+    };
 await writeFile(resultsPath, `${JSON.stringify({
-  schemaVersion: 1,
-  mode: integration ? 'workbench-preflight' : 'compiled-contracts',
+  schemaVersion: 2,
+  mode: contractsOnly
+    ? 'contracts-only'
+    : integration
+      ? 'workbench-preflight'
+      : 'hermetic-behavioral',
   completedAt: new Date().toISOString(),
-  result: testStatus === 0 ? 'contract_only' : 'failed',
-  gates: [
-    { gate: 'WB18', requirements: ['REQ-037', 'REQ-205'] },
-    { gate: 'WB28', requirements: ['REQ-115', 'REQ-135', 'REQ-136', 'REQ-535', 'REQ-601'] },
-    { gate: 'WB33', requirements: ['REQ-209', 'REQ-502', 'REQ-508', 'REQ-601', 'REQ-616'] },
-    { gate: 'WB38', requirements: ['REQ-014', 'REQ-240', 'REQ-515', 'REQ-527', 'REQ-605', 'REQ-606'] },
-    { gate: 'WB40', requirements: ['REQ-029', 'REQ-030', 'REQ-031', 'REQ-032', 'REQ-033', 'REQ-118', 'REQ-229', 'REQ-230', 'REQ-231', 'REQ-321'] },
-    { gate: 'S1', requirements: ['REQ-022', 'REQ-023', 'REQ-024', 'REQ-025'] },
-    { gate: 'S2', requirements: ['REQ-203', 'REQ-205', 'REQ-234'] },
-    { gate: 'S3', requirements: ['REQ-414', 'REQ-415', 'REQ-416', 'REQ-417', 'REQ-608'] },
-    { gate: 'CD-15', requirements: ['REQ-101', 'REQ-115', 'REQ-135', 'REQ-136', 'REQ-203', 'REQ-205', 'REQ-601'] },
-  ].map(gate => ({ ...gate, result: testStatus === 0 ? 'contract_only' : 'failed' })),
+  result: contractsOnly ? 'contract_only' : hermeticBehavioralResult,
+  testSuiteResult: contractsOnly ? 'not-run' : testSuiteResult,
+  hermeticBehavioralResult,
+  workbenchConfirmation,
+  gates,
+  requirements,
 }, null, 2)}\n`);
-process.exitCode = testStatus;
+const evidenceStatus = !contractsOnly && buildStatus === 0
+  ? run('yarn', ['node', 'scripts/collect-release-evidence.mjs'], environment)
+  : 0;
+process.exitCode = testStatus || evidenceStatus;

@@ -1,0 +1,99 @@
+{
+  "fixtureVersion": 1,
+  "immutable": true,
+  "artifactType": "temporal-json-history",
+  "scenario": "lifo-compensation",
+  "replayCut": "pre-continuation-state",
+  "expected": {
+    "preContinuationState": {
+      "compensationOrder": [
+        "step-2",
+        "step-1"
+      ],
+      "outcome": "rolled-back"
+    },
+    "workflowResult": {
+      "compensationOrder": [
+        "step-2",
+        "step-1"
+      ],
+      "outcome": "rolled-back"
+    }
+  },
+  "history": {
+    "events": [
+      {
+        "eventId": "1",
+        "eventTime": "2026-12-09T00:00:00.000Z",
+        "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+        "workflowExecutionStartedEventAttributes": {
+          "workflowType": {
+            "name": "executeGraphWorkflow"
+          },
+          "taskQueue": {
+            "name": "interpreter"
+          },
+          "input": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg=="
+                },
+                "data": "eyJydW5JZCI6IndiMTgtbGlmby1jb21wZW5zYXRpb24iLCJpZGVudGl0eSI6eyJpZGVudGl0eVZlcnNpb24iOjEsInRlbmFudFJlZiI6InRlbmFudC1hbHBoYSIsImluaXRpYXRvciI6eyJraW5kIjoidXNlciIsImVudGl0eVJlZiI6InVzZXI6c3ludGhldGljIn0sImNvbm5lY3Rpb25CaW5kaW5ncyI6W119LCJkZWZpbml0aW9uUmVmIjp7ImRlZmluaXRpb25JZCI6IndiMTgtbGlmby1jb21wZW5zYXRpb24iLCJtYW5pZmVzdERpZ2VzdCI6InN5bnRoZXRpYy1tYW5pZmVzdC12MSIsImhhbmRsZXJzRGlnZXN0Ijoic3ludGhldGljLWhhbmRsZXJzLXYxIn0sImFyZ3MiOltdLCJtYW5pZmVzdHMiOlt7Im1hbmlmZXN0VmVyc2lvbiI6MSwiZGVmaW5pdGlvbklkIjoid2IxOC1saWZvLWNvbXBlbnNhdGlvbiIsInJldmlzaW9uIjoidjEiLCJtYW5pZmVzdERpZ2VzdCI6InN5bnRoZXRpYy1tYW5pZmVzdC12MSIsImhhbmRsZXJzRGlnZXN0Ijoic3ludGhldGljLWhhbmRsZXJzLXYxIiwiZ3JhcGhJUiI6eyJpclZlcnNpb24iOjEsImVudHJ5Tm9kZUlkIjoiY29tcGxldGVkIiwibm9kZXMiOltdLCJlZGdlcyI6W119LCJpbnB1dEpzb25TY2hlbWEiOnsidHlwZSI6Im9iamVjdCJ9LCJzdGF0ZVNjaGVtYVZlcnNpb24iOjEsInJlcXVpcmVkQ2FwYWJpbGl0aWVzIjpbXSwiZXh0ZW5zaW9ucyI6W10sInVpIjp7fX1dLCJjb250aW51YXRpb24iOnsiY3VycmVudE5vZGVJZCI6IiIsInN0YXRlIjp7ImNvbXBlbnNhdGlvbk9yZGVyIjpbInN0ZXAtMiIsInN0ZXAtMSJdLCJvdXRjb21lIjoicm9sbGVkLWJhY2sifSwidmlzaXRzIjowLCJsb29wSXRlcmF0aW9ucyI6W10sIm9wZXJhdGlvbk9yZGluYWxzIjpbXSwicGFyYWxsZWxSZXN1bHRzIjpbXSwibG9naWNhbENvdW50ZXJzIjp7InN0ZXBzIjowLCJhdHRlbXB0cyI6MCwiZmFuT3V0V2lkdGgiOjAsImNvbmN1cnJlbnRDYWxscyI6MCwid2FsbENsb2NrTXMiOjAsInRvdGFsVG9rZW5zIjpudWxsLCJlc3RpbWF0ZWRTcGVuZE1pY3JvcyI6bnVsbH19fQ=="
+              }
+            ]
+          },
+          "workflowTaskTimeout": "10s"
+        }
+      },
+      {
+        "eventId": "2",
+        "eventTime": "2026-12-09T00:00:00.000Z",
+        "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+        "workflowTaskScheduledEventAttributes": {
+          "taskQueue": {
+            "name": "interpreter"
+          },
+          "startToCloseTimeout": "10s"
+        }
+      },
+      {
+        "eventId": "3",
+        "eventTime": "2026-12-09T00:00:00.000Z",
+        "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+        "workflowTaskStartedEventAttributes": {
+          "scheduledEventId": "2",
+          "identity": "synthetic-release-gate"
+        }
+      },
+      {
+        "eventId": "4",
+        "eventTime": "2026-12-09T00:00:00.000Z",
+        "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+        "workflowTaskCompletedEventAttributes": {
+          "scheduledEventId": "2",
+          "startedEventId": "3",
+          "identity": "synthetic-release-gate"
+        }
+      },
+      {
+        "eventId": "5",
+        "eventTime": "2026-12-09T00:00:00.000Z",
+        "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
+        "workflowExecutionCompletedEventAttributes": {
+          "result": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg=="
+                },
+                "data": "eyJjb21wZW5zYXRpb25PcmRlciI6WyJzdGVwLTIiLCJzdGVwLTEiXSwib3V0Y29tZSI6InJvbGxlZC1iYWNrIn0="
+              }
+            ]
+          },
+          "workflowTaskCompletedEventId": "4"
+        }
+      }
+    ]
+  }
+}

@@ -92,7 +92,7 @@ test('WB36 egress guard rejects non-local, non-allowlisted origins', async () =>
   assert.throws(() => http.request('https://example.invalid'), /WB36_EGRESS_BLOCKED/);
 });
 
-test('WB18 declares the synthetic replay scenario catalog and cold replay entry point', async () => {
+test('WB18 declares versioned synthetic Temporal history fixtures and cold replay entry point', async () => {
   assert.equal(typeof Worker.runReplayHistories, 'function');
   assert.equal(typeof Worker.create, 'function');
   const fixture = JSON.parse(await readFile(
@@ -101,19 +101,18 @@ test('WB18 declares the synthetic replay scenario catalog and cold replay entry 
   ));
   assert.equal(fixture.fixtureVersion, 1);
   assert.equal(fixture.immutable, true);
-  assert.equal(fixture.artifactType, 'scenario-index');
-  assert.equal(fixture.historyArtifactsAvailable, false);
+  assert.equal(fixture.artifactType, 'synthetic-temporal-history-index');
   assert.deepEqual(
     fixture.scenarios.map(scenario => scenario.id),
     [
       'loops',
-      'child-runs',
-      'retries',
+      'child-workflows',
+      'step-retries',
       'approval-expiry-races',
       'lifo-compensation',
       'cooperative-cancellation',
       'continue-as-new',
-      'patch-branches',
+      'patched-get-version-branches',
     ],
   );
 });

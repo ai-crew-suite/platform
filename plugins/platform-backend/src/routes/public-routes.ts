@@ -28,6 +28,7 @@ import type {
 import {
   assertCredentialFreePayload,
   decodeRunEventCursor,
+  validateGraphIR,
   verifyDefinitionManifestDigest,
   createTenantRef,
 } from '@ai-crew-suite/workflow-core';
@@ -305,6 +306,16 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     }
 
     const manifest = active.manifest as unknown as DefinitionManifest;
+    const graphDiagnostics = validateGraphIR(manifest);
+    if (graphDiagnostics.length > 0) {
+      res.status(400).json({
+        code: 'INVALID_DEFINITION',
+        failedCheck: 'graphIR',
+        diagnostics: graphDiagnostics.map(diagnostic => diagnostic.code),
+        runStarted: false,
+      });
+      return;
+    }
     try {
       validateManifestPayload(manifest, body['input']);
       assertCredentialFreePayload(body['input'], 'run admission payload');
@@ -537,7 +548,11 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       const records = deps.listRuns
         ? await deps.listRuns(ingress.tenantRef, principalIdOf(ingress), limit + 1)
         : [];
-      const filtered = records.filter(record =>
+      const tenantRecords = records.filter(record =>
+        record.applicationOwned.tenantRef === ingress.tenantRef &&
+        record.applicationOwned.principalRef === principalIdOf(ingress),
+      );
+      const filtered = tenantRecords.filter(record =>
         (!status || record.temporalProjection.status === status) &&
         (!search || JSON.stringify(record).toLowerCase().includes(search.toLowerCase()))
       );
@@ -859,8 +874,13 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
   });
 
   router.get('/memory', async (req, res) => {
-    await deps.resolveIngress(req);
-    res.json({ items: [...memory.values()] });
+    const ingress = await deps.resolveIngress(req);
+    const prefix = `${ingress.tenantRef}:`;
+    res.json({
+      items: [...memory.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, value]) => value),
+    });
   });
 
   router.post('/memory/:memoryId', async (req, res) => {

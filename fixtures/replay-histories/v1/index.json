@@ -1,18 +1,41 @@
 {
   "fixtureVersion": 1,
   "immutable": true,
-  "artifactType": "scenario-index",
+  "artifactType": "synthetic-temporal-history-index",
   "scope": "synthetic",
-  "historyArtifactsAvailable": false,
   "scenarios": [
-    { "id": "loops" },
-    { "id": "child-runs" },
-    { "id": "retries" },
-    { "id": "approval-expiry-races" },
-    { "id": "lifo-compensation" },
-    { "id": "cooperative-cancellation" },
-    { "id": "continue-as-new" },
-    { "id": "patch-branches" }
+    {
+      "id": "loops",
+      "path": "loops.json"
+    },
+    {
+      "id": "child-workflows",
+      "path": "child-workflows.json"
+    },
+    {
+      "id": "step-retries",
+      "path": "step-retries.json"
+    },
+    {
+      "id": "approval-expiry-races",
+      "path": "approval-expiry-races.json"
+    },
+    {
+      "id": "lifo-compensation",
+      "path": "lifo-compensation.json"
+    },
+    {
+      "id": "cooperative-cancellation",
+      "path": "cooperative-cancellation.json"
+    },
+    {
+      "id": "continue-as-new",
+      "path": "continue-as-new.json"
+    },
+    {
+      "id": "patched-get-version-branches",
+      "path": "patched-get-version-branches.json"
+    }
   ],
-  "scenarioManifestSha256": "pending"
+  "scenarioManifestSha256": "d0881a7daa7c15aac9f0c240815620d82cccd0ea10d34465bcdfdfcd16914339"
 }

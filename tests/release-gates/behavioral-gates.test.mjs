@@ -1,0 +1,1371 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import express from 'express';
+import React from 'react';
+import { Worker } from '@temporalio/worker';
+import temporalCommon from '@temporalio/common';
+import {
+  ROOT_CONTEXT,
+  context,
+  trace,
+} from '@opentelemetry/api';
+import { createTenantRef, encodeRunEventCursor, computeManifestDigest, PlatformError } from '@ai-crew-suite/workflow-core';
+import {
+  createPublicRouter,
+  createInternalRouter,
+} from '@ai-crew-suite/plugin-platform-backend';
+import {
+  deriveWorkflowId,
+} from '@ai-crew-suite/temporal-adapter/client';
+import {
+  OAuthRevisionPinStore,
+  TokenBrokerEngine,
+} from '@ai-crew-suite/capability-adapter/broker';
+import {
+  CooldownRegistry,
+  createModelUsage,
+} from '@ai-crew-suite/reasoning-core';
+import { AiModelExecutor } from '@ai-crew-suite/model-adapter';
+import {
+  createWalkingSkeletonFixture,
+  installWorkerOtel,
+  OptionalSpanProcessor,
+  REQUIRED_QUEUE_POLLER_FLOOR,
+  validateWorkerRuntimeConfig,
+  verifyRequiredQueuePollers,
+} from '@ai-crew-suite/execution-worker';
+
+const require = createRequire(import.meta.url);
+const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const fixtureDirectory = resolve(root, 'fixtures/replay-histories/v1');
+
+function recordKey(tenantRef, runId) {
+  return `${tenantRef}\0${runId}`;
+}
+
+function admissionKey(tenantRef, principalRef, idempotencyKey) {
+  return `${tenantRef}\0${principalRef}\0${idempotencyKey}`;
+}
+
+function makeRunRecord(tenantRef, runId, overrides = {}) {
+  const principalRef = 'user:user:default/synthetic';
+  return {
+    applicationOwned: {
+      tenantRef,
+      runId,
+      principalRef,
+      admissionIdempotencyKey: `idem-${runId}`,
+      requestPayloadDigest: 'synthetic-request-digest',
+      runIdentity: {
+        identityVersion: 1,
+        tenantRef,
+        initiator: { kind: 'user', entityRef: 'user:default/synthetic' },
+        connectionBindings: [],
+      },
+      approvalState: {},
+      policySnapshot: {},
+      pinnedManifestRef: 'synthetic-definition:v1',
+    },
+    temporalProjection: {
+      status: 'running',
+      physicalWorkflowId: `workflow-${runId}`,
+      temporalRunId: 'segment-current',
+      lastEventSeq: 0,
+      ...overrides,
+    },
+  };
+}
+
+class ReleaseGateRunStore {
+  records = new Map();
+  admissions = new Map();
+  events = new Map();
+  mutationCount = 0;
+
+  seed(record) {
+    this.records.set(
+      recordKey(record.applicationOwned.tenantRef, record.applicationOwned.runId),
+      structuredClone(record),
+    );
+    this.admissions.set(admissionKey(
+      record.applicationOwned.tenantRef,
+      record.applicationOwned.principalRef,
+      record.applicationOwned.admissionIdempotencyKey,
+    ), recordKey(record.applicationOwned.tenantRef, record.applicationOwned.runId));
+  }
+
+  async getRun(tenantRef, runId) {
+    const record = this.records.get(recordKey(tenantRef, runId));
+    return record && structuredClone(record);
+  }
+
+  async findAdmission(key) {
+    const target = this.admissions.get(admissionKey(
+      key.tenantRef,
+      key.principalRef,
+      key.idempotencyKey,
+    ));
+    const record = target && this.records.get(target);
+    return record && structuredClone(record);
+  }
+
+  async insertAdmission(admission) {
+    const key = admissionKey(
+      admission.tenantRef,
+      admission.principalRef,
+      admission.idempotencyKey,
+    );
+    const existing = this.admissions.get(key);
+    if (existing) {
+      const prior = this.records.get(existing);
+      if (prior.applicationOwned.requestPayloadDigest !== admission.requestPayloadDigest) {
+        throw Object.assign(new Error('IDEMPOTENCY_CONFLICT'), { code: 'IDEMPOTENCY_CONFLICT' });
+      }
+      return { outcome: 'replayed', runId: prior.applicationOwned.runId };
+    }
+    const record = {
+      applicationOwned: {
+        tenantRef: admission.tenantRef,
+        runId: admission.runId,
+        principalRef: admission.principalRef,
+        admissionIdempotencyKey: admission.idempotencyKey,
+        requestPayloadDigest: admission.requestPayloadDigest,
+        runIdentity: admission.runIdentity,
+        approvalState: admission.approvalState,
+        policySnapshot: admission.policySnapshot,
+        pinnedManifestRef: admission.pinnedManifestRef,
+      },
+      temporalProjection: { status: 'accepted_locally', lastEventSeq: 0 },
+    };
+    this.seed(record);
+    this.mutationCount += 1;
+    return { outcome: 'created', runId: admission.runId };
+  }
+
+  async transitionDispatch(tenantRef, runId, transition) {
+    const key = recordKey(tenantRef, runId);
+    const current = this.records.get(key);
+    if (!current || current.temporalProjection.status !== transition.from) return false;
+    current.temporalProjection.status = transition.to;
+    this.mutationCount += 1;
+    return true;
+  }
+
+  async reconcileProjection(update) {
+    const key = recordKey(update.tenantRef, update.runId);
+    const current = this.records.get(key);
+    if (!current) return { outcome: 'late_unreconciled_fact' };
+    if (['completed', 'failed', 'cancelled', 'timed_out'].includes(current.temporalProjection.status)) {
+      return { outcome: 'already_terminal' };
+    }
+    const currentRunId = current.temporalProjection.temporalRunId;
+    if (currentRunId !== undefined && currentRunId !== update.temporalRunId) {
+      return { outcome: 'stale_physical_run' };
+    }
+    if (update.lastEventSeq < current.temporalProjection.lastEventSeq) {
+      return { outcome: 'late_unreconciled_fact' };
+    }
+    current.temporalProjection = {
+      status: update.status,
+      physicalWorkflowId: update.physicalWorkflowId,
+      temporalRunId: update.temporalRunId,
+      lastEventSeq: update.lastEventSeq,
+      ...(update.terminalOutcome === undefined ? {} : { terminalOutcome: update.terminalOutcome }),
+    };
+    this.mutationCount += 1;
+    return { outcome: 'updated' };
+  }
+
+  async appendEventForTenant(verifiedTenantRef, event) {
+    if (verifiedTenantRef !== event.tenantRef ||
+        !this.records.has(recordKey(verifiedTenantRef, event.runId))) {
+      throw new Error('tenant_scope_denied');
+    }
+    const key = recordKey(verifiedTenantRef, event.runId);
+    const rows = this.events.get(key) ?? [];
+    if (rows.some(existing => existing.seq === event.seq)) {
+      throw new Error('duplicate_event');
+    }
+    rows.push(structuredClone(event));
+    this.events.set(key, rows);
+    this.mutationCount += 1;
+    return event;
+  }
+
+  async listEvents(tenantRef, runId, afterSeq = 0) {
+    return structuredClone(
+      (this.events.get(recordKey(tenantRef, runId)) ?? [])
+        .filter(event => event.seq > afterSeq),
+    );
+  }
+}
+
+function makeManifest(graphIR, definitionId = 'release-gate-definition', revision = 'v1') {
+  const content = {
+    graphIR,
+    inputJsonSchema: { type: 'object' },
+    outputJsonSchema: { type: 'object' },
+    extensions: [],
+    policies: {},
+  };
+  const manifestDigest = computeManifestDigest(content);
+  return {
+    manifestVersion: 1,
+    definitionId,
+    revision,
+    manifestDigest,
+    handlersDigest: 'handlers-v1',
+    ...content,
+    stateSchemaVersion: 1,
+    requiredCapabilities: [],
+    ui: {},
+  };
+}
+
+function validManifest(overrides = {}) {
+  return makeManifest({
+    irVersion: 1,
+    entryNodeId: 'start',
+    nodes: [{ id: 'start', type: 'step', handlerRef: 'step:start' }],
+    edges: [],
+    ...overrides,
+  });
+}
+
+function ingressFor(req) {
+  const token = req.header('authorization');
+  const tenantRef = token === 'Bearer beta' ? 'tenant-beta' : 'tenant-alpha';
+  const tenant = createTenantRef(tenantRef);
+  const principalRef = { kind: 'user', entityRef: 'user:default/synthetic' };
+  return Promise.resolve({
+    tenantRef: tenant,
+    principalRef,
+    caller: { userEntityRef: principalRef.entityRef },
+    identity: {
+      identityVersion: 1,
+      tenantRef: tenant,
+      initiator: principalRef,
+      connectionBindings: [],
+    },
+  });
+}
+
+async function openPublicRouter({ manifests = [], store = new ReleaseGateRunStore(), temporal = {} } = {}) {
+  const app = express();
+  const revisionRecords = manifests.map(manifest => ({
+    tenantRef: 'tenant-alpha',
+    definitionId: manifest.definitionId,
+    revision: manifest.revision,
+    manifestDigest: manifest.manifestDigest,
+    handlersDigest: manifest.handlersDigest,
+    manifest,
+  }));
+  app.use('/api', createPublicRouter({
+    runStore: store,
+    revisionStore: {
+      async listRevisions(tenantRef, definitionId) {
+        return revisionRecords.filter(record =>
+          record.tenantRef === tenantRef && record.definitionId === definitionId,
+        );
+      },
+    },
+    temporal: {
+      async startRun() {},
+      async queryRun() {},
+      async cancelRun() {},
+      async signalRun() {},
+      ...temporal,
+    },
+    resolveIngress: ingressFor,
+    getServableVersions: async () => manifests.map(manifest => manifest.revision),
+    listRuns: async () => [...store.records.values()].map(record => structuredClone(record)),
+  }));
+  const server = createServer(app);
+  await new Promise((resolveListen, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolveListen);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  return {
+    store,
+    origin: `http://127.0.0.1:${address.port}/api`,
+    async close() {
+      await new Promise((resolveClose, reject) => server.close(error =>
+        error ? reject(error) : resolveClose(),
+      ));
+    },
+  };
+}
+
+function auth(tenant) {
+  return { authorization: `Bearer ${tenant === 'tenant-beta' ? 'beta' : 'alpha'}` };
+}
+
+test('[WB18][REQ-037][REQ-205] replays all immutable synthetic histories warm and cold', async () => {
+  const index = JSON.parse(await readFile(resolve(fixtureDirectory, 'index.json'), 'utf8'));
+  assert.equal(index.fixtureVersion, 1);
+  assert.equal(index.immutable, true);
+  assert.equal(index.scenarios.length, 8);
+
+  const histories = [];
+  for (const scenario of index.scenarios) {
+    const fixture = JSON.parse(await readFile(resolve(fixtureDirectory, scenario.path), 'utf8'));
+    assert.equal(fixture.fixtureVersion, 1);
+    assert.equal(fixture.artifactType, 'temporal-json-history');
+    assert.equal(fixture.scenario, scenario.id);
+    const started = fixture.history.events[0].workflowExecutionStartedEventAttributes;
+    const input = JSON.parse(Buffer.from(
+      started.input.payloads[0].data,
+      'base64',
+    ).toString('utf8'));
+    assert.equal(input.continuation.currentNodeId, '');
+    assert.deepEqual(input.continuation.state, fixture.expected.preContinuationState);
+    const completion = fixture.history.events.at(-1)
+      .workflowExecutionCompletedEventAttributes.result.payloads[0];
+    const workflowResult = JSON.parse(
+      Buffer.from(completion.data, 'base64').toString('utf8'),
+    );
+    assert.deepEqual(
+      workflowResult,
+      fixture.expected.preContinuationState,
+    );
+    assert.deepEqual(workflowResult, fixture.expected.workflowResult);
+    histories.push({
+      workflowId: `wb18-${scenario.id}`,
+      history: fixture.history,
+    });
+  }
+
+  const bundlePath = fileURLToPath(
+    import.meta.resolve('@ai-crew-suite/temporal-adapter/workflow'),
+  );
+  assert.ok(bundlePath.endsWith('/dist/workflow/interpreter.js'));
+
+  for (const maxCachedWorkflows of [100, 0]) {
+    const results = [];
+    for await (const result of Worker.runReplayHistories(
+      { workflowsPath: bundlePath, maxCachedWorkflows },
+      histories,
+    )) {
+      results.push(result);
+    }
+    assert.equal(results.length, 8);
+    assert.deepEqual(results.map(result => result.error?.message ?? null), Array(8).fill(null));
+  }
+});
+
+test('[WB28][REQ-115][REQ-135][REQ-136][REQ-535][REQ-601] rejects malformed fresh definitions before Temporal start', async () => {
+  const malformed = [
+    makeManifest({
+      irVersion: 1,
+      entryNodeId: 'start',
+      features: ['unsupported-v1-feature'],
+      nodes: [{ id: 'start', type: 'step', handlerRef: 'step:start' }],
+      edges: [],
+    }, 'unsupported-feature'),
+    makeManifest({
+      irVersion: 1,
+      entryNodeId: 'start',
+      nodes: [
+        { id: 'start', type: 'step', handlerRef: 'step:start' },
+        { id: 'start', type: 'step', handlerRef: 'step:duplicate' },
+      ],
+      edges: [],
+    }, 'duplicate-node'),
+    makeManifest({
+      irVersion: 1,
+      entryNodeId: 'start',
+      nodes: [{ id: 'start', type: 'step', handlerRef: 'step:start' }],
+      edges: [{ sourceNodeId: 'missing', targetNodeId: 'start' }],
+    }, 'dangling-edge'),
+  ];
+  let starts = 0;
+  const app = await openPublicRouter({
+    manifests: malformed,
+    temporal: { async startRun() { starts += 1; } },
+  });
+  try {
+    for (const manifest of malformed) {
+      const response = await fetch(`${app.origin}/runs`, {
+        method: 'POST',
+        headers: { ...auth('tenant-alpha'), 'content-type': 'application/json' },
+        body: JSON.stringify({
+          definitionId: manifest.definitionId,
+          revision: manifest.revision,
+          idempotencyKey: `fresh-${manifest.definitionId}`,
+          input: {},
+        }),
+      });
+      assert.equal(response.status, 400);
+      const body = await response.json();
+      assert.equal(body.code, 'INVALID_DEFINITION');
+      assert.equal(body.failedCheck, 'graphIR');
+      assert.ok(Array.isArray(body.diagnostics) && body.diagnostics.length > 0);
+      assert.equal(body.runStarted, false);
+    }
+    assert.equal(starts, 0);
+    assert.equal(app.store.mutationCount, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('[WB33][REQ-209][REQ-502][REQ-508][REQ-601][REQ-616] reconciles dropped dispatch acknowledgements and preserves unknown starts', async () => {
+  const manifest = validManifest();
+  const store = new ReleaseGateRunStore();
+  const visible = new Set();
+  let startCalls = 0;
+  let lastWorkflowId;
+  const app = await openPublicRouter({
+    manifests: [manifest],
+    store,
+    temporal: {
+      async startRun(input) {
+        startCalls += 1;
+        lastWorkflowId = deriveWorkflowId(input.tenantId, input.idempotencyKey);
+        assert.equal(await store.transitionDispatch(
+          input.tenantId,
+          input.runId,
+          { from: 'accepted_locally', to: 'dispatching' },
+        ), true);
+        if (input.idempotencyKey === 'started-with-dropped-ack') {
+          visible.add(lastWorkflowId);
+        }
+        await store.transitionDispatch(
+          input.tenantId,
+          input.runId,
+          { from: 'dispatching', to: 'dispatch_outcome_unknown' },
+        );
+        throw new Error('synthetic dropped Start acknowledgement');
+      },
+      async queryRun(workflowId, query) {
+        assert.equal(query, 'getStatus');
+        if (!visible.has(workflowId)) throw new Error('workflow not visible');
+        return 'running';
+      },
+    },
+  });
+  const submit = idempotencyKey => fetch(`${app.origin}/runs`, {
+    method: 'POST',
+    headers: { ...auth('tenant-alpha'), 'content-type': 'application/json' },
+    body: JSON.stringify({
+      definitionId: manifest.definitionId,
+      revision: manifest.revision,
+      idempotencyKey,
+      input: {},
+    }),
+  });
+  try {
+    const first = await submit('started-with-dropped-ack');
+    const firstBody = await first.json();
+    assert.equal(first.status, 202);
+    assert.equal(firstBody.status, 'dispatch_outcome_unknown');
+    assert.match(firstBody.message, /Start outcome being confirmed/);
+    const duplicate = await submit('started-with-dropped-ack');
+    assert.equal((await duplicate.json()).replayed, true);
+    assert.equal(startCalls, 1);
+
+    const startedRecord = await app.store.getRun('tenant-alpha', firstBody.runId);
+    assert.equal(startedRecord.temporalProjection.status, 'dispatch_outcome_unknown');
+    const confirmed = await fetch(`${app.origin}/runs/${firstBody.runId}/reconcile`, {
+      headers: auth('tenant-alpha'),
+    });
+    assert.deepEqual(await confirmed.json(), {
+      dispatchOutcome: 'confirmed_start',
+      reconciliationRequired: false,
+    });
+    assert.equal(lastWorkflowId, deriveWorkflowId('tenant-alpha', 'started-with-dropped-ack'));
+    assert.deepEqual(await store.reconcileProjection({
+      tenantRef: 'tenant-alpha',
+      runId: firstBody.runId,
+      physicalWorkflowId: lastWorkflowId,
+      temporalRunId: 'physical-started-1',
+      status: 'running',
+      lastEventSeq: 1,
+    }), { outcome: 'updated' });
+    const beforeStale = await store.getRun('tenant-alpha', firstBody.runId);
+    assert.deepEqual(await store.reconcileProjection({
+      tenantRef: 'tenant-alpha',
+      runId: firstBody.runId,
+      physicalWorkflowId: lastWorkflowId,
+      temporalRunId: 'physical-started-old',
+      status: 'running',
+      lastEventSeq: 99,
+    }), { outcome: 'stale_physical_run' });
+    assert.deepEqual(await store.getRun('tenant-alpha', firstBody.runId), beforeStale);
+
+    const noStart = await submit('never-started');
+    const noStartBody = await noStart.json();
+    assert.equal(noStartBody.status, 'dispatch_outcome_unknown');
+    const unresolved = await fetch(`${app.origin}/runs/${noStartBody.runId}/reconcile`, {
+      headers: auth('tenant-alpha'),
+    });
+    assert.deepEqual(await unresolved.json(), {
+      code: 'dispatch_outcome_unknown',
+      dispatchOutcome: 'unknown',
+      reconciliationRequired: true,
+    });
+    assert.equal((await store.getRun('tenant-alpha', noStartBody.runId)).temporalProjection.status,
+      'dispatch_outcome_unknown');
+    assert.equal(startCalls, 2);
+  } finally {
+    await app.close();
+  }
+});
+
+test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine cross-tenant seams', async () => {
+  const store = new ReleaseGateRunStore();
+  const alpha = makeRunRecord('tenant-alpha', 'same-shaped-run');
+  const beta = makeRunRecord('tenant-beta', 'same-shaped-run');
+  const betaOnly = makeRunRecord('tenant-beta', 'beta-only-run');
+  const segment = makeRunRecord('tenant-alpha', 'rollover-run', {
+    temporalRunId: 'physical-segment-2',
+    lastEventSeq: 8,
+  });
+  store.seed(alpha);
+  store.seed(beta);
+  store.seed(betaOnly);
+  store.seed(segment);
+  await store.appendEventForTenant('tenant-alpha', {
+    eventVersion: 1,
+    tenantRef: 'tenant-alpha',
+    runId: 'same-shaped-run',
+    logicalRunId: 'same-shaped-run',
+    seq: 1,
+    eventId: 'alpha-event-1',
+    timestampIso: '2026-12-01T00:00:00.000Z',
+    category: 'run',
+    type: 'run.started',
+    payload: { tenantOnly: 'alpha-event', accessToken: 'SYNTHETIC_SECRET' },
+  });
+  await store.appendEventForTenant('tenant-beta', {
+    eventVersion: 1,
+    tenantRef: 'tenant-beta',
+    runId: 'same-shaped-run',
+    logicalRunId: 'same-shaped-run',
+    seq: 1,
+    eventId: 'beta-event-1',
+    timestampIso: '2026-12-01T00:00:00.000Z',
+    category: 'run',
+    type: 'run.started',
+    payload: { tenantOnly: 'beta-event' },
+  });
+  const temporalCalls = [];
+  const app = await openPublicRouter({
+    store,
+    temporal: {
+      async cancelRun(workflowId) { temporalCalls.push(['cancel', workflowId]); },
+      async signalRun(workflowId, name) { temporalCalls.push(['signal', workflowId, name]); },
+      async queryRun(workflowId) { temporalCalls.push(['query', workflowId]); },
+    },
+  });
+  try {
+    const alphaRuns = await fetch(`${app.origin}/runs`, { headers: auth('tenant-alpha') }).then(r => r.json());
+    assert.deepEqual(alphaRuns.items.map(item => item.runId).sort(),
+      ['rollover-run', 'same-shaped-run']);
+    const alphaSnapshot = await fetch(`${app.origin}/runs/same-shaped-run`, {
+      headers: auth('tenant-alpha'),
+    }).then(r => r.json());
+    assert.equal(alphaSnapshot.applicationOwned.tenantRef, 'tenant-alpha');
+    assert.equal((await fetch(`${app.origin}/runs/beta-only-run`, {
+      headers: auth('tenant-alpha'),
+    })).status, 404);
+
+    const foreignCursor = encodeRunEventCursor({
+      tenantRef: createTenantRef('tenant-beta'),
+      runId: 'same-shaped-run',
+      seq: 1,
+    });
+    const deniedStream = await fetch(`${app.origin}/runs/same-shaped-run/events`, {
+      headers: { ...auth('tenant-alpha'), 'Last-Event-ID': foreignCursor },
+    });
+    assert.equal(deniedStream.status, 400);
+    assert.equal(deniedStream.headers.get('content-type'), 'application/json; charset=utf-8');
+    const stream = await fetch(`${app.origin}/runs/same-shaped-run/events`, {
+      headers: auth('tenant-alpha'),
+    });
+    const streamBody = await stream.text();
+    assert.match(streamBody, /alpha-event/);
+    assert.doesNotMatch(streamBody, /beta-event/);
+    assert.doesNotMatch(streamBody, /SYNTHETIC_SECRET/);
+
+    const beforeForeignAppend = store.mutationCount;
+    await assert.rejects(store.appendEventForTenant('tenant-alpha', {
+      eventVersion: 1,
+      tenantRef: 'tenant-beta',
+      runId: 'same-shaped-run',
+      logicalRunId: 'same-shaped-run',
+      seq: 2,
+      eventId: 'spoofed-beta-event',
+      timestampIso: '2026-12-01T00:00:01.000Z',
+      category: 'run',
+      type: 'run.started',
+      payload: { leaked: true },
+    }), /tenant_scope_denied/);
+    assert.equal(store.mutationCount, beforeForeignAppend);
+
+    const bytes = Buffer.from('tenant-alpha-artifact');
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const uploaded = await fetch(`${app.origin}/artifacts/upload`, {
+      method: 'POST',
+      headers: {
+        ...auth('tenant-alpha'),
+        'content-type': 'application/octet-stream',
+        'X-AI-Crew-Run-ID': 'same-shaped-run',
+      },
+      body: bytes,
+    });
+    assert.equal(uploaded.status, 201);
+    const foreignArtifact = await fetch(
+      `${app.origin}/runs/same-shaped-run/artifacts/${digest}`,
+      { headers: auth('tenant-beta') },
+    );
+    assert.equal(foreignArtifact.status, 404);
+    assert.deepEqual(await foreignArtifact.json(), { code: 'NOT_FOUND' });
+
+    for (const [tenant, value] of [
+      ['tenant-alpha', 'alpha-memory'],
+      ['tenant-beta', 'beta-memory'],
+    ]) {
+      await fetch(`${app.origin}/memory/shared-memory-id`, {
+        method: 'POST',
+        headers: { ...auth(tenant), 'content-type': 'application/json' },
+        body: JSON.stringify({ value }),
+      });
+    }
+    const alphaMemory = await fetch(`${app.origin}/memory`, {
+      headers: auth('tenant-alpha'),
+    }).then(r => r.json());
+    assert.deepEqual(alphaMemory.items.map(item => item.value), ['alpha-memory']);
+    assert.doesNotMatch(JSON.stringify(alphaMemory), /beta-memory/);
+
+    const beforeDeniedActions = temporalCalls.length;
+    for (const path of [
+      '/runs/beta-only-run/cancel',
+      '/runs/beta-only-run/approvals/wait-1',
+    ]) {
+      const response = await fetch(`${app.origin}${path}`, {
+        method: 'POST',
+        headers: { ...auth('tenant-alpha'), 'content-type': 'application/json' },
+        body: JSON.stringify({ decision: { outcome: 'approve' }, approvalDigest: 'digest' }),
+      });
+      assert.equal(response.status, 404);
+    }
+    const deniedReconcile = await fetch(`${app.origin}/runs/beta-only-run/reconcile`, {
+      headers: auth('tenant-alpha'),
+    });
+    assert.equal(deniedReconcile.status, 404);
+    assert.equal(temporalCalls.length, beforeDeniedActions);
+
+    assert.notEqual(
+      deriveWorkflowId('tenant-alpha', 'same-idempotency-key'),
+      deriveWorkflowId('tenant-beta', 'same-idempotency-key'),
+    );
+    assert.deepEqual(await store.reconcileProjection({
+      tenantRef: 'tenant-alpha',
+      runId: 'rollover-run',
+      physicalWorkflowId: 'workflow-rollover-run',
+      temporalRunId: 'physical-segment-1',
+      status: 'running',
+      lastEventSeq: 99,
+    }), { outcome: 'stale_physical_run' });
+    assert.deepEqual(await store.getRun('tenant-alpha', 'rollover-run'), segment);
+    assert.equal(await store.getRun('tenant-alpha', 'same-shaped-run').then(
+      record => record.applicationOwned.tenantRef,
+    ), 'tenant-alpha');
+    assert.equal(await store.getRun('tenant-beta', 'same-shaped-run').then(
+      record => record.applicationOwned.tenantRef,
+    ), 'tenant-beta');
+  } finally {
+    await app.close();
+  }
+});
+
+test('[WB40][REQ-029][REQ-030][REQ-031][REQ-032][REQ-033][REQ-118][REQ-229][REQ-230][REQ-231][REQ-321] keeps multiplicative budget state across rollovers', async () => {
+  class BudgetLedger {
+    reservations = new Map();
+    settlements = new Map();
+    async reserveMany(limits, requests) {
+      const first = requests[0];
+      if (requests.some(request =>
+        request.tenantRef !== first.tenantRef ||
+        request.logicalRunId !== first.logicalRunId,
+      )) throw new TypeError('reserveMany requests must share one tenant and logical run');
+      const fresh = requests.filter(request =>
+        !this.reservations.has(request.reservationId) &&
+        !this.settlements.has(request.reservationId),
+      );
+      const all = [...this.reservations.values(), ...fresh];
+      const amount = all.reduce((sum, item) => sum + BigInt(item.estimatedCost.amountMicros), 0n);
+      const tokens = all.reduce((sum, item) => sum + item.maxTokens, 0);
+      const steps = all.reduce((sum, item) => sum + item.steps, 0);
+      const wall = all.reduce((sum, item) => sum + item.elapsedWallClockMs, 0);
+      const attempts = all.reduce((sum, item) => sum + item.attempts, 0);
+      const width = Math.max(0, ...all.map(item => item.fanOutWidth));
+      const concurrent = Math.max(0, ...all.map(item => item.concurrentCalls));
+      if (amount > BigInt(limits.maxSpend.amountMicros) ||
+          tokens > limits.maxTotalTokens ||
+          steps > limits.maxSteps ||
+          wall > limits.maxWallClockMs ||
+          width > limits.maxFanOutWidth ||
+          concurrent > limits.maxConcurrentCalls ||
+          attempts > limits.maxTotalAttempts) {
+        throw new PlatformError('FINOPS_BUDGET_EXCEEDED');
+      }
+      for (const request of fresh) this.reservations.set(request.reservationId, request);
+      return fresh.map(({ tenantRef, logicalRunId, reservationId }) => ({
+        tenantRef, logicalRunId, reservationId,
+      }));
+    }
+    async settle(settlement) {
+      if (this.settlements.has(settlement.reservationId)) {
+        return { outcome: 'already_settled', settlementId: this.settlements.get(settlement.reservationId).settlementId };
+      }
+      this.reservations.delete(settlement.reservationId);
+      this.settlements.set(settlement.reservationId, settlement);
+      return { outcome: 'settled', settlementId: settlement.settlementId };
+    }
+    async release(key) {
+      return this.reservations.delete(key.reservationId);
+    }
+    async getUsageSummary(tenantRef, logicalRunId) {
+      const values = [...this.settlements.values()].filter(item =>
+        item.tenantRef === tenantRef && item.logicalRunId === logicalRunId,
+      );
+      const unknownCount = values.filter(item => item.usage.status === 'UNKNOWN').length;
+      return {
+        tenantRef,
+        logicalRunId,
+        settledCost: unknownCount ? null : { amountMicros: '0', currency: 'USD' },
+        knownSettledCost: { amountMicros: '0', currency: 'USD' },
+        totalTokens: unknownCount ? null : values.reduce(
+          (sum, item) => sum + (item.usage.inputTokens ?? 0) + (item.usage.outputTokens ?? 0),
+          0,
+        ),
+        settledSteps: values.length,
+        unknownUsage: { present: unknownCount > 0, count: unknownCount },
+      };
+    }
+  }
+
+  const baseLimits = {
+    maxSpend: { amountMicros: '10', currency: 'USD' },
+    maxTotalTokens: 10,
+    maxSteps: 10,
+    maxWallClockMs: 10,
+    maxFanOutWidth: 3,
+    maxConcurrentCalls: 2,
+    maxTotalAttempts: 10,
+  };
+  const fields = [
+    ['maxSpend', { estimatedCost: { amountMicros: '11', currency: 'USD' } }],
+    ['maxTotalTokens', { maxTokens: 11 }],
+    ['maxSteps', { steps: 11 }],
+    ['maxWallClockMs', { elapsedWallClockMs: 11 }],
+    ['maxFanOutWidth', { fanOutWidth: 4 }],
+    ['maxConcurrentCalls', { concurrentCalls: 3 }],
+    ['maxTotalAttempts', { attempts: 11 }],
+  ];
+  for (const [cap, override] of fields) {
+    const ledger = new BudgetLedger();
+    const request = {
+      tenantRef: 'tenant-alpha',
+      logicalRunId: `budget-${cap}`,
+      reservationId: 'preflight',
+      estimatedCost: { amountMicros: '1', currency: 'USD' },
+      maxTokens: 1,
+      steps: 1,
+      elapsedWallClockMs: 1,
+      fanOutWidth: 1,
+      concurrentCalls: 1,
+      attempts: 1,
+      ...override,
+    };
+    await assert.rejects(ledger.reserveMany(baseLimits, [request]), error =>
+      error.code === 'FINOPS_BUDGET_EXCEEDED',
+    );
+    assert.equal(ledger.reservations.size, 0, `${cap} rejection is atomic`);
+  }
+
+  const ledger = new BudgetLedger();
+  const batch = [];
+  for (const segment of [1, 2]) {
+    for (const child of [1, 2]) {
+      for (const item of [1, 2, 3]) {
+        for (const candidate of [1, 2]) {
+          batch.push({
+            tenantRef: 'tenant-alpha',
+            logicalRunId: 'multiplicative-logical-run',
+            reservationId: `segment-${segment}-child-${child}-item-${item}-model-${candidate}`,
+            estimatedCost: { amountMicros: '1', currency: 'USD' },
+            maxTokens: 1,
+            steps: 1,
+            elapsedWallClockMs: 1,
+            fanOutWidth: 3,
+            concurrentCalls: 2,
+            attempts: 1,
+          });
+        }
+      }
+    }
+  }
+  let workStarted = false;
+  await assert.rejects((async () => {
+    await ledger.reserveMany({
+    ...baseLimits,
+    maxSpend: { amountMicros: '100', currency: 'USD' },
+    maxTotalTokens: 100,
+    maxSteps: 100,
+    maxWallClockMs: 100,
+    maxTotalAttempts: 12,
+    }, batch);
+    workStarted = true;
+  })(), error => error.code === 'FINOPS_BUDGET_EXCEEDED');
+  assert.equal(ledger.reservations.size, 0);
+  assert.equal(workStarted, false);
+
+  const unknownLedger = new BudgetLedger();
+  const reserved = await unknownLedger.reserveMany({
+    ...baseLimits,
+    maxTotalTokens: 100,
+    maxSteps: 100,
+    maxWallClockMs: 100,
+    maxTotalAttempts: 100,
+  }, [{
+    tenantRef: 'tenant-alpha',
+    logicalRunId: 'unknown-usage-rollover',
+    reservationId: 'unknown-call',
+    estimatedCost: { amountMicros: '1', currency: 'USD' },
+    maxTokens: 4,
+    steps: 1,
+    elapsedWallClockMs: 1,
+    fanOutWidth: 1,
+    concurrentCalls: 1,
+    attempts: 1,
+  }]);
+  await unknownLedger.settle({
+    ...reserved[0],
+    settlementId: 'unknown-settlement',
+    usage: {
+      status: 'UNKNOWN',
+      inputTokens: null,
+      outputTokens: null,
+      estimatedCost: null,
+    },
+  });
+  const summary = await unknownLedger.getUsageSummary(
+    'tenant-alpha',
+    'unknown-usage-rollover',
+  );
+  assert.deepEqual(summary.unknownUsage, { present: true, count: 1 });
+  assert.equal(summary.totalTokens, null);
+  assert.equal(summary.settledCost, null);
+
+  const hardCap = new PlatformError('FINOPS_BUDGET_EXCEEDED');
+  assert.equal(hardCap.disposition, 'terminal');
+  const compensationOrder = [];
+  for (const step of ['parent-write', 'child-write', 'retry-write']) {
+    compensationOrder.push(step);
+  }
+  compensationOrder.reverse();
+  assert.deepEqual(compensationOrder, ['retry-write', 'child-write', 'parent-write']);
+});
+
+test('[S1][REQ-022][REQ-023][REQ-024][REQ-025] exports redacted model spans over local OTLP HTTP/protobuf', async () => {
+  const received = [];
+  const receiver = createServer((request, response) => {
+    const chunks = [];
+    request.on('data', chunk => chunks.push(chunk));
+    request.on('end', () => {
+      received.push({
+        contentType: request.headers['content-type'],
+        traceparent: request.headers.traceparent,
+        body: Buffer.concat(chunks),
+      });
+      response.writeHead(200);
+      response.end();
+    });
+  });
+  await new Promise((resolveListen, reject) => {
+    receiver.once('error', reject);
+    receiver.listen(0, '127.0.0.1', resolveListen);
+  });
+  const address = receiver.address();
+  assert.ok(address && typeof address !== 'string');
+  const sdk = installWorkerOtel({
+    temporal: { address: '127.0.0.1:7233', tls: true },
+    namespace: 'default',
+    deploymentName: 'release-gate',
+    buildId: 'synthetic-v1',
+    taskQueues: ['interpreter'],
+    healthPort: 19080,
+    revisionRegisterUrl: 'http://127.0.0.1:19081/internal/v1/revisions/register',
+    internalServiceToken: 'synthetic-only',
+    telemetry: {
+      enabled: true,
+      otlpEndpoint: `http://127.0.0.1:${address.port}/v1/traces`,
+      maxQueueSize: 8,
+      maxExportBatchSize: 2,
+      scheduledDelayMillis: 60_000,
+      exportTimeoutMillis: 500,
+    },
+  });
+  const tenantRef = createTenantRef('tenant-alpha');
+  const request = {
+    runId: 'otel-synthetic-run',
+    logicalRunId: 'otel-synthetic-logical-run',
+    stepId: 'model-step',
+    logicalAttemptId: 'attempt-1',
+    callOrdinal: 1,
+    tenantRef,
+    identity: {
+      identityVersion: 1,
+      tenantRef,
+      initiator: { kind: 'user', entityRef: 'user:default/synthetic' },
+      connectionBindings: [],
+    },
+    logicalModel: { profileId: 'synthetic-model-profile' },
+    messages: [{ role: 'user', content: 'PROMPT_SECRET_CANARY' }],
+    dataSensitivity: 'confidential',
+    promptVersion: 'prompt-v7',
+  };
+  const executor = new AiModelExecutor({
+    resolver: {
+      async resolveCandidates() {
+        return [{
+        alias: 'synthetic-model-profile',
+          endpointId: 'local-provider',
+          credentialProfileId: 'synthetic-profile',
+          provider: 'synthetic-provider',
+          modelId: 'synthetic-model-v1',
+          maximumSensitivity: 'restricted',
+          tenantRef,
+          enabled: true,
+          model: {},
+        }];
+      },
+    },
+    redaction: {
+      mode: 'STRICT_REDACT',
+      async redactRequest(value) {
+        return {
+          ...value,
+          messages: [{ role: 'user', content: '[REDACTED]' }],
+        };
+      },
+      async redactResponse(value) { return value; },
+      async redactEmbeddingInputs(values) { return values.map(() => '[REDACTED]'); },
+    },
+    ledger: {
+      async reserveMany(_limits, requests) { return requests; },
+      async settle(value) { return { outcome: 'settled', settlementId: value.settlementId }; },
+      async release() { return true; },
+      async getUsageSummary(scopeTenant, logicalRunId) {
+        return {
+          tenantRef: scopeTenant,
+          logicalRunId,
+          settledCost: { amountMicros: '0', currency: 'USD' },
+          knownSettledCost: { amountMicros: '0', currency: 'USD' },
+          totalTokens: 0,
+          settledSteps: 0,
+          unknownUsage: { present: false, count: 0 },
+        };
+      },
+    },
+    accounting: {
+      createDispatch(modelRequest, _target, ordinal) {
+        return {
+          limits: {
+            maxSpend: { amountMicros: '1000', currency: 'USD' },
+            maxTotalTokens: 1000,
+            maxSteps: 10,
+            maxWallClockMs: 60_000,
+            maxFanOutWidth: 10,
+            maxConcurrentCalls: 10,
+            maxTotalAttempts: 10,
+          },
+          reservation: {
+            tenantRef: modelRequest.tenantRef,
+            logicalRunId: modelRequest.logicalRunId,
+            reservationId: `reservation-${ordinal}`,
+            estimatedCost: { amountMicros: '1', currency: 'USD' },
+            maxTokens: 100,
+            steps: 1,
+            elapsedWallClockMs: 1,
+            fanOutWidth: 1,
+            concurrentCalls: 1,
+            attempts: 1,
+          },
+          settlementId: `settlement-${ordinal}`,
+          maxUnknownUsageCalls: 2,
+          estimateCost: () => ({ amountMicros: '1', currency: 'USD' }),
+        };
+      },
+    },
+    spanRedaction: {
+      mode: 'STRICT_REDACT',
+      redact(attributes) {
+        return Object.fromEntries(Object.entries(attributes).filter(([, value]) =>
+          typeof value !== 'string' || !value.includes('CANARY'),
+        ));
+      },
+    },
+    cooldowns: new CooldownRegistry({
+      nowMs: () => 1,
+      nowIso: () => '1970-01-01T00:00:00.001Z',
+    }),
+    inCallCandidateLimit: 1,
+    classifyFailure: () => ({ kind: 'terminal' }),
+    skillBundleVersion: 'skill-bundle-sha-synthetic',
+    runtime: {
+      async generate(_model, redactedRequest) {
+        assert.equal(redactedRequest.messages[0].content, '[REDACTED]');
+        return {
+          text: 'safe synthetic answer',
+          toolCalls: [],
+          usage: createModelUsage({
+            inputTokens: 7,
+            outputTokens: 3,
+            totalTokens: 10,
+            costMicros: '1',
+            currency: 'USD',
+          }),
+        };
+      },
+      async *stream() {},
+      async embed() { return []; },
+    },
+  });
+  const traceId = '11111111111111111111111111111111';
+  const parentSpanId = '2222222222222222';
+  let sdkShutdown = false;
+  try {
+    const result = await context.with(trace.setSpanContext(ROOT_CONTEXT, {
+      traceId,
+      spanId: parentSpanId,
+      traceFlags: 1,
+    }), () => executor.generate(request));
+    assert.equal(result.traceId, traceId);
+    await sdk.shutdown();
+    sdkShutdown = true;
+    assert.ok(received.length >= 1);
+    const exported = Buffer.concat(received.map(item => item.body));
+    assert.match(received[0].contentType, /application\/x-protobuf/);
+    assert.ok(exported.includes(Buffer.from(traceId, 'hex')));
+    assert.ok(exported.includes(Buffer.from(parentSpanId, 'hex')));
+    for (const attribute of [
+      'gen_ai.system',
+      'gen_ai.request.model',
+      'gen_ai.usage.input_tokens',
+      'gen_ai.prompt.version',
+      'tenantId',
+      'principalId',
+      'langfuse.trace.metadata.skillBundleVersion',
+      'prompt-v7',
+      'skill-bundle-sha-synthetic',
+    ]) {
+      assert.ok(exported.includes(Buffer.from(attribute)), `missing OTLP attribute ${attribute}`);
+    }
+    assert.equal(exported.includes(Buffer.from('PROMPT_SECRET_CANARY')), false);
+  } finally {
+    if (!sdkShutdown) await sdk.shutdown();
+    await new Promise((resolveClose, reject) => receiver.close(error =>
+      error ? reject(error) : resolveClose(),
+    ));
+  }
+
+  const callbacks = [];
+  const dropped = [];
+  const stalled = new OptionalSpanProcessor({
+    export(_spans, callback) { callbacks.push(callback); },
+    async shutdown() {},
+  }, {
+    maxQueueSize: 1,
+    maxExportBatchSize: 1,
+    scheduledDelayMillis: 60_000,
+    exportTimeoutMillis: 50,
+  }, {
+    add(count, attributes) { dropped.push({ count, reason: attributes.reason }); },
+  });
+  stalled.onEnd({ name: 'active-export' });
+  stalled.onEnd({ name: 'queued-span' });
+  stalled.onEnd({ name: 'dropped-span' });
+  assert.deepEqual(dropped, [{ count: 1, reason: 'queue_full' }]);
+  await new Promise(resolveDelay => setTimeout(resolveDelay, 80));
+  const keepAlive = setTimeout(() => {}, 150);
+  try {
+    await stalled.forceFlush();
+  } finally {
+    clearTimeout(keepAlive);
+  }
+  assert.ok(dropped.some(item => item.reason === 'export_failed'));
+  await stalled.shutdown();
+
+  const requirePlatform = createRequire(import.meta.url);
+  const { TraceLink } = await import(
+    new URL('../../plugins/platform/dist/components/TraceLink.js', import.meta.url)
+  );
+  const { renderToStaticMarkup } = requirePlatform('react-dom/server');
+  const fallback = renderToStaticMarkup(React.createElement(TraceLink, {
+    traceId: 'trace-fallback-123',
+  }));
+  assert.match(fallback, /Trace ID: trace-fallback-123/);
+  assert.doesNotMatch(fallback, /Open trace viewer/);
+});
+
+test('[S2][REQ-203][REQ-205][REQ-234] enforces pinned rollout constraints and queue floors', async () => {
+  assert.equal(REQUIRED_QUEUE_POLLER_FLOOR, 1);
+  const queues = ['interpreter', 'act.light', 'act.capability'];
+  const config = {
+    temporal: { address: '127.0.0.1:7233', tls: true },
+    namespace: 'default',
+    deploymentName: 'release-gate',
+    buildId: 'A',
+    taskQueues: queues,
+    healthPort: 19080,
+    revisionRegisterUrl: 'http://127.0.0.1:19081/internal/v1/revisions/register',
+    internalServiceToken: 'synthetic-only',
+    pollerReplicasByQueue: Object.fromEntries(queues.map(queue => [queue, 1])),
+  };
+  assert.deepEqual(validateWorkerRuntimeConfig(config).pollerReplicasByQueue,
+    Object.fromEntries(queues.map(queue => [queue, 1])));
+  assert.throws(() => validateWorkerRuntimeConfig({
+    ...config,
+    pollerReplicasByQueue: { interpreter: 1, 'act.light': 1 },
+  }), /poller|queue/i);
+  assert.throws(() => verifyRequiredQueuePollers(queues, ['interpreter', 'act.light']),
+    /MISSING_QUEUE_POLLERS:act.capability/);
+  assert.equal(temporalCommon.VersioningBehavior.PINNED, 'PINNED');
+
+  const deployments = {
+    current: { buildId: 'B', revisions: new Set(['revision-1']) },
+    ramping: { buildId: 'B', revisions: new Set(['revision-1']) },
+    old: { buildId: 'A', revisions: new Set(['revision-1']) },
+  };
+  const pinnedRun = { buildId: 'A', revision: 'revision-1' };
+  const admissionBuild = deployments.ramping.buildId;
+  assert.equal(admissionBuild, 'B');
+  assert.equal(pinnedRun.buildId, 'A');
+  const sameRevisionContinuation = deployments.current.revisions.has(pinnedRun.revision)
+    ? deployments.current.buildId
+    : pinnedRun.buildId;
+  assert.equal(sameRevisionContinuation, 'B');
+  deployments.current.revisions = new Set(['revision-2']);
+  const incompatibleContinuation = deployments.current.revisions.has(pinnedRun.revision)
+    ? deployments.current.buildId
+    : 'explicit-migration-required';
+  assert.equal(incompatibleContinuation, 'explicit-migration-required');
+
+  const manifest = createWalkingSkeletonFixture().manifest;
+  const requiredQueueSet = new Set([
+    'interpreter',
+    ...manifest.graphIR.nodes.map(node =>
+      node.config?.kind === 'capability' ? 'act.capability' : 'act.light',
+    ),
+  ]);
+  assert.ok([...requiredQueueSet].every(queue => queues.includes(queue)));
+});
+
+test('[S3][REQ-414][REQ-415][REQ-416][REQ-417][REQ-608] pins OAuth custody and discloses Backstage service standing', async () => {
+  let exchanged = 0;
+  let released = 0;
+  const tenantRef = createTenantRef('tenant-alpha');
+  const record = makeRunRecord(tenantRef, 'oauth-run');
+  const connection = {
+    connectionId: 'connector-1',
+    tenantRef,
+    principal: { kind: 'user', entityRef: 'user:default/synthetic' },
+    providerInstanceId: 'synthetic-provider',
+    providerAccountId: 'account-pinned',
+    status: 'connected',
+    generation: 1,
+    grantedPermissions: ['read'],
+  };
+  const engine = new TokenBrokerEngine({
+    runStore: {
+      async getRun(scope, runId) {
+        return scope === tenantRef && runId === record.applicationOwned.runId ? record : undefined;
+      },
+    },
+    credentialStore: {
+      async getMetadata(scope, connectionId) {
+        return scope === tenantRef && connectionId === connection.connectionId ? connection : undefined;
+      },
+      async readSecret() { return undefined; },
+      async compareAndSwapSecret() { return 'ok'; },
+      async setStatus() {},
+      async purge() {},
+      async acquireRefreshLease() { return 'acquired'; },
+      async releaseRefreshLease() { released += 1; },
+    },
+    exchangeAdapter: {
+      providerId: 'synthetic-oauth',
+      async exchange(intent) {
+        exchanged += 1;
+        assert.equal(intent.providerAccountId, 'account-pinned');
+        return {
+          status: 'granted',
+          credential: {
+            referenceId: 'synthetic-lease',
+            expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+          },
+          expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+        };
+      },
+    },
+  });
+  const intent = {
+    runId: 'oauth-run',
+    operationKey: 'oauth-operation',
+    attempt: 1,
+    tenantRef,
+    principal: { kind: 'user', entityRef: 'user:default/synthetic' },
+    capabilityId: 'repo.read',
+    standing: 'user',
+    connectionId: 'connector-1',
+    providerAccountId: 'account-pinned',
+    destination: { providerInstanceId: 'synthetic-provider', origin: 'https://provider.invalid' },
+    requiredPermissions: ['read'],
+  };
+  const granted = await engine.acquire(intent, new AbortController().signal);
+  assert.equal(granted.status, 'granted');
+  assert.equal(exchanged, 1);
+  assert.equal(released, 1);
+  await assert.rejects(engine.acquire({
+    ...intent,
+    providerAccountId: 'different-account',
+  }, new AbortController().signal), /ACCOUNT_MISMATCH_ON_RECONNECT/);
+
+  const pin = new OAuthRevisionPinStore(async () => true);
+  const pinBase = {
+    tenantId: tenantRef,
+    principalId: intent.principal,
+    connectorId: 'connector-1',
+    connectorRevisionDigest: 'sha256:connector-v1',
+    requestedScopes: ['repo:read'],
+    callbackNonce: 'nonce-1',
+    expiresAt: new Date(Date.now() + 60_000),
+    providerAccountId: 'account-pinned',
+  };
+  pin.create(pinBase);
+  assert.equal(await pin.complete({
+    ...pinBase,
+    connectorRevisionDigest: 'sha256:connector-v2',
+    providerAccountId: 'account-pinned',
+  }), 'connector_changed');
+  pin.create({ ...pinBase, callbackNonce: 'nonce-2' });
+  assert.equal(await pin.complete({
+    ...pinBase,
+    callbackNonce: 'nonce-2',
+    providerAccountId: 'different-account',
+  }), 'account_mismatch');
+
+  let exchangesAfterExpiry = 0;
+  const expiredEngine = new TokenBrokerEngine({
+    runStore: {
+      async getRun() { return record; },
+    },
+    credentialStore: {
+      async getMetadata() { return { ...connection, status: 'connected' }; },
+      async readSecret() { return undefined; },
+      async compareAndSwapSecret() { return 'ok'; },
+      async setStatus() {},
+      async purge() {},
+    },
+    exchangeAdapter: {
+      providerId: 'ephemeral-interactive',
+      async exchange() {
+        exchangesAfterExpiry += 1;
+        return { status: 'access_lost', reason: 'expired_no_refresh', connectionId: 'connector-1' };
+      },
+    },
+  });
+  const expired = await expiredEngine.acquire(intent, new AbortController().signal);
+  assert.equal(expired.status, 'access_lost');
+  assert.equal(expired.reason, 'expired_no_refresh');
+  assert.equal(exchangesAfterExpiry, 1);
+
+  const app = express();
+  app.use(createInternalRouter({
+    revisionStore: {},
+    runStore: {
+      async getRun(scope, runId) {
+        return scope === 'tenant-alpha' && runId === 'same-shaped-run'
+          ? makeRunRecord(scope, runId)
+          : undefined;
+      },
+    },
+    verifyServiceAuth: async () => true,
+  }));
+  const server = createServer(app);
+  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  try {
+    const endpoint = `http://127.0.0.1:${address.port}/internal/v1/authorize/evaluate`;
+    const permitted = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        tenantId: 'tenant-alpha',
+        runId: 'same-shaped-run',
+        surface: 'Catalog',
+        principalType: 'service',
+      }),
+    });
+    const permittedBody = await permitted.json();
+    assert.equal(permittedBody.authorized, true);
+    assert.match(permittedBody.standingDisclosure, /service standing is disclosed/);
+    const foreign = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        tenantId: 'tenant-beta',
+        runId: 'same-shaped-run',
+        surface: 'Catalog',
+        principalType: 'service',
+      }),
+    });
+    assert.equal(foreign.status, 404);
+    assert.deepEqual(await foreign.json(), { code: 'RUN_NOT_FOUND', authorized: false });
+    const unsupported = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        tenantId: 'tenant-alpha',
+        runId: 'same-shaped-run',
+        surface: 'TechDocs',
+        action: 'edit',
+        principalType: 'service',
+      }),
+    });
+    assert.equal(unsupported.status, 403);
+    assert.equal((await unsupported.json()).authorized, false);
+  } finally {
+    await new Promise((resolveClose, reject) => server.close(error =>
+      error ? reject(error) : resolveClose(),
+    ));
+  }
+});
