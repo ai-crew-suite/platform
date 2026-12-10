@@ -35,6 +35,7 @@ const config: WorkerRuntimeConfig = {
   buildId: 'w03-test',
   taskQueues: ['interpreter'],
   healthPort: 8080,
+  tenantRef: 'tenant-a',
   revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
   internalServiceToken: 'internal-token',
   tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',

@@ -18,6 +18,7 @@ import {
   createBackendPlugin,
   createExtensionPoint,
 } from '@backstage/backend-plugin-api';
+import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import type express from 'express';
 import type {
   AuditLogSink,
@@ -42,7 +43,12 @@ import {
   TemporalRunGateway,
 } from '@ai-crew-suite/temporal-adapter/client';
 import { validateTemporalConnectionConfig } from '@ai-crew-suite/temporal-adapter';
-import { resolveIngress } from './auth/ingress.js';
+import {
+  createInternalServiceVerifier,
+  resolveIngress,
+  validateIngressBindings,
+  validateInternalServiceToken,
+} from './auth/ingress.js';
 import { createTokenBrokerConnectionLookup } from './auth/connection-bindings.js';
 import { createPublicRouter } from './routes/public-routes.js';
 import { createInternalRouter } from './routes/internal-routes.js';
@@ -71,12 +77,10 @@ export const auditLogSinkExtensionPoint =
 export function createConfiguredTenantResolver(
   tenantId: string,
 ): TenantResolver {
+  const tenantRef = createTenantRef(tenantId);
   return {
     async resolve(_caller: VerifiedCaller) {
-      if (!tenantId.trim()) {
-        throw new Error('A verified tenant resolver is required');
-      }
-      return tenantId as never;
+      return tenantRef;
     },
   };
 }
@@ -95,13 +99,25 @@ export default createBackendPlugin({
         lifecycle: coreServices.lifecycle,
       },
       async init({ httpRouter, httpAuth, permissions, config, logger, lifecycle }) {
-        void permissions;
         const tenantId = config.getOptionalString('aiCrewSuite.tenantId');
-        if (!tenantId) {
+        if (!tenantId?.trim()) {
           throw new Error(
             'aiCrewSuite.tenantId is required; anonymous tenant fallback is forbidden',
           );
         }
+        const tenantResolver = createConfiguredTenantResolver(tenantId);
+        validateIngressBindings({
+          tenantResolver,
+          httpAuth,
+          permissions,
+          permissionsEnabled: config.getOptionalBoolean('permission.enabled'),
+          defaultAuthPolicyDisabled: config.getOptionalBoolean(
+            'backend.auth.dangerouslyDisableDefaultAuthPolicy',
+          ),
+        });
+        const internalServiceToken = validateInternalServiceToken(
+          config.getOptionalString('aiCrewSuite.internalServiceToken'),
+        );
 
         const temporalAddress = config.getOptionalString(
           'aiCrewSuite.temporal.address',
@@ -141,10 +157,8 @@ export default createBackendPlugin({
         const sessionStore = new PostgresSessionStore(pool);
         const artifactSink = new PostgresArtifactSink(pool);
         const finOpsStore = new PostgresFinOpsLedgerStore(pool);
-        void auditSink;
         void sessionStore;
         const temporal = await TemporalRunGateway.create(validated, runStore);
-        const tenantResolver = createConfiguredTenantResolver(tenantId);
         const brokerLookupUrl = config.getOptionalString(
           'aiCrewSuite.tokenBroker.connectionLookupUrl',
         );
@@ -233,8 +247,11 @@ export default createBackendPlugin({
         const internalRouter = createInternalRouter({
           revisionStore,
           runStore,
-          verifyServiceAuth: async req =>
-            Boolean(req.header('X-AI-Crew-Service-Token')),
+          verifyServiceAuth: createInternalServiceVerifier({
+            token: internalServiceToken,
+            tenantRef: tenantId,
+            auditSink,
+          }),
           authorizeReauth: async (input, req) => {
             const credentials = await httpAuth.credentials(req, {
               allow: ['service'],
@@ -255,8 +272,9 @@ export default createBackendPlugin({
           },
         });
 
-        httpRouter.use(publicRouter);
+        httpRouter.addAuthPolicy({ path: '/internal/v1', allow: 'unauthenticated' });
         httpRouter.use(internalRouter);
+        httpRouter.use(publicRouter);
         logger.info('AI Crew Suite client-only control plane initialized');
       },
     });

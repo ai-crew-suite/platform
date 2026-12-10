@@ -20,7 +20,7 @@ export class WorkerHealth {
   private status: 'starting' | 'ready' | 'draining' = 'starting';
   private readonly server: Server;
 
-  public constructor(private readonly port: number) {
+  public constructor(private readonly port: number, private readonly host?: string) {
     this.server = createServer((request, response) => {
       if (request.url !== '/healthz' && request.url !== '/readyz') {
         response.statusCode = 404;
@@ -51,7 +51,7 @@ export class WorkerHealth {
   public async start(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       this.server.once('error', reject);
-      this.server.listen(this.port, () => resolve());
+      this.server.listen(this.port, this.host, () => resolve());
     });
   }
 

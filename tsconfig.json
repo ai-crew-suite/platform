@@ -6,6 +6,8 @@
   },
   "files": [],
   "references": [
+    { "path": "./packages/backend" },
+    { "path": "./packages/app" },
     { "path": "./packages/workflow-core" },
     { "path": "./packages/reasoning-core" },
     { "path": "./packages/temporal-adapter" },

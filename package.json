@@ -16,10 +16,12 @@
   "scripts": {
     "build": "turbo run build",
     "clean": "turbo clean",
-    "depcruise": "depcruise --config .dependency-cruiser.cjs packages/workflow-core/src packages/reasoning-core/src packages/temporal-adapter/src packages/storage-postgres/src packages/memory-adapter/src packages/model-adapter/src packages/capability-adapter/src plugins/platform-backend/src plugins/platform/src apps/execution-worker/src apps/token-broker/src",
+    "depcruise": "depcruise --config .dependency-cruiser.cjs packages/backend/src packages/app/src packages/workflow-core/src packages/reasoning-core/src packages/temporal-adapter/src packages/storage-postgres/src packages/memory-adapter/src packages/model-adapter/src packages/capability-adapter/src plugins/platform-backend/src plugins/platform/src apps/execution-worker/src apps/token-broker/src",
     "lint": "turbo run lint",
     "start": "backstage-cli workbench compose start",
     "stop": "backstage-cli workbench compose stop",
+    "dev:backend": "yarn workspace @ai-crew-suite/backend start",
+    "dev:app": "yarn workspace @ai-crew-suite/app start",
     "storybook": "crew storybook",
     "storybook:build": "crew storybook:build",
     "sync": "crew sync:refs",

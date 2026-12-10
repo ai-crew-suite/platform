@@ -13,9 +13,50 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, expect, it } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
-import { IngressError, resolveIngress } from '../ingress.js';
+import {
+  IngressError,
+  resolveIngress,
+  validateIngressBindings,
+  validateInternalServiceToken,
+} from '../ingress.js';
+
+describe('startup ingress validation', () => {
+  const bindings = {
+    tenantResolver: { resolve: async () => createTenantRef('tenant-a') },
+    httpAuth: { credentials: vi.fn() },
+    permissions: { authorize: vi.fn() },
+    permissionsEnabled: true,
+  };
+
+  it('requires the tenant, auth, and enabled permissions bindings', () => {
+    expect(() => validateIngressBindings(bindings)).not.toThrow();
+    expect(() => validateIngressBindings({ ...bindings, tenantResolver: undefined })).toThrow('TenantResolver');
+    expect(() => validateIngressBindings({ ...bindings, httpAuth: undefined })).toThrow('httpAuth');
+    expect(() => validateIngressBindings({ ...bindings, permissions: undefined })).toThrow('PermissionsService');
+    expect(() => validateIngressBindings({ ...bindings, permissionsEnabled: undefined })).toThrow('PermissionsService');
+    expect(() => validateIngressBindings({ ...bindings, permissionsEnabled: false })).toThrow('PermissionsService');
+    expect(() => validateIngressBindings({ ...bindings, defaultAuthPolicyDisabled: true })).toThrow('authentication policy');
+  });
+
+  it('rejects missing, weak, repeated, and placeholder service credentials', () => {
+    for (const token of [
+      undefined,
+      '',
+      'short',
+      '0123456789abcdefghijklmnoPQRSTU',
+      'a'.repeat(48),
+      'replace-me-with-a-random-secret-for-production-123',
+      'abcdefghijklmnopqrstuvwxyz0123456789',
+    ]) {
+      expect(() => validateInternalServiceToken(token)).toThrow('internal service token');
+    }
+    const token = randomBytes(32).toString('base64url');
+    expect(validateInternalServiceToken(token)).toBe(token);
+  });
+});
 
 describe('resolveIngress', () => {
   it('returns a verified tenant and user principal', async () => {

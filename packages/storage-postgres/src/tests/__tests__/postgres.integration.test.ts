@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PostgresFinOpsLedgerStore,
+  PostgresRevisionCatalogStore,
   PostgresRunStore,
   migrate,
 } from '../../index.js';
@@ -161,6 +162,56 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
       .rejects.toMatchObject({ code: '42501' });
     await expect(ownerPool.query('INSERT INTO public.runs (run_id) VALUES ($1)', ['missing-tenant']))
       .rejects.toMatchObject({ code: '23502' });
+  });
+
+  it('lets the broker inspect tenant-scoped runs and write audit entries without bypassing RLS', async () => {
+    const privileges = await brokerPool.query<{
+      can_read_runs: boolean;
+      can_read_consents: boolean;
+      can_write_audit: boolean;
+      rolsuper: boolean;
+      rolbypassrls: boolean;
+    }>(
+      `SELECT has_table_privilege(current_user, 'public.runs', 'SELECT') AS can_read_runs,
+              has_table_privilege(current_user, 'public.oauth_consents', 'SELECT') AS can_read_consents,
+              has_table_privilege(current_user, 'public.audit_log', 'INSERT') AS can_write_audit,
+              rolsuper, rolbypassrls
+       FROM pg_roles WHERE rolname = current_user`,
+    );
+    expect(privileges.rows[0]).toMatchObject({
+      can_read_runs: true,
+      can_read_consents: true,
+      can_write_audit: true,
+      rolsuper: false,
+      rolbypassrls: false,
+    });
+    const invisible = await brokerPool.query(
+      'SELECT run_id FROM public.runs WHERE tenant_id = $1',
+      [tenantA],
+    );
+    expect(invisible.rows).toHaveLength(0);
+  });
+
+  it('registers revisions idempotently regardless of JSONB key ordering', async () => {
+    const store = new PostgresRevisionCatalogStore(appPool);
+    const revision = {
+      tenantRef: tenantA,
+      definitionId: `definition-${randomUUID()}`,
+      revision: 'v1',
+      handlersDigest: 'handlers',
+      manifestDigest: 'digest',
+      manifest: { z: 1, a: { y: 2, b: 3 } },
+      registeredAt: new Date().toISOString(),
+    };
+    await store.upsertRevision(revision);
+    await store.upsertRevision({
+      ...revision,
+      manifest: { a: { b: 3, y: 2 }, z: 1 },
+    });
+    await expect(store.upsertRevision({
+      ...revision,
+      manifest: { z: 2, a: { y: 2, b: 3 } },
+    })).rejects.toThrow('Revision identity is already bound to different manifest data');
   });
 
   it('rejects cross-tenant writes and tenant-scoped foreign-key mismatches', async () => {

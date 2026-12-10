@@ -5,6 +5,25 @@
 
 `@ai-crew-suite/execution-worker` is the standalone, out-of-process Temporal worker executable for **AI Crew Suite** (`SD-02` / `ADR-020`). It hosts the prebuilt V8-sandbox-safe workflow interpreter bundle, the boot-frozen Activity handler and capability registries, and the worker-side Zone D composition root across all environments (including local development against the external `workbench` Temporal container).
 
+## Local bootstrap
+
+Start the Backstage backend and Token Broker first, then run
+`NODE_ENV=development yarn workspace @ai-crew-suite/execution-worker start`.
+The worker requires `AI_CREW_SUITE_INTERNAL_SERVICE_TOKEN` to match the backend
+and `TOKEN_BROKER_INTERNAL_SERVICE_TOKEN` to match the broker. These values must
+be shared with their respective processes, not regenerated per terminal.
+`AI_CREW_SUITE_TENANT_ID` must match the backend (default `local`).
+`TEMPORAL_ADDRESS` defaults to `127.0.0.1:7233` and must be loopback;
+`TEMPORAL_NAMESPACE` defaults to `default`. The broker defaults to port `7010`
+and can be changed with `TOKEN_BROKER_PORT`. The worker listens for health
+checks on `127.0.0.1:7080` by default; `EXECUTION_WORKER_HEALTH_PORT` overrides
+that port.
+
+This development-only entrypoint registers the walking-skeleton fixture, not a
+general production workload. It uses pinned worker deployment versioning;
+starting it does not promote that version to receive new workflows. Trace
+export is disabled in this bootstrap until a redacting processor is available.
+
 ## Responsibilities
 
 - **Standalone `WorkerRuntimeConfig` & Fail-Fast Boot (`src/main.ts` — `CD-14` / `ADR-020` Q14 / `WB30` / `WB39`):**

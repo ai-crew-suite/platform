@@ -37,6 +37,7 @@ export interface ReauthVerificationActivityOptions {
   readonly tokenBrokerVerificationUrl: string;
   readonly authorizationEvaluateUrl: string;
   readonly internalServiceToken: string;
+  readonly tokenBrokerInternalServiceToken?: string;
   readonly fetchImpl?: typeof fetch;
 }
 
@@ -82,14 +83,14 @@ export function createReauthVerificationActivity(
       return { outcome: 'not_completed' };
     }
 
-    const headers = {
-      authorization: `Bearer ${options.internalServiceToken}`,
+    const headers = (token: string) => ({
+      authorization: `Bearer ${token}`,
       'content-type': 'application/json',
-      'x-ai-crew-service-token': options.internalServiceToken,
-    };
+      'x-ai-crew-service-token': token,
+    });
     const brokerResponse = await fetchImpl(options.tokenBrokerVerificationUrl, {
       method: 'POST',
-      headers,
+      headers: headers(options.tokenBrokerInternalServiceToken ?? options.internalServiceToken),
       redirect: 'error',
       body: JSON.stringify({
         runId: input.runId,
@@ -119,7 +120,7 @@ export function createReauthVerificationActivity(
     const principal = principalId(input.identity);
     const permissionResponse = await fetchImpl(options.authorizationEvaluateUrl, {
       method: 'POST',
-      headers,
+      headers: headers(options.internalServiceToken),
       redirect: 'error',
       body: JSON.stringify({
         tenantId: input.identity.tenantRef,

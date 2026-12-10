@@ -40,51 +40,54 @@ export interface InternalRouteDependencies {
 /** Creates exactly the two launch internal routes. */
 export function createInternalRouter(deps: InternalRouteDependencies): express.Router {
   const router = express.Router();
-  router.use(express.json({ limit: '1mb' }));
+  router.use('/internal/v1', (req, res, next) => {
+    void deps.verifyServiceAuth(req).then(verified => {
+      if (!verified) {
+        res.status(401).json({ code: 'UNAUTHENTICATED_SERVICE' });
+        return;
+      }
+      next();
+    }).catch(next);
+  });
+  router.use('/internal/v1', express.json({ limit: '1mb' }));
 
-  router.post('/internal/v1/revisions/register', async (req, res) => {
-    if (!await deps.verifyServiceAuth(req)) {
-      res.status(401).json({ code: 'UNAUTHENTICATED_SERVICE' });
-      return;
-    }
-    const body = req.body as {
-      tenantRef?: string;
-      manifest?: DefinitionManifest;
-      workerDeploymentIdentity?: unknown;
-    };
-    const manifest = body.manifest;
-    if (
-      !body.tenantRef ||
-      !manifest ||
-      !verifyDefinitionManifestDigest(manifest)
-    ) {
-      res.status(409).json({ code: 'REVISION_DIGEST_MISMATCH', registered: false });
-      return;
-    }
-    const record: RevisionRecord = {
-      tenantRef: body.tenantRef,
-      definitionId: manifest.definitionId,
-      revision: manifest.revision,
-      handlersDigest: manifest.handlersDigest,
-      manifestDigest: manifest.manifestDigest,
-      manifest: manifest as unknown as Readonly<Record<string, unknown>>,
-      registeredAt: new Date().toISOString(),
-    };
-    await deps.revisionStore.upsertRevision(record);
-    res.status(200).json({
-      registered: true,
-      definitionId: manifest.definitionId,
-      revision: manifest.revision,
-      manifestDigest: manifest.manifestDigest,
-      handlersDigest: manifest.handlersDigest,
-    });
+  router.post('/internal/v1/revisions/register', (req, res, next) => {
+    void (async () => {
+      const body = req.body as {
+        tenantRef?: string;
+        manifest?: DefinitionManifest;
+        workerDeploymentIdentity?: unknown;
+      };
+      const manifest = body.manifest;
+      if (
+        !body.tenantRef ||
+        !manifest ||
+        !verifyDefinitionManifestDigest(manifest)
+      ) {
+        res.status(409).json({ code: 'REVISION_DIGEST_MISMATCH', registered: false });
+        return;
+      }
+      const record: RevisionRecord = {
+        tenantRef: body.tenantRef,
+        definitionId: manifest.definitionId,
+        revision: manifest.revision,
+        handlersDigest: manifest.handlersDigest,
+        manifestDigest: manifest.manifestDigest,
+        manifest: manifest as unknown as Readonly<Record<string, unknown>>,
+        registeredAt: new Date().toISOString(),
+      };
+      await deps.revisionStore.upsertRevision(record);
+      res.status(200).json({
+        registered: true,
+        definitionId: manifest.definitionId,
+        revision: manifest.revision,
+        manifestDigest: manifest.manifestDigest,
+        handlersDigest: manifest.handlersDigest,
+      });
+    })().catch(next);
   });
 
   router.post('/internal/v1/authorize/evaluate', async (req, res) => {
-    if (!await deps.verifyServiceAuth(req)) {
-      res.status(401).json({ code: 'UNAUTHENTICATED_SERVICE' });
-      return;
-    }
     const body = req.body as {
       tenantId?: string;
       runId?: string;

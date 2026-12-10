@@ -11,6 +11,17 @@ organization:
   name: AI Crew Suite
 
 backend:
+  baseUrl: http://localhost:7007
+  listen:
+    port: 7007
+  database:
+    client: pg
+    connection:
+      host: ${POSTGRES_HOST:-127.0.0.1}
+      port: ${POSTGRES_PORT:-15432}
+      user: ${POSTGRES_USER:-workbench}
+      password: ${POSTGRES_PASSWORD}
+      database: ${POSTGRES_DB:-postgres_workbench}
   csp:
     connect-src: ["'self'", 'http:', 'https:']
 
@@ -49,6 +60,29 @@ scaffolder: {}
 
 permission:
   enabled: true
+
+auth:
+  environment: development
+  providers:
+    guest:
+      development:
+        dangerouslyAllowSignInWithoutUserInCatalog: ${AI_CREW_SUITE_ENABLE_GUEST_AUTH:-false}
+
+aiCrewSuite:
+  tenantId: ${AI_CREW_SUITE_TENANT_ID:-local}
+  internalServiceToken: ${AI_CREW_SUITE_INTERNAL_SERVICE_TOKEN}
+  postgres:
+    connectionString: 'postgres://${POSTGRES_USER:-workbench}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-127.0.0.1}:${POSTGRES_PORT:-15432}/${POSTGRES_DB:-postgres_workbench}'
+  temporal:
+    address: ${TEMPORAL_ADDRESS:-127.0.0.1:7233}
+    namespace: ${TEMPORAL_NAMESPACE:-default}
+    tls: ${TEMPORAL_TLS:-false}
+    allowInsecurePlaintext: ${TEMPORAL_ALLOW_INSECURE_PLAINTEXT:-true}
+  tokenBroker:
+    connectionLookupUrl: ${TOKEN_BROKER_CONNECTION_LOOKUP_URL:-http://127.0.0.1:7010/internal/v1/connections/lookup}
+    internalServiceToken: ${TOKEN_BROKER_INTERNAL_SERVICE_TOKEN}
+  observability:
+    otlpEndpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}
 
 mcpActions:
   name: 'AI Crew Suite MCP Actions'

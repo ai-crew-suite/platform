@@ -42,6 +42,7 @@ describe('execution worker Layer 1 fixture', () => {
       buildId: 'walking-v1',
       taskQueues: ['interpreter', 'act.capability'],
       healthPort: 8080,
+      tenantRef: 'tenant-a',
       revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
       internalServiceToken: 'internal-token',
       tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
@@ -55,6 +56,7 @@ describe('execution worker Layer 1 fixture', () => {
       buildId: 'walking-v1',
       taskQueues: ['interpreter', 'act.sandbox'],
       healthPort: 8080,
+      tenantRef: 'tenant-a',
       revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
       internalServiceToken: 'internal-token',
       tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
@@ -75,6 +77,7 @@ describe('execution worker boot and health contracts', () => {
     buildId: 'walking-v1',
     taskQueues: ['interpreter', 'act.capability'],
     healthPort: 8080,
+    tenantRef: 'tenant-a',
     revisionRegisterUrl: 'http://control/internal/v1/revisions/register',
     internalServiceToken: 'internal-token',
     tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
@@ -117,7 +120,8 @@ describe('execution worker boot and health contracts', () => {
           deploymentName: 'execution',
           buildId: 'walking-v1',
         },
-        manifests: [fixture.manifest],
+        tenantRef: 'tenant-a',
+        manifest: fixture.manifest,
       });
     } finally {
       vi.unstubAllGlobals();

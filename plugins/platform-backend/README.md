@@ -10,7 +10,7 @@ Per `SD-02` and `ADR-020`, the Backstage backend **never** embeds a Temporal wor
 ## Responsibilities
 
 - **Fail-Closed Ingress, `TenantResolver` & Anti-IDOR Enforcement (`src/auth/` — `CD-07` / `ADR-001` / `ADR-021` / `WB37`):**
-  - Enforces Backstage `httpAuth` and `PermissionsService` on every public route without `NODE_ENV`-based auth-bypass heuristics, distinguishing invalid/missing caller tokens (`401`) from upstream IdP/JWKS/`PermissionsService` outages (`503`).
+  - Requires Backstage `httpAuth` and an enabled `PermissionsService` at startup, without `NODE_ENV`-based bypasses. This binding check does not verify that a restrictive permission policy is installed.
   - Resolves `TenantRef` server-side via `TenantResolver` (ignoring caller-supplied tenant/user headers or body fields) and applies tenant-first anti-IDOR lookups (`3.7.PL-06`) before policy evaluation or resource counting.
 - **Admission, Advisory Schema Validation & Temporal Client Dispatch (`src/routes/` — `ADR-010` / `ADR-020` / `WB32` / `WB33`):**
   - Validates `POST /runs` inputs against the pinned `DefinitionManifest` JSON Schema (including iterative `__proto__` pre-parse rejection, `WB29`), checks `RevisionCatalogStore` servability against Temporal's live `Current`/`Ramping` Worker Deployment status, persists admission idempotency bindings (`(tenantId, principalId, idempotencyKey)`), and dispatches via `@ai-crew-suite/temporal-adapter/client` (`accepted_locally → dispatching → dispatch_confirmed` / `dispatch_outcome_unknown`).
@@ -18,8 +18,26 @@ Per `SD-02` and `ADR-020`, the Backstage backend **never** embeds a Temporal wor
 - **Cross-Process SSE Event Streaming (`ADR-010` / `RFC-006` / `WB24`):**
   - Streams authorized, Lane-2 redacted (`RedactionEngine`) `run_events` from PostgreSQL + `pg_notify` to Run Inspector subscribers with `Last-Event-ID` replay and `sequence_abandoned` boundary signaling.
 - **Closed Worker-Facing Internal API & Fixed Extension Points (`ADR-019` / `ADR-020` / `ADR-021`):**
-  - Exposes **only** the closed control-plane internal endpoints (`POST /internal/v1/revisions/register` for idempotent `DefinitionManifest` registration and `POST /internal/v1/authorize/evaluate` for live `PermissionsService` / Backstage capability evaluation), authenticated via workload mTLS or signed service JWT plus verified `(tenantId, runId)` run-record binding.
+  - Exposes the closed control-plane internal endpoints with a configured shared Bearer credential and a durable audit record for authentication failures. A shared credential is not a verified workload identity; mTLS and signed service JWT verification are not implemented here.
   - Registers **only** the two fixed Backstage extension points (`runtimeStoreExtensionPoint` and `AuditLogSink`, `CD-13` / `ADR-019` / `ADR-020`).
+
+## Ingress configuration
+
+Startup requires a non-blank `aiCrewSuite.tenantId`, an enabled `permission.enabled`,
+Backstage `httpAuth` and `PermissionsService`, and an enabled default Backstage
+authentication policy. It also requires `aiCrewSuite.internalServiceToken`, a
+randomly generated printable credential of at least 32 bytes. For example, generate
+one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`
+and supply it through a secret manager or environment-backed Backstage config. Do
+not commit the generated value. Configure the worker's `internalServiceToken` to
+the same value; it sends `Authorization: Bearer <token>`. Length, diversity and
+placeholder checks cannot prove randomness, so the credential must come from a
+cryptographically secure generator. These requirements apply in every environment.
+
+The shared credential authenticates internal HTTP requests only. It is not a
+Backstage service principal and cannot by itself authorize a re-consent operation
+that requires verified Backstage service credentials. Configure an appropriate
+verified identity integration before using that operation.
 
 ## Boundary Rules
 

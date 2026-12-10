@@ -13,14 +13,86 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { HttpAuthService, PermissionsService } from '@backstage/backend-plugin-api';
+import type { Request } from 'express';
 import type {
+  AuditLogSink,
   PrincipalRef,
   RunIdentity,
   TenantRef,
   TenantResolver,
   VerifiedCaller,
 } from '@ai-crew-suite/workflow-core';
-import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import { createAuditLogEntry, createTenantRef } from '@ai-crew-suite/workflow-core';
+
+/** Required trusted bindings and security settings for platform ingress. */
+export interface IngressBindings {
+  readonly tenantResolver?: TenantResolver;
+  readonly httpAuth?: Pick<HttpAuthService, 'credentials'>;
+  readonly permissions?: Pick<PermissionsService, 'authorize'>;
+  readonly permissionsEnabled?: boolean;
+  readonly defaultAuthPolicyDisabled?: boolean;
+}
+
+/** Rejects missing services and Backstage configurations that disable authorization. */
+export function validateIngressBindings(bindings: IngressBindings): void {
+  if (typeof bindings.tenantResolver?.resolve !== 'function') {
+    throw new Error('A TenantResolver is required');
+  }
+  if (typeof bindings.httpAuth?.credentials !== 'function') {
+    throw new Error('Backstage httpAuth is required');
+  }
+  if (typeof bindings.permissions?.authorize !== 'function' || bindings.permissionsEnabled !== true) {
+    throw new Error('An enabled Backstage PermissionsService is required');
+  }
+  if (bindings.defaultAuthPolicyDisabled) {
+    throw new Error('The Backstage default authentication policy must be enabled');
+  }
+}
+
+/**
+ * Validates the format of a randomly generated shared service credential.
+ * Length and diversity checks cannot establish the source's randomness.
+ */
+export function validateInternalServiceToken(token: string | undefined): string {
+  if (
+    !token ||
+    Buffer.byteLength(token, 'utf8') < 32 ||
+    !/^[\x21-\x7e]+$/.test(token) ||
+    new Set(token).size < 16 ||
+    /change.?me|replace.?me|your.?secret|placeholder|insecure|example|sample|dummy|development|test.?token|dev.?token|default|password|abcdefghijklmnopqrstuvwxyz|0123456789/i.test(token)
+  ) {
+    throw new Error('A randomly generated internal service token of at least 32 bytes is required');
+  }
+  return token;
+}
+
+/** Creates the worker-facing Bearer verifier and records rejected attempts durably. */
+export function createInternalServiceVerifier(options: {
+  readonly token: string;
+  readonly tenantRef: string;
+  readonly auditSink: AuditLogSink;
+}): (request: Request) => Promise<boolean> {
+  const expected = createHash('sha256')
+    .update(`Bearer ${validateInternalServiceToken(options.token)}`)
+    .digest();
+  return async request => {
+    const received = createHash('sha256')
+      .update(request.header('authorization') ?? '')
+      .digest();
+    if (timingSafeEqual(received, expected)) return true;
+
+    await options.auditSink.append(createAuditLogEntry({
+      tenantRef: options.tenantRef,
+      eventId: randomUUID(),
+      eventType: 'service.authentication.denied',
+      occurredAt: new Date().toISOString(),
+      payload: { reason: 'invalid_service_authentication' },
+    }));
+    return false;
+  };
+}
 
 /** HTTP failure produced while resolving or authorizing request identity. */
 export class IngressError extends Error {

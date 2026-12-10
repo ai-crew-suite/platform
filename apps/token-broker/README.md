@@ -5,6 +5,21 @@
 
 `@ai-crew-suite/token-broker` is the isolated **B2 Token Broker** service executable for **AI Crew Suite** (`ADR-015` / `ADR-021` Q5). It serves as the sole workload authorized to hold OAuth client secrets, Key Encryption Key (KEK) unwrap privileges, and optional encrypted user refresh-token custody—ensuring long-lived credentials and decryption rights never enter general capability-execution worker pods or the Backstage control plane.
 
+## Local bootstrap
+
+The local-only `yarn workspace @ai-crew-suite/token-broker start` command requires
+`NODE_ENV=development`, `TOKEN_BROKER_DATABASE_URL`,
+`TOKEN_BROKER_INTERNAL_SERVICE_TOKEN`, and a distinct
+`TOKEN_BROKER_BREAK_GLASS_TOKEN`. It listens on `127.0.0.1:7010` by default;
+set `TOKEN_BROKER_PORT` to choose another port. The database must already be
+migrated and the broker role must have access to its required tables.
+The connection must use the non-superuser `token_broker` PostgreSQL role
+without row-level-security bypass; an owner connection is not accepted.
+
+This bootstrap does **not** configure a credential exchange provider: it logs
+that limitation on startup and exchange attempts fail. Do not use it as a
+production broker or assume that a healthy listener can issue credentials.
+
 ## Responsibilities
 
 - **Authenticated Token Exchange API (`POST /internal/v1/tokens/exchange` — `ADR-020` Q13 / `ADR-021`):**

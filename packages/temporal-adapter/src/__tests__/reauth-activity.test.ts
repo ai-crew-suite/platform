@@ -54,10 +54,30 @@ describe('createReauthVerificationActivity', () => {
       connectionId: 'connection-1',
       providerInstanceId: 'github',
     });
+
     expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body))).toMatchObject({
       action: 'reauth.resume',
       principalId: 'user:user:default/alice',
       standing: 'named-user',
+    });
+  });
+
+  it('uses the broker credential only for the broker request', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ outcome: 'verified' })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authorized: true })));
+    const verify = createReauthVerificationActivity({
+      ...options,
+      tokenBrokerInternalServiceToken: 'broker-token',
+      fetchImpl,
+    });
+
+    await expect(verify(input)).resolves.toEqual({ outcome: 'verified' });
+    expect(fetchImpl.mock.calls[0]?.[1]?.headers).toMatchObject({
+      authorization: 'Bearer broker-token',
+    });
+    expect(fetchImpl.mock.calls[1]?.[1]?.headers).toMatchObject({
+      authorization: 'Bearer worker-token',
     });
   });
 

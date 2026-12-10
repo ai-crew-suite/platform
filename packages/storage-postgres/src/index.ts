@@ -1402,7 +1402,8 @@ export class PostgresRevisionCatalogStore implements RevisionCatalogStore {
         ],
       );
       const stored = await client.query(
-        `SELECT manifest_digest, manifest_json FROM public.revision_catalog
+        `SELECT manifest_digest, manifest_json = $5::jsonb AS manifest_matches
+         FROM public.revision_catalog
          WHERE tenant_id = $1 AND definition_id = $2 AND revision = $3
            AND handlers_digest = $4`,
         [
@@ -1410,13 +1411,14 @@ export class PostgresRevisionCatalogStore implements RevisionCatalogStore {
           revision.definitionId,
           revision.revision,
           revision.handlersDigest,
+          toJson(revision.manifest),
         ],
       );
       const row = stored.rows[0];
       if (
         row === undefined ||
         row['manifest_digest'] !== revision.manifestDigest ||
-        toJson(fromJson<unknown>(row['manifest_json'])) !== toJson(revision.manifest)
+        row['manifest_matches'] !== true
       ) {
         throw new Error('Revision identity is already bound to different manifest data');
       }

@@ -89,6 +89,16 @@ module.exports = {
       from: { path: '^plugins/platform-backend/src' },
       to: { path: '(^|/)(@temporalio/worker|execution-worker|handler-bundle)(/|$)' },
     },
+    {
+      name: 'backstage-host-no-worker-or-broker-imports',
+      severity: 'error',
+      comment:
+        'The Backstage host communicates with worker and broker processes through plugin contracts, not their implementations.',
+      from: { path: '^packages/backend/src' },
+      to: {
+        path: '^(@temporalio/worker|@ai-crew-suite/execution-worker|@ai-crew-suite/storage-postgres/broker|@ai-crew-suite/capability-adapter/broker)(/|$)',
+      },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },

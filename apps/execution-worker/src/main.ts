@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { fileURLToPath } from 'node:url';
 import { metrics } from '@opentelemetry/api';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
@@ -93,8 +94,11 @@ export interface WorkerRuntimeConfig {
   readonly buildId: string;
   readonly taskQueues: readonly string[];
   readonly healthPort: number;
+  readonly healthHost?: string;
+  readonly tenantRef: string;
   readonly revisionRegisterUrl: string;
   readonly internalServiceToken: string;
+  readonly tokenBrokerInternalServiceToken?: string;
   readonly tokenBrokerVerificationUrl: string;
   readonly authorizationEvaluateUrl: string;
   readonly workerShutdownGracePeriodMs?: number;
@@ -134,6 +138,9 @@ export function validateWorkerRuntimeConfig(
   }
   if (!config.revisionRegisterUrl?.trim() || !config.internalServiceToken?.trim()) {
     throw new TypeError('revision registration URL and service token are required');
+  }
+  if (!config.tenantRef?.trim()) {
+    throw new TypeError('tenantRef is required for manifest registration');
   }
   for (const [name, endpoint] of [
     ['tokenBrokerVerificationUrl', config.tokenBrokerVerificationUrl],
@@ -356,12 +363,14 @@ export async function registerManifest(
       'content-type': 'application/json',
       authorization: `Bearer ${config.internalServiceToken}`,
     },
+    signal: AbortSignal.timeout(10_000),
     body: JSON.stringify({
       workerDeploymentIdentity: {
         deploymentName: config.deploymentName,
         buildId: config.buildId,
       },
-      manifests: [manifest],
+      tenantRef: config.tenantRef,
+      manifest,
     }),
   });
   if (!response.ok) {
@@ -413,81 +422,133 @@ export async function startExecutionWorker(
   if (missingQueues.length > 0) {
     throw new TypeError(`Missing required manifest queues: ${missingQueues.join(',')}`);
   }
-  const otelSdk = installWorkerOtel(config);
   await registerManifest(config, fixture.manifest);
-
-  const temporal = validateTemporalConnectionConfig(config.temporal);
-  const connection = await NativeConnection.connect(
-    toNativeConnectionOptions(temporal) as Parameters<typeof NativeConnection.connect>[0],
-  );
-  const workflowBundle = await bundleWorkflowCode({
-    workflowsPath: import.meta.resolve('@ai-crew-suite/temporal-adapter/workflow'),
-  });
-  const verifyReauthActivity = ports.reauthVerification
-    ? ports.reauthVerification.verify.bind(ports.reauthVerification)
-    : createReauthVerificationActivity({
-      tokenBrokerVerificationUrl: config.tokenBrokerVerificationUrl,
-      authorizationEvaluateUrl: config.authorizationEvaluateUrl,
-      internalServiceToken: config.internalServiceToken,
+  const otelSdk = installWorkerOtel(config);
+  let connection: NativeConnection | undefined;
+  const workers: Worker[] = [];
+  try {
+    const temporal = validateTemporalConnectionConfig(config.temporal);
+    connection = await NativeConnection.connect(
+      toNativeConnectionOptions(temporal) as Parameters<typeof NativeConnection.connect>[0],
+    );
+    const workflowBundle = await bundleWorkflowCode({
+      workflowsPath: fileURLToPath(import.meta.resolve('@ai-crew-suite/temporal-adapter/workflow')),
     });
-  const activities = {
-    executeStepActivity: createStepActivity(
-      fixture.manifest.handlersDigest,
-      fixture.handlers.stepHandlers as unknown as Record<
-        string,
-        (input: unknown) => unknown | Promise<unknown>
-      >,
-    ),
-    evaluateChoiceActivity: createChoiceActivity(
-      fixture.manifest.handlersDigest,
-      fixture.handlers.branchHandlers as unknown as Record<
-        string,
-        (state: unknown) => boolean | Promise<boolean>
-      >,
-    ),
-    migrateStateActivity: createMigrationActivity(
-      fixture.manifest.handlersDigest,
-      fixture.handlers.migrationHandlers,
-    ),
-    verifyReauthActivity,
-    activityInfo,
-  };
-  const workers = await Promise.all(config.taskQueues.map(async taskQueue =>
-    Worker.create({
-      connection,
-      namespace: config.namespace,
-      taskQueue,
-      ...(taskQueue === 'interpreter' ? { workflowBundle } : {}),
-      activities,
-      shutdownGraceTime: config.workerShutdownGracePeriodMs,
-      versioningBehavior: VersioningBehavior.PINNED,
-    } as unknown as Parameters<typeof Worker.create>[0]),
-  ));
-  const worker = workers[config.taskQueues.indexOf('interpreter')];
-  if (!worker) {
-    throw new TypeError('An interpreter task queue worker is required');
-  }
+    const verifyReauthActivity = ports.reauthVerification
+      ? ports.reauthVerification.verify.bind(ports.reauthVerification)
+      : createReauthVerificationActivity({
+        tokenBrokerVerificationUrl: config.tokenBrokerVerificationUrl,
+        authorizationEvaluateUrl: config.authorizationEvaluateUrl,
+        internalServiceToken: config.internalServiceToken,
+        tokenBrokerInternalServiceToken: config.tokenBrokerInternalServiceToken,
+      });
+    const activities = {
+      executeStepActivity: createStepActivity(
+        fixture.manifest.handlersDigest,
+        fixture.handlers.stepHandlers as unknown as Record<
+          string,
+          (input: unknown) => unknown | Promise<unknown>
+        >,
+      ),
+      evaluateChoiceActivity: createChoiceActivity(
+        fixture.manifest.handlersDigest,
+        fixture.handlers.branchHandlers as unknown as Record<
+          string,
+          (state: unknown) => boolean | Promise<boolean>
+        >,
+      ),
+      migrateStateActivity: createMigrationActivity(
+        fixture.manifest.handlersDigest,
+        fixture.handlers.migrationHandlers,
+      ),
+      verifyReauthActivity,
+      activityInfo,
+    };
+    for (const taskQueue of config.taskQueues) {
+      workers.push(await Worker.create({
+        connection,
+        namespace: config.namespace,
+        taskQueue,
+        ...(taskQueue === 'interpreter' ? { workflowBundle } : {}),
+        activities,
+        shutdownGraceTime: config.workerShutdownGracePeriodMs,
+        workerDeploymentOptions: {
+          version: {
+            deploymentName: config.deploymentName,
+            buildId: config.buildId,
+          },
+          useWorkerVersioning: true,
+          defaultVersioningBehavior: VersioningBehavior.PINNED,
+        },
+      }));
+    }
+    const worker = workers[config.taskQueues.indexOf('interpreter')];
+    if (!worker) {
+      throw new TypeError('An interpreter task queue worker is required');
+    }
 
-  const health = new WorkerHealth(config.healthPort);
-  await health.start();
-  let shutdownPromise: Promise<void> | undefined;
-  const shutdown = (): Promise<void> => {
-    if (shutdownPromise) return shutdownPromise;
-    health.setNotReady();
-    shutdownPromise = (async () => {
-      await Promise.all(workers.map(candidate => candidate.shutdown()));
-      await health.stop();
-      await otelSdk.shutdown();
-    })();
-    return shutdownPromise;
-  };
-  process.once('SIGTERM', () => {
-    void shutdown();
-  });
+    const health = new WorkerHealth(config.healthPort, config.healthHost);
+    await health.start();
+    const running = workers.map(candidate => candidate.run());
+    let shutdownPromise: Promise<void> | undefined;
+    const shutdown = (): Promise<void> => {
+      if (shutdownPromise) return shutdownPromise;
+      health.setNotReady();
+      shutdownPromise = (async () => {
+        for (const candidate of workers) {
+          if (candidate.getState() === 'RUNNING') candidate.shutdown();
+        }
+        const results = await Promise.allSettled(running);
+        await health.stop();
+        await connection?.close();
+        await otelSdk.shutdown();
+        process.removeListener('SIGTERM', onSignal);
+        process.removeListener('SIGINT', onSignal);
+        const failures = results.filter(result => result.status === 'rejected');
+        if (failures.length) {
+          throw new AggregateError(failures.map(failure => failure.reason), 'Worker polling failed');
+        }
+      })();
+      return shutdownPromise;
+    };
+    const reportShutdownFailure = (error: unknown) => {
+      console.error('Execution worker shutdown failed', error);
+      process.exitCode = 1;
+    };
+    const onSignal = () => {
+      void shutdown().catch(reportShutdownFailure);
+    };
+    process.once('SIGTERM', onSignal);
+    process.once('SIGINT', onSignal);
+    void Promise.race(running).then(
+      () => shutdown(),
+      () => shutdown(),
+    ).catch(reportShutdownFailure);
 
-  for (const candidate of workers) {
-    void candidate.run();
+    health.setReady();
+    return { worker, workers: Object.freeze(workers), health };
+  } catch (error) {
+    const draining = workers.map(candidate => {
+      const running = candidate.run();
+      candidate.shutdown();
+      return running;
+    });
+    const cleanup = await Promise.allSettled([
+      ...draining,
+      otelSdk.shutdown(),
+    ]);
+    try {
+      await connection?.close();
+    } catch (closeError) {
+      cleanup.push({ status: 'rejected', reason: closeError });
+    }
+    const failures = cleanup.filter(result => result.status === 'rejected');
+    if (failures.length) {
+      throw new AggregateError(
+        [error, ...failures.map(failure => failure.reason)],
+        'Execution worker startup and cleanup failed',
+      );
+    }
+    throw error;
   }
-  health.setReady();
-  return { worker, workers: Object.freeze(workers), health };
 }

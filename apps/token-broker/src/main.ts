@@ -445,6 +445,7 @@ export function createTokenBrokerApp(options: {
 /** Starts the B2 broker listener and never initializes a Temporal poller. */
 export async function startTokenBroker(options: {
   readonly config: TokenBrokerRuntimeConfig;
+  readonly host?: string;
   readonly pool?: PgPool;
   readonly runStore: RunStore & {
     readonly findRun?: (tenantRef: TenantRef, runId: string) => Promise<RunRecord | undefined>;
@@ -462,7 +463,9 @@ export async function startTokenBroker(options: {
     options.authenticateWorkload !== undefined,
   );
   return await new Promise<Server>((resolve, reject) => {
-    const server = app.listen(config.port, () => resolve(server));
+    const server = options.host
+      ? app.listen(config.port, options.host, () => resolve(server))
+      : app.listen(config.port, () => resolve(server));
     server.once('error', reject);
   });
 }
