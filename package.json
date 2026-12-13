@@ -44,7 +44,6 @@
     "@backstage/cli-module-new": "backstage:^",
     "@backstage/config": "backstage:^",
     "@changesets/cli": "catalog:dev",
-    "@playwright/test": "catalog:dev",
     "@standard-schema/spec": "catalog:dev",
     "@types/node": "catalog:dev",
     "@typescript-eslint/eslint-plugin": "catalog:dev",

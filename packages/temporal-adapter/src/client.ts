@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright 2026 The AI Crew Suite Authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,8 +18,7 @@ import { Client, Connection } from '@temporalio/client';
 import { VersioningBehavior } from '@temporalio/common';
 import type { RunIdentity, RunStore } from '@ai-crew-suite/workflow-core';
 import type { DefinitionRef } from '@ai-crew-suite/workflow-core';
-import type { ValidatedTemporalConnection } from './connection.js';
-import { toClientConnectionOptions } from './connection.js';
+import { toClientConnectionOptions, type ValidatedTemporalConnection } from './connection.js';
 
 /** Inputs for admission and pinned dispatch of one run. */
 export interface StartRunInput {

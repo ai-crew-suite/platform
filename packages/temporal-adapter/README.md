@@ -31,6 +31,13 @@ Per `ADR-019`, `ADR-020`, `WB30`, and `3.7.PL-17`:
 | `@ai-crew-suite/temporal-adapter/workflow` | Temporal Webpack workflow bundler (`apps/execution-worker`) | Pure deterministic V8 sandbox bundle ONLY. Must **never** import Node.js I/O (`fs`, `net`, `crypto`, `process.env`), database drivers, secret resolvers, or provider SDKs; gated by `activityInfo()` smoke test before promotion (`WB30`). |
 | `@ai-crew-suite/temporal-adapter/worker` | `apps/execution-worker` (Zone D) | Activity wrappers, Lane 3 interceptors, and worker runtime helpers. |
 
+## Temporal SDK Dependencies
+
+This package supplies Temporal 1.28's runtime peer dependencies: `long ^5.3.2`
+and `protobufjs ^8.7.1`. Keep these compatible when upgrading the SDK.
+Without them, client imports can resolve an unrelated protobufjs 7 installation
+and fail with `Cannot find module 'protobufjs/ext/protojson'` before tests run.
+
 ## Related Specifications
 
 - **Master Plan:** `docs/implementation/00-IMPLEMENTATION-PLAN.md` (§1, Layer 1, Workstream `W02`, Layer 3 `S2` & `WB18`)
