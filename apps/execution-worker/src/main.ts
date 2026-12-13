@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { metrics, trace } from '@opentelemetry/api';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
@@ -21,21 +22,44 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { NativeConnection, Worker, bundleWorkflowCode } from '@temporalio/worker';
 import { VersioningBehavior } from '@temporalio/common';
 import {
+  activityInfo as temporalActivityInfo,
+  cancellationSignal,
+} from '@temporalio/activity';
+import {
+  RedactionEngine,
+  compileGoalRevision,
+  executeStreamingStep,
   createAgentContext,
   createWorkflow,
   freezeCapabilityRegistry,
   freezeSlashPromptRegistry,
+  projectStreamingChunk,
+  reconcileGoalIteration,
   promptProvenanceTelemetry,
+  validateAndMergeStateDelta,
 } from '@ai-crew-suite/workflow-core';
 import type {
+  AgentContext,
   AgentContextPorts,
   DefinitionManifest,
+  JsonObject,
+  JsonValue,
   PromptProvenance,
   RunIdentity,
   RunStore,
+  ReconcileGoalIterationInput,
+  GoalContract,
+  GoalReconciliationSpec,
   SlashPromptDeclaration,
+  StreamingStepDeclaration,
   WorkflowCompileResult,
 } from '@ai-crew-suite/workflow-core';
+import type {
+  ArtifactSink as MemoryArtifactSink,
+  PgVectorChunkInput,
+  PgVectorScope,
+  PgVectorStore,
+} from '@ai-crew-suite/memory-adapter';
 import {
   validateTemporalConnectionConfig,
   toNativeConnectionOptions,
@@ -101,6 +125,30 @@ export interface WorkerRuntimePorts {
   ) => void;
   readonly capabilityRegistry?: readonly string[];
   readonly slashPromptRegistry?: readonly SlashPromptDeclaration[];
+  readonly streaming?: {
+    emit(event: JsonObject): void | Promise<void>;
+    readonly attempt?: number;
+    readonly signal?: AbortSignal;
+    readonly nowIso?: () => string;
+  };
+  readonly vector?: {
+    resolve(store: string, embeddingProfile: string): PgVectorStore;
+    embed(
+      embeddingProfile: string,
+      values: readonly string[],
+      input: {
+        readonly identity: RunIdentity;
+        readonly runId: string;
+        readonly operationRef: string;
+      },
+    ): Promise<readonly (readonly number[])[]>;
+    readonly scope?: (
+      identity: RunIdentity,
+      runId: string,
+      store: string,
+    ) => PgVectorScope;
+    readonly artifactSink?: Pick<MemoryArtifactSink, 'put' | 'publish'>;
+  };
 }
 
 export const WORKER_DRAIN_GRACE_MS = 25_000;
@@ -425,7 +473,10 @@ function requiredQueuesForManifest(manifest: DefinitionManifest): ReadonlySet<st
       const kind = node.config?.['kind'];
       queues.add(kind === 'reasoning'
         ? 'act.reasoning'
-        : kind === 'capability'
+        : kind === 'capability' ||
+            kind === 'vector_search' ||
+            kind === 'vector_upsert' ||
+            kind === 'goal_reconcile'
           ? 'act.capability'
           : 'act.light');
     }
@@ -452,6 +503,48 @@ export function createWorkerActivities(
   fixture: WorkflowCompileResult,
   ports: WorkerRuntimePorts = {},
 ): Readonly<Record<string, unknown>> {
+  const vectorReceipts = new Map<string, Promise<JsonObject>>();
+  const redaction = new RedactionEngine();
+  type WorkerStepInput = Parameters<ReturnType<typeof createStepActivity>>[0];
+  const stepAdapter = {
+    matches: (input: WorkerStepInput) =>
+      input['kind'] === 'streaming' ||
+      input['kind'] === 'vector_search' ||
+      input['kind'] === 'vector_upsert' ||
+      input['kind'] === 'goal_reconcile',
+    execute: async (
+      input: WorkerStepInput,
+      handler: ((...args: readonly unknown[]) => unknown) | undefined,
+      args: unknown,
+      _secondaryArgs: readonly unknown[] | undefined,
+      context: AgentContext | undefined,
+    ) => {
+      if (input.kind === 'streaming') {
+        if (!handler) throw new TypeError('STREAMING_HANDLER_UNAVAILABLE');
+        return executeStreamingWorkerStep(
+          fixture,
+          ports,
+          redaction,
+          input,
+          handler,
+          args,
+          context,
+        );
+      }
+      if (input.kind === 'vector_search' || input.kind === 'vector_upsert') {
+        return executeVectorWorkerStep(
+          ports,
+          input,
+          args,
+          vectorReceipts,
+        );
+      }
+      if (input.kind === 'goal_reconcile') {
+        return executeGoalWorkerStep(fixture, input, args);
+      }
+      return handler?.(args, context);
+    },
+  };
   return Object.freeze({
     executeStepActivity: createStepActivity(
       fixture.manifest.handlersDigest,
@@ -463,7 +556,11 @@ export function createWorkerActivities(
         executionHooks: fixture.handlers.executionHooks,
         provenanceSink: provenance =>
           emitPromptProvenanceTelemetry(provenance, ports.promptProvenanceObserver),
-        contextFactory: identity => createAgentContext(identity, ports.agentContext),
+        contextFactory: identity => bindWorkerHelpers(
+          createAgentContext(identity, ports.agentContext),
+          fixture.handlers.helpers,
+        ),
+        adapter: stepAdapter,
       },
     ),
     evaluateChoiceActivity: createChoiceActivity(
@@ -484,6 +581,385 @@ export function createWorkerActivities(
     checkpointMilestoneActivity: createCheckpointMilestoneActivity(ports.runStore),
     activityInfo,
   });
+}
+
+function executeGoalWorkerStep(
+  fixture: WorkflowCompileResult,
+  input: Parameters<ReturnType<typeof createStepActivity>>[0],
+  args: unknown,
+): JsonObject {
+  const payload = asJsonObject(args);
+  const projection = fixture.manifest.goalReconciliation;
+  const contract = projection?.['contract'];
+  const repairEntry = projection?.['repairEntry'];
+  const contractDigest = projection?.['contractDigest'];
+  const revision = projection?.['revision'];
+  if (
+    contract === null ||
+    typeof contract !== 'object' ||
+    Array.isArray(contract) ||
+    typeof repairEntry !== 'string' ||
+    typeof contractDigest !== 'string' ||
+    typeof revision !== 'string'
+  ) {
+    throw new TypeError('GOAL_REVISION_REQUIRED');
+  }
+  const compiled = compileGoalRevision({
+    contract: contract as unknown as GoalContract,
+    repairEntry,
+    approval: {
+      goalId: String(projection?.['goalId'] ?? ''),
+      revision,
+      contractDigest,
+      canonicalContract: contract as unknown as GoalContract,
+    },
+  } satisfies GoalReconciliationSpec);
+  const result = reconcileGoalIteration({
+    ...payload,
+    revision: compiled,
+  } as unknown as ReconcileGoalIterationInput);
+  return Object.freeze({
+    [input.nodeId]: result.state as unknown as JsonValue,
+  });
+}
+
+function bindWorkerHelpers(
+  context: AgentContext,
+  rawHelpers: Readonly<Record<string, (...args: readonly never[]) => unknown>>,
+): AgentContext {
+  let enhanced: AgentContext & { readonly helpers: Readonly<Record<string, unknown>> };
+  const helpers = Object.fromEntries(Object.entries(rawHelpers).map(([name, raw]) => [
+    name,
+    (...args: readonly unknown[]) =>
+      (raw as (context: AgentContext, ...values: readonly unknown[]) => unknown)(
+        enhanced,
+        ...args,
+      ),
+  ]));
+  enhanced = Object.freeze({
+    ...context,
+    helpers: Object.freeze(helpers),
+  }) as AgentContext & { readonly helpers: Readonly<Record<string, unknown>> };
+  return enhanced;
+}
+
+async function executeStreamingWorkerStep(
+  fixture: WorkflowCompileResult,
+  ports: WorkerRuntimePorts,
+  redaction: RedactionEngine,
+  input: Parameters<ReturnType<typeof createStepActivity>>[0],
+  handler: (...args: readonly unknown[]) => unknown,
+  args: unknown,
+  context: unknown,
+): Promise<unknown> {
+  const serialized = input.stepConfig?.['streaming'];
+  if (serialized === null || typeof serialized !== 'object' || Array.isArray(serialized)) {
+    throw new TypeError('STREAMING_DECLARATION_REQUIRED');
+  }
+  const declaration = deserializeStreamingDeclaration(serialized as JsonObject);
+  if (input.handlersDigest !== fixture.manifest.handlersDigest) {
+    throw new TypeError('REVISION_UNAVAILABLE');
+  }
+  const attempt = ports.streaming?.attempt ?? temporalActivityInfo().attempt;
+  const signal = ports.streaming?.signal ?? cancellationSignal();
+  const execution = await executeStreamingStep(
+    args,
+    (state, stream) =>
+      handler(state, context, stream) as unknown,
+    {
+      attempt,
+      stepId: input.nodeId,
+      declaration,
+      signal,
+      redact: delta => redaction.redact(delta).value as JsonValue,
+      validateFinal: result => {
+        const merged = validateAndMergeStateDelta(
+          args,
+          result,
+          declaration.finalResultSchema,
+        );
+        return merged;
+      },
+      ...(ports.streaming === undefined
+        ? {}
+        : {
+            emitter: {
+              emit: async (stepId, chunk) => {
+                await ports.streaming!.emit(projectStreamingChunk(stepId, chunk, {
+                  tenantRef: input.identity.tenantRef,
+                  runId: input.runId ?? 'unknown',
+                  logicalRunId: input.runId ?? 'unknown',
+                  timestampIso: ports.streaming?.nowIso?.() ?? new Date().toISOString(),
+                }));
+              },
+            },
+          }),
+    },
+  );
+  return execution.final;
+}
+
+async function executeVectorWorkerStep(
+  ports: WorkerRuntimePorts,
+  input: Parameters<ReturnType<typeof createStepActivity>>[0],
+  args: unknown,
+  receipts: Map<string, Promise<JsonObject>>,
+): Promise<JsonObject> {
+  const spec = input.stepConfig;
+  if (!ports.vector || !spec) throw new TypeError('VECTOR_ACTIVITY_PORT_UNBOUND');
+  const store = stringField(spec, 'store');
+  const embeddingProfile = stringField(spec, 'embeddingProfile');
+  const vectorStore = ports.vector.resolve(store, embeddingProfile);
+  const scope = ports.vector.scope?.(input.identity, input.runId ?? '', store) ??
+    defaultVectorScope(input.identity);
+  if (scope.tenantId !== input.identity.tenantRef || !input.runId) {
+    throw new TypeError('VECTOR_TENANT_SCOPE_MISMATCH');
+  }
+  rejectVectorScopeOverrides(spec);
+  rejectVectorScopeOverrides(args);
+
+  if (input.kind === 'vector_search') {
+    const payload = asJsonObject(args);
+    const query = stringField(payload, 'query');
+    const topK = spec['topK'] ?? 5;
+    if (!Number.isSafeInteger(topK) || Number(topK) < 1 || Number(topK) > 100) {
+      throw new RangeError('VECTOR_TOP_K_OUT_OF_RANGE');
+    }
+    const [embedding] = await ports.vector.embed(
+      embeddingProfile,
+      [query],
+      { identity: input.identity, runId: input.runId, operationRef: input.operationRef },
+    );
+    if (!embedding) throw new TypeError('VECTOR_EMBEDDING_REQUIRED');
+    const results = await vectorStore.search(
+      scope,
+      store,
+      { text: query, embedding },
+      Number(topK),
+    );
+    const filtered = filterVectorResults(results, spec['filter']);
+    const projected = await projectVectorResult(
+      ports,
+      input.identity,
+      input.runId,
+      {
+        results: filtered.map(result => Object.freeze({
+          chunkId: result.chunkId,
+          sourceId: result.sourceId,
+          sourceRevision: result.sourceRevision,
+          text: result.text,
+          projectionVersion: result.projectionVersion,
+          ordinality: result.ordinality,
+          score: result.score,
+        })),
+      },
+    );
+    return { [input.nodeId]: projected };
+  }
+
+  const existing = receipts.get(input.operationRef);
+  if (existing) return existing;
+  const receipt = (async () => {
+    const values = spec['values'];
+    if (!Array.isArray(values) || values.length === 0) {
+      throw new TypeError('VECTOR_UPSERT_VALUES_REQUIRED');
+    }
+    const candidates = values.map((value, index) =>
+      parseVectorChunkValue(value, store, embeddingProfile, input.operationRef, index));
+    const embeddings = await ports.vector!.embed(
+      embeddingProfile,
+      candidates.map(value => value.text),
+      { identity: input.identity, runId: input.runId!, operationRef: input.operationRef },
+    );
+    if (embeddings.length !== candidates.length) {
+      throw new TypeError('VECTOR_EMBEDDING_COUNT_MISMATCH');
+    }
+    const chunks = candidates.map((value, index): PgVectorChunkInput => ({
+      ...value,
+      embedding: embeddings[index]!,
+    }));
+    await vectorStore.upsert(scope, store, chunks);
+    return Object.freeze({
+      [input.nodeId]: Object.freeze({
+        upserted: chunks.length,
+        idempotencyKey: input.operationRef,
+      }),
+    });
+  })();
+  receipts.set(input.operationRef, receipt);
+  return receipt;
+}
+
+async function projectVectorResult(
+  ports: WorkerRuntimePorts,
+  identity: RunIdentity,
+  runId: string,
+  value: JsonObject,
+): Promise<JsonObject> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  if (bytes.byteLength < 512 * 1024) {
+    return value;
+  }
+  const sink = ports.vector?.artifactSink;
+  if (!sink) throw new TypeError('VECTOR_ARTIFACT_SINK_UNBOUND');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const metadata = await sink.put({
+    sha256,
+    byteLength: bytes.byteLength,
+    tenantRef: identity.tenantRef,
+    runId,
+    contentType: 'application/json',
+    bytes,
+  });
+  const artifact = await sink.publish(identity.tenantRef, runId, metadata.sha256);
+  if (!artifact) throw new TypeError('VECTOR_ARTIFACT_PUBLICATION_FAILED');
+  return Object.freeze({
+    kind: 'artifact',
+    artifact: Object.freeze({
+      sha256: artifact.sha256,
+      byteLength: artifact.byteLength,
+      tenantRef: artifact.tenantRef,
+      runId: artifact.runId,
+      contentType: artifact.contentType,
+    }),
+  });
+}
+
+function deserializeStreamingDeclaration(
+  value: JsonObject,
+): StreamingStepDeclaration {
+  const delivery = value['delivery'];
+  const partialOnFailure = value['partialOnFailure'];
+  const finalResultSchema = value['finalResultSchema'];
+  const handlerRef = value['handlerRef'];
+  const attempt = value['attempt'] ?? 1;
+  const seq = value['seq'] ?? 1;
+  if (
+    (delivery !== 'hybrid' && delivery !== 'live-only') ||
+    (partialOnFailure !== 'discard' && partialOnFailure !== 'expose-incomplete') ||
+    finalResultSchema === null ||
+    typeof finalResultSchema !== 'object' ||
+    Array.isArray(finalResultSchema) ||
+    typeof handlerRef !== 'string' ||
+    !Number.isSafeInteger(attempt) ||
+    Number(attempt) < 1 ||
+    !Number.isSafeInteger(seq) ||
+    Number(seq) < 1
+  ) {
+    throw new TypeError('INVALID_STREAMING_DECLARATION');
+  }
+  const replayRetentionCeiling = value['replayRetentionCeiling'];
+  return Object.freeze({
+    delivery,
+    partialOnFailure,
+    finalResultSchema: finalResultSchema as StreamingStepDeclaration['finalResultSchema'],
+    handlerRef,
+    attempt: Number(attempt),
+    seq: Number(seq),
+    ...(replayRetentionCeiling === undefined
+      ? {}
+      : { replayRetentionCeiling: Number(replayRetentionCeiling) }),
+  });
+}
+
+function defaultVectorScope(identity: RunIdentity): PgVectorScope {
+  const principalId = identity.initiator.kind === 'user'
+    ? identity.initiator.entityRef
+    : identity.initiator.servicePrincipalId;
+  return Object.freeze({
+    tenantId: identity.tenantRef,
+    principalId,
+    acl: Object.freeze([principalId]),
+  });
+}
+
+function rejectVectorScopeOverrides(value: unknown): void {
+  if (value === null || typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value)) {
+    if (['tenantId', 'tenantRef', 'principalId', 'principalRef', 'acl']
+      .includes(key)) {
+      throw new TypeError('VECTOR_SCOPE_OVERRIDE_FORBIDDEN');
+    }
+    rejectVectorScopeOverrides(child);
+  }
+}
+
+function filterVectorResults(
+  results: Awaited<ReturnType<PgVectorStore['search']>>,
+  filter: JsonValue | undefined,
+): Awaited<ReturnType<PgVectorStore['search']>> {
+  if (filter === undefined) return results;
+  if (filter === null || typeof filter !== 'object' || Array.isArray(filter)) {
+    throw new TypeError('VECTOR_FILTER_INVALID');
+  }
+  rejectVectorScopeOverrides(filter);
+  const supported = new Set([
+    'chunkId',
+    'sourceId',
+    'sourceRevision',
+    'ordinality',
+  ]);
+  return results.filter(result => Object.entries(filter).every(([key, expected]) => {
+    if (!supported.has(key)) throw new TypeError(`VECTOR_FILTER_FIELD_UNSUPPORTED:${key}`);
+    const actual = result[key as keyof typeof result];
+    return actual === expected;
+  }));
+}
+
+function parseVectorChunkValue(
+  value: unknown,
+  store: string,
+  embeddingProfile: string,
+  operationRef: string,
+  index: number,
+): Omit<PgVectorChunkInput, 'embedding'> {
+  const object = asJsonObject(value);
+  rejectVectorScopeOverrides(object);
+  const text = stringField(object, 'text');
+  const ordinalInput = object['ordinality'];
+  const ordinality = ordinalInput === undefined ? index : ordinalInput;
+  if (!Number.isSafeInteger(ordinality) || Number(ordinality) < 0) {
+    throw new TypeError('VECTOR_CHUNK_ORDINALITY_INVALID');
+  }
+  const metadata = object['metadata'];
+  if (
+    metadata !== undefined &&
+    (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata))
+  ) {
+    throw new TypeError('VECTOR_CHUNK_METADATA_INVALID');
+  }
+  return Object.freeze({
+    chunkId: typeof object['chunkId'] === 'string' && object['chunkId'].trim()
+      ? object['chunkId']
+      : createHash('sha256').update(`${operationRef}:${index}:${text}`).digest('hex'),
+    sourceId: typeof object['sourceId'] === 'string' && object['sourceId'].trim()
+      ? object['sourceId']
+      : store,
+    sourceRevision:
+      typeof object['sourceRevision'] === 'string' && object['sourceRevision'].trim()
+        ? object['sourceRevision']
+        : embeddingProfile,
+    text,
+    ordinality: Number(ordinality),
+    ...(metadata === undefined
+      ? {}
+      : { metadata: metadata as Readonly<Record<string, unknown>> }),
+  });
+}
+
+function asJsonObject(value: unknown): JsonObject {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError('Expected JSON object');
+  }
+  return value as JsonObject;
+}
+
+function stringField(value: JsonObject, field: string): string {
+  const fieldValue = value[field];
+  if (typeof fieldValue !== 'string' || !fieldValue.trim()) {
+    throw new TypeError(`${field} is required`);
+  }
+  return fieldValue;
 }
 
 /** Applies registered extension event transforms in deterministic order. */

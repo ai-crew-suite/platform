@@ -101,6 +101,7 @@ export interface ExecuteStepActivityInput {
   readonly kind?: string;
   readonly capability?: string;
   readonly reasoning?: JsonObject;
+  readonly stepConfig?: JsonObject;
   readonly operationRef: string;
   readonly identity: RunIdentity;
   readonly args: unknown;
@@ -226,7 +227,12 @@ const reasoningActivities = proxyActivities<InterpreterActivities>({
 });
 
 function activitiesFor(kind: unknown): InterpreterActivities {
-  if (kind === 'capability') return capabilityActivities;
+  if (
+    kind === 'capability' ||
+    kind === 'vector_search' ||
+    kind === 'vector_upsert' ||
+    kind === 'goal_reconcile'
+  ) return capabilityActivities;
   if (kind === 'reasoning') return reasoningActivities;
   return lightActivities;
 }
@@ -947,6 +953,16 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       handlersDigest: input.definitionRef.handlersDigest,
       nodeId: node.id,
       handlerRef: node.handlerRef,
+      ...(typeof node.config?.['kind'] === 'string'
+        ? { kind: node.config['kind'] }
+        : {}),
+      ...(typeof node.config?.['capability'] === 'string'
+        ? { capability: node.config['capability'] }
+        : {}),
+      ...(isJsonRecord(node.config?.['reasoning'])
+        ? { reasoning: node.config['reasoning'] as JsonObject }
+        : {}),
+      ...(node.config === undefined ? {} : { stepConfig: node.config }),
       operationRef: activityOperationKey,
       identity: input.identity,
       args: joinInput,

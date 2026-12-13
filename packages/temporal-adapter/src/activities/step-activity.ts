@@ -81,6 +81,16 @@ export interface StepActivityOptions {
   readonly contextFactory?: (
     identity: AgentContextIdentity & { readonly principal: PrincipalRef },
   ) => AgentContext;
+  readonly adapter?: {
+    matches(input: ExecuteStepActivityInput): boolean;
+    execute(
+      input: ExecuteStepActivityInput,
+      handler: StepHandlerRegistry[string] | undefined,
+      args: unknown,
+      secondaryArgs: readonly unknown[] | undefined,
+      context: AgentContext | undefined,
+    ): unknown | Promise<unknown>;
+  };
 }
 
 /** Serializable schedule tick request executed outside the workflow isolate. */
@@ -107,7 +117,15 @@ export function createStepActivity(
       );
     }
     const handler = frozen[input.handlerRef ?? input.nodeId] ?? frozen[input.nodeId];
-    if (!handler && input.kind !== 'capability' && input.kind !== 'reasoning') {
+    const adapter = options.adapter?.matches(input) === true
+      ? options.adapter
+      : undefined;
+    if (
+      !handler &&
+      adapter === undefined &&
+      input.kind !== 'capability' &&
+      input.kind !== 'reasoning'
+    ) {
       throw ApplicationFailure.nonRetryable(
         'REVISION_UNAVAILABLE',
         'RevisionUnavailable',
@@ -146,6 +164,9 @@ export function createStepActivity(
       );
     }
     const invoke = (): unknown | Promise<unknown> => {
+      if (adapter) {
+        return adapter.execute(input, handler, args, secondaryArgs, context);
+      }
       if (!handler) {
         if (input.kind === 'capability' && input.capability) {
           return context!.capability.dispatch(

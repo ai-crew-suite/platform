@@ -33,7 +33,10 @@ import type { PromptPack } from '../prompt/packs.js';
 import { validatePromptPack, computePromptPackDigest } from '../prompt/packs.js';
 import type { ScheduleDeclaration } from '../schedules/templates.js';
 import { compileScheduleTemplate } from '../schedules/templates.js';
-import type { StreamingStepDeclaration } from '../streaming/streaming.js';
+import type {
+  StreamingAttemptContext,
+  StreamingStepDeclaration,
+} from '../streaming/streaming.js';
 import type { GoalReconciliationSpec } from '../goals/reconciliation.js';
 import { compileGoalRevision } from '../goals/reconciliation.js';
 import type {
@@ -62,6 +65,42 @@ import type {
   SerializedGraphIR,
   StandardSchema,
 } from '../ir/schema.js';
+
+/** Replaces updated fields without losing the shape of the current path. */
+export type MergeWorkflowState<TCurrentState, TDelta> =
+  TCurrentState extends unknown
+    ? Omit<TCurrentState, keyof TDelta> & TDelta
+    : never;
+
+/** Removes the leading immutable AgentContext argument from a helper. */
+export type CurriedHelper<TFunction> =
+  TFunction extends (
+    context: DeepReadonly<AgentContext>,
+    ...args: infer TArguments
+  ) => infer TResult
+    ? (...args: TArguments) => TResult
+    : never;
+
+/** The call-site facade exposed as `context.helpers`. */
+export type CurriedHelpers<THelpers> = {
+  readonly [TKey in keyof THelpers]: CurriedHelper<THelpers[TKey]>;
+};
+
+/** A governed step context with its helper facade bound by the worker. */
+export type WorkflowStepContext<THelpers = Record<never, never>> =
+  DeepReadonly<AgentContext> & {
+    readonly helpers: CurriedHelpers<THelpers>;
+  };
+
+type HelperDictionaryConstraint<THelpers> = {
+  readonly [TKey in keyof THelpers]:
+    THelpers[TKey] extends (
+      context: DeepReadonly<AgentContext>,
+      ...args: never[]
+    ) => unknown
+      ? THelpers[TKey]
+      : never;
+};
 
 /** Deeply immutable state exposed to portable authoring callbacks. */
 export type DeepReadonly<TValue> = TValue extends readonly (infer TItem)[]
@@ -92,11 +131,12 @@ export interface StepSpec<
   TState,
   TInput = DeepReadonly<TState>,
   TDelta = Partial<TState>,
+  THelpers = Record<never, never>,
 > {
   readonly kind?: 'deterministic' | 'author' | 'capability' | 'reasoning';
   readonly handler?: (
     input: TInput,
-    context: AgentContext,
+    context: WorkflowStepContext<THelpers>,
   ) => TDelta | Promise<TDelta>;
   readonly handlerRef?: string;
   readonly capability?: string | { readonly name: string; readonly [key: string]: JsonValue };
@@ -110,6 +150,15 @@ export interface StepSpec<
   readonly checkpoint?: { readonly name: string; readonly data?: JsonValue };
   readonly metadata?: JsonObject;
   readonly [key: string]: unknown;
+}
+
+/** Serializable input contract emitted for registered goal reconciliation workers. */
+export interface GoalReconcileWorkerInput extends JsonObject {
+  readonly kind: 'goal_reconcile';
+  readonly goalId: string;
+  readonly goalRevision: string;
+  readonly contractDigest: string;
+  readonly repairEntry: string;
 }
 
 /** A closed exclusive-choice branch descriptor. */
@@ -230,6 +279,7 @@ export interface WorkerHandlerRegistry {
   readonly branchHandlers: Readonly<Record<string, (...args: readonly never[]) => unknown>>;
   readonly migrationHandlers: Readonly<Record<string, (...args: readonly never[]) => unknown>>;
   readonly scheduleHandlers: Readonly<Record<string, (...args: readonly never[]) => unknown>>;
+  readonly helpers: Readonly<Record<string, (...args: readonly never[]) => unknown>>;
   readonly executionHooks: readonly { readonly name: string; readonly wrapStep: StepWrapper }[];
   readonly eventHooks: readonly { readonly name: string; readonly transformEvent: EventTransformer }[];
   readonly steps: WorkerHandlerRegistry['stepHandlers'];
@@ -283,6 +333,7 @@ interface MutableBuilderState {
   readonly branchHandlers: Record<string, (...args: readonly never[]) => unknown>;
   readonly migrationHandlers: Record<string, (...args: readonly never[]) => unknown>;
   readonly scheduleHandlers: Record<string, (...args: readonly never[]) => unknown>;
+  helpers: Record<string, (...args: readonly never[]) => unknown>;
   executionHooks: WorkerHandlerRegistry['executionHooks'];
   eventHooks: WorkerHandlerRegistry['eventHooks'];
   readonly extensions: ExtensionManifestEntry[];
@@ -304,7 +355,6 @@ interface MutableBuilderState {
   storage?: JsonObject;
   resilience?: JsonObject;
   readonly terminalOutcomes: Map<string, JsonObject>;
-  helpers: JsonObject;
   lastNodeId: string;
   sealed: boolean;
 }
@@ -396,18 +446,33 @@ function compileHandlersDigest(
     }
     return supplied;
   }
-  const records = Object.keys(state.stepHandlers).sort().map(key => ({
-    ref: key,
-    kind: 'step',
-  })).concat(Object.keys(state.branchHandlers).sort().map(key => ({
-    ref: key,
-    kind: 'branch',
-  }))).concat(Object.keys(state.migrationHandlers).sort().map(key => ({
-    ref: key,
-    kind: 'migration',
-  })));
+  const records = new Map<string, { readonly ref: string; readonly kind: string }>();
+  for (const ref of Object.keys(state.stepHandlers)) {
+    records.set(ref, { ref, kind: 'step' });
+  }
+  for (const node of state.nodes) {
+    if (node.type === 'step' && !records.has(node.handlerRef)) {
+      records.set(node.handlerRef, {
+        ref: node.handlerRef,
+        kind: typeof node.config?.['kind'] === 'string'
+          ? node.config['kind']
+          : 'registered',
+      });
+    }
+  }
+  for (const ref of Object.keys(state.branchHandlers)) {
+    records.set(ref, { ref, kind: 'branch' });
+  }
+  for (const ref of Object.keys(state.migrationHandlers)) {
+    records.set(ref, { ref, kind: 'migration' });
+  }
+  for (const ref of Object.keys(state.helpers)) {
+    records.set(`helper:${ref}`, { ref: `helper:${ref}`, kind: 'helper' });
+  }
   return sha256Fallback({
-    records,
+    records: [...records.values()].sort((left, right) =>
+      left.ref.localeCompare(right.ref),
+    ),
     execution: state.executionHooks.map(hook => ({
       name: hook.name,
       category: 'execution',
@@ -436,7 +501,12 @@ function deepFreeze<TValue>(value: TValue): TValue {
  * Building is mutable only before compile; `.compile()` seals the builder and
  * returns a data-only manifest plus a worker-only handler registry.
  */
-export class WorkflowBuilder<TInput, TState> {
+export class WorkflowBuilder<
+  TInput,
+  TState,
+  TCurrentState = TState,
+  THelpers = Record<never, never>,
+> {
   private readonly state: MutableBuilderState;
   private readonly inputSchema: JsonSchema;
   private readonly stateSchema: JsonSchema;
@@ -474,6 +544,7 @@ export class WorkflowBuilder<TInput, TState> {
       branchHandlers: {},
       migrationHandlers: {},
       scheduleHandlers: {},
+      helpers: {},
       executionHooks: [],
       eventHooks: [],
       extensions: [],
@@ -489,7 +560,6 @@ export class WorkflowBuilder<TInput, TState> {
       agentDefinition: config.agentDefinition,
       streaming: [],
       terminalOutcomes: new Map(),
-      helpers: {},
       lastNodeId: '',
       sealed: false,
     };
@@ -511,9 +581,9 @@ export class WorkflowBuilder<TInput, TState> {
   public addStep<TDelta extends Partial<TState> = Partial<TState>>(
     id: string,
     spec:
-      | StepSpec<TState, DeepReadonly<TState>, TDelta>
-      | ((input: DeepReadonly<TState>) => TDelta | Promise<TDelta>),
-  ): WorkflowBuilder<TInput, TState & TDelta> {
+      | StepSpec<TState, DeepReadonly<TCurrentState>, TDelta, THelpers>
+      | ((input: DeepReadonly<TCurrentState>, context: WorkflowStepContext<THelpers>) => TDelta | Promise<TDelta>),
+  ): WorkflowBuilder<TInput, TState, MergeWorkflowState<TCurrentState, TDelta>, THelpers> {
     this.assertMutable();
     if (!id || this.state.nodes.some(node => node.id === id)) {
       throw new Error(`Step ID "${id}" must be non-empty and unique.`);
@@ -613,7 +683,12 @@ export class WorkflowBuilder<TInput, TState> {
     if (normalizedSpec.checkpoint) {
       this.checkpoint(normalizedSpec.checkpoint.name, normalizedSpec.checkpoint.data);
     }
-    return this as unknown as WorkflowBuilder<TInput, TState & TDelta>;
+    return this as unknown as WorkflowBuilder<
+      TInput,
+      TState,
+      MergeWorkflowState<TCurrentState, TDelta>,
+      THelpers
+    >;
   }
 
   /**
@@ -622,16 +697,16 @@ export class WorkflowBuilder<TInput, TState> {
   public addChoice<TBranchState = TState>(
     id: string,
     branches:
-      | readonly ChoiceBranch<TState>[]
+      | readonly ChoiceBranch<TCurrentState>[]
       | Readonly<
           Record<
             string,
-            | ((state: DeepReadonly<TState>) => boolean)
-            | ChoiceBranch<TState>
+            | ((state: DeepReadonly<TCurrentState>) => boolean)
+            | ChoiceBranch<TCurrentState>
           >
         >,
     options: ChoiceOptions = {},
-  ): WorkflowBuilder<TInput, TState & TBranchState> {
+  ): WorkflowBuilder<TInput, TState, TBranchState, THelpers> {
     this.assertMutable();
     if (!id || this.state.nodes.some(node => node.id === id)) {
       throw new Error(`Choice ID "${id}" must be non-empty and unique.`);
@@ -710,8 +785,16 @@ export class WorkflowBuilder<TInput, TState> {
     if (otherwise !== undefined) {
       this.addEdge(id, otherwise, 'otherwise');
     }
+    if (options.errorPolicy === 'continue' && options.errorRoute !== undefined) {
+      this.addEdge(id, options.errorRoute, 'error');
+    }
     this.state.lastNodeId = id;
-    return this as unknown as WorkflowBuilder<TInput, TState & TBranchState>;
+    return this as unknown as WorkflowBuilder<
+      TInput,
+      TState,
+      TBranchState,
+      THelpers
+    >;
   }
 
   /**
@@ -723,8 +806,19 @@ export class WorkflowBuilder<TInput, TState> {
     TJoin,
   >(
     id: string,
-    spec: ParallelForEachSpec<TState, TItem, TItemResult, TJoin>,
-  ): WorkflowBuilder<TInput, TState & { readonly results: readonly TItemResult[]; readonly join: TJoin }> {
+    spec: ParallelForEachSpec<TCurrentState, TItem, TItemResult, TJoin>,
+  ): WorkflowBuilder<
+    TInput,
+    TState,
+    MergeWorkflowState<
+      TCurrentState,
+      {
+        readonly results: readonly (TItemResult | undefined)[];
+        readonly join: TJoin;
+      }
+    >,
+    THelpers
+  > {
     this.assertMutable();
     if (!id || this.state.nodes.some(node => node.id === id)) {
       throw new Error(`Parallel-for-each ID "${id}" must be non-empty and unique.`);
@@ -755,6 +849,8 @@ export class WorkflowBuilder<TInput, TState> {
       itemPath: spec.itemPath,
       joinNodeId,
       config: {
+        itemHandlerRef: handlerRef,
+        joinHandlerRef: `parallel_join:${id}`,
         maxFanOutWidth: spec.maxFanOutWidth ?? 50,
         maxConcurrentCalls: spec.maxConcurrentCalls ?? 50,
         isolatedSnapshots: true,
@@ -780,10 +876,21 @@ export class WorkflowBuilder<TInput, TState> {
       this.addEdge(this.state.lastNodeId, id);
     }
     this.addEdge(id, joinNodeId, 'next');
+    if (spec.errorPolicy === 'continue' && spec.errorRoute !== undefined) {
+      this.addEdge(id, spec.errorRoute, 'error');
+    }
     this.state.lastNodeId = joinNodeId;
     return this as unknown as WorkflowBuilder<
       TInput,
-      TState & { readonly results: readonly TItemResult[]; readonly join: TJoin }
+      TState,
+      MergeWorkflowState<
+        TCurrentState,
+        {
+          readonly results: readonly (TItemResult | undefined)[];
+          readonly join: TJoin;
+        }
+      >,
+      THelpers
     >;
   }
 
@@ -844,9 +951,9 @@ export class WorkflowBuilder<TInput, TState> {
       readonly maxIterations?: number;
       readonly iterations?: number;
       readonly exitNodeId: string;
-      readonly predicate: (state: DeepReadonly<TState>) => boolean;
+      readonly predicate: (state: DeepReadonly<TCurrentState>) => boolean;
     },
-  ): this {
+  ): WorkflowBuilder<TInput, TState, TState, THelpers> {
     this.assertMutable();
     const maxIterations = spec.maxIterations ?? spec.iterations;
     if (maxIterations === undefined ||
@@ -883,7 +990,7 @@ export class WorkflowBuilder<TInput, TState> {
     this.addEdge(id, id, 'loop');
     this.addEdge(id, spec.exitNodeId, 'exit');
     this.state.lastNodeId = spec.exitNodeId;
-    return this;
+    return this as unknown as WorkflowBuilder<TInput, TState, TState, THelpers>;
   }
 
   /**
@@ -895,7 +1002,7 @@ export class WorkflowBuilder<TInput, TState> {
       readonly branches: readonly {
         readonly id: string;
         readonly handlerRef?: string;
-        readonly handler?: (state: DeepReadonly<TState>) => Partial<TState>;
+        readonly handler?: (state: DeepReadonly<TCurrentState>) => Partial<TState>;
         readonly resultSchema?: JsonSchema;
       }[];
       readonly merge: (results: Readonly<Record<string, Partial<TState>>>) => Partial<TState>;
@@ -955,9 +1062,18 @@ export class WorkflowBuilder<TInput, TState> {
    */
   public addStreamingStep<TDelta extends Partial<TState> = Partial<TState>>(
     id: string,
-    handler: (input: DeepReadonly<TState>) => TDelta | Promise<TDelta>,
+    handler: (
+      input: DeepReadonly<TCurrentState>,
+      context: WorkflowStepContext<THelpers>,
+      streaming: DeepReadonly<StreamingAttemptContext>,
+    ) => TDelta | Promise<TDelta>,
     options: Partial<StreamingStepDeclaration<TDelta>> = {},
-  ): WorkflowBuilder<TInput, TState & TDelta> {
+  ): WorkflowBuilder<
+    TInput,
+    TState,
+    MergeWorkflowState<TCurrentState, TDelta>,
+    THelpers
+  > {
     this.assertMutable();
     if (!id || this.state.nodes.some(node => node.id === id)) {
       throw new TypeError(`Streaming step ID "${id}" must be non-empty and unique.`);
@@ -965,7 +1081,9 @@ export class WorkflowBuilder<TInput, TState> {
     const declaration: StreamingStepDeclaration<TDelta> = Object.freeze({
       delivery: options.delivery ?? 'hybrid',
       partialOnFailure: options.partialOnFailure ?? 'discard',
-      replayRetentionCeiling: options.replayRetentionCeiling,
+      ...(options.replayRetentionCeiling === undefined
+        ? {}
+        : { replayRetentionCeiling: options.replayRetentionCeiling }),
       finalResultSchema: options.finalResultSchema ?? this.stateSchema,
       handlerRef: options.handlerRef ?? `stream:${id}`,
       attempt: options.attempt ?? 1,
@@ -984,6 +1102,7 @@ export class WorkflowBuilder<TInput, TState> {
       type: 'step',
       handlerRef: declaration.handlerRef,
       config: {
+        kind: 'streaming',
         streaming: {
           delivery: declaration.delivery,
           partialOnFailure: declaration.partialOnFailure,
@@ -999,7 +1118,30 @@ export class WorkflowBuilder<TInput, TState> {
     });
     if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
     this.state.lastNodeId = id;
-    return this as unknown as WorkflowBuilder<TInput, TState & TDelta>;
+    return this as unknown as WorkflowBuilder<
+      TInput,
+      TState,
+      MergeWorkflowState<TCurrentState, TDelta>,
+      THelpers
+    >;
+  }
+
+  /** Backward-compatible concise alias for a concrete streaming step. */
+  public streamStep<TDelta extends Partial<TState> = Partial<TState>>(
+    id: string,
+    handler: (
+      input: DeepReadonly<TCurrentState>,
+      context: WorkflowStepContext<THelpers>,
+      streaming: DeepReadonly<StreamingAttemptContext>,
+    ) => TDelta | Promise<TDelta>,
+    options: Partial<StreamingStepDeclaration<TDelta>> = {},
+  ): WorkflowBuilder<
+    TInput,
+    TState,
+    MergeWorkflowState<TCurrentState, TDelta>,
+    THelpers
+  > {
+    return this.addStreamingStep(id, handler, options);
   }
 
   /**
@@ -1045,7 +1187,7 @@ export class WorkflowBuilder<TInput, TState> {
   /** Explicit authoring alias for the durable approval gate node. */
   public approvalGate(
     id: string,
-    spec: Parameters<WorkflowBuilder<TInput, TState>['requireApproval']>[1],
+    spec: Parameters<WorkflowBuilder<TInput, TState, TCurrentState, THelpers>['requireApproval']>[1],
   ): this {
     return this.requireApproval(id, spec);
   }
@@ -1128,7 +1270,7 @@ export class WorkflowBuilder<TInput, TState> {
   /** Backward-compatible name for the durable external signal gate. */
   public waitForSignal(
     id: string,
-    spec: Parameters<WorkflowBuilder<TInput, TState>['addSignal']>[1],
+    spec: Parameters<WorkflowBuilder<TInput, TState, TCurrentState, THelpers>['addSignal']>[1],
   ): this {
     return this.addSignal(id, spec);
   }
@@ -1136,7 +1278,7 @@ export class WorkflowBuilder<TInput, TState> {
   /** Explicit authoring alias for the durable external signal node. */
   public externalSignal(
     id: string,
-    spec: Parameters<WorkflowBuilder<TInput, TState>['addSignal']>[1],
+    spec: Parameters<WorkflowBuilder<TInput, TState, TCurrentState, THelpers>['addSignal']>[1],
   ): this {
     return this.addSignal(id, spec);
   }
@@ -1191,12 +1333,33 @@ export class WorkflowBuilder<TInput, TState> {
   }
 
   /** Adds or replaces accumulated helper dictionaries. */
-  public useHelpers<TNewHelpers extends JsonObject>(
-    helpers: TNewHelpers,
-  ): WorkflowBuilder<TInput, TState> & TNewHelpers {
+  public useHelpers<TNewHelpers extends object>(
+    helpers: TNewHelpers & HelperDictionaryConstraint<TNewHelpers>,
+  ): WorkflowBuilder<
+    TInput,
+    TState,
+    TCurrentState,
+    THelpers & TNewHelpers
+  > {
     this.assertMutable();
-    this.state.helpers = deepFreeze({ ...this.state.helpers, ...helpers });
-    return this as unknown as WorkflowBuilder<TInput, TState> & TNewHelpers;
+    const accumulated = { ...this.state.helpers };
+    for (const [name, helper] of Object.entries(helpers)) {
+      if (typeof helper !== 'function') {
+        throw new TypeError(`Helper "${name}" must be a function with a leading context.`);
+      }
+      if (Object.hasOwn(this.state.helpers, name)) {
+        throw new TypeError(`Helper "${name}" cannot replace an accumulated helper.`);
+      }
+      accumulated[name] =
+        helper as (...args: readonly never[]) => unknown;
+    }
+    this.state.helpers = deepFreeze(accumulated);
+    return this as unknown as WorkflowBuilder<
+      TInput,
+      TState,
+      TCurrentState,
+      THelpers & TNewHelpers
+    >;
   }
 
   /** Compiles decimal-safe FinOps guardrails. */
@@ -1254,7 +1417,10 @@ export class WorkflowBuilder<TInput, TState> {
     name: string,
     spec:
       | { readonly handlerRef?: string; readonly targetNodeId?: string }
-      | ((state: DeepReadonly<TState>) => void | Promise<void>) = {},
+      | ((
+          state: DeepReadonly<TCurrentState>,
+          context: WorkflowStepContext<THelpers>,
+        ) => void | Promise<void>) = {},
     options: { readonly targetNodeId?: string } = {},
   ): this {
     this.assertMutable();
@@ -1300,6 +1466,48 @@ export class WorkflowBuilder<TInput, TState> {
     return this;
   }
 
+  /**
+   * Adds an explicit worker-dispatched reconciliation node.
+   *
+   * Use `.withGoalReconciliation()` for the ordinary-graph outer-loop wrapper;
+   * this primitive is for graphs that intentionally model reconciliation as
+   * a single concrete Activity.
+   */
+  public goalReconcile(
+    idOrSpec: string | GoalReconciliationSpec,
+    suppliedSpec?: GoalReconciliationSpec,
+  ): this {
+    this.assertMutable();
+    const id =
+      typeof idOrSpec === 'string' ? idOrSpec : `goal-reconcile:${idOrSpec.contract.goalId}`;
+    const spec = typeof idOrSpec === 'string' ? suppliedSpec : idOrSpec;
+    if (spec === undefined) {
+      throw new TypeError('Goal reconciliation spec is required.');
+    }
+    if (!id.trim() || this.state.nodes.some(node => node.id === id)) {
+      throw new TypeError('Goal reconciliation ID must be non-empty and unique.');
+    }
+    const revision = compileGoalRevision(spec);
+    this.state.goalReconciliation = deepFreeze(spec);
+    const handlerRef = `goal_reconcile:${id}`;
+    const workerInput: GoalReconcileWorkerInput = {
+      kind: 'goal_reconcile',
+      contractDigest: revision.contractDigest,
+      goalId: revision.goalId,
+      goalRevision: revision.revision,
+      repairEntry: spec.repairEntry,
+    };
+    this.state.nodes.push({
+      id,
+      type: 'step',
+      handlerRef,
+      config: workerInput,
+    });
+    if (this.state.lastNodeId) this.addEdge(this.state.lastNodeId, id);
+    this.state.lastNodeId = id;
+    return this;
+  }
+
   /** Declares an agent/profile definition as manifest metadata. */
   public setAgentDefinition(definition: AgentDefinition): this {
     this.assertMutable();
@@ -1333,7 +1541,7 @@ export class WorkflowBuilder<TInput, TState> {
       handlerRef: `vector_search:${id}`,
       config: {
         ...spec,
-        kind: 'capability',
+        kind: 'vector_search',
         capability: `platform.vector.search:${spec.store}`,
       } as unknown as JsonObject,
     });
@@ -1362,7 +1570,7 @@ export class WorkflowBuilder<TInput, TState> {
       handlerRef: `vector_upsert:${id}`,
       config: {
         ...spec,
-        kind: 'capability',
+        kind: 'vector_upsert',
         capability: `platform.vector.upsert:${spec.store}`,
       } as unknown as JsonObject,
     });
@@ -1676,6 +1884,9 @@ export class WorkflowBuilder<TInput, TState> {
       ...(this.state.resilience === undefined ? {} : { resilience: this.state.resilience }),
       terminalOutcomes: [...this.state.terminalOutcomes.keys()],
     } as unknown as JsonObject);
+    const goalProjection = this.state.goalReconciliation === undefined
+      ? undefined
+      : compileGoalRevision(this.state.goalReconciliation);
     const manifestContent = deepFreeze({
       graphIR,
       inputJsonSchema: this.inputSchema,
@@ -1691,10 +1902,13 @@ export class WorkflowBuilder<TInput, TState> {
       ...(publicAgentDefinition === undefined ? {} : {
         agentDefinition: publicAgentDefinition as unknown as JsonObject,
       }),
-      ...(this.state.goalReconciliation === undefined ? {} : {
+      ...(goalProjection === undefined ? {} : {
         goalReconciliation: {
-          contract: this.state.goalReconciliation.contract,
-          repairEntry: this.state.goalReconciliation.repairEntry,
+          contract: goalProjection.canonicalContract,
+          contractDigest: goalProjection.contractDigest,
+          goalId: goalProjection.goalId,
+          repairEntry: this.state.goalReconciliation!.repairEntry,
+          revision: goalProjection.revision,
         } as unknown as JsonObject,
       }),
       migrations: this.state.migrationRules.map(migration => ({
@@ -1736,10 +1950,13 @@ export class WorkflowBuilder<TInput, TState> {
       ...(publicAgentDefinition === undefined ? {} : {
         agentDefinition: publicAgentDefinition as unknown as JsonObject,
       }),
-      ...(this.state.goalReconciliation === undefined ? {} : {
+      ...(goalProjection === undefined ? {} : {
         goalReconciliation: {
-          contract: this.state.goalReconciliation.contract,
-          repairEntry: this.state.goalReconciliation.repairEntry,
+          contract: goalProjection.canonicalContract,
+          contractDigest: goalProjection.contractDigest,
+          goalId: goalProjection.goalId,
+          repairEntry: this.state.goalReconciliation!.repairEntry,
+          revision: goalProjection.revision,
         } as unknown as JsonObject,
       }),
       migrations: this.state.migrationRules.map(migration => ({
@@ -1761,6 +1978,7 @@ export class WorkflowBuilder<TInput, TState> {
       branchHandlers: deepFreeze({ ...this.state.branchHandlers }),
       migrationHandlers: deepFreeze({ ...this.state.migrationHandlers }),
       scheduleHandlers: deepFreeze({ ...this.state.scheduleHandlers }),
+      helpers: deepFreeze({ ...this.state.helpers }),
       executionHooks: deepFreeze([...this.state.executionHooks]),
       eventHooks: deepFreeze([...this.state.eventHooks]),
       steps: deepFreeze({ ...this.state.stepHandlers }),

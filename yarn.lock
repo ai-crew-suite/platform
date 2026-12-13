@@ -190,6 +190,7 @@ __metadata:
   resolution: "@ai-crew-suite/execution-worker@workspace:apps/execution-worker"
   dependencies:
     "@ai-crew-suite/capability-adapter": "workspace:*"
+    "@ai-crew-suite/memory-adapter": "workspace:*"
     "@ai-crew-suite/model-adapter": "workspace:*"
     "@ai-crew-suite/reasoning-core": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
@@ -201,12 +202,13 @@ __metadata:
     "@opentelemetry/sdk-node": "npm:^0.208.0"
     "@opentelemetry/sdk-trace-base": "npm:^2.2.0"
     "@opentelemetry/semantic-conventions": "npm:^1.38.0"
+    "@temporalio/activity": "npm:1.28.0"
     "@temporalio/common": "npm:1.12.0"
     "@temporalio/worker": "npm:1.12.0"
   languageName: unknown
   linkType: soft
 
-"@ai-crew-suite/memory-adapter@workspace:packages/memory-adapter":
+"@ai-crew-suite/memory-adapter@workspace:*, @ai-crew-suite/memory-adapter@workspace:packages/memory-adapter":
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/memory-adapter@workspace:packages/memory-adapter"
   dependencies:
@@ -257,6 +259,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/plugin-platform-backend@workspace:plugins/platform-backend"
   dependencies:
+    "@ai-crew-suite/memory-adapter": "workspace:*"
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"

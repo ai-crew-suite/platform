@@ -10,7 +10,8 @@
     { "path": "../../packages/reasoning-core" },
     { "path": "../../packages/temporal-adapter" },
     { "path": "../../packages/model-adapter" },
-    { "path": "../../packages/capability-adapter" }
+    { "path": "../../packages/capability-adapter" },
+    { "path": "../../packages/memory-adapter" }
   ],
   "include": ["src/**/*.ts"]
 }
