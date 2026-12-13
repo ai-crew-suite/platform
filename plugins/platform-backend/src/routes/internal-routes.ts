@@ -14,13 +14,23 @@
  * limitations under the License.
  */
 import express from 'express';
+import type { LoggerService } from '@backstage/backend-plugin-api';
 import type {
   DefinitionManifest,
   RevisionCatalogStore,
+  RunRecord,
   RunStore,
   RevisionRecord,
 } from '@ai-crew-suite/workflow-core';
-import { verifyDefinitionManifestDigest } from '@ai-crew-suite/workflow-core';
+import {
+  PlatformError,
+  verifyDefinitionManifestDigest,
+} from '@ai-crew-suite/workflow-core';
+import {
+  platformErrorMiddleware,
+  requestCorrelationId,
+  wrapAsyncRouteHandlers,
+} from '../errors.js';
 
 /** Dependencies for the closed worker-facing internal API. */
 export interface InternalRouteDependencies {
@@ -35,19 +45,41 @@ export interface InternalRouteDependencies {
     readonly standing: 'named-user' | 'service';
     readonly connectionId: string;
   }, req: express.Request) => Promise<boolean>;
+  readonly logger?: Pick<LoggerService, 'info'>;
+  readonly tenantRef?: string;
 }
 
 /** Creates exactly the two launch internal routes. */
 export function createInternalRouter(deps: InternalRouteDependencies): express.Router {
   const router = express.Router();
   router.use('/internal/v1', (req, res, next) => {
+    res.locals['correlationId'] = requestCorrelationId(req);
+    res.on('finish', () => {
+      deps.logger?.info('control-plane request completed', {
+        tenantId: req.body?.['tenantId'] ?? req.body?.['tenantRef'] ??
+          deps.tenantRef ?? 'system',
+        runId: req.body?.['runId'] ?? 'system',
+        traceId: req.header('traceparent')?.split('-')[1] ??
+          res.locals['correlationId'],
+        route: req.route?.path ?? req.path,
+        outcome: res.statusCode,
+      });
+    });
+    next();
+  });
+  router.use('/internal/v1', (req, res, next) => {
     void deps.verifyServiceAuth(req).then(verified => {
       if (!verified) {
-        res.status(401).json({ code: 'UNAUTHENTICATED_SERVICE' });
-        return;
+        throw new PlatformError('UNAUTHORIZED');
       }
       next();
-    }).catch(next);
+    }).catch(error => {
+      next(
+        error instanceof PlatformError
+          ? error
+          : new PlatformError('UPSTREAM_UNAVAILABLE'),
+      );
+    });
   });
   router.use('/internal/v1', express.json({ limit: '1mb' }));
 
@@ -64,8 +96,7 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
         !manifest ||
         !verifyDefinitionManifestDigest(manifest)
       ) {
-        res.status(409).json({ code: 'REVISION_DIGEST_MISMATCH', registered: false });
-        return;
+        throw new PlatformError('VALIDATION_FAILED');
       }
       const record: RevisionRecord = {
         tenantRef: body.tenantRef,
@@ -84,7 +115,7 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
         manifestDigest: manifest.manifestDigest,
         handlersDigest: manifest.handlersDigest,
       });
-    })().catch(next);
+    })().catch(() => next(new PlatformError('UPSTREAM_UNAVAILABLE')));
   });
 
   router.post('/internal/v1/authorize/evaluate', async (req, res) => {
@@ -97,16 +128,19 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
       standing?: 'named-user' | 'service';
     };
     if (!body.tenantId || !body.runId) {
-      res.status(400).json({ code: 'INVALID_SERVICE_REQUEST', authorized: false });
-      return;
+      throw new PlatformError('VALIDATION_FAILED');
     }
-    const runs = deps.runStore.getRun
-      ? await deps.runStore.getRun(body.tenantId, body.runId)
-      : undefined;
+    let runs: RunRecord | undefined;
+    try {
+      runs = deps.runStore.getRun
+        ? await deps.runStore.getRun(body.tenantId, body.runId)
+        : undefined;
+    } catch {
+      throw new PlatformError('UPSTREAM_UNAVAILABLE');
+    }
     if (!runs || runs.applicationOwned.runId !== body.runId ||
         runs.applicationOwned.tenantRef !== body.tenantId) {
-      res.status(404).json({ code: 'RUN_NOT_FOUND', authorized: false });
-      return;
+      throw new PlatformError('NOT_FOUND');
     }
     if (body.action === 'reauth.resume') {
       const request = req.body as {
@@ -126,8 +160,7 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
         typeof request.connectionId !== 'string' ||
         runs.applicationOwned.principalRef !== request.principalId
       ) {
-        res.status(403).json({ authorized: false });
-        return;
+        throw new PlatformError('FORBIDDEN');
       }
       const authorized = await deps.authorizeReauth({
         tenantId: body.tenantId,
@@ -155,13 +188,7 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
       (body.action === 'named-user-action' ||
         (surface === 'TechDocs' && body.action === 'edit'));
     if (deniedForUnsupportedService) {
-      res.status(403).json({
-        authorized: false,
-        tenantId: body.tenantId,
-        runId: body.runId,
-        standingDisclosure: 'service standing is not equivalent to named-user authority',
-      });
-      return;
+      throw new PlatformError('FORBIDDEN');
     }
     res.json({
       authorized: true,
@@ -174,5 +201,7 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
     });
   });
 
+  wrapAsyncRouteHandlers(router);
+  router.use('/internal/v1', platformErrorMiddleware);
   return router;
 }

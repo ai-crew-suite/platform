@@ -75,6 +75,7 @@ import type { ArtifactEncryptionKeyProvider } from './security.js';
 export * from './w04.js';
 export * from './boot.js';
 export * from './security.js';
+export * from './control-plane.js';
 
 interface RunDbRow extends Record<string, unknown> {
   tenant_id: string;
@@ -348,6 +349,34 @@ export class PostgresRunStore implements RunStore {
         [tenantRef, runId],
       );
       return result.rows[0] === undefined ? undefined : mapRun(result.rows[0]);
+    });
+  }
+
+  /** Lists caller-owned runs in a bounded tenant-first query for the control plane. */
+  async listRuns(
+    tenantRef: string,
+    principalRef: string,
+    limit: number,
+  ): Promise<readonly RunRecord[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 101) {
+      throw new RangeError('Run list limit must be between 1 and 101');
+    }
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query<RunDbRow>(
+        `SELECT r.*
+         FROM public.runs AS r
+         WHERE r.tenant_id = $1 AND r.initiator_id = $2
+         ORDER BY r.created_at_utc DESC, r.run_id DESC
+         LIMIT $3`,
+        [tenantRef, principalRef, limit],
+      );
+      return result.rows.map(row => ({
+        ...mapRun(row),
+        applicationOwned: {
+          ...mapRun(row).applicationOwned,
+          createdAtUtc: toIsoTimestamp(row.created_at_utc),
+        },
+      }));
     });
   }
 

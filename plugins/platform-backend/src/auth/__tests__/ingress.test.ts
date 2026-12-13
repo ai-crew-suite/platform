@@ -17,11 +17,14 @@ import { randomBytes } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import {
+  classifyHttpAuthFailure,
   IngressError,
   resolveIngress,
+  stripUntrustedIdentityHeaders,
   validateIngressBindings,
   validateInternalServiceToken,
 } from '../ingress.js';
+import type { Request } from 'express';
 
 describe('startup ingress validation', () => {
   const bindings = {
@@ -72,6 +75,41 @@ describe('resolveIngress', () => {
     expect(resolved.principalRef).toEqual({
       kind: 'user',
       entityRef: 'user:default/alice',
+    });
+  });
+
+  describe('identity boundary', () => {
+    it('strips forged identity and forwarding headers from direct peers', () => {
+      const request = {
+        socket: { remoteAddress: '198.51.100.20' },
+        headers: {
+          'x-forwarded-user': 'admin',
+          'x-tenant-id': 'other',
+          authorization: 'Bearer verified',
+        },
+      } as unknown as Request;
+      stripUntrustedIdentityHeaders(request, ['10.0.0.2']);
+      expect(request.headers).not.toHaveProperty('x-forwarded-user');
+      expect(request.headers).not.toHaveProperty('x-tenant-id');
+      expect(request.headers['authorization']).toBe('Bearer verified');
+    });
+
+    it('preserves configured trusted-proxy headers', () => {
+      const request = {
+        socket: { remoteAddress: '::ffff:10.0.0.2' },
+        headers: { 'x-forwarded-user': 'alice' },
+      } as unknown as Request;
+      stripUntrustedIdentityHeaders(request, ['10.0.0.2']);
+      expect(request.headers['x-forwarded-user']).toBe('alice');
+    });
+
+    it('distinguishes credential failure from identity-provider outage', () => {
+      expect(classifyHttpAuthFailure(new Error('invalid token'))).toMatchObject({
+        status: 401,
+      });
+      expect(classifyHttpAuthFailure({ status: 503, code: 'IDP_UNAVAILABLE' })).toMatchObject({
+        status: 503,
+      });
     });
   });
 

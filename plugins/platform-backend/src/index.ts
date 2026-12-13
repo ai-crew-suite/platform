@@ -16,6 +16,11 @@
 export { default } from './plugin.js';
 export { runtimeStoreExtensionPoint, auditLogSinkExtensionPoint } from './plugin.js';
 export * from './auth/ingress.js';
+export {
+  CONTROL_PLANE_PERMISSIONS,
+  BASELINE_USER_PERMISSIONS,
+  type ControlPlanePermission,
+} from './permissions.js';
 export * from './auth/connection-bindings.js';
 export * from './routes/public-routes.js';
 export * from './routes/internal-routes.js';

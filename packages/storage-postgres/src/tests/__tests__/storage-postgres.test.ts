@@ -96,4 +96,12 @@ describe('storage-postgres DDL contracts', () => {
     expect(sql).toMatch(/effect_outcome_unknown/);
     expect(sql).toMatch(/approver_principal_id/);
   });
+
+  it('owns control-plane coordination records in PostgreSQL', () => {
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.control_plane_schedules/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.control_plane_webhook_deliveries/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.control_plane_clarifications/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.control_plane_followups/);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.operator_feedback/);
+  });
 });

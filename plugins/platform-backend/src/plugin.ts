@@ -18,7 +18,11 @@ import {
   createBackendPlugin,
   createExtensionPoint,
 } from '@backstage/backend-plugin-api';
-import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import {
+  createAuditLogEntry,
+  createTenantRef,
+  PlatformError,
+} from '@ai-crew-suite/workflow-core';
 import type express from 'express';
 import type {
   AuditLogSink,
@@ -32,8 +36,10 @@ import type {
   VerifiedCaller,
 } from '@ai-crew-suite/workflow-core';
 import {
+  PostgresApprovalStore,
   PostgresAuditLogSink,
   PostgresArtifactSink,
+  PostgresControlPlaneStore,
   PostgresFinOpsLedgerStore,
   PostgresRevisionCatalogStore,
   PostgresRunStore,
@@ -43,18 +49,26 @@ import {
   createDefaultUpcasterRegistry,
 } from '@ai-crew-suite/storage-postgres';
 import {
+  GovernedMem0Gateway,
+  RedactionEngine as MemoryRedactionEngine,
+} from '@ai-crew-suite/memory-adapter';
+import {
   TemporalRunGateway,
 } from '@ai-crew-suite/temporal-adapter/client';
 import { validateTemporalConnectionConfig } from '@ai-crew-suite/temporal-adapter';
 import {
+  classifyHttpAuthFailure,
   createInternalServiceVerifier,
   resolveIngress,
   validateIngressBindings,
   validateInternalServiceToken,
 } from './auth/ingress.js';
+import { randomUUID } from 'node:crypto';
 import { createTokenBrokerConnectionLookup } from './auth/connection-bindings.js';
 import { createPublicRouter } from './routes/public-routes.js';
 import { createInternalRouter } from './routes/internal-routes.js';
+import type { ControlPlanePermission } from './permissions.js';
+import { verifyHmacWebhook } from './auth/webhook.js';
 
 /** Runtime store registrations exposed by the fixed Backstage store extension point. */
 export interface RuntimeStoreExtensionPoint {
@@ -167,6 +181,12 @@ export default createBackendPlugin({
         const sessionStore = new PostgresSessionStore(pool);
         const artifactSink = new PostgresArtifactSink(pool, artifactEncryption);
         const finOpsStore = new PostgresFinOpsLedgerStore(pool);
+        const approvalStore = new PostgresApprovalStore(pool);
+        const controlPlaneStore = new PostgresControlPlaneStore(pool);
+        const memory = new GovernedMem0Gateway(
+          pool,
+          new MemoryRedactionEngine(),
+        );
         const persistenceBoot = new PersistenceBootRegistry(
           pool,
           createDefaultUpcasterRegistry(),
@@ -176,8 +196,9 @@ export default createBackendPlugin({
         persistenceBoot.register('ArtifactSink', artifactSink);
         persistenceBoot.register('AuditLogSink', auditSink);
         await persistenceBoot.boot();
-        void sessionStore;
+        await controlPlaneStore.probe();
         const temporal = await TemporalRunGateway.create(validated, runStore);
+        lifecycle.addShutdownHook(async () => temporal.close());
         const brokerLookupUrl = config.getOptionalString(
           'aiCrewSuite.tokenBroker.connectionLookupUrl',
         );
@@ -195,10 +216,9 @@ export default createBackendPlugin({
             internalServiceToken: brokerServiceToken,
           })
           : undefined;
-        const capabilityDescriptors = new Map<
-          string,
-          Pick<CapabilityDescriptor, 'supportedStandings'>
-        >();
+        const capabilityDescriptors: Array<{
+          readonly capabilityId: string;
+        } & Pick<CapabilityDescriptor, 'supportedStandings'>> = [];
         for (const entry of config.getOptionalConfigArray(
           'aiCrewSuite.capabilityCatalog',
         ) ?? []) {
@@ -218,23 +238,104 @@ export default createBackendPlugin({
           if (
             !capabilityId.trim() ||
             parsedStandings.length === 0 ||
-            capabilityDescriptors.has(capabilityId)
+            capabilityDescriptors.some(
+              descriptor => descriptor.capabilityId === capabilityId,
+            )
           ) {
             throw new Error(`Invalid capability catalog entry: ${capabilityId}`);
           }
-          capabilityDescriptors.set(capabilityId, {
+          capabilityDescriptors.push({
+            capabilityId,
             supportedStandings: Object.freeze(parsedStandings),
           });
         }
         const capabilityCatalog = {
-          get: (capabilityId: string) => capabilityDescriptors.get(capabilityId),
+          get: (capabilityId: string) => capabilityDescriptors.find(
+            descriptor => descriptor.capabilityId === capabilityId,
+          ),
+        };
+        const webhookBindings = (config.getOptionalConfigArray(
+          'aiCrewSuite.webhooks.adapters',
+        ) ?? []).map(entry => {
+          const secret = entry.getString('secret');
+          if (Buffer.byteLength(secret, 'utf8') < 32) {
+            throw new Error('Webhook HMAC secrets must contain at least 32 bytes');
+          }
+          return Object.freeze({
+            adapter: entry.getString('adapter'),
+            principalId: entry.getString('principalId'),
+            secret,
+          });
+        });
+        if (
+          new Set(webhookBindings.map(binding => binding.adapter)).size !==
+          webhookBindings.length
+        ) {
+          throw new Error('Webhook adapter bindings must be unique');
+        }
+        const trustedProxyIps =
+          config.getOptionalStringArray('aiCrewSuite.trustedProxyIps') ?? [];
+        const authorize = async (
+          req: express.Request,
+          permission: ControlPlanePermission,
+        ): Promise<void> => {
+          let credentials: Awaited<ReturnType<typeof httpAuth.credentials>>;
+          try {
+            credentials = await httpAuth.credentials(req, {
+              allow: ['user', 'service'],
+            } as never);
+          } catch (error) {
+            const ingressFailure = classifyHttpAuthFailure(error);
+            throw new PlatformError(
+              ingressFailure.status === 503 ? 'UPSTREAM_UNAVAILABLE' : 'UNAUTHORIZED',
+            );
+          }
+          try {
+            const [decision] = await permissions.authorize(
+              [{
+                permission: {
+                  name: permission,
+                  type: 'basic',
+                  attributes: {
+                    action: req.method === 'GET'
+                      ? 'read'
+                      : req.method === 'DELETE'
+                        ? 'delete'
+                        : req.method === 'PATCH' || req.method === 'PUT'
+                          ? 'update'
+                          : 'create',
+                  },
+                },
+              }],
+              { credentials },
+            );
+            if (decision?.result !== 'ALLOW') {
+              throw new PlatformError('FORBIDDEN');
+            }
+          } catch (error) {
+            if (error instanceof PlatformError) throw error;
+            throw new PlatformError('UPSTREAM_UNAVAILABLE');
+          }
         };
 
         const publicRouter = createPublicRouter({
           runStore,
+          sessionStore,
           revisionStore,
           temporal,
           artifactSink,
+          controlPlaneStore,
+          approvalStore,
+          memory,
+          authorize,
+          probeDatabase: async () => {
+            await pool.query('SELECT 1');
+            await persistenceBoot.boot();
+            await controlPlaneStore.probe();
+          },
+          trustedProxyIps,
+          listRuns: async (tenantRef, principalRef, limit) =>
+            runStore.listRuns(tenantRef, principalRef, limit),
           connectionLookup,
           capabilityCatalog,
           finOpsSummary: async (tenantRef, logicalRunId) =>
@@ -243,13 +344,17 @@ export default createBackendPlugin({
             let credentials: Awaited<ReturnType<typeof httpAuth.credentials>>;
             try {
               credentials = await httpAuth.credentials(req, {
-                allow: ['user'],
+                allow: ['user', 'service'],
               } as never);
-            } catch {
-              throw new Error('AUTHENTICATION_REQUIRED');
+            } catch (error) {
+              throw classifyHttpAuthFailure(error);
             }
             const principal = 'principal' in credentials
-              ? credentials.principal as { userEntityRef?: string }
+              ? credentials.principal as {
+                readonly type?: string;
+                readonly userEntityRef?: string;
+                readonly subject?: string;
+              }
               : undefined;
             return resolveIngress(
               {
@@ -259,13 +364,41 @@ export default createBackendPlugin({
                 token: 'token' in credentials ? String(credentials.token) : undefined,
               },
               tenantResolver,
+              {
+                ...(principal?.type === 'service' && principal.subject
+                  ? { servicePrincipalId: principal.subject }
+                  : {}),
+              },
             );
           },
+          verifyWebhook: async (req, adapter) => {
+            const binding = webhookBindings.find(value => value.adapter === adapter);
+            return verifyHmacWebhook(req, binding);
+          },
+          auditAction: async (ingress, eventType, payload) => {
+            const actor = ingress.principalRef.kind === 'user'
+              ? { kind: 'user' as const, entityRef: ingress.principalRef.entityRef }
+              : {
+                  kind: 'service' as const,
+                  servicePrincipalId: ingress.principalRef.servicePrincipalId,
+                };
+            await auditSink.append(createAuditLogEntry({
+              tenantRef: ingress.tenantRef,
+              eventId: randomUUID(),
+              eventType,
+              occurredAt: new Date().toISOString(),
+              actor,
+              payload,
+            }));
+          },
+          logger,
         });
 
         const internalRouter = createInternalRouter({
           revisionStore,
           runStore,
+          logger,
+          tenantRef: tenantId,
           verifyServiceAuth: createInternalServiceVerifier({
             token: internalServiceToken,
             tenantRef: tenantId,

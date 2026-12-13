@@ -33,11 +33,18 @@ export interface StartRunInput {
 /** Backstage-safe gateway for Temporal run control. */
 export class TemporalRunGateway {
   private readonly client: Client;
+  private readonly connection: Connection;
   private readonly runStore: RunStore;
   private readonly namespace: string;
 
-  private constructor(client: Client, runStore: RunStore, namespace: string) {
+  private constructor(
+    client: Client,
+    connection: Connection,
+    runStore: RunStore,
+    namespace: string,
+  ) {
     this.client = client;
+    this.connection = connection;
     this.runStore = runStore;
     this.namespace = namespace;
   }
@@ -50,9 +57,20 @@ export class TemporalRunGateway {
     const native = await Connection.connect(toClientConnectionOptions(connection));
     return new TemporalRunGateway(
       new Client({ connection: native, namespace: connection.namespace }),
+      native,
       runStore,
       connection.namespace,
     );
+  }
+
+  /** Verifies live Temporal service connectivity without dispatching a workflow. */
+  public async probe(): Promise<void> {
+    await this.connection.workflowService.getSystemInfo({});
+  }
+
+  /** Closes the shared native connection during Backstage shutdown. */
+  public async close(): Promise<void> {
+    await this.connection.close();
   }
 
   /** Starts or reconciles a run, with a deterministic workflow ID. */

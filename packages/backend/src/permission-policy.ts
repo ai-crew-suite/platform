@@ -19,8 +19,12 @@ import {
 } from '@backstage/backend-plugin-api';
 import { policyExtensionPoint } from '@backstage/plugin-permission-node/alpha';
 import { AuthorizeResult } from '@backstage/plugin-permission-common';
+import {
+  BASELINE_USER_PERMISSIONS,
+  type ControlPlanePermission,
+} from '@ai-crew-suite/plugin-platform-backend';
 
-/** Installs a restrictive permission policy until an explicit policy is supplied. */
+/** Allows verified baseline user actions while retaining deny-by-default administration. */
 export const denyByDefaultPermissionPolicy = createBackendModule({
   pluginId: 'permission',
   moduleId: 'ai-crew-suite-deny-by-default-policy',
@@ -32,11 +36,19 @@ export const denyByDefaultPermissionPolicy = createBackendModule({
       },
       async init({ policy, logger }) {
         policy.setPolicy({
-          async handle() {
+          async handle(request, user) {
+            if (
+              user?.credentials &&
+              BASELINE_USER_PERMISSIONS.has(
+                request.permission.name as ControlPlanePermission,
+              )
+            ) {
+              return { result: AuthorizeResult.ALLOW };
+            }
             return { result: AuthorizeResult.DENY };
           },
         });
-        logger.info('AI Crew Suite default-deny permission policy installed');
+        logger.info('AI Crew Suite restrictive permission policy installed');
       },
     });
   },

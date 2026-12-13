@@ -185,6 +185,11 @@ const REQUIRED_TABLES = [
   'vector_collections',
   'vector_chunks',
   'history_search',
+  'control_plane_schedules',
+  'control_plane_webhook_deliveries',
+  'control_plane_clarifications',
+  'control_plane_followups',
+  'operator_feedback',
 ] as const;
 
 /** Connectivity, migration, extension, contract, and upcaster boot gate. */

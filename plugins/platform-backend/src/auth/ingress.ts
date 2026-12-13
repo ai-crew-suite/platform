@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import type { HttpAuthService, PermissionsService } from '@backstage/backend-plugin-api';
 import type { Request } from 'express';
 import type {
@@ -24,7 +25,10 @@ import type {
   TenantResolver,
   VerifiedCaller,
 } from '@ai-crew-suite/workflow-core';
-import { createAuditLogEntry, createTenantRef } from '@ai-crew-suite/workflow-core';
+import {
+  createAuditLogEntry,
+  createTenantRef,
+} from '@ai-crew-suite/workflow-core';
 
 /** Required trusted bindings and security settings for platform ingress. */
 export interface IngressBindings {
@@ -110,6 +114,67 @@ export class IngressError extends Error {
   }
 }
 
+const FORWARDED_IDENTITY_HEADERS = Object.freeze([
+  'forwarded',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'x-forwarded-user',
+  'x-forwarded-email',
+  'x-auth-request-user',
+  'x-auth-request-email',
+  'x-user',
+  'x-user-id',
+  'x-principal',
+  'x-tenant',
+  'x-tenant-id',
+  'x-original-user',
+]);
+
+function normalizedIp(address: string | undefined): string {
+  return address?.startsWith('::ffff:') ? address.slice(7) : address ?? '';
+}
+
+/** Strips proxy-derived authority unless the direct peer is explicitly trusted. */
+export function stripUntrustedIdentityHeaders(
+  request: Request,
+  trustedProxyIps: readonly string[] = [],
+): void {
+  const peer = normalizedIp(request.socket.remoteAddress);
+  const trusted = trustedProxyIps
+    .map(normalizedIp)
+    .some(value => isIP(value) !== 0 && value === peer);
+  if (trusted) return;
+  for (const header of FORWARDED_IDENTITY_HEADERS) {
+    delete request.headers[header];
+  }
+}
+
+/** Distinguishes credential rejection from operational identity-provider failure. */
+export function classifyHttpAuthFailure(error: unknown): IngressError {
+  const status =
+    typeof error === 'object' && error !== null && 'status' in error
+      ? Number((error as { status?: unknown }).status)
+      : undefined;
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  if (
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    /(?:unavailable|timeout|jwks|idp|discovery)/i.test(code)
+  ) {
+    return new IngressError(
+      503,
+      'UPSTREAM_UNAVAILABLE',
+      'Identity verification is unavailable',
+    );
+  }
+  return new IngressError(401, 'UNAUTHORIZED', 'Authentication is required');
+}
+
 /** Minimal Backstage credential interface needed for tenant and principal resolution. */
 export interface CallerCredentials {
   readonly principal?: { readonly type?: string; readonly userEntityRef?: string };
@@ -154,16 +219,16 @@ export async function resolveIngress(
   let tenantRef: TenantRef;
   try {
     tenantRef = await tenantResolver.resolve(caller);
-  } catch (error) {
+  } catch {
     throw new IngressError(
       503,
-      'TENANT_RESOLUTION_UNAVAILABLE',
-      error instanceof Error ? error.message : 'Tenant resolution is unavailable',
+      'UPSTREAM_UNAVAILABLE',
+      'Tenant resolution is unavailable',
     );
   }
 
   if (!tenantRef?.trim()) {
-    throw new IngressError(503, 'TENANT_RESOLUTION_UNAVAILABLE', 'Tenant resolution is unavailable');
+    throw new IngressError(503, 'UPSTREAM_UNAVAILABLE', 'Tenant resolution is unavailable');
   }
 
   const principalRef: PrincipalRef = caller.userEntityRef

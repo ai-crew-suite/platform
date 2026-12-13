@@ -10,11 +10,14 @@ Per `SD-02` and `ADR-020`, the Backstage backend **never** embeds a Temporal wor
 ## Responsibilities
 
 - **Fail-Closed Ingress, `TenantResolver` & Anti-IDOR Enforcement (`src/auth/` — `CD-07` / `ADR-001` / `ADR-021` / `WB37`):**
-  - Requires Backstage `httpAuth` and an enabled `PermissionsService` at startup, without `NODE_ENV`-based bypasses. This binding check does not verify that a restrictive permission policy is installed.
-  - Resolves `TenantRef` server-side via `TenantResolver` (ignoring caller-supplied tenant/user headers or body fields) and applies tenant-first anti-IDOR lookups (`3.7.PL-06`) before policy evaluation or resource counting.
+  - Requires Backstage `httpAuth` and an enabled `PermissionsService` at startup, without `NODE_ENV`-based bypasses, and authorizes every protected route with an action-specific permission.
+  - Resolves `TenantRef` server-side via `TenantResolver` (ignoring caller-supplied tenant/user headers or body fields), strips forwarding/identity headers from untrusted peers, and applies tenant-first anti-IDOR lookups (`3.7.PL-06`) before policy evaluation or resource counting.
 - **Admission, Advisory Schema Validation & Temporal Client Dispatch (`src/routes/` — `ADR-010` / `ADR-020` / `WB32` / `WB33`):**
   - Validates `POST /runs` inputs against the pinned `DefinitionManifest` JSON Schema (including iterative `__proto__` pre-parse rejection, `WB29`), checks `RevisionCatalogStore` servability against Temporal's live `Current`/`Ramping` Worker Deployment status, persists admission idempotency bindings (`(tenantId, principalId, idempotencyKey)`), and dispatches via `@ai-crew-suite/temporal-adapter/client` (`accepted_locally → dispatching → dispatch_confirmed` / `dispatch_outcome_unknown`).
-  - Serves scope-bound `(createdAtUtc, logicalRunId)` keyset `GET /runs` pagination (`cursor_scope_mismatch` on cross-scope cursors, `WB34`), human-in-the-loop approval/clarification submissions (`WB35`), schedules, `AgentWebhookExtensionPoint` callbacks (`SD-04`), FinOps summaries (`ADR-009`), and operator fleet health/retention controls (`3.6.PL-09.1`).
+  - Serves scope-bound `(createdAtUtc, logicalRunId)` keyset `GET /runs` pagination (`cursor_scope_mismatch` on cross-scope cursors, `WB34`), durable human-in-the-loop approval/clarification submissions (`WB35`), Temporal schedules, signed/deduplicated webhook admission (`SD-04`), encrypted artifacts, governed memory, FinOps summaries (`ADR-009`), and operator controls.
+  - Persists schedules, webhook deliveries, clarifications, follow-ups, and feedback in PostgreSQL; claims sessions atomically and returns `SESSION_BUSY` with the authorized active run instead of falling back to process-local state.
+- **Canonical Transport Errors & Readiness (`REQ-001` / `REQ-004` / `REQ-048`):**
+  - Projects every HTTP and SSE failure through one sanitized `PlatformError` envelope and live-probes PostgreSQL persistence plus Temporal readiness. Optional provider/collector outages remain independently degraded.
 - **Cross-Process SSE Event Streaming (`ADR-010` / `RFC-006` / `WB24`):**
   - Streams authorized, Lane-2 redacted (`RedactionEngine`) `run_events` from PostgreSQL + `pg_notify` to Run Inspector subscribers with `Last-Event-ID` replay and `sequence_abandoned` boundary signaling.
 - **Closed Worker-Facing Internal API & Fixed Extension Points (`ADR-019` / `ADR-020` / `ADR-021`):**
@@ -33,6 +36,13 @@ not commit the generated value. Configure the worker's `internalServiceToken` to
 the same value; it sends `Authorization: Bearer <token>`. Length, diversity and
 placeholder checks cannot prove randomness, so the credential must come from a
 cryptographically secure generator. These requirements apply in every environment.
+
+Configure direct proxy peers through `aiCrewSuite.trustedProxyIps`; forwarding and
+identity headers from every other peer are stripped. Webhooks are enabled per
+adapter through `aiCrewSuite.webhooks.adapters` entries containing `adapter`,
+`principalId`, and a secret-backed 32-byte minimum `secret`. Artifact encryption
+requires `AI_CREW_SUITE_ARTIFACT_ACTIVE_KEY` and
+`AI_CREW_SUITE_ARTIFACT_ACTIVE_KEY_VERSION` during boot.
 
 The shared credential authenticates internal HTTP requests only. It is not a
 Backstage service principal and cannot by itself authorize a re-consent operation

@@ -216,27 +216,29 @@ export async function resolveRunConnectionBindings(input: {
     principal: input.principal,
     ...(input.connectionIds ? { connectionIds: input.connectionIds } : {}),
   });
-  const unique = new Map<string, ConnectionBindingMetadata>();
+  const unique: ConnectionBindingMetadata[] = [];
   for (const connection of connections) {
     if (
       connection.tenantRef !== input.tenantRef ||
       !samePrincipal(connection.principal, input.principal) ||
       !connection.connectionId.trim() ||
       !connection.providerInstanceId.trim() ||
-      unique.has(connection.connectionId)
+      unique.some(existing => existing.connectionId === connection.connectionId)
     ) {
       throw new ConnectionBindingResolutionError(503, 'CONNECTION_LOOKUP_UNAVAILABLE');
     }
-    unique.set(connection.connectionId, connection);
+    unique.push(connection);
   }
 
   if (
     input.connectionIds &&
-    input.connectionIds.some(connectionId => !unique.has(connectionId))
+    input.connectionIds.some(
+      connectionId => !unique.some(connection => connection.connectionId === connectionId),
+    )
   ) {
     throw new ConnectionBindingResolutionError(404, 'CONNECTION_NOT_FOUND');
   }
-  const selected = [...unique.values()];
+  const selected = unique;
   if (selected.some(connection => !RECONNECTABLE_STATUSES.has(connection.status))) {
     throw new ConnectionBindingResolutionError(403, 'CONNECTION_NOT_ACTIVE');
   }

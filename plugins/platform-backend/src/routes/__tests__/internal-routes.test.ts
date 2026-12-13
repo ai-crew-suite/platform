@@ -138,7 +138,7 @@ describe('internal service authentication', () => {
         },
         body: '{}',
       });
-      expect(evaluate.status).toBe(400);
+      expect(evaluate.status).toBe(422);
       expect(entries).toHaveLength(5);
       auditUnavailable = true;
       const auditFailure = await fetch(`${base}/revisions/register`, {

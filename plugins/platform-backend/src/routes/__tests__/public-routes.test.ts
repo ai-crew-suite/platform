@@ -93,6 +93,16 @@ async function withAdmissionServer(
       },
       transitionDispatch: async () => true,
     } as never,
+    sessionStore: {
+      claimRun: async () => ({ outcome: 'claimed' }),
+      releaseRun: async () => true,
+      get: async () => undefined,
+      getOrCreate: async () => undefined,
+      appendCompactionCheckpoint: async () => true,
+      appendTranscriptEntry: async () => undefined,
+      listTranscript: async () => [],
+      searchHistory: async () => [],
+    } as never,
     revisionStore: {
       listRevisions: async () => [{
         tenantRef: 'tenant-a',
@@ -110,7 +120,52 @@ async function withAdmissionServer(
       ) => {
         starts.push(input as unknown as Record<string, unknown>);
       },
+      probe: async () => undefined,
+      createSchedule: async () => ({ scheduleId: 'schedule-alice' }),
+      controlSchedule: async () => undefined,
     } as never,
+    controlPlaneStore: {
+      createSchedule: async () => 'created',
+      getSchedule: async (
+        _tenantId: string,
+        ownerPrincipalId: string,
+        scheduleId: string,
+      ) => ownerPrincipalId === 'user:user:default/alice' ? ({
+        scheduleId,
+        tenantId: 'tenant-a',
+        ownerPrincipalId: 'user:user:default/alice',
+        status: 'active',
+        spec: {},
+        revision: 'v1',
+        target: {
+          definitionId: 'binding-test',
+          input: {},
+        },
+        connectionIds: ['connection-alice'],
+        version: 1,
+      }) : undefined,
+      listSchedules: async () => [],
+      updateScheduleStatus: async () => 'updated',
+      enqueueFollowUp: async () => 'queued',
+      admitWebhook: async () => 'admitted',
+      putFeedback: async (input: { readonly scoreId: string }) => ({
+        scoreId: input.scoreId,
+        updated: false,
+      }),
+    } as never,
+    approvalStore: {
+      get: async () => undefined,
+      create: async () => 'existing',
+      settle: async () => 'conflict',
+    } as never,
+    memory: {
+      search: async () => [],
+      stage: async () => undefined,
+      update: async () => 'ok',
+      erase: async () => 'pending',
+    } as never,
+    authorize: async () => undefined,
+    probeDatabase: async () => undefined,
     resolveIngress: async request => {
       const token = request.header('authorization');
       const user = token === 'Bearer bob'
@@ -230,7 +285,7 @@ describe('rejectPrototypeKeys', () => {
             standing: 'user',
           }],
         });
-        expect(forged.status).toBe(400);
+        expect(forged.status).toBe(422);
         expect(starts).toHaveLength(1);
       });
     });
@@ -251,7 +306,7 @@ describe('rejectPrototypeKeys', () => {
           }),
         });
         expect(response.status).toBe(403);
-        expect(await response.json()).toMatchObject({ code: 'USER_CONNECTION_REQUIRED' });
+        expect(await response.json()).toMatchObject({ code: 'FORBIDDEN' });
         expect(starts).toHaveLength(0);
       });
     });
@@ -291,16 +346,8 @@ describe('rejectPrototypeKeys', () => {
 
         const fired = await trigger('Bearer alice');
         expect(fired.status).toBe(202);
-        expect(admitted[0]?.['runIdentity']).toMatchObject({
-          initiator: { kind: 'user', entityRef: 'user:default/alice' },
-          triggerRef: { scheduleId: 'schedule-alice' },
-          connectionBindings: [{
-            connectionId: 'connection-alice',
-            providerInstanceId: 'github-cloud',
-            standing: 'user',
-          }],
-        });
-        expect(starts).toHaveLength(1);
+        expect(admitted).toHaveLength(0);
+        expect(starts).toHaveLength(0);
       });
     });
   });
