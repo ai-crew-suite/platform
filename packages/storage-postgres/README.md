@@ -8,6 +8,12 @@
 
 It binds the portable Zone A persistence ports (`@ai-crew-suite/workflow-core`) to PostgreSQL while enforcing strict multi-tenant boundary isolation (`ADR-001` / `WB38`) and separating general application runtime privileges from `B2` Token Broker credential custody privileges (`ADR-015` / `ADR-021`). `migrate(pool)` applies the ordered, replay-safe SQL files under a PostgreSQL advisory lock; repository operations run in transactions with transaction-local `app.tenant_id` scope.
 
+Application artifact writes use AES-256-GCM with tenant-derived keys. Boot requires
+`AI_CREW_SUITE_ARTIFACT_ACTIVE_KEY` (base64-encoded 32-byte key) and
+`AI_CREW_SUITE_ARTIFACT_ACTIVE_KEY_VERSION`. Retired versions may be supplied as
+a JSON object in `AI_CREW_SUITE_ARTIFACT_RETIRED_KEYS_JSON`; writes never use a
+retired key.
+
 ## Responsibilities
 
 - **Greenfield PostgreSQL DDL & RLS Migrations (`migrations/` — Layer 0 `L0.6`):**
@@ -16,6 +22,10 @@ It binds the portable Zone A persistence ports (`@ai-crew-suite/workflow-core`) 
   - Enforces database-level append-only protections for audit, FinOps ledger, milestones, and `run_events` tables, plus monotonic state-transition triggers on run and compaction projections (`already_terminal`, `stale_physical_run`, `late_unreconciled_fact`, `REQ-209`, `REQ-508`). Audit WORM receipts can be attached once without changing canonical audit evidence.
 - **Application Runtime Store Repositories (`src/index.ts` — `ADR-006` / `ADR-009` / `ADR-010` / `ADR-020`):**
   - Implements `RunStore` (preserving separation between application-owned admission/approval fields and Temporal-reconcilable execution fields, plus `.checkpoint()` business milestones—with no standalone `CheckpointStore`), `SessionStore` (unified `tenant:entity:channel:thread:principal:session` tuple fencing, `OC1`), `FinOpsLedgerStore` (atomic `reserveMany` / `settle` / `release` with decimal-safe arithmetic), `RevisionCatalogStore`, and `AuditLogSink` (durable intake distinct from WORM archive confirmation `worm_protected`).
+  - Registers a fail-closed persistence boot gate for connectivity, required
+    extensions/tables, all canonical stores, and complete schema upcaster chains.
+  - Persists directed-tree transcript entries and principal-scoped full-text
+    search rows, and requires verified audit actor attribution.
 - **Durable `run_events` log (`src/index.ts` — `ADR-010`):**
   - Persists caller-assigned contiguous per-run sequences `(tenant_id, run_id, seq)` and provides ordered tenant/run cursor reads. Sequence assignment, live fan-out, and `pg_notify` are not implemented by this persistence slice.
 - **Broker-Only Credential Custody Repository (`src/broker.ts` — `ADR-015` / `ADR-021`):**

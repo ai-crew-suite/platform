@@ -70,6 +70,31 @@ export interface SessionRecord {
   readonly compactionRevision: number;
 }
 
+/** Append-only provider-neutral entry in a directed session transcript tree. */
+export interface SessionTranscriptEntry {
+  readonly tenantRef: string;
+  readonly sessionKey: string;
+  readonly entryId: string;
+  readonly parentEntryId?: string;
+  readonly runId?: string;
+  readonly branch: string;
+  readonly node: string;
+  readonly sequence: number;
+  readonly schemaVersion: number;
+  readonly entryType: string;
+  readonly payload: unknown;
+  readonly createdAt: string;
+}
+
+/** Principal-scoped full-text result over redacted session history. */
+export interface SessionHistorySearchResult {
+  readonly searchId: string;
+  readonly runId?: string;
+  readonly sessionKey: string;
+  readonly text: string;
+  readonly rank: number;
+}
+
 /** Atomic fencing outcome when a run attempts to claim a session. */
 export type SessionRunClaimResult =
   | { readonly outcome: 'claimed' }
@@ -95,6 +120,25 @@ export interface SessionStore {
   appendCompactionCheckpoint(
     checkpoint: SessionCompactionCheckpoint,
   ): Promise<boolean>;
+
+  /** Appends one immutable directed-tree transcript node. */
+  appendTranscriptEntry(
+    key: SessionKey,
+    entry: SessionTranscriptEntry,
+  ): Promise<SessionTranscriptEntry>;
+
+  /** Lists one authorized transcript branch in strict sequence order. */
+  listTranscript(
+    key: SessionKey,
+    branch: string,
+  ): Promise<readonly SessionTranscriptEntry[]>;
+
+  /** Searches only the caller principal's redacted history. */
+  searchHistory(
+    key: SessionKey,
+    query: string,
+    limit?: number,
+  ): Promise<readonly SessionHistorySearchResult[]>;
 
   /** Releases a session's active-run fence only for the matching run. */
   releaseRun(key: SessionKey, runId: string): Promise<boolean>;

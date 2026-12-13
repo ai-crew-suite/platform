@@ -96,6 +96,10 @@ export class TokenBrokerEngine implements TokenBroker {
       eventId: randomUUID(),
       eventType: 'TOKEN_GRANT_REVOKED',
       occurredAt: new Date().toISOString(),
+      actor: {
+        kind: 'service',
+        servicePrincipalId: 'ai-crew-suite:token-broker',
+      },
       payload: {
         connectionId: input.connectionId,
         providerInstanceId: metadata.providerInstanceId,

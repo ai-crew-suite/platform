@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { assertCredentialFreePayload } from '../identity/contracts.js';
+import type { PrincipalRef } from '../identity/contracts.js';
 
 const AUDIT_LOG_ENTRY_BRAND: unique symbol = Symbol('SecretFreeAuditLogEntry');
 
@@ -23,6 +24,7 @@ export interface AuditLogEntry {
   readonly eventId: string;
   readonly eventType: string;
   readonly occurredAt: string;
+  readonly actor: PrincipalRef;
   readonly runId?: string;
   readonly sessionKey?: string;
   readonly payload: Readonly<Record<string, unknown>>;
@@ -38,6 +40,19 @@ export function createAuditLogEntry(
   entry: AuditLogEntry,
 ): SecretFreeAuditLogEntry {
   assertCredentialFreePayload(entry, 'audit log');
+  if (
+    entry.actor === null ||
+    typeof entry.actor !== 'object' ||
+    (entry.actor.kind !== 'user' && entry.actor.kind !== 'service')
+  ) {
+    throw new TypeError('Audit attribution requires a verified user or service principal');
+  }
+  const actorId = entry.actor.kind === 'user'
+    ? entry.actor.entityRef
+    : entry.actor.servicePrincipalId;
+  if (actorId.trim().length === 0) {
+    throw new TypeError('Audit attribution requires a verified user or service principal');
+  }
   return Object.freeze({
     ...entry,
     payload: Object.freeze({ ...entry.payload }),

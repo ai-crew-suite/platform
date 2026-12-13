@@ -13,17 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
+import { createHash } from 'node:crypto';
+import { inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
+import type { PgPool } from '@ai-crew-suite/storage-postgres';
 import type { RedactionEngine } from './redaction-engine.js';
 
-/** Verified tenant/ACL scope bound before pgvector ranking. */
+/** Verified tenant/principal/ACL scope bound before pgvector ranking. */
 export interface PgVectorScope {
   readonly tenantId: string;
   readonly principalId: string;
   readonly acl: readonly string[];
 }
 
-/** Bounded pgvector chunk returned with provenance wrapping. */
+/** Bounded pgvector chunk returned with immutable provenance wrapping. */
 export interface PgVectorChunk {
   readonly chunkId: string;
   readonly sourceId: string;
@@ -34,72 +36,283 @@ export interface PgVectorChunk {
   readonly score: number;
 }
 
-/** Default PostgreSQL pgvector retrieval implementation. */
+/** Canonical vector write carrying a validated model-space embedding. */
+export interface PgVectorChunkInput
+  extends Omit<PgVectorChunk, 'projectionVersion' | 'score'> {
+  readonly embedding: readonly number[];
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+/** Immutable pgvector collection embedding profile. */
+export interface PgVectorProfile {
+  readonly name: string;
+  readonly dimensions: number;
+  readonly maxChunksPerUpsert?: number;
+}
+
+/** Vector query bound to the same immutable model space as its collection. */
+export interface PgVectorQuery {
+  readonly text: string;
+  readonly embedding: readonly number[];
+}
+
+const RESERVED_METADATA_KEYS = new Set([
+  'tenant',
+  'tenant_id',
+  'tenantid',
+  'tenantref',
+  'principal',
+  'principal_id',
+  'principalid',
+  'principalref',
+  'acl',
+]);
+
+/** PostgreSQL pgvector repository with tenant predicates, CAS writes, and profile checks. */
 export class PgVectorStore {
-  private readonly chunks = new Map<string, Array<PgVectorChunk & { tenantId: string; principalId: string; acl: readonly string[] }>>();
+  private readonly maxChunksPerUpsert: number;
 
-  constructor(private readonly redaction: RedactionEngine) {}
-
-  /** Upserts bounded chunks under immutable tenant and principal predicates. */
-  upsert(
-    scope: PgVectorScope,
-    collection: string,
-    chunks: readonly Omit<PgVectorChunk, 'projectionVersion' | 'score'>[],
-  ): void {
-    this.assertScope(scope);
-    if (collection.trim().length === 0) {
-      throw new Error('Vector collection name is required');
+  constructor(
+    private readonly pool: PgPool,
+    private readonly redaction: RedactionEngine,
+    private readonly profile: PgVectorProfile,
+  ) {
+    this.maxChunksPerUpsert = profile.maxChunksPerUpsert ?? 1_000;
+    if (
+      profile.name.trim().length === 0 ||
+      !Number.isSafeInteger(profile.dimensions) ||
+      profile.dimensions < 1 ||
+      !Number.isSafeInteger(this.maxChunksPerUpsert) ||
+      this.maxChunksPerUpsert < 1
+    ) {
+      throw new TypeError('Invalid pgvector embedding profile');
     }
-    const existing = this.chunks.get(`${scope.tenantId}:${collection}`) ?? [];
-    for (const chunk of chunks) {
-      if (chunk.chunkId.trim().length === 0 || chunk.text.length > 2 * 1024 * 1024) {
-        throw new RangeError('Invalid vector chunk');
-      }
-      const redacted = this.redaction.redact(chunk.text);
-      existing.push({
-        ...chunk,
-        text: String(redacted.value),
-        projectionVersion: 1,
-        score: 0,
-        tenantId: scope.tenantId,
-        principalId: scope.principalId,
-        acl: scope.acl,
-      });
-    }
-    this.chunks.set(`${scope.tenantId}:${collection}`, existing);
   }
 
-  /** Ranks only exact-scope ACL-authorized rows and returns bounded top-k. */
-  search(
+  /** Atomically replaces one source revision's stale chunks and upserts the new revision. */
+  async upsert(
     scope: PgVectorScope,
     collection: string,
-    query: string,
-    topK = 5,
-  ): readonly PgVectorChunk[] {
+    chunks: readonly PgVectorChunkInput[],
+  ): Promise<void> {
     this.assertScope(scope);
+    this.assertCollection(collection);
+    if (chunks.length < 1 || chunks.length > this.maxChunksPerUpsert) {
+      throw new RangeError('Vector upsert exceeds the configured chunk bound');
+    }
+    const chunkIds = new Set<string>();
+    for (const chunk of chunks) {
+      this.assertChunk(chunk);
+      if (chunkIds.has(chunk.chunkId)) {
+        throw new TypeError(`Duplicate vector chunk id ${chunk.chunkId}`);
+      }
+      chunkIds.add(chunk.chunkId);
+    }
+    await inTenantTransaction(this.pool, scope.tenantId, async client => {
+      await this.ensureCollection(client, scope.tenantId, collection);
+      const sourceIds = [...new Set(chunks.map(chunk => chunk.sourceId))];
+      for (const sourceId of sourceIds) {
+        const sourceChunks = chunks.filter(chunk => chunk.sourceId === sourceId);
+        const stableIds = sourceChunks.map(chunk => chunk.chunkId);
+        await client.query(
+          `DELETE FROM public.vector_chunks
+           WHERE tenant_id = $1 AND collection_name = $2 AND source_id = $3
+             AND NOT (chunk_id = ANY($4::text[]))`,
+          [scope.tenantId, collection, sourceId, stableIds],
+        );
+        for (const chunk of sourceChunks) {
+          this.redaction.assertSafe(chunk.text);
+          const redacted = this.redaction.redact(chunk.text);
+          if (redacted.canaryDetected) {
+            throw new TypeError('Redaction canary remains in vector chunk');
+          }
+          const text = String(redacted.value);
+          await client.query(
+            `INSERT INTO public.vector_chunks (
+               tenant_id, collection_name, chunk_id, principal_ref, source_id,
+               source_revision, content_sha256, redacted_text, ordinality, acl,
+               tombstone, embedding_json, embedding
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, FALSE,
+               $11::jsonb, $12::vector
+             )
+             ON CONFLICT (tenant_id, collection_name, chunk_id) DO UPDATE
+               SET principal_ref = EXCLUDED.principal_ref,
+                   source_id = EXCLUDED.source_id,
+                   source_revision = EXCLUDED.source_revision,
+                   content_sha256 = EXCLUDED.content_sha256,
+                   redacted_text = EXCLUDED.redacted_text,
+                   ordinality = EXCLUDED.ordinality,
+                   acl = EXCLUDED.acl,
+                   tombstone = FALSE,
+                   embedding_json = EXCLUDED.embedding_json,
+                   embedding = EXCLUDED.embedding`,
+            [
+              scope.tenantId,
+              collection,
+              chunk.chunkId,
+              scope.principalId,
+              chunk.sourceId,
+              chunk.sourceRevision,
+              createHash('sha256').update(text).digest('hex'),
+              text,
+              chunk.ordinality,
+              toJson(scope.acl),
+              toJson(chunk.embedding),
+              this.vectorLiteral(chunk.embedding),
+            ],
+          );
+        }
+      }
+    });
+  }
+
+  /** Ranks authorized chunks by cosine distance with a strict top-k bound. */
+  async search(
+    scope: PgVectorScope,
+    collection: string,
+    query: PgVectorQuery,
+    topK = 5,
+  ): Promise<readonly PgVectorChunk[]> {
+    this.assertScope(scope);
+    this.assertCollection(collection);
+    this.assertEmbedding(query.embedding);
     if (!Number.isSafeInteger(topK) || topK < 1 || topK > 100) {
       throw new RangeError('topK must be between 1 and 100');
     }
-    const candidates = (this.chunks.get(`${scope.tenantId}:${collection}`) ?? [])
-      .filter(chunk =>
-        chunk.principalId === scope.principalId &&
-        scope.acl.some(value => chunk.acl.includes(value)),
-      )
-      .sort((left, right) =>
-        left.chunkId.localeCompare(right.chunkId),
+    this.redaction.assertSafe(query.text);
+    return inTenantTransaction(this.pool, scope.tenantId, async client => {
+      const compatible = await this.collectionIsCompatible(
+        client,
+        scope.tenantId,
+        collection,
       );
-    const needle = query.trim().toLowerCase();
-    return candidates
-      .filter(chunk => needle.length === 0 || chunk.text.toLowerCase().includes(needle))
-      .slice(0, topK)
-      .map(({ tenantId: _tenantId, principalId: _principalId, acl: _acl, ...chunk }) =>
-        chunk,
+      if (!compatible) {
+        return [];
+      }
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT chunk_id, source_id, source_revision, redacted_text, ordinality,
+                1 - (embedding <=> $6::vector) AS score
+         FROM public.vector_chunks
+         WHERE tenant_id = $1 AND collection_name = $2 AND tombstone = FALSE
+           AND (
+             principal_ref = $3
+             OR EXISTS (
+               SELECT 1
+               FROM jsonb_array_elements_text(acl) AS allowed(value)
+               WHERE allowed.value = ANY($4::text[])
+             )
+           )
+           AND embedding IS NOT NULL
+         ORDER BY embedding <=> $6::vector ASC, chunk_id ASC
+         LIMIT $5`,
+        [
+          scope.tenantId,
+          collection,
+          scope.principalId,
+          scope.acl,
+          topK,
+          this.vectorLiteral(query.embedding),
+        ],
       );
+      return result.rows.map(row => ({
+        chunkId: String(row['chunk_id']),
+        sourceId: String(row['source_id']),
+        sourceRevision: String(row['source_revision']),
+        text: String(row['redacted_text']),
+        projectionVersion: 1 as const,
+        ordinality: Number(row['ordinality']),
+        score: Number(row['score']),
+      }));
+    });
+  }
+
+  private async ensureCollection(
+    client: Awaited<ReturnType<PgPool['connect']>>,
+    tenantId: string,
+    collection: string,
+  ): Promise<void> {
+    await client.query(
+      `INSERT INTO public.vector_collections (
+         tenant_id, collection_name, profile_name, dimensions
+       ) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant_id, collection_name) DO NOTHING`,
+      [tenantId, collection, this.profile.name, this.profile.dimensions],
+    );
+    if (!await this.collectionIsCompatible(client, tenantId, collection)) {
+      throw new TypeError('Vector embedding profile or dimension is incompatible');
+    }
+  }
+
+  private async collectionIsCompatible(
+    client: Awaited<ReturnType<PgPool['connect']>>,
+    tenantId: string,
+    collection: string,
+  ): Promise<boolean> {
+    const stored = await client.query<Record<string, unknown>>(
+      `SELECT profile_name, dimensions
+       FROM public.vector_collections
+       WHERE tenant_id = $1 AND collection_name = $2`,
+      [tenantId, collection],
+    );
+    const row = stored.rows[0];
+    if (row === undefined) {
+      return false;
+    }
+    return row['profile_name'] === this.profile.name &&
+      Number(row['dimensions']) === this.profile.dimensions;
   }
 
   private assertScope(scope: PgVectorScope): void {
-    if (scope.tenantId.trim().length === 0 || scope.principalId.trim().length === 0) {
-      throw new Error('Verified tenant and principal scope is required');
+    if (
+      scope.tenantId.trim().length === 0 ||
+      scope.principalId.trim().length === 0 ||
+      scope.acl.length === 0 ||
+      scope.acl.some(value => value.trim().length === 0)
+    ) {
+      throw new TypeError('Verified tenant, principal, and ACL scope are required');
     }
+  }
+
+  private assertCollection(collection: string): void {
+    if (collection.trim().length === 0 || collection.length > 200) {
+      throw new TypeError('Vector collection name is required');
+    }
+  }
+
+  private assertChunk(chunk: PgVectorChunkInput): void {
+    this.redaction.assertSafe(chunk);
+    if (
+      chunk.chunkId.trim().length === 0 ||
+      chunk.sourceId.trim().length === 0 ||
+      chunk.sourceRevision.trim().length === 0 ||
+      !Number.isSafeInteger(chunk.ordinality) ||
+      chunk.ordinality < 0 ||
+      chunk.text.length > 2 * 1024 * 1024
+    ) {
+      throw new RangeError('Invalid vector chunk');
+    }
+    this.assertEmbedding(chunk.embedding);
+    this.redaction.assertSafe(chunk.metadata ?? {});
+    for (const key of Object.keys(chunk.metadata ?? {})) {
+      if (RESERVED_METADATA_KEYS.has(key.toLowerCase())) {
+        throw new TypeError(`Reserved vector metadata key ${key} is forbidden`);
+      }
+    }
+  }
+
+  private assertEmbedding(embedding: readonly number[]): void {
+    if (
+      embedding.length !== this.profile.dimensions ||
+      embedding.some(value => !Number.isFinite(value))
+    ) {
+      throw new TypeError(
+        `Embedding dimension must equal ${this.profile.dimensions}`,
+      );
+    }
+  }
+
+  private vectorLiteral(embedding: readonly number[]): string {
+    return `[${embedding.map(value => value.toString()).join(',')}]`;
   }
 }

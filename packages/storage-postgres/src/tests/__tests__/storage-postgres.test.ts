@@ -16,6 +16,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { SchemaUpcasterRegistry } from '../../index.js';
 
 const migrationDirectory = fileURLToPath(new URL('../../../migrations/', import.meta.url));
 const packageFile = fileURLToPath(new URL('../../../package.json', import.meta.url));
@@ -47,6 +48,17 @@ describe('storage-postgres DDL contracts', () => {
     }
     expect(sql).toContain('FORCE ROW LEVEL SECURITY');
     expect(sql).toContain("current_setting(''app.tenant_id'', true)");
+  });
+
+  it('rejects unknown, incomplete, and cyclic upcaster paths at boot', () => {
+    expect(() => new SchemaUpcasterRegistry().register('unknown', 1, {}))
+      .toThrow('Unknown persisted schema family');
+    expect(() => new SchemaUpcasterRegistry().registerEdges('run', 2, []))
+      .toThrow('Incomplete schema upcaster chain');
+    expect(() => new SchemaUpcasterRegistry().registerEdges('run', 2, [
+      { fromVersion: 1, toVersion: 2, upcast: value => value },
+      { fromVersion: 2, toVersion: 1, upcast: value => value },
+    ])).toThrow();
   });
 
   it('keeps canonical append-only and monotonic guards in the database', () => {

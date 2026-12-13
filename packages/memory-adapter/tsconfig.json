@@ -5,6 +5,9 @@
     "rootDir": "src",
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
-  "references": [{ "path": "../workflow-core" }],
+  "references": [
+    { "path": "../storage-postgres" },
+    { "path": "../workflow-core" }
+  ],
   "include": ["src/**/*.ts"]
 }

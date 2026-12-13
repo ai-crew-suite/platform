@@ -157,6 +157,10 @@ export class LocalNodeCryptoKeyProvider implements KeyProtectionProvider {
         eventId: randomUUID(),
         eventType: 'token.dek.unwrapped',
         occurredAt: new Date().toISOString(),
+        actor: {
+          kind: 'service',
+          servicePrincipalId: 'ai-crew-suite:token-broker',
+        },
         payload: {
           purpose: context.purpose,
           keyVersion: version,

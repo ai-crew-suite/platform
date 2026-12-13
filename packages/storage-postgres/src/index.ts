@@ -18,6 +18,7 @@ import {
   encodeSessionKey,
   PlatformError,
   parseDecimalAmount,
+  RedactionEngine,
 } from '@ai-crew-suite/workflow-core';
 import type {
   ApplicationOwnedRunFields,
@@ -46,10 +47,12 @@ import type {
   RunRecord,
   RunStore,
   SessionCompactionCheckpoint,
+  SessionHistorySearchResult,
   SessionKey,
   SessionRecord,
   SessionRunClaimResult,
   SessionStore,
+  SessionTranscriptEntry,
   UsageSummary,
 } from '@ai-crew-suite/workflow-core';
 import {
@@ -60,8 +63,18 @@ import {
   toJson,
 } from './database.js';
 import type { PgClient, PgPool } from './database.js';
+import {
+  assertArtifactRedacted,
+  decryptArtifact,
+  encryptArtifact,
+  EnvironmentArtifactEncryptionKeyProvider,
+  redactForPersistence,
+} from './security.js';
+import type { ArtifactEncryptionKeyProvider } from './security.js';
 
 export * from './w04.js';
+export * from './boot.js';
+export * from './security.js';
 
 interface RunDbRow extends Record<string, unknown> {
   tenant_id: string;
@@ -121,16 +134,19 @@ function mapRun(row: RunDbRow): RunRecord {
   };
 }
 
-function runAdmissionValues(admission: RunAdmission): unknown[] {
+function runAdmissionValues(
+  admission: RunAdmission,
+  redaction: RedactionEngine,
+): unknown[] {
   return [
     admission.tenantRef,
     admission.runId,
     admission.principalRef,
     admission.idempotencyKey,
     admission.requestPayloadDigest,
-    toJson(admission.runIdentity),
-    toJson(admission.approvalState),
-    toJson(admission.policySnapshot),
+    toJson(redactForPersistence(redaction, admission.runIdentity, 'run identity')),
+    toJson(redactForPersistence(redaction, admission.approvalState, 'run approval state')),
+    toJson(redactForPersistence(redaction, admission.policySnapshot, 'run policy snapshot')),
     admission.pinnedManifestRef,
     admission.sessionKey ?? null,
   ];
@@ -139,16 +155,46 @@ function runAdmissionValues(admission: RunAdmission): unknown[] {
 async function insertArtifact(
   client: PgClient,
   input: ArtifactInput,
+  encryption: ArtifactEncryptionKeyProvider,
+  redaction: RedactionEngine,
 ): Promise<StoredArtifact> {
+  redactForPersistence(
+    redaction,
+    {
+      tenantRef: input.tenantRef,
+      runId: input.runId,
+      sha256: input.sha256,
+      contentType: input.contentType,
+    },
+    'artifact metadata',
+  );
+  assertArtifactRedacted(redaction, input.bytes, input.contentType);
+  if (input.byteLength !== input.bytes.byteLength) {
+    throw new TypeError('Artifact byteLength does not match the supplied bytes');
+  }
+  const digest = createHash('sha256').update(input.bytes).digest('hex');
+  if (digest !== input.sha256) {
+    throw new TypeError('Artifact sha256 does not match the supplied bytes');
+  }
   const artifactId = createHash('sha256')
     .update(input.runId)
     .update('\0')
     .update(input.sha256)
     .digest('hex');
+  const key = await encryption.activeKey(input.tenantRef);
+  if (key === undefined) {
+    throw new Error('ARTIFACT_ENCRYPTION_KEY_UNAVAILABLE');
+  }
+  const encrypted = encryptArtifact(
+    input.bytes,
+    key,
+    `${input.tenantRef}\0${input.runId}\0${input.sha256}`,
+  );
   await client.query(
     `INSERT INTO public.artifacts (
-       tenant_id, artifact_id, run_id, sha256, byte_length, content_type, inline_bytes
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+       tenant_id, artifact_id, run_id, sha256, byte_length, content_type,
+       inline_bytes, key_version, provenance
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
      ON CONFLICT (tenant_id, artifact_id) DO NOTHING`,
     [
       input.tenantRef,
@@ -157,7 +203,13 @@ async function insertArtifact(
       input.sha256,
       input.byteLength,
       input.contentType,
-      input.bytes,
+      encrypted.ciphertext,
+      key.version,
+      toJson({
+        encryption: 'aes-256-gcm',
+        nonce: encrypted.nonce,
+        authTag: encrypted.authTag,
+      }),
     ],
   );
   const result = await client.query(
@@ -217,6 +269,16 @@ function sessionValues(key: SessionKey): unknown[] {
   ];
 }
 
+function sessionPredicates(): string {
+  return `tenant_id = $1 AND session_key = $2 AND entity_ref = $3
+          AND channel = $4 AND thread_id = $5 AND principal_ref = $6
+          AND session_id = $7`;
+}
+
+function sessionScopeValues(key: SessionKey): unknown[] {
+  return sessionValues(key);
+}
+
 function mapEvent(row: Record<string, unknown>): RunEventEnvelope {
   return {
     eventVersion: Number(row['event_version']) as 1,
@@ -271,7 +333,12 @@ function ensureSameRun(
 
 /** PostgreSQL implementation of the hybrid-authority durable run port. */
 export class PostgresRunStore implements RunStore {
-  constructor(private readonly pool: PgPool) {}
+  constructor(
+    private readonly pool: PgPool,
+    private readonly encryption: ArtifactEncryptionKeyProvider =
+      new EnvironmentArtifactEncryptionKeyProvider(),
+    private readonly redaction: RedactionEngine = new RedactionEngine(),
+  ) {}
 
   async getRun(tenantRef: string, runId: string): Promise<RunRecord | undefined> {
     return inTenantTransaction(this.pool, tenantRef, async client => {
@@ -299,6 +366,7 @@ export class PostgresRunStore implements RunStore {
   }
 
   async insertAdmission(admission: RunAdmission): Promise<RunAdmissionResult> {
+    redactForPersistence(this.redaction, admission, 'run admission');
     return inTenantTransaction(this.pool, admission.tenantRef, async client => {
       const tuple = toJson([
         admission.tenantRef,
@@ -334,7 +402,7 @@ export class PostgresRunStore implements RunStore {
            $1, $2, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10,
            'accepted_locally'
          )`,
-        runAdmissionValues(admission),
+        runAdmissionValues(admission, this.redaction),
       );
       await client.query(
         `INSERT INTO public.run_admission_idempotency (
@@ -357,6 +425,7 @@ export class PostgresRunStore implements RunStore {
     runId: string,
     transition: DispatchTransition,
   ): Promise<boolean> {
+    redactForPersistence(this.redaction, transition, 'run dispatch transition');
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
         `UPDATE public.runs
@@ -371,6 +440,7 @@ export class PostgresRunStore implements RunStore {
   async reconcileProjection(
     update: RunProjectionUpdate,
   ): Promise<RunProjectionUpdateResult> {
+    redactForPersistence(this.redaction, update, 'run projection update');
     return inTenantTransaction(this.pool, update.tenantRef, async client => {
       await client.query(
         "SELECT set_config('app.projection_reconcile', 'true', true)",
@@ -420,6 +490,14 @@ export class PostgresRunStore implements RunStore {
     name: string,
     data?: unknown,
   ): Promise<RunMilestoneRecord> {
+    const safeName = String(redactForPersistence(
+      this.redaction,
+      name,
+      'run checkpoint name',
+    ));
+    const safeData = data === undefined
+      ? undefined
+      : redactForPersistence(this.redaction, data, 'run checkpoint');
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const run = await client.query(
         `SELECT 1 FROM public.runs
@@ -430,8 +508,8 @@ export class PostgresRunStore implements RunStore {
         throw new Error('Cannot append a milestone for a missing run');
       }
       let artifactRef: string | undefined;
-      if (data !== undefined) {
-        const bytes = Buffer.from(toJson(data), 'utf8');
+      if (safeData !== undefined) {
+        const bytes = Buffer.from(toJson(safeData), 'utf8');
         const artifact = await insertArtifact(client, {
           tenantRef,
           runId,
@@ -439,7 +517,7 @@ export class PostgresRunStore implements RunStore {
           byteLength: bytes.byteLength,
           contentType: 'application/json',
           bytes,
-        });
+        }, this.encryption, this.redaction);
         artifactRef = artifact.artifactId;
       }
       const latest = await client.query<{ next_seq: string }>(
@@ -455,7 +533,7 @@ export class PostgresRunStore implements RunStore {
          ) VALUES ($1, $2, $3, $4, 1, $5)
          RETURNING seq, milestone_name, recorded_at_utc, schema_version,
                    artifact_ref`,
-        [tenantRef, runId, seq, name, artifactRef ?? null],
+        [tenantRef, runId, seq, safeName, artifactRef ?? null],
       );
       const row = inserted.rows[0]!;
       return {
@@ -472,6 +550,8 @@ export class PostgresRunStore implements RunStore {
 
   /** Persists one canonical durable event at its assigned per-run sequence. */
   async appendEvent(event: RunEventEnvelope): Promise<RunEventEnvelope> {
+    redactForPersistence(this.redaction, event, 'run event envelope');
+    const payload = redactForPersistence(this.redaction, event.payload, 'run event');
     return inTenantTransaction(this.pool, event.tenantRef, async client => {
       const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO public.run_events (
@@ -491,7 +571,7 @@ export class PostgresRunStore implements RunStore {
           event.type,
           event.occurrenceId ?? null,
           event.stepId ?? null,
-          toJson(event.payload),
+          toJson(payload),
         ],
       );
       await client.query(
@@ -515,6 +595,8 @@ export class PostgresRunStore implements RunStore {
   async appendNextEvent(
     event: Omit<RunEventEnvelope, 'seq'>,
   ): Promise<RunEventEnvelope> {
+    redactForPersistence(this.redaction, event, 'run event envelope');
+    const payload = redactForPersistence(this.redaction, event.payload, 'run event');
     return inTenantTransaction(this.pool, event.tenantRef, async client => {
       const run = await client.query<{ last_event_seq: string | number }>(
         `SELECT last_event_seq FROM public.runs
@@ -544,7 +626,7 @@ export class PostgresRunStore implements RunStore {
           event.type,
           event.occurrenceId ?? null,
           event.stepId ?? null,
-          toJson(event.payload),
+          toJson(payload),
         ],
       );
       await client.query(
@@ -572,13 +654,18 @@ export class PostgresRunStore implements RunStore {
     if (!Number.isSafeInteger(seqFrom) || !Number.isSafeInteger(seqTo) || seqFrom > seqTo) {
       throw new RangeError('Abandoned sequence range is invalid');
     }
+    const safeReason = String(redactForPersistence(
+      this.redaction,
+      reason,
+      'run event abandonment',
+    ));
     await inTenantTransaction(this.pool, tenantRef, async client => {
       await client.query(
         `INSERT INTO public.run_event_abandonments (
            tenant_id, run_id, seq_from, seq_to, reason
          ) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (tenant_id, run_id, seq_from, seq_to) DO NOTHING`,
-        [tenantRef, runId, seqFrom, seqTo, reason],
+        [tenantRef, runId, seqFrom, seqTo, safeReason],
       );
     });
   }
@@ -603,14 +690,17 @@ export class PostgresRunStore implements RunStore {
 
 /** PostgreSQL implementation of durable session and compaction storage. */
 export class PostgresSessionStore implements SessionStore {
-  constructor(private readonly pool: PgPool) {}
+  constructor(
+    private readonly pool: PgPool,
+    private readonly redaction: RedactionEngine = new RedactionEngine(),
+  ) {}
 
   async get(key: SessionKey): Promise<SessionRecord | undefined> {
     return inTenantTransaction(this.pool, key.tenantRef, async client => {
       const result = await client.query(
         `SELECT * FROM public.sessions
-         WHERE tenant_id = $1 AND session_key = $2`,
-        [key.tenantRef, encodeSessionKey(key)],
+         WHERE ${sessionPredicates()}`,
+        sessionScopeValues(key),
       );
       const row = result.rows[0];
       return row === undefined ? undefined : mapSession(row);
@@ -618,6 +708,7 @@ export class PostgresSessionStore implements SessionStore {
   }
 
   async getOrCreate(key: SessionKey): Promise<SessionRecord> {
+    redactForPersistence(this.redaction, key, 'session identity');
     return inTenantTransaction(this.pool, key.tenantRef, async client => {
       await client.query(
         `INSERT INTO public.sessions (
@@ -629,8 +720,8 @@ export class PostgresSessionStore implements SessionStore {
       );
       const result = await client.query(
         `SELECT * FROM public.sessions
-         WHERE tenant_id = $1 AND session_key = $2`,
-        [key.tenantRef, encodeSessionKey(key)],
+         WHERE ${sessionPredicates()}`,
+        sessionScopeValues(key),
       );
       const row = result.rows[0];
       if (row === undefined) {
@@ -641,6 +732,7 @@ export class PostgresSessionStore implements SessionStore {
   }
 
   async claimRun(key: SessionKey, runId: string): Promise<SessionRunClaimResult> {
+    redactForPersistence(this.redaction, { key, runId }, 'session run claim');
     return inTenantTransaction(this.pool, key.tenantRef, async client => {
       const values = sessionValues(key);
       await client.query(
@@ -653,12 +745,12 @@ export class PostgresSessionStore implements SessionStore {
       );
       const result = await client.query(
         `UPDATE public.sessions
-         SET active_run_id = $3, status = 'active', updated_at_utc = clock_timestamp()
-         WHERE tenant_id = $1 AND session_key = $2
+         SET active_run_id = $8, status = 'active', updated_at_utc = clock_timestamp()
+         WHERE ${sessionPredicates()}
            AND status <> 'archived'
-           AND (active_run_id IS NULL OR active_run_id = $3)
+           AND (active_run_id IS NULL OR active_run_id = $8)
          RETURNING active_run_id`,
-        [key.tenantRef, encodeSessionKey(key), runId],
+        [...sessionScopeValues(key), runId],
       );
       if (result.rowCount === 1) {
         return { outcome: 'claimed' };
@@ -666,8 +758,8 @@ export class PostgresSessionStore implements SessionStore {
 
       const current = await client.query(
         `SELECT active_run_id, status FROM public.sessions
-         WHERE tenant_id = $1 AND session_key = $2`,
-        [key.tenantRef, encodeSessionKey(key)],
+         WHERE ${sessionPredicates()}`,
+        sessionScopeValues(key),
       );
       const row = current.rows[0];
       if (row?.['active_run_id'] !== null && row?.['active_run_id'] !== undefined) {
@@ -685,6 +777,13 @@ export class PostgresSessionStore implements SessionStore {
   async appendCompactionCheckpoint(
     checkpoint: SessionCompactionCheckpoint,
   ): Promise<boolean> {
+    this.assertCompaction(checkpoint);
+    redactForPersistence(this.redaction, checkpoint, 'session compaction envelope');
+    const summary = redactForPersistence(
+      this.redaction,
+      checkpoint.summary,
+      'session compaction',
+    );
     const expectedSeq = checkpoint.expectedCompactionRevision + 1;
     return inTenantTransaction(this.pool, checkpoint.tenantRef, async client => {
       try {
@@ -701,11 +800,31 @@ export class PostgresSessionStore implements SessionStore {
             checkpoint.checkpointId,
             checkpoint.schemaVersion,
             checkpoint.coveredThroughEventSeq,
-            toJson(checkpoint.summary),
+            toJson(summary),
             toJson(checkpoint.sourceEntryRefs),
             checkpoint.createdAt,
           ],
         );
+        if (result.rowCount === 1) {
+          const principal = await client.query(
+            `SELECT principal_ref FROM public.sessions
+             WHERE tenant_id = $1 AND session_key = $2`,
+            [checkpoint.tenantRef, checkpoint.sessionKey],
+          );
+          const principalRef = principal.rows[0]?.['principal_ref'];
+          if (typeof principalRef !== 'string') {
+            throw new Error('Session principal is unavailable for compaction indexing');
+          }
+          await this.indexHistory(
+            client,
+            checkpoint.tenantRef,
+            String(principalRef),
+            `compaction:${checkpoint.checkpointId}`,
+            undefined,
+            checkpoint.sessionKey,
+            this.summaryText(summary),
+          );
+        }
         return result.rowCount === 1;
       } catch (error) {
         if (postgresError(error).message === 'late_unreconciled_fact') {
@@ -717,25 +836,245 @@ export class PostgresSessionStore implements SessionStore {
   }
 
   async releaseRun(key: SessionKey, runId: string): Promise<boolean> {
+    redactForPersistence(this.redaction, { key, runId }, 'session run release');
     return inTenantTransaction(this.pool, key.tenantRef, async client => {
       const result = await client.query(
         `UPDATE public.sessions
          SET active_run_id = NULL,
              status = CASE WHEN status = 'active' THEN 'idle' ELSE status END,
              updated_at_utc = clock_timestamp()
-         WHERE tenant_id = $1 AND session_key = $2 AND active_run_id = $3`,
-        [key.tenantRef, encodeSessionKey(key), runId],
+         WHERE ${sessionPredicates()} AND active_run_id = $8`,
+        [...sessionScopeValues(key), runId],
       );
       return result.rowCount === 1;
     });
   }
+
+  async appendTranscriptEntry(
+    key: SessionKey,
+    entry: SessionTranscriptEntry,
+  ): Promise<SessionTranscriptEntry> {
+    const sessionKey = encodeSessionKey(key);
+    if (entry.tenantRef !== key.tenantRef || entry.sessionKey !== sessionKey) {
+      throw new TypeError('Transcript entry is not bound to the verified session scope');
+    }
+    if (
+      entry.entryId.trim().length === 0 ||
+      entry.branch.trim().length === 0 ||
+      entry.node.trim().length === 0 ||
+      !Number.isSafeInteger(entry.sequence) ||
+      entry.sequence < 1
+    ) {
+      throw new TypeError('Transcript entry identity, branch, node, and sequence are required');
+    }
+    const payload = redactForPersistence(this.redaction, entry.payload, 'session transcript');
+    redactForPersistence(
+      this.redaction,
+      [
+        entry.entryId,
+        entry.parentEntryId,
+        entry.runId,
+        entry.branch,
+        entry.node,
+        entry.entryType,
+      ],
+      'session transcript identity',
+    );
+    return inTenantTransaction(this.pool, key.tenantRef, async client => {
+      const inserted = await client.query<Record<string, unknown>>(
+        `INSERT INTO public.session_transcript_entries (
+           tenant_id, session_key, entry_id, parent_entry_id, run_id, branch,
+           node, sequence, schema_version, entry_type, payload_json, created_at_utc
+         )
+         SELECT s.tenant_id, s.session_key, $8, $9, $10, $11, $12, $13, $14,
+                $15, $16::jsonb, $17
+         FROM public.sessions AS s
+         WHERE ${sessionPredicates()}
+         RETURNING *`,
+        [
+          ...sessionScopeValues(key),
+          entry.entryId,
+          entry.parentEntryId ?? null,
+          entry.runId ?? null,
+          entry.branch,
+          entry.node,
+          entry.sequence,
+          entry.schemaVersion,
+          entry.entryType,
+          toJson(payload),
+          entry.createdAt,
+        ],
+      );
+      const row = inserted.rows[0];
+      if (row === undefined) {
+        throw new Error('Transcript entry session scope was not found');
+      }
+      if (!entry.entryType.toLowerCase().includes('trace')) {
+        await this.indexHistory(
+          client,
+          key.tenantRef,
+          key.principalRef,
+          entry.entryId,
+          entry.runId,
+          sessionKey,
+          this.summaryText(payload),
+        );
+      }
+      return this.mapTranscript(row);
+    });
+  }
+
+  async listTranscript(
+    key: SessionKey,
+    branch: string,
+  ): Promise<readonly SessionTranscriptEntry[]> {
+    return inTenantTransaction(this.pool, key.tenantRef, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT e.*
+         FROM public.session_transcript_entries AS e
+         JOIN public.sessions AS s
+           ON s.tenant_id = e.tenant_id AND s.session_key = e.session_key
+         WHERE s.tenant_id = $1 AND s.session_key = $2
+           AND s.entity_ref = $3 AND s.channel = $4 AND s.thread_id = $5
+           AND s.principal_ref = $6 AND s.session_id = $7
+           AND e.branch = $8
+         ORDER BY e.sequence ASC`,
+        [...sessionScopeValues(key), branch],
+      );
+      return result.rows.map(row => this.mapTranscript(row));
+    });
+  }
+
+  async searchHistory(
+    key: SessionKey,
+    query: string,
+    limit = 20,
+  ): Promise<readonly SessionHistorySearchResult[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new RangeError('History search limit must be between 1 and 100');
+    }
+    const safeQuery = String(redactForPersistence(
+      this.redaction,
+      query,
+      'history search query',
+    ));
+    return inTenantTransaction(this.pool, key.tenantRef, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT h.search_id, h.run_id, h.session_key, h.allowlisted_text,
+                ts_rank_cd(h.search_tsv, websearch_to_tsquery('simple', $4)) AS rank
+         FROM public.history_search AS h
+         JOIN public.sessions AS s
+           ON s.tenant_id = h.tenant_id AND s.session_key = h.session_key
+         WHERE h.tenant_id = $1 AND h.session_key = $2
+           AND h.principal_ref = $3
+           AND s.principal_ref = $3
+           AND h.search_tsv @@ websearch_to_tsquery('simple', $4)
+         ORDER BY rank DESC, h.search_id ASC
+         LIMIT $5`,
+        [key.tenantRef, encodeSessionKey(key), key.principalRef, safeQuery, limit],
+      );
+      return result.rows.map(row => ({
+        searchId: String(row['search_id']),
+        ...(row['run_id'] === null ? {} : { runId: String(row['run_id']) }),
+        sessionKey: String(row['session_key']),
+        text: String(row['allowlisted_text']),
+        rank: Number(row['rank']),
+      }));
+    });
+  }
+
+  private assertCompaction(checkpoint: SessionCompactionCheckpoint): void {
+    const summary = checkpoint.summary;
+    if (
+      typeof summary !== 'object' ||
+      summary === null ||
+      (summary as { status?: unknown }).status !== 'completed' ||
+      typeof (summary as { text?: unknown }).text !== 'string' ||
+      (summary as { text: string }).text.trim().length === 0
+    ) {
+      throw new TypeError('Compaction summary must be a completed non-empty schema object');
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(summary), 'utf8');
+    if (
+      bytes > 256 * 1024 ||
+      !Number.isSafeInteger(checkpoint.coveredThroughEventSeq) ||
+      checkpoint.coveredThroughEventSeq < 0 ||
+      !Number.isSafeInteger(checkpoint.expectedCompactionRevision) ||
+      checkpoint.expectedCompactionRevision < 0 ||
+      !Number.isSafeInteger(checkpoint.schemaVersion) ||
+      checkpoint.schemaVersion < 1 ||
+      checkpoint.sourceEntryRefs.length > 1_000
+    ) {
+      throw new RangeError('Compaction checkpoint exceeds schema bounds');
+    }
+  }
+
+  private summaryText(value: unknown): string {
+    const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+    if (Buffer.byteLength(serialized, 'utf8') > 256 * 1024) {
+      throw new RangeError('Search index text exceeds the configured bound');
+    }
+    return serialized;
+  }
+
+  private async indexHistory(
+    client: PgClient,
+    tenantRef: string,
+    principalRef: string,
+    searchId: string,
+    runId: string | undefined,
+    sessionKey: string,
+    text: string,
+  ): Promise<void> {
+    await client.query(
+      `INSERT INTO public.history_search (
+         tenant_id, principal_ref, search_id, run_id, session_key,
+         allowlisted_text, search_tsv
+       ) VALUES ($1, $2, $3, $4, $5, $6, to_tsvector('simple', $6))
+       ON CONFLICT (tenant_id, search_id) DO UPDATE
+         SET principal_ref = EXCLUDED.principal_ref,
+             run_id = EXCLUDED.run_id,
+             session_key = EXCLUDED.session_key,
+             allowlisted_text = EXCLUDED.allowlisted_text,
+             search_tsv = EXCLUDED.search_tsv
+       WHERE public.history_search.principal_ref = EXCLUDED.principal_ref`,
+      [tenantRef, principalRef, searchId, runId ?? null, sessionKey, text],
+    );
+  }
+
+  private mapTranscript(row: Record<string, unknown>): SessionTranscriptEntry {
+    return {
+      tenantRef: String(row['tenant_id']),
+      sessionKey: String(row['session_key']),
+      entryId: String(row['entry_id']),
+      ...(row['parent_entry_id'] === null
+        ? {}
+        : { parentEntryId: String(row['parent_entry_id']) }),
+      ...(row['run_id'] === null ? {} : { runId: String(row['run_id']) }),
+      branch: String(row['branch']),
+      node: String(row['node']),
+      sequence: Number(row['sequence']),
+      schemaVersion: Number(row['schema_version']),
+      entryType: String(row['entry_type']),
+      payload: fromJson(row['payload_json']),
+      createdAt: toIsoTimestamp(row['created_at_utc'] as Date | string),
+    };
+  }
 }
 
-/** PostgreSQL-backed artifact metadata and inline development byte sink. */
+/** PostgreSQL-backed encrypted, digest-bound artifact lifecycle. */
 export class PostgresArtifactSink implements ArtifactSink {
-  constructor(private readonly pool: PgPool) {}
+  constructor(
+    private readonly pool: PgPool,
+    private readonly encryption: ArtifactEncryptionKeyProvider =
+      new EnvironmentArtifactEncryptionKeyProvider(),
+    private readonly redaction: RedactionEngine = new RedactionEngine(),
+  ) {}
 
   async put(input: ArtifactInput): Promise<ArtifactMetadata> {
+    if (input.bytes.byteLength > 2 * 1024 * 1024) {
+      throw new RangeError('Artifact exceeds the 2 MiB hard boundary');
+    }
     if (input.byteLength !== input.bytes.byteLength) {
       throw new TypeError('Artifact byteLength does not match the supplied bytes');
     }
@@ -744,7 +1083,38 @@ export class PostgresArtifactSink implements ArtifactSink {
       throw new TypeError('Artifact sha256 does not match the supplied bytes');
     }
     return inTenantTransaction(this.pool, input.tenantRef, async client => {
-      return (await insertArtifact(client, input)).metadata;
+      return (await insertArtifact(
+        client,
+        input,
+        this.encryption,
+        this.redaction,
+      )).metadata;
+    });
+  }
+
+  /** Promotes a staged artifact without mutating its immutable bytes or digest. */
+  async publish(
+    tenantRef: string,
+    runId: string,
+    sha256: string,
+  ): Promise<ArtifactMetadata | undefined> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `UPDATE public.artifacts
+         SET lifecycle_state = 'published', published_at = clock_timestamp()
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
+           AND lifecycle_state = 'staged'
+         RETURNING sha256, byte_length, content_type`,
+        [tenantRef, runId, sha256],
+      );
+      const row = result.rows[0];
+      return row === undefined ? undefined : {
+        tenantRef,
+        runId,
+        sha256: String(row['sha256']),
+        byteLength: Number(row['byte_length']),
+        contentType: String(row['content_type']),
+      };
     });
   }
 
@@ -757,12 +1127,26 @@ export class PostgresArtifactSink implements ArtifactSink {
       const result = await client.query(
         `SELECT sha256, byte_length, content_type, lifecycle_state, legal_hold
          FROM public.artifacts
-         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3`,
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
+           AND (retention_until IS NULL OR retention_until > clock_timestamp())
+           AND NOT EXISTS (
+             SELECT 1 FROM public.legal_holds
+             WHERE tenant_id = $1 AND active = TRUE
+               AND subject_type IN ('artifact', 'run', 'session')
+               AND subject_id IN (
+                 public.artifacts.artifact_id,
+                 public.artifacts.run_id,
+                 public.artifacts.session_key
+               )
+           )`,
         [tenantRef, runId, sha256],
       );
       const row = result.rows[0];
-      if (row === undefined || row['lifecycle_state'] === 'expired' ||
-          row['lifecycle_state'] === 'unavailable' || row['legal_hold'] === true) {
+      if (
+        row === undefined ||
+        row['lifecycle_state'] === 'expired' ||
+        row['lifecycle_state'] === 'unavailable'
+      ) {
         return undefined;
       }
       return {
@@ -778,22 +1162,54 @@ export class PostgresArtifactSink implements ArtifactSink {
   async read(tenantRef: string, runId: string, sha256: string): Promise<Uint8Array> {
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
-        `SELECT inline_bytes, sha256, byte_length, lifecycle_state, legal_hold
+        `SELECT inline_bytes, sha256, byte_length, lifecycle_state, legal_hold,
+                key_version, provenance
          FROM public.artifacts
-         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3`,
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
+           AND lifecycle_state = 'published'
+           AND (retention_until IS NULL OR retention_until > clock_timestamp())
+           AND NOT EXISTS (
+             SELECT 1 FROM public.legal_holds
+             WHERE tenant_id = $1 AND active = TRUE
+               AND subject_type IN ('artifact', 'run', 'session')
+               AND subject_id IN (
+                 public.artifacts.artifact_id,
+                 public.artifacts.run_id,
+                 public.artifacts.session_key
+               )
+           )`,
         [tenantRef, runId, sha256],
       );
-      const bytes = result.rows[0]?.['inline_bytes'];
       const row = result.rows[0];
       if (
         row === undefined ||
-        row['lifecycle_state'] === 'expired' ||
-        row['lifecycle_state'] === 'unavailable' ||
         row['legal_hold'] === true ||
-        !(bytes instanceof Uint8Array)
+        !(row['inline_bytes'] instanceof Uint8Array)
       ) {
         throw new Error('Artifact bytes are unavailable');
       }
+      const keyVersion = String(row['key_version'] ?? '');
+      const key = await this.encryption.keyByVersion(tenantRef, keyVersion);
+      if (key === undefined) {
+        throw new Error('ARTIFACT_ENCRYPTION_KEY_UNAVAILABLE');
+      }
+      const provenance = fromJson<Record<string, unknown>>(row['provenance']);
+      if (
+        typeof provenance['nonce'] !== 'string' ||
+        typeof provenance['authTag'] !== 'string' ||
+        provenance['encryption'] !== 'aes-256-gcm'
+      ) {
+        throw new Error('Artifact encryption envelope is malformed');
+      }
+      const bytes = decryptArtifact(
+        {
+          ciphertext: row['inline_bytes'],
+          nonce: provenance['nonce'],
+          authTag: provenance['authTag'],
+        },
+        key,
+        `${tenantRef}\0${runId}\0${sha256}`,
+      );
       const actual = createHash('sha256').update(bytes).digest('hex');
       if (
         actual !== String(row['sha256']) ||
@@ -802,6 +1218,40 @@ export class PostgresArtifactSink implements ArtifactSink {
         throw new Error('Artifact digest or length mismatch');
       }
       return new Uint8Array(bytes);
+    });
+  }
+
+  /** Deletes only a tenant/run-scoped artifact, allowing the database hold trigger to veto. */
+  async delete(tenantRef: string, runId: string, sha256: string): Promise<boolean> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const held = await client.query(
+        `SELECT 1 FROM public.artifacts
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
+           AND (
+             legal_hold = TRUE
+             OR EXISTS (
+               SELECT 1 FROM public.legal_holds
+               WHERE tenant_id = $1 AND active = TRUE
+                 AND subject_type IN ('artifact', 'run', 'session')
+                 AND subject_id IN (
+                   public.artifacts.artifact_id,
+                   public.artifacts.run_id,
+                   public.artifacts.session_key
+                 )
+             )
+           )`,
+        [tenantRef, runId, sha256],
+      );
+      if (held.rowCount === 1) {
+        throw new Error('LEGAL_HOLD_BLOCKS_ERASURE');
+      }
+      const result = await client.query(
+        `DELETE FROM public.artifacts
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
+         RETURNING artifact_id`,
+        [tenantRef, runId, sha256],
+      );
+      return result.rowCount === 1;
     });
   }
 }
@@ -1306,14 +1756,30 @@ export class PostgresFinOpsLedgerStore implements FinOpsLedgerStore {
 
 /** PostgreSQL implementation of durable, append-only audit intake. */
 export class PostgresAuditLogSink implements AuditLogSink {
-  constructor(private readonly pool: PgPool) {}
+  constructor(
+    private readonly pool: PgPool,
+    private readonly redaction: RedactionEngine = new RedactionEngine(),
+  ) {}
 
   async append(entry: Parameters<AuditLogSink['append']>[0]): Promise<AuditAppendReceipt> {
+    const actorId = entry.actor?.kind === 'user'
+      ? entry.actor.entityRef
+      : entry.actor?.servicePrincipalId;
+    if (
+      entry.actor === undefined ||
+      actorId === undefined ||
+      actorId.trim().length === 0
+    ) {
+      throw new TypeError('Audit attribution requires a verified user or service principal');
+    }
+    redactForPersistence(this.redaction, entry, 'audit event envelope');
+    const payload = redactForPersistence(this.redaction, entry.payload, 'audit log');
     return inTenantTransaction(this.pool, entry.tenantRef, async client => {
       const inserted = await client.query(
         `INSERT INTO public.audit_log (
-           tenant_id, audit_id, event_type, occurred_at, run_id, session_key, payload_json
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+           tenant_id, audit_id, event_type, occurred_at, run_id, session_key,
+           actor_kind, actor_id, payload_json
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
          ON CONFLICT (tenant_id, audit_id) DO NOTHING
          RETURNING durable_recorded_at`,
         [
@@ -1323,7 +1789,9 @@ export class PostgresAuditLogSink implements AuditLogSink {
           entry.occurredAt,
           entry.runId ?? null,
           entry.sessionKey ?? null,
-          toJson(entry.payload),
+          entry.actor.kind,
+          actorId,
+          toJson(payload),
         ],
       );
       if (inserted.rows[0] !== undefined) {
@@ -1349,7 +1817,8 @@ export class PostgresAuditLogSink implements AuditLogSink {
       );
       const existing = await client.query(
         `SELECT durable_recorded_at, worm_protected_at, worm_receipt_id,
-                event_type, occurred_at, run_id, session_key, payload_json
+                event_type, occurred_at, run_id, session_key, payload_json,
+                actor_kind, actor_id
          FROM public.audit_log WHERE tenant_id = $1 AND audit_id = $2`,
         [entry.tenantRef, entry.eventId],
       );
@@ -1360,7 +1829,9 @@ export class PostgresAuditLogSink implements AuditLogSink {
         toIsoTimestamp(row['occurred_at'] as Date | string) !== entry.occurredAt ||
         row['run_id'] !== (entry.runId ?? null) ||
         row['session_key'] !== (entry.sessionKey ?? null) ||
-        toJson(fromJson<unknown>(row['payload_json'])) !== toJson(entry.payload)
+        row['actor_kind'] !== entry.actor.kind ||
+        row['actor_id'] !== actorId ||
+        toJson(fromJson<unknown>(row['payload_json'])) !== toJson(payload)
       ) {
         throw new Error('Audit event id is already bound to different evidence');
       }
@@ -1606,52 +2077,7 @@ export class PostgresErasureStore {
   }
 }
 
-/** Pure schema upcaster registry used at persistence boundaries. */
-export class SchemaUpcasterRegistry {
-  private readonly chains = new Map<string, ReadonlyMap<number, (value: unknown) => unknown>>();
-
-  /** Registers a complete family chain; missing or cyclic chains are rejected at boot. */
-  register(
-    family: string,
-    currentVersion: number,
-    chain: Readonly<Record<number, (value: unknown) => unknown>>,
-  ): void {
-    if (family.trim().length === 0 || !Number.isSafeInteger(currentVersion) || currentVersion < 1) {
-      throw new TypeError('Invalid schema upcaster family');
-    }
-    const entries = new Map<number, (value: unknown) => unknown>();
-    for (let version = 1; version < currentVersion; version += 1) {
-      const upcast = chain[version];
-      if (typeof upcast !== 'function') {
-        throw new Error(`Incomplete schema upcaster chain for ${family} at v${version}`);
-      }
-      entries.set(version, upcast);
-    }
-    if (this.chains.has(family)) {
-      throw new Error(`Duplicate schema upcaster family ${family}`);
-    }
-    this.chains.set(family, entries);
-  }
-
-  /** Reads a prior version to the registered current version or rejects corruption. */
-  upcast(family: string, fromVersion: number, value: unknown): { value: unknown; toVersion: number } {
-    const chain = this.chains.get(family);
-    if (chain === undefined) {
-      throw new Error(`Unknown persisted schema family ${family}`);
-    }
-    let current = value;
-    let version = fromVersion;
-    while (chain.has(version)) {
-      current = chain.get(version)!(current);
-      version += 1;
-    }
-    if (chain.size > 0 && version === fromVersion) {
-      throw new Error(`No schema upcaster path for ${family} v${fromVersion}`);
-    }
-    return { value: current, toVersion: version };
-  }
-}
-
 export { migrate } from './migrate.js';
 export type { MigrationOptions } from './migrate.js';
+export { inTenantTransaction, toJson } from './database.js';
 export type { PgClient, PgPool, PgQueryable, PgQueryResult } from './database.js';

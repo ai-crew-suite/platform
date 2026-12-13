@@ -35,6 +35,7 @@ export * from './ports/determinism.js';
 export * from './ports/finops-ledger.js';
 export * from './ports/run-store.js';
 export * from './ports/session-and-artifact.js';
+export * from './security/redaction.js';
 export * from './prompt/packs.js';
 export * from './provenance/prompt-provenance.js';
 export * from './schedules/templates.js';

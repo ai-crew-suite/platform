@@ -88,6 +88,10 @@ export function createInternalServiceVerifier(options: {
       eventId: randomUUID(),
       eventType: 'service.authentication.denied',
       occurredAt: new Date().toISOString(),
+      actor: {
+        kind: 'service',
+        servicePrincipalId: 'ai-crew-suite:platform-backend',
+      },
       payload: { reason: 'invalid_service_authentication' },
     }));
     return false;

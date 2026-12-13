@@ -38,6 +38,9 @@ import {
   PostgresRevisionCatalogStore,
   PostgresRunStore,
   PostgresSessionStore,
+  EnvironmentArtifactEncryptionKeyProvider,
+  PersistenceBootRegistry,
+  createDefaultUpcasterRegistry,
 } from '@ai-crew-suite/storage-postgres';
 import {
   TemporalRunGateway,
@@ -151,12 +154,28 @@ export default createBackendPlugin({
         const pool = new pg.Pool({ connectionString: pgConnectionString });
         lifecycle.addShutdownHook(async () => pool.end());
 
-        const runStore = new PostgresRunStore(pool);
+        const artifactEncryption =
+          new EnvironmentArtifactEncryptionKeyProvider();
+        if (await artifactEncryption.activeKey(tenantId) === undefined) {
+          throw new Error(
+            'AI_CREW_SUITE_ARTIFACT_ACTIVE_KEY and active version are required at boot',
+          );
+        }
+        const runStore = new PostgresRunStore(pool, artifactEncryption);
         const revisionStore = new PostgresRevisionCatalogStore(pool);
         const auditSink = new PostgresAuditLogSink(pool);
         const sessionStore = new PostgresSessionStore(pool);
-        const artifactSink = new PostgresArtifactSink(pool);
+        const artifactSink = new PostgresArtifactSink(pool, artifactEncryption);
         const finOpsStore = new PostgresFinOpsLedgerStore(pool);
+        const persistenceBoot = new PersistenceBootRegistry(
+          pool,
+          createDefaultUpcasterRegistry(),
+        );
+        persistenceBoot.register('RunStore', runStore);
+        persistenceBoot.register('SessionStore', sessionStore);
+        persistenceBoot.register('ArtifactSink', artifactSink);
+        persistenceBoot.register('AuditLogSink', auditSink);
+        await persistenceBoot.boot();
         void sessionStore;
         const temporal = await TemporalRunGateway.create(validated, runStore);
         const brokerLookupUrl = config.getOptionalString(

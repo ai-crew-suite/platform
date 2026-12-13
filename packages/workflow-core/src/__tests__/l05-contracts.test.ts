@@ -655,6 +655,7 @@ describe('L0.5 session, artifact, audit, and public-surface contracts', () => {
         eventId: 'event-1',
         eventType: 'run.started',
         occurredAt: '2026-12-08T12:00:00.000Z',
+        actor: { kind: 'user', entityRef: 'user:default/alice' },
         payload: { authorization: 'Bearer sensitive' },
       }),
     ).toThrow(/Credential material/);

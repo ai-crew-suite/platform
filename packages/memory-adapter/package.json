@@ -10,6 +10,7 @@
     }
   },
   "dependencies": {
+    "@ai-crew-suite/storage-postgres": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*"
   },
   "scripts": {

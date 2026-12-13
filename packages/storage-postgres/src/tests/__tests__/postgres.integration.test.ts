@@ -14,20 +14,32 @@
  * limitations under the License.
  */
 import { createRequire } from 'node:module';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PostgresFinOpsLedgerStore,
+  PostgresArtifactSink,
+  PostgresAuditLogSink,
   PostgresRevisionCatalogStore,
   PostgresRunStore,
+  PostgresSessionStore,
+  PersistenceBootRegistry,
+  createDefaultUpcasterRegistry,
   migrate,
 } from '../../index.js';
-import type { PgPool } from '../../index.js';
+import type {
+  ArtifactEncryptionKeyProvider,
+  PgPool,
+} from '../../index.js';
 import type {
   BudgetLimits,
   ReservationRequest,
   RunEventEnvelope,
+} from '@ai-crew-suite/workflow-core';
+import {
+  createAuditLogEntry,
+  encodeSessionKey,
 } from '@ai-crew-suite/workflow-core';
 
 interface PgModule {
@@ -43,6 +55,17 @@ const { Pool } = require('pg') as PgModule;
 let ownerPool: InstanceType<PgModule['Pool']>;
 let appPool: InstanceType<PgModule['Pool']>;
 let brokerPool: InstanceType<PgModule['Pool']>;
+
+const testEncryptionKey: ArtifactEncryptionKeyProvider = {
+  async activeKey() {
+    return { version: 'v1', key: new Uint8Array(32).fill(7) };
+  },
+  async keyByVersion(_tenantRef, version) {
+    return version === 'v1'
+      ? { version: 'v1', key: new Uint8Array(32).fill(7) }
+      : undefined;
+  },
+};
 
 function requiredConnectionString(name: string): string {
   const value = process.env[name];
@@ -359,5 +382,181 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
       ),
     );
     expect(entries.rows).toHaveLength(1);
+  });
+
+  it('denies session anti-IDOR access and atomically reports SESSION_BUSY', async () => {
+    const sessionStore = new PostgresSessionStore(appPool);
+    const key = {
+      tenantRef: tenantA,
+      entityRef: `component:${randomUUID()}`,
+      channel: 'backstage',
+      threadId: randomUUID(),
+      principalRef: `user:${randomUUID()}`,
+      sessionId: randomUUID(),
+    };
+    const sessionKey = encodeSessionKey(key);
+    const firstRun = `session-run-${randomUUID()}`;
+    const secondRun = `session-run-${randomUUID()}`;
+    await ownerPool.query(
+      `INSERT INTO public.sessions (
+         tenant_id, session_key, entity_ref, channel, thread_id,
+         principal_ref, session_id, status
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'idle')`,
+      [tenantA, sessionKey, key.entityRef, key.channel, key.threadId,
+        key.principalRef, key.sessionId],
+    );
+    await ownerPool.query(
+      `INSERT INTO public.runs (
+         tenant_id, run_id, logical_run_id, initiator_id, idempotency_key,
+         request_payload_digest, run_identity, approval_state, policy_snapshot,
+         pinned_manifest_ref, session_key, status
+       ) VALUES
+         ($1, $2, $2, $4, $3, 'digest', '{}'::jsonb, '{}'::jsonb,
+          '{}'::jsonb, 'manifest', $5, 'running'),
+         ($1, $6, $6, $4, $7, 'digest', '{}'::jsonb, '{}'::jsonb,
+          '{}'::jsonb, 'manifest', $5, 'running')`,
+      [
+        tenantA,
+        firstRun,
+        `idempotency-${firstRun}`,
+        key.principalRef,
+        sessionKey,
+        secondRun,
+        `idempotency-${secondRun}`,
+      ],
+    );
+    await expect(sessionStore.get({ ...key, principalRef: `user:${randomUUID()}` }))
+      .resolves.toBeUndefined();
+    await expect(sessionStore.claimRun(key, firstRun))
+      .resolves.toEqual({ outcome: 'claimed' });
+    await expect(sessionStore.claimRun(key, secondRun)).resolves.toEqual({
+      outcome: 'SESSION_BUSY',
+      code: 'SESSION_BUSY',
+      httpStatus: 409,
+      activeRunId: firstRun,
+    });
+    const rootEntry = {
+      tenantRef: tenantA,
+      sessionKey,
+      entryId: `entry-${randomUUID()}`,
+      runId: firstRun,
+      branch: 'main',
+      node: 'turn',
+      sequence: 1,
+      schemaVersion: 1,
+      entryType: 'user_message',
+      payload: { text: 'redacted searchable history' },
+      createdAt: new Date().toISOString(),
+    };
+    await expect(sessionStore.appendTranscriptEntry(key, rootEntry))
+      .resolves.toMatchObject({ entryId: rootEntry.entryId });
+    await expect(sessionStore.appendTranscriptEntry(key, {
+      ...rootEntry,
+      entryId: `entry-${randomUUID()}`,
+      parentEntryId: rootEntry.entryId,
+      branch: 'fork',
+      sequence: 1,
+      createdAt: new Date().toISOString(),
+    })).resolves.toMatchObject({ branch: 'fork' });
+    await expect(sessionStore.searchHistory(key, 'searchable')).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: expect.stringContaining('searchable') }),
+      ]),
+    );
+  });
+
+  it('encrypts, publishes, verifies, and blocks legal-held artifact deletion', async () => {
+    const runId = currentRun;
+    const bytes = new TextEncoder().encode('captured and redacted evidence');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const sink = new PostgresArtifactSink(appPool, testEncryptionKey);
+    const input = {
+      tenantRef: tenantA,
+      runId,
+      sha256,
+      byteLength: bytes.byteLength,
+      contentType: 'text/plain',
+      bytes,
+    };
+    await expect(
+      new PostgresArtifactSink(appPool, {
+        async activeKey() { return undefined; },
+        async keyByVersion() { return undefined; },
+      }).put(input),
+    ).rejects.toThrow('ARTIFACT_ENCRYPTION_KEY_UNAVAILABLE');
+
+    await expect(sink.put(input)).resolves.toMatchObject({ sha256 });
+    await expect(sink.read(tenantA, runId, sha256)).rejects.toThrow(
+      'Artifact bytes are unavailable',
+    );
+    await expect(sink.publish(tenantA, runId, sha256)).resolves.toMatchObject({ sha256 });
+    await expect(sink.read(tenantA, runId, sha256)).resolves.toEqual(bytes);
+    await expect(sink.read(tenantB, runId, sha256))
+      .rejects.toThrow('Artifact bytes are unavailable');
+
+    await ownerPool.query(
+      `INSERT INTO public.legal_holds (
+         tenant_id, hold_id, subject_type, subject_id, reason
+       ) VALUES ($1, $2, 'artifact', $3, 'test')`,
+      [tenantA, `hold-${randomUUID()}`, sha256],
+    );
+    const artifactId = await ownerPool.query<{ artifact_id: string }>(
+      `SELECT artifact_id FROM public.artifacts
+       WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3`,
+      [tenantA, runId, sha256],
+    );
+    await ownerPool.query(
+      `UPDATE public.legal_holds
+       SET subject_id = $3
+       WHERE tenant_id = $1 AND subject_id = $2`,
+      [tenantA, sha256, artifactId.rows[0]!.artifact_id],
+    );
+    await expect(sink.delete(tenantA, runId, sha256))
+      .rejects.toThrow('LEGAL_HOLD_BLOCKS_ERASURE');
+  });
+
+  it('rejects unattributed audit writes and persists actor attribution', async () => {
+    const sink = new PostgresAuditLogSink(appPool);
+    await expect(sink.append({
+      tenantRef: tenantA,
+      eventId: `audit-${randomUUID()}`,
+      eventType: 'test.unattributed',
+      occurredAt: new Date().toISOString(),
+      payload: {},
+    } as never)).rejects.toThrow('Audit attribution requires');
+
+    const entry = createAuditLogEntry({
+      tenantRef: tenantA,
+      eventId: `audit-${randomUUID()}`,
+      eventType: 'test.attributed',
+      occurredAt: new Date().toISOString(),
+      actor: { kind: 'service', servicePrincipalId: 'service:integration-test' },
+      payload: { safe: true },
+    });
+    await sink.append(entry);
+    const row = await ownerPool.query(
+      `SELECT actor_kind, actor_id FROM public.audit_log
+       WHERE tenant_id = $1 AND audit_id = $2`,
+      [tenantA, entry.eventId],
+    );
+    expect(row.rows[0]).toEqual({
+      actor_kind: 'service',
+      actor_id: 'service:integration-test',
+    });
+  });
+
+  it('validates boot contracts, connectivity, extensions, and schema', async () => {
+    const registry = new PersistenceBootRegistry(
+      appPool,
+      createDefaultUpcasterRegistry(),
+    );
+    expect(() => registry.register('CheckpointStore', {})).toThrow(
+      'CheckpointStore is an unsupported',
+    );
+    registry.register('SessionStore', new PostgresSessionStore(appPool));
+    registry.register('RunStore', new PostgresRunStore(appPool, testEncryptionKey));
+    registry.register('ArtifactSink', new PostgresArtifactSink(appPool, testEncryptionKey));
+    registry.register('AuditLogSink', new PostgresAuditLogSink(appPool));
+    await expect(registry.boot()).resolves.toBeUndefined();
   });
 });

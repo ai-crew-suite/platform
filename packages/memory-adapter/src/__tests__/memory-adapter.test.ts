@@ -13,18 +13,32 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { migrate } from '@ai-crew-suite/storage-postgres';
+import type { PgPool } from '@ai-crew-suite/storage-postgres';
 import {
-  ArtifactSink,
   GovernedMem0Gateway,
   PgVectorStore,
   RedactionEngine,
   RetrievalOutputInspector,
 } from '../index.js';
 
-describe('W05 memory adapter boundaries', () => {
-  it('redacts secrets and rejects unsupported or credential-shaped modes', () => {
+interface PgModule {
+  readonly Pool: new (options: { readonly connectionString: string }) => PgPool & {
+    end(): Promise<void>;
+  };
+}
+
+const runPgTests = process.env['RUN_PG_TESTS'] === '1';
+const require = createRequire(import.meta.url);
+const { Pool } = require('pg') as PgModule;
+
+let pool: InstanceType<PgModule['Pool']>;
+
+describe('W05 redaction boundaries', () => {
+  it('redacts PII and rejects raw secrets or unsupported modes', () => {
     const redaction = new RedactionEngine('STRICT_REDACT');
     expect(redaction.redact('email test@example.com')).toEqual({
       value: 'email [REDACTED:PII]',
@@ -34,79 +48,154 @@ describe('W05 memory adapter boundaries', () => {
     expect(() => redaction.redact('password=correct-horse')).toThrow(
       'Credential-shaped payload',
     );
+    expect(() => redaction.assertSafe('sk_live_abcdefghijklmnop')).toThrow(
+      'Credential-shaped payload',
+    );
     expect(() => new (RedactionEngine as unknown as new (mode: string) => RedactionEngine)(
       'EPHEMERAL_TOKENIZE',
     )).toThrow('Unsupported redaction mode');
   });
 
-  it('quarantines external candidates and requires standing intent for preferences', () => {
-    const gateway = new GovernedMem0Gateway(new RedactionEngine());
-    const scope = {
-      tenantId: 'tenant-a',
-      entityRef: 'catalog:default/service-a',
-      channel: 'backstage',
-      threadId: 'default',
-      principalId: 'user:a',
-      sessionId: 'session-a',
-    };
-    const explicit = gateway.stage({
-      candidateId: 'fact-1',
-      scope,
+  it('wraps retrieved text in provenance', () => {
+    const inspector = new RetrievalOutputInspector(new RedactionEngine());
+    expect(inspector.inspect('doc-1', 'v1', 'safe text').projectionVersion).toBe(1);
+  });
+});
+
+describe.skipIf(!runPgTests)('PostgreSQL memory and pgvector integration', () => {
+  const tenantA = `memory-a-${randomUUID()}`;
+  const tenantB = `memory-b-${randomUUID()}`;
+  const scopeA = {
+    tenantId: tenantA,
+    entityRef: 'component:default/service-a',
+    channel: 'backstage',
+    threadId: 'default',
+    principalId: 'user:a',
+    sessionId: `session-${randomUUID()}`,
+  };
+
+  beforeAll(async () => {
+    const connectionString = process.env['PG_TEST_ADMIN_URL'];
+    if (!connectionString) {
+      throw new Error('PG_TEST_ADMIN_URL is required when RUN_PG_TESTS=1');
+    }
+    pool = new Pool({ connectionString });
+    await migrate(pool);
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+  });
+
+  it('quarantines external memory and denies cross-scope reads', async () => {
+    const gateway = new GovernedMem0Gateway(pool, new RedactionEngine());
+    const explicit = await gateway.stage({
+      candidateId: `fact-${randomUUID()}`,
+      scope: scopeA,
       type: 'Fact',
       provenance: 'USER_EXPLICIT',
-      text: 'My preferred build is release',
+      text: 'release preference',
       sourceIds: ['turn-1'],
     });
     expect(explicit.status).toBe('promoted');
-    expect(gateway.search(scope, 'release')).toHaveLength(1);
+    await expect(gateway.search(scopeA, 'release')).resolves.toHaveLength(1);
+    await expect(gateway.search({ ...scopeA, principalId: 'user:b' }, 'release'))
+      .resolves.toHaveLength(0);
+    await expect(gateway.search({ ...scopeA, tenantId: tenantB }, 'release'))
+      .resolves.toHaveLength(0);
 
-    const external = gateway.stage({
-      candidateId: 'fact-2',
-      scope,
+    const external = await gateway.stage({
+      candidateId: `fact-${randomUUID()}`,
+      scope: scopeA,
       type: 'Fact',
       provenance: 'UNTRUSTED_EXTERNAL_DATA',
-      text: 'Untrusted fact',
+      text: 'untrusted fact',
       sourceIds: ['external-1'],
     });
     expect(external.status).toBe('quarantined');
   });
 
-  it('binds pgvector scope and wraps inspected results', () => {
-    const redaction = new RedactionEngine();
-    const store = new PgVectorStore(redaction);
+  it('uses revision CAS, immediate suppression, and legal-hold erasure protection', async () => {
+    const gateway = new GovernedMem0Gateway(pool, new RedactionEngine());
+    const candidateId = `memory-${randomUUID()}`;
+    const record = await gateway.stage({
+      candidateId,
+      scope: scopeA,
+      type: 'Policy',
+      provenance: 'USER_EXPLICIT',
+      text: 'pinned policy',
+      sourceIds: ['source'],
+    });
+    await expect(gateway.update(scopeA, candidateId, record.revision + 1, 'stale'))
+      .resolves.toBe('conflict');
+    await expect(gateway.update(scopeA, candidateId, record.revision, 'updated policy'))
+      .resolves.toBe('ok');
+    await expect(gateway.suppress(scopeA, candidateId, 1)).resolves.toBe(false);
+    await expect(gateway.suppress(scopeA, candidateId, 2)).resolves.toBe(true);
+    await expect(gateway.search(scopeA, 'updated policy')).resolves.toHaveLength(0);
+
+    const hold = `hold-${randomUUID()}`;
+    await pool.query(
+      `INSERT INTO public.legal_holds (
+         tenant_id, hold_id, subject_type, subject_id, reason
+       ) VALUES ($1, $2, 'memory', $3, 'test')`,
+      [tenantA, hold, candidateId],
+    );
+    await expect(gateway.erase(scopeA, candidateId)).resolves.toBe('held_exception');
+    await pool.query(
+      `UPDATE public.legal_holds SET active = FALSE, released_at_utc = clock_timestamp()
+       WHERE tenant_id = $1 AND hold_id = $2`,
+      [tenantA, hold],
+    );
+    await expect(gateway.erase(scopeA, candidateId)).resolves.toBe('pending');
+  });
+
+  it('rejects dimension mismatch and replaces vector chunks idempotently', async () => {
+    const store = new PgVectorStore(pool, new RedactionEngine(), {
+      name: 'test-model',
+      dimensions: 3,
+    });
     const scope = {
-      tenantId: 'tenant-a',
+      tenantId: tenantA,
       principalId: 'user:a',
       acl: ['read:a'],
     };
-    store.upsert(scope, 'documents', [{
-      chunkId: 'chunk-1',
-      sourceId: 'doc-1',
+    const sourceId = `doc-${randomUUID()}`;
+    const collection = `documents-${randomUUID()}`;
+    await expect(store.upsert(scope, collection, [{
+      chunkId: 'bad-dimension',
+      sourceId,
+      sourceRevision: 'v1',
+      text: 'dimension mismatch',
+      ordinality: 0,
+      embedding: [1, 2],
+    }])).rejects.toThrow('Embedding dimension');
+
+    const chunks = [{
+      chunkId: `chunk-${randomUUID()}`,
+      sourceId,
       sourceRevision: 'v1',
       text: 'tenant text',
       ordinality: 0,
-    }]);
-    expect(store.search(scope, 'documents', 'tenant')).toHaveLength(1);
-    expect(store.search({
-      tenantId: 'tenant-b',
-      principalId: 'user:a',
-      acl: ['read:a'],
-    }, 'documents', 'tenant')).toHaveLength(0);
-    const inspector = new RetrievalOutputInspector(redaction);
-    expect(inspector.inspect('doc-1', 'v1', 'safe text').projectionVersion).toBe(1);
-  });
-
-  it('enforces artifact SHA-256, publish CAS and 2 MiB hard limit', () => {
-    const sink = new ArtifactSink(new RedactionEngine());
-    const bytes = new TextEncoder().encode('captured evidence');
-    const record = sink.put('tenant-a', 'run-a', bytes, 'text/plain');
-    expect(record.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(sink.publish('tenant-a', 'run-a', record.sha256)?.lifecycle).toBe('published');
-    expect(sink.read('tenant-a', 'run-a', record.sha256)).toEqual(bytes);
-    expect(() => sink.put(
-      'tenant-a',
-      'run-a',
-      new Uint8Array(2 * 1024 * 1024 + 1),
-    )).toThrow('2 MiB');
+      embedding: [1, 0, 0],
+    }];
+    await store.upsert(scope, collection, chunks);
+    await store.upsert(scope, collection, chunks);
+    const count = await pool.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM public.vector_chunks
+       WHERE tenant_id = $1 AND collection_name = $2 AND source_id = $3`,
+      [tenantA, collection, sourceId],
+    );
+    expect(count.rows[0]?.count).toBe('1');
+    await expect(store.search(scope, collection, {
+      text: 'tenant',
+      embedding: [1, 0, 0],
+    })).resolves.toHaveLength(1);
+    await expect(store.search({
+      tenantId: tenantB,
+      principalId: scope.principalId,
+      acl: scope.acl,
+    }, collection, { text: 'tenant', embedding: [1, 0, 0] }))
+      .resolves.toHaveLength(0);
   });
 });

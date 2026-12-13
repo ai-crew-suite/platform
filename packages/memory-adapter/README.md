@@ -11,13 +11,19 @@ It bridges the portable Zone A storage/memory ports (`@ai-crew-suite/workflow-co
 
 - **Governed `Mem0` Memory Gateway (`src/mem0-gateway.ts` — `ADR-006` / `RFC-501`):**
   - Enforces hierarchical scope keys (`tenant:{tenantId}:entity:{kind}:{namespace}/{name}:channel:{channel}:thread:{threadId}:principal:{principalRef}:session:{sessionId}`) so memory reads and writes never cross tenant, catalog-entity, or principal boundaries (`OC1`, `ADR-001`, `ADR-021`).
-  - Routes all candidate writes and pre-compaction memory flush extractions through `RedactionEngine` (`ADR-008`), provenance tagging, and `quarantined` / `provisional` staging gates (`O12`, `O13`, `O22`)—holding pre-compaction candidates as `provisional` until post-task stabilization and never promoting one-time answers into standing preferences without explicit user intent.
+  - Persists canonical memory candidates and optimistic revisions in
+    PostgreSQL and routes all writes through `RedactionEngine` (`ADR-008`),
+    provenance tagging, and `quarantined` / `provisional` staging gates.
   - Propagates `AuditLogSink` records on memory promotion, merge, expiration, and right-to-be-forgotten erasure.
 - **Launch-Default `pgvector` Retrieval Adapter (`src/pgvector-store.ts` — `ADR-002` / `RFC-500`):**
-  - Implements hybrid vector + metadata retrieval backed by PostgreSQL/`pgvector` with mandatory verified `tenantId` and `principalId`/ACL predicates bound before similarity ranking (`WB38`).
+  - Implements vector retrieval backed by PostgreSQL/`pgvector` with mandatory
+    verified tenant and principal/ACL predicates, immutable embedding profiles,
+    bounded top-k, and atomic stale-chunk replacement.
   - Wraps all retrieved passages, `Mem0` blocks, and external context snippets in versioned provenance envelopes (`projectionVersion`, `sourceId`, `sourceRevision`) with inbound delimiter escaping (`OC5`).
 - **Content-Addressed `ArtifactSink` Offload (`src/artifact-sink.ts` — `ADR-006` / `RFC-501`):**
-  - Offloads oversized tool outputs, middle-out truncated stdout/stderr logs (`CDF1`), and large workflow payloads (`512 KiB` warning / `2 MiB` hard boundary) into content-addressed storage with SHA-256 integrity verification and tenant-scoped metadata records.
+  - Offloads oversized tool outputs and large workflow payloads (`512 KiB`
+    warning / `2 MiB` hard boundary) through the encrypted, digest-verified
+    PostgreSQL artifact adapter and publishes an opaque `ArtifactRef`.
   - Supports `.checkpoint(name, data?)` business milestone evidence payloads without creating a standalone `CheckpointStore` (`ADR-006` / `REQ-500`).
 
 ## Boundary Rules
