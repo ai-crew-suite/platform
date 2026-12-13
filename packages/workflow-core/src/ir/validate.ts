@@ -30,6 +30,8 @@ const NODE_TYPES = new Set([
   'choice',
   'parallel_for_each',
   'approval',
+  'external_signal',
+  'checkpoint_milestone',
   'subflow',
 ]);
 
@@ -59,6 +61,9 @@ interface UntrustedRecord extends Record<string, unknown> {
   readonly branches?: unknown;
   readonly branchId?: unknown;
   readonly config?: unknown;
+  readonly correlationKey?: unknown;
+  readonly dataDigest?: unknown;
+  readonly dataSchema?: unknown;
   readonly definitionId?: unknown;
   readonly definitionRef?: unknown;
   readonly edges?: unknown;
@@ -78,6 +83,7 @@ interface UntrustedRecord extends Record<string, unknown> {
   readonly itemPath?: unknown;
   readonly joinNodeId?: unknown;
   readonly kind?: unknown;
+  readonly milestoneRef?: unknown;
   readonly manifestDigest?: unknown;
   readonly manifestVersion?: unknown;
   readonly maxIterations?: unknown;
@@ -86,10 +92,14 @@ interface UntrustedRecord extends Record<string, unknown> {
   readonly otherwise?: unknown;
   readonly outputJsonSchema?: unknown;
   readonly requiredCapabilities?: unknown;
+  readonly responseSchema?: unknown;
   readonly revision?: unknown;
   readonly sourceNodeId?: unknown;
+  readonly signalName?: unknown;
   readonly stateSchemaVersion?: unknown;
   readonly targetNodeId?: unknown;
+  readonly timeoutMs?: unknown;
+  readonly onTimeout?: unknown;
   readonly type?: unknown;
   readonly ui?: unknown;
   readonly uiBadge?: unknown;
@@ -145,6 +155,32 @@ function validateManifest(
   requireRecord(value, 'inputJsonSchema', '/inputJsonSchema', diagnostics);
   requireRecord(value, 'ui', '/ui', diagnostics);
   requireStringArray(value, 'requiredCapabilities', '/requiredCapabilities', diagnostics);
+  if (
+    Array.isArray(value.requiredCapabilities) &&
+    Array.isArray(value['optionalCapabilities'])
+  ) {
+    const required = new Set(value.requiredCapabilities);
+    if (value['optionalCapabilities'].some(item => required.has(item))) {
+      diagnostics.push(diagnostic(
+        'CAPABILITY_PARTITION_OVERLAP',
+        'Required and optional capabilities must be disjoint.',
+        '/optionalCapabilities',
+      ));
+    }
+  }
+  if (value['optionalCapabilities'] !== undefined) {
+    requireStringArray(value, 'optionalCapabilities', '/optionalCapabilities', diagnostics);
+  }
+  if (
+    isRecord(value['agentDefinition']) &&
+    Object.hasOwn(value['agentDefinition'], 'instructions')
+  ) {
+    diagnostics.push(diagnostic(
+      'PROMPT_SECRECY_VIOLATION',
+      'Raw instructions must not be present in inspection manifests.',
+      '/agentDefinition/instructions',
+    ));
+  }
 
   if (!Array.isArray(value.extensions)) {
     diagnostics.push(
@@ -345,6 +381,22 @@ function isGraphNodeValue(value: unknown): value is GraphNode {
       return typeof value.itemPath === 'string' && typeof value.joinNodeId === 'string';
     case 'approval':
       return typeof value.approvalRef === 'string';
+    case 'external_signal':
+      return typeof value.signalName === 'string' &&
+        typeof value.correlationKey === 'string' &&
+        isRecord(value.responseSchema) &&
+        typeof value.timeoutMs === 'number' &&
+        Number.isSafeInteger(value.timeoutMs) &&
+        value.timeoutMs > 0 &&
+        typeof value.onTimeout === 'string' &&
+        value.onTimeout.length > 0;
+    case 'checkpoint_milestone':
+      return typeof value.milestoneRef === 'string' &&
+        typeof value.name === 'string' &&
+        (value.dataDigest === undefined ||
+          (typeof value.dataDigest === 'string' &&
+            /^sha256:[0-9a-f]{64}$/.test(value.dataDigest))) &&
+        (value.dataSchema === undefined || isRecord(value.dataSchema));
     case 'subflow':
       return isDefinitionRef(value.definitionRef);
   }

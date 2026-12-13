@@ -36,10 +36,16 @@ import type {
   DefinitionManifest,
   DefinitionRef,
   GraphNode,
+  JsonObject,
+  JsonSchema,
   ParallelForEachNode,
   RunIdentity,
 } from '@ai-crew-suite/workflow-core';
-import { isNodeErrorEnvelope } from '@ai-crew-suite/workflow-core';
+import {
+  isNodeErrorEnvelope,
+  validateAndMergeStateDelta,
+  validateJsonSchemaValue,
+} from '@ai-crew-suite/workflow-core';
 import { DEFAULT_NODE_ACTIVITY_PROFILES } from '../activities/profile.js';
 
 /** Workflow input containing only serializable, secret-free data. */
@@ -88,13 +94,27 @@ export interface LogicalBudgetCounters {
 /** Serializable request for one pinned handler invocation. */
 export interface ExecuteStepActivityInput {
   readonly definitionRef: DefinitionRef;
+  readonly runId?: string;
   readonly handlersDigest: string;
   readonly nodeId: string;
   readonly handlerRef?: string;
+  readonly kind?: string;
+  readonly capability?: string;
+  readonly reasoning?: JsonObject;
   readonly operationRef: string;
   readonly identity: RunIdentity;
   readonly args: unknown;
   readonly activityArgs?: readonly unknown[];
+  readonly stateForMerge?: unknown;
+  readonly stateSchema?: JsonSchema;
+  readonly resultSchema?: JsonSchema;
+  readonly resultContract?: 'delta' | 'result' | 'void';
+  readonly promptProvenance?: {
+    readonly promptHash: string;
+    readonly promptVersion: string;
+    readonly skillBundleVersion?: string;
+    readonly skillDigest?: string;
+  };
 }
 
 /** Serializable request for one author-owned choice predicate. */
@@ -159,6 +179,16 @@ interface InterpreterActivities {
     readonly operationKey: string;
     readonly settlementId: string;
   }): Promise<{ readonly settled: boolean }>;
+  checkpointMilestoneActivity(input: {
+    readonly identity: RunIdentity;
+    readonly runId: string;
+    readonly nodeId: string;
+    readonly operationRef: string;
+    readonly name: string;
+    readonly data?: unknown;
+    readonly dataDigest?: string;
+    readonly dataSchema?: JsonSchema;
+  }): Promise<unknown>;
 }
 
 const lightActivities = proxyActivities<InterpreterActivities>({
@@ -319,6 +349,37 @@ async function runParallelNode(
   state: unknown,
   operations: Map<string, number>,
 ): Promise<readonly unknown[]> {
+  if (node.config?.['hypothesisFork'] === true) {
+    const branchIds = node.config['branchIds'];
+    const handlerRefs = node.config['branchHandlerRefs'];
+    const resultSchemas = node.config['branchResultSchemas'];
+    if (!Array.isArray(branchIds) || !Array.isArray(handlerRefs) ||
+        branchIds.length < 2 || branchIds.length !== handlerRefs.length) {
+      throw new TypeError(`INVALID_HYPOTHESIS_FORK:${node.id}`);
+    }
+    return Promise.all(branchIds.map(async (branchId, index) => {
+      const handlerRef = handlerRefs[index];
+      if (typeof branchId !== 'string' || typeof handlerRef !== 'string') {
+        throw new TypeError(`INVALID_HYPOTHESIS_FORK:${node.id}`);
+      }
+      const ordinal = operations.get(node.id) ?? 0;
+      operations.set(node.id, ordinal + 1);
+      const schema = Array.isArray(resultSchemas) ? resultSchemas[index] : undefined;
+      return lightActivities.executeStepActivity({
+        definitionRef: input.definitionRef,
+        runId: input.runId,
+        handlersDigest: input.definitionRef.handlersDigest,
+        nodeId: node.id,
+        handlerRef,
+        operationRef: `${input.runId}:${node.id}:branch:${branchId}:${ordinal}`,
+        identity: input.identity,
+        args: state,
+        activityArgs: [state],
+        resultContract: 'result',
+        ...(isJsonRecord(schema) ? { resultSchema: schema as JsonSchema } : {}),
+      });
+    }));
+  }
   const items = resolveItemPath(state, node.itemPath);
   const width = getLimit(node, 'maxFanOutWidth');
   const concurrency = Math.min(getLimit(node, 'maxConcurrentCalls'), width);
@@ -335,6 +396,7 @@ async function runParallelNode(
       operations.set(node.id, ordinal + 1);
       return lightActivities.executeStepActivity({
         definitionRef: input.definitionRef,
+        runId: input.runId,
         handlersDigest: input.definitionRef.handlersDigest,
         nodeId: node.id,
         handlerRef: `parallel:${node.id}`,
@@ -342,6 +404,10 @@ async function runParallelNode(
         identity: input.identity,
         args: state,
         activityArgs: [item, state],
+        resultContract: 'result',
+        ...(isJsonRecord(node.config?.['itemResultSchema'])
+          ? { resultSchema: node.config?.['itemResultSchema'] as JsonSchema }
+          : {}),
       });
     }));
     batchResults.forEach((result, index) => {
@@ -376,7 +442,11 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
 
   const continuation = input.continuation;
   let current = continuation?.currentNodeId ?? manifest.graphIR.entryNodeId;
-  let state: unknown = continuation ? continuation.state : input.args;
+  let state: unknown = continuation
+    ? continuation.state
+    : manifest.inputJsonSchema.type === 'object' && input.args.length === 1
+      ? input.args[0]
+      : input.args;
   let stateSchemaVersion = continuation?.stateSchemaVersion ?? 1;
   let visits = continuation?.visits ?? 0;
   const loopIterations = new Map(continuation?.loopIterations ?? []);
@@ -575,6 +645,73 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       continue;
     }
 
+    if (node.type === 'checkpoint_milestone') {
+      const ordinal = operationOrdinals.get(node.id) ?? 0;
+      operationOrdinals.set(node.id, ordinal + 1);
+      if (typeof lightActivities.checkpointMilestoneActivity !== 'function') {
+        throw new Error('RUN_STORE_UNBOUND');
+      }
+      const data = node.config?.['data'];
+      await lightActivities.checkpointMilestoneActivity({
+        identity: input.identity,
+        runId: input.runId,
+        nodeId: node.id,
+        operationRef: operationRef(input.runId, node.id, ordinal),
+        name: node.name,
+        ...(data === undefined ? {} : { data }),
+        ...(node.dataDigest === undefined ? {} : { dataDigest: node.dataDigest }),
+        ...(node.dataSchema === undefined ? {} : { dataSchema: node.dataSchema }),
+      });
+      const target = nextEdge(manifest, node.id, 'next');
+      if (!target) break;
+      current = target;
+      continue;
+    }
+
+    if (node.type === 'external_signal') {
+      let received: unknown;
+      const signalName = `external-signal:${node.signalName}:${node.correlationKey}`;
+      if (typeof setHandler === 'function') {
+        const externalSignal = defineSignal<[unknown]>(signalName);
+        setHandler(externalSignal, value => {
+          if (received !== undefined) throw new Error('EXTERNAL_SIGNAL_REPLAY');
+          received = value;
+        });
+      }
+      const outcome = await Promise.race([
+        condition(() => received !== undefined).then(() => 'received' as const),
+        sleep(node.timeoutMs).then(() => 'timed_out' as const),
+      ]);
+      if (outcome === 'timed_out') {
+        if (node.onTimeout === 'cancel' || node.onTimeout === 'timeout') {
+          throw new Error('TIMED_OUT_AWAITING_EXTERNAL_SIGNAL');
+        }
+        if (!manifest.graphIR.nodes.some(candidate => candidate.id === node.onTimeout)) {
+          throw new Error('EXTERNAL_SIGNAL_TIMEOUT_TARGET_UNREACHABLE');
+        }
+        current = node.onTimeout;
+        continue;
+      }
+      if (!isJsonRecord(received) ||
+          received['verified'] !== true ||
+          received['tenantRef'] !== input.identity.tenantRef ||
+          received['runId'] !== input.runId ||
+          received['correlationKey'] !== node.correlationKey) {
+        throw new TypeError('EXTERNAL_SIGNAL_SCOPE_MISMATCH');
+      }
+      const payload = received['payload'];
+      validateJsonSchemaValue(payload, node.responseSchema);
+      state = validateAndMergeStateDelta(
+        state,
+        payload,
+        manifest.outputJsonSchema ?? { type: 'object' },
+      );
+      const target = nextEdge(manifest, node.id, 'next');
+      if (!target) break;
+      current = target;
+      continue;
+    }
+
     if (node.type === 'approval') {
       const checkpointId = `${input.runId}:${node.id}:${visits}`;
       let approvalDecision: unknown;
@@ -622,7 +759,14 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
           });
         }
       }
-      const deadline = sleep(MAX_APPROVAL_WAIT_MS);
+      const configuredTtl = node.config?.['ttlMs'];
+      const ttl = typeof configuredTtl === 'number'
+        ? configuredTtl
+        : MAX_APPROVAL_WAIT_MS;
+      if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > MAX_APPROVAL_WAIT_MS) {
+        throw new RangeError('APPROVAL_TTL_OUT_OF_RANGE');
+      }
+      const deadline = sleep(ttl);
       await Promise.race([
         condition(() => approvalDecision !== undefined || clarificationResponse !== undefined || approvalReauthResponse !== undefined),
         deadline,
@@ -633,6 +777,18 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       if (approvalDecision !== undefined &&
           (approvalDecision as { outcome?: unknown }).outcome === 'reject') {
         throw new Error('APPROVAL_REJECTED');
+      }
+      if (approvalDecision !== undefined) {
+        const decision = approvalDecision as Record<string, unknown>;
+        const expectedDigest = node.config?.['actionDigest'];
+        if (decision['actionDigest'] !== expectedDigest) {
+          throw new Error('APPROVAL_DIGEST_MISMATCH');
+        }
+        const payload = decision['approvalData'] ?? decision['payload'] ?? decision;
+        const responseSchema = node.config?.['responseSchema'];
+        if (responseSchema !== null && typeof responseSchema === 'object') {
+          validateJsonSchemaValue(payload, responseSchema as JsonSchema);
+        }
       }
       if (clarificationResponse !== undefined &&
           (clarificationResponse as { value?: unknown }).value === undefined) {
@@ -677,6 +833,13 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
         nodeId: node.id,
         branchId: 'loop-exit',
         handlerRef: node.handlerRef,
+        ...(typeof node.config?.['kind'] === 'string' ? { kind: node.config['kind'] } : {}),
+        ...(typeof node.config?.['capability'] === 'string' ? {
+          capability: node.config['capability'],
+        } : {}),
+        ...(isJsonRecord(node.config?.['reasoning']) ? {
+          reasoning: node.config['reasoning'] as JsonObject,
+        } : {}),
         operationRef: operationRef(input.runId, node.id, ordinal),
         identity: input.identity,
         state,
@@ -757,14 +920,43 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       attempts: logicalCounters.attempts + 1,
       wallClockMs: logicalCounters.wallClockMs,
     };
-    const stepActivityInput = {
+    const parallelSource = manifest.graphIR.nodes.find(candidate =>
+      candidate.type === 'parallel_for_each' && candidate.joinNodeId === node.id,
+    );
+    const recordedParallelResults = parallelResults.get(node.id);
+    const hypothesisBranchIds = parallelSource?.config?.['branchIds'];
+    const joinInput = parallelSource?.config?.['hypothesisFork'] === true &&
+      Array.isArray(hypothesisBranchIds) &&
+      Array.isArray(recordedParallelResults)
+      ? Object.fromEntries(hypothesisBranchIds.map((branchId, index) =>
+          [String(branchId), recordedParallelResults[index]]))
+      : recordedParallelResults ?? state;
+    const joinResultSchema = isJsonRecord(parallelSource?.config?.['joinResultSchema'])
+      ? parallelSource.config['joinResultSchema'] as JsonSchema
+      : isJsonRecord(parallelSource?.config?.['mergeResultSchema'])
+        ? parallelSource.config['mergeResultSchema'] as JsonSchema
+        : undefined;
+    const resultContract = node.config?.['terminalOutcome'] !== undefined
+      ? 'void'
+      : node.handlerRef.startsWith('parallel_join:')
+        ? 'result'
+        : 'delta';
+    const stepActivityInput: ExecuteStepActivityInput = {
       definitionRef: input.definitionRef,
+      runId: input.runId,
       handlersDigest: input.definitionRef.handlersDigest,
       nodeId: node.id,
       handlerRef: node.handlerRef,
       operationRef: activityOperationKey,
       identity: input.identity,
-      args: parallelResults.get(node.id) ?? state,
+      args: joinInput,
+      ...(parallelResults.has(node.id) ? { stateForMerge: state } : {}),
+      stateSchema: manifest.outputJsonSchema,
+      ...(joinResultSchema === undefined ? {} : { resultSchema: joinResultSchema }),
+      resultContract,
+      ...(manifest.promptProvenance === undefined ? {} : {
+        promptProvenance: manifest.promptProvenance,
+      }),
     };
     try {
       if (node.config?.['kind'] === 'reauth') {
@@ -847,9 +1039,14 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       });
     }
 
+    if (node.config?.['terminalOutcome'] !== undefined) {
+      break;
+    }
     if (parallelResults.has(node.id)) {
       const results = parallelResults.get(node.id)!;
-      state = mergeParallelResult(state, results, result);
+      state = parallelSource?.config?.['hypothesisFork'] === true
+        ? result
+        : mergeParallelResult(state, results, result);
       parallelResults.delete(node.id);
     } else {
       state = result;

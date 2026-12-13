@@ -27,10 +27,13 @@
  */
 export {
   createChoiceActivity,
+  createCheckpointMilestoneActivity,
   createMigrationActivity,
+  createSchedulePrefilterActivity,
   createStepActivity,
   activityInfo,
   verifyFrozenRevision,
+  transformAuthorEvent,
 } from './activities/step-activity.js';
 export {
   createReauthVerificationActivity,
@@ -46,7 +49,10 @@ export {
 } from './activities/profile.js';
 export type {
   ChoiceHandlerRegistry,
+  CheckpointMilestoneActivityInput,
   MigrateStateActivityInput,
+  StepActivityOptions,
+  EvaluateSchedulePrefilterActivityInput,
   StepHandlerRegistry,
 } from './activities/step-activity.js';
 export type {

@@ -44,5 +44,25 @@ export function validateSlashPrompt(prompt: SlashPromptDeclaration): readonly st
 export function defineSlashPrompt(prompt: SlashPromptDeclaration): Readonly<SlashPromptDeclaration> {
   const errors = validateSlashPrompt(prompt);
   if (errors.length > 0) throw new TypeError(errors.join(','));
-  return Object.freeze(prompt);
+  return Object.freeze({
+    ...prompt,
+    targets: Object.freeze(prompt.targets.map(target => Object.freeze({ ...target }))),
+  });
+}
+
+/** Freezes the admitted slash-prompt registry and rejects primary/alias collisions. */
+export function freezeSlashPromptRegistry(
+  prompts: readonly SlashPromptDeclaration[],
+): readonly Readonly<SlashPromptDeclaration>[] {
+  const aliases = new Set<string>();
+  const admitted = prompts.map(prompt => defineSlashPrompt(prompt));
+  for (const prompt of admitted) {
+    for (const alias of [`/${prompt.command}`, `/${prompt.pluginId}:${prompt.command}`]) {
+      if (aliases.has(alias)) {
+        throw new TypeError(`Slash prompt alias collision: ${alias}`);
+      }
+      aliases.add(alias);
+    }
+  }
+  return Object.freeze(admitted);
 }

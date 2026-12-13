@@ -13,6 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { canonicalJsonStringify, sha256Hex } from '../ir/canonical.js';
+import type { PromptPack } from '../prompt/packs.js';
+import { computePromptPackDigest } from '../prompt/packs.js';
 
 /** Secret-free prompt and skill provenance snapshot. */
 export interface PromptProvenance {
@@ -32,4 +35,46 @@ export function verifyPromptProvenance(
     provenance.promptVersion === expected.promptVersion &&
     provenance.skillBundleVersion === expected.skillBundleVersion &&
     provenance.skillDigest === expected.skillDigest;
+}
+
+/** Computes a secret-free aggregate provenance snapshot for admitted packs. */
+export function compilePromptProvenance(
+  packs: readonly PromptPack[],
+  resolvedAtIso: string,
+): Readonly<PromptProvenance> {
+  const versions = packs.map(pack => `${pack.packId}:${pack.version}`);
+  const promptHash = sha256Hex(canonicalJsonStringify(
+    packs.map(pack => computePromptPackDigest(pack)),
+  ));
+  const skills = packs.flatMap(pack =>
+    pack.templates.flatMap(template =>
+      template.skillRef === undefined ? [] : [template.skillRef],
+    ),
+  );
+  return Object.freeze({
+    promptHash: `sha256:${promptHash}`,
+    promptVersion: versions.join(','),
+    ...(skills.length === 0 ? {} : {
+      skillBundleVersion: [...new Set(skills)].sort().join(','),
+      skillDigest: `sha256:${sha256Hex(canonicalJsonStringify(skills.sort()))}`,
+    }),
+    resolvedAtIso,
+  });
+}
+
+/** Projects provenance to secret-free OpenTelemetry-compatible attributes. */
+export function promptProvenanceTelemetry(
+  provenance: PromptProvenance,
+): Readonly<Record<string, string>> {
+  return Object.freeze({
+    'gen_ai.prompt.hash': provenance.promptHash,
+    'gen_ai.prompt.version': provenance.promptVersion,
+    'gen_ai.prompt.resolved_at': provenance.resolvedAtIso,
+    ...(provenance.skillBundleVersion === undefined ? {} : {
+      'gen_ai.skill.bundle_version': provenance.skillBundleVersion,
+    }),
+    ...(provenance.skillDigest === undefined ? {} : {
+      'gen_ai.skill.digest': provenance.skillDigest,
+    }),
+  });
 }

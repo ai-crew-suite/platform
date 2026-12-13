@@ -80,6 +80,8 @@ export type GraphNodeType =
   | 'choice'
   | 'parallel_for_each'
   | 'approval'
+  | 'external_signal'
+  | 'checkpoint_milestone'
   | 'subflow';
 
 /**
@@ -157,6 +159,25 @@ export interface ApprovalNode extends GraphNodeBase {
   readonly approvalRef: string;
 }
 
+/** A durable schema-validated external callback wait. */
+export interface ExternalSignalNode extends GraphNodeBase {
+  readonly type: 'external_signal';
+  readonly signalName: string;
+  readonly correlationKey: string;
+  readonly responseSchema: JsonSchema;
+  readonly timeoutMs: number;
+  readonly onTimeout: string;
+}
+
+/** An append-only business milestone persisted through RunStore. */
+export interface CheckpointMilestoneNode extends GraphNodeBase {
+  readonly type: 'checkpoint_milestone';
+  readonly milestoneRef: string;
+  readonly name: string;
+  readonly dataDigest?: string;
+  readonly dataSchema?: JsonSchema;
+}
+
 /**
  * A call to a separately versioned child workflow.
  */
@@ -173,6 +194,8 @@ export type GraphNode =
   | ChoiceNode
   | ParallelForEachNode
   | ApprovalNode
+  | ExternalSignalNode
+  | CheckpointMilestoneNode
   | SubflowNode;
 
 /**
@@ -234,6 +257,12 @@ export interface DefinitionManifest {
   readonly extensions: readonly ExtensionManifestEntry[];
   readonly ui: JsonObject;
   readonly promptPacks?: readonly JsonObject[];
+  readonly promptProvenance?: {
+    readonly promptHash: string;
+    readonly promptVersion: string;
+    readonly skillBundleVersion?: string;
+    readonly skillDigest?: string;
+  };
   readonly schedules?: readonly JsonObject[];
   readonly agentDefinition?: JsonObject;
   readonly goalReconciliation?: JsonObject;

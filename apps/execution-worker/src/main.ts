@@ -14,16 +14,26 @@
  * limitations under the License.
  */
 import { fileURLToPath } from 'node:url';
-import { metrics } from '@opentelemetry/api';
+import { metrics, trace } from '@opentelemetry/api';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { NativeConnection, Worker, bundleWorkflowCode } from '@temporalio/worker';
 import { VersioningBehavior } from '@temporalio/common';
-import { createWorkflow } from '@ai-crew-suite/workflow-core';
+import {
+  createAgentContext,
+  createWorkflow,
+  freezeCapabilityRegistry,
+  freezeSlashPromptRegistry,
+  promptProvenanceTelemetry,
+} from '@ai-crew-suite/workflow-core';
 import type {
+  AgentContextPorts,
   DefinitionManifest,
+  PromptProvenance,
   RunIdentity,
+  RunStore,
+  SlashPromptDeclaration,
   WorkflowCompileResult,
 } from '@ai-crew-suite/workflow-core';
 import {
@@ -34,10 +44,13 @@ import {
   type TemporalConnectionConfig,
 } from '@ai-crew-suite/temporal-adapter';
 import {
+  createCheckpointMilestoneActivity,
   createChoiceActivity,
   createMigrationActivity,
   createReauthVerificationActivity,
+  createSchedulePrefilterActivity,
   createStepActivity,
+  transformAuthorEvent,
   activityInfo,
   DEFAULT_NODE_ACTIVITY_PROFILES,
   validateNodeActivityProfiles,
@@ -81,6 +94,13 @@ export interface ReauthVerificationService {
 export interface WorkerRuntimePorts {
   readonly inferenceReadiness?: InferenceReadinessProbe;
   readonly reauthVerification?: ReauthVerificationService;
+  readonly runStore?: RunStore;
+  readonly agentContext?: Partial<AgentContextPorts>;
+  readonly promptProvenanceObserver?: (
+    attributes: Readonly<Record<string, string>>,
+  ) => void;
+  readonly capabilityRegistry?: readonly string[];
+  readonly slashPromptRegistry?: readonly SlashPromptDeclaration[];
 }
 
 export const WORKER_DRAIN_GRACE_MS = 25_000;
@@ -393,7 +413,13 @@ export function verifyRequiredQueuePollers(
 function requiredQueuesForManifest(manifest: DefinitionManifest): ReadonlySet<string> {
   const queues = new Set(['interpreter']);
   for (const node of manifest.graphIR.nodes) {
-    if (node.type === 'choice' || node.type === 'parallel_for_each') {
+    if (
+      node.type === 'choice' ||
+      node.type === 'parallel_for_each' ||
+      node.type === 'approval' ||
+      node.type === 'external_signal' ||
+      node.type === 'checkpoint_milestone'
+    ) {
       queues.add('act.light');
     } else if (node.type === 'step') {
       const kind = node.config?.['kind'];
@@ -407,12 +433,87 @@ function requiredQueuesForManifest(manifest: DefinitionManifest): ReadonlySet<st
   return queues;
 }
 
+/** Emits only digest/version provenance into the active run telemetry span. */
+export function emitPromptProvenanceTelemetry(
+  provenance: DefinitionManifest['promptProvenance'],
+  observer?: WorkerRuntimePorts['promptProvenanceObserver'],
+  resolvedAtIso = new Date().toISOString(),
+): Readonly<Record<string, string>> | undefined {
+  if (!provenance) return undefined;
+  const complete: PromptProvenance = { ...provenance, resolvedAtIso };
+  const attributes = promptProvenanceTelemetry(complete);
+  trace.getActiveSpan()?.setAttributes(attributes);
+  observer?.(attributes);
+  return attributes;
+}
+
+/** Builds the real governed Activities registered on every worker queue. */
+export function createWorkerActivities(
+  fixture: WorkflowCompileResult,
+  ports: WorkerRuntimePorts = {},
+): Readonly<Record<string, unknown>> {
+  return Object.freeze({
+    executeStepActivity: createStepActivity(
+      fixture.manifest.handlersDigest,
+      fixture.handlers.stepHandlers as unknown as Record<
+        string,
+        (input: unknown, secondary?: unknown) => unknown | Promise<unknown>
+      >,
+      {
+        executionHooks: fixture.handlers.executionHooks,
+        provenanceSink: provenance =>
+          emitPromptProvenanceTelemetry(provenance, ports.promptProvenanceObserver),
+        contextFactory: identity => createAgentContext(identity, ports.agentContext),
+      },
+    ),
+    evaluateChoiceActivity: createChoiceActivity(
+      fixture.manifest.handlersDigest,
+      fixture.handlers.branchHandlers as unknown as Record<
+        string,
+        (state: unknown) => boolean | Promise<boolean>
+      >,
+    ),
+    migrateStateActivity: createMigrationActivity(
+      fixture.manifest.handlersDigest,
+      fixture.handlers.migrationHandlers,
+    ),
+    evaluateSchedulePrefilterActivity: createSchedulePrefilterActivity(
+      fixture.manifest.handlersDigest,
+      fixture.handlers.scheduleHandlers,
+    ),
+    checkpointMilestoneActivity: createCheckpointMilestoneActivity(ports.runStore),
+    activityInfo,
+  });
+}
+
+/** Applies registered extension event transforms in deterministic order. */
+export function transformWorkerAuthorEvent(
+  fixture: WorkflowCompileResult,
+  event: Parameters<typeof transformAuthorEvent>[0],
+) {
+  return transformAuthorEvent(event, fixture.handlers.eventHooks);
+}
+
+/** Validates and freezes admitted worker registries before pollers start. */
+export function freezeWorkerRegistries(
+  ports: WorkerRuntimePorts,
+): Readonly<{
+  readonly capabilities: readonly string[];
+  readonly slashPrompts: readonly Readonly<SlashPromptDeclaration>[];
+}> {
+  return Object.freeze({
+    capabilities: freezeCapabilityRegistry(ports.capabilityRegistry ?? []),
+    slashPrompts: freezeSlashPromptRegistry(ports.slashPromptRegistry ?? []),
+  });
+}
+
 /** Creates and starts the standalone Temporal worker. */
 export async function startExecutionWorker(
   rawConfig: WorkerRuntimeConfig,
   ports: WorkerRuntimePorts = {},
 ): Promise<{ readonly worker: Worker; readonly workers: readonly Worker[]; readonly health: WorkerHealth }> {
   const config = validateWorkerRuntimeConfig(rawConfig);
+  freezeWorkerRegistries(ports);
   const fixture = createWalkingSkeletonFixture();
   await verifyWorkerBundle(fixture);
   await verifyInferenceReadiness(config, ports.inferenceReadiness);
@@ -443,26 +544,8 @@ export async function startExecutionWorker(
         tokenBrokerInternalServiceToken: config.tokenBrokerInternalServiceToken,
       });
     const activities = {
-      executeStepActivity: createStepActivity(
-        fixture.manifest.handlersDigest,
-        fixture.handlers.stepHandlers as unknown as Record<
-          string,
-          (input: unknown) => unknown | Promise<unknown>
-        >,
-      ),
-      evaluateChoiceActivity: createChoiceActivity(
-        fixture.manifest.handlersDigest,
-        fixture.handlers.branchHandlers as unknown as Record<
-          string,
-          (state: unknown) => boolean | Promise<boolean>
-        >,
-      ),
-      migrateStateActivity: createMigrationActivity(
-        fixture.manifest.handlersDigest,
-        fixture.handlers.migrationHandlers,
-      ),
+      ...createWorkerActivities(fixture, ports),
       verifyReauthActivity,
-      activityInfo,
     };
     for (const taskQueue of config.taskQueues) {
       workers.push(await Worker.create({

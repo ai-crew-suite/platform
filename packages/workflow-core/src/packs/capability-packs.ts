@@ -46,5 +46,24 @@ export function validateAgentCapabilityPack(pack: AgentCapabilityPack): readonly
 export function defineAgentCapabilityPack(pack: AgentCapabilityPack): Readonly<AgentCapabilityPack> {
   const errors = validateAgentCapabilityPack(pack);
   if (errors.length > 0) throw new TypeError(errors.join(','));
-  return Object.freeze(pack);
+  return deepFreeze(pack);
+}
+
+/** Creates an immutable boot registry and rejects duplicate capability IDs. */
+export function freezeCapabilityRegistry(
+  capabilityIds: readonly string[],
+): readonly string[] {
+  const normalized = capabilityIds.map(id => id.trim());
+  if (normalized.some(id => id.length === 0) || new Set(normalized).size !== normalized.length) {
+    throw new TypeError('Capability registry IDs must be unique and non-empty.');
+  }
+  return Object.freeze([...normalized]);
+}
+
+function deepFreeze<TValue>(value: TValue): TValue {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
 }

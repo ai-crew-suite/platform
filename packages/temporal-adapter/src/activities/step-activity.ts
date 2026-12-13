@@ -14,8 +14,25 @@
  * limitations under the License.
  */
 import { ApplicationFailure, activityInfo as getActivityInfo } from '@temporalio/activity';
-import { assertCredentialFreePayload } from '@ai-crew-suite/workflow-core';
-import type { DefinitionRef, JsonSchema } from '@ai-crew-suite/workflow-core';
+import {
+  assertCredentialFreePayload,
+  canonicalJsonStringify,
+  createFrozenJsonSnapshot,
+  sha256Hex,
+  validateAndMergeStateDelta,
+  validateJsonSchemaValue,
+} from '@ai-crew-suite/workflow-core';
+import type {
+  AgentContext,
+  AgentContextIdentity,
+  DefinitionRef,
+  EventTransformer,
+  JsonObject,
+  JsonSchema,
+  PrincipalRef,
+  RunStore,
+  StepWrapper,
+} from '@ai-crew-suite/workflow-core';
 import type {
   EvaluateChoiceActivityInput,
   ExecuteStepActivityInput,
@@ -31,58 +48,19 @@ export interface MigrateStateActivityInput {
   readonly stateSchema: JsonSchema;
 }
 
-function validateMigratedState(
-  value: unknown,
-  schema: JsonSchema,
-  path = '$',
-): void {
-  const expectedTypes = schema.type === undefined
-    ? []
-    : typeof schema.type === 'string'
-      ? [schema.type]
-      : schema.type;
-  const actualType = value === null
-    ? 'null'
-    : Array.isArray(value)
-      ? 'array'
-      : typeof value === 'object'
-        ? 'object'
-        : typeof value;
-  if (expectedTypes.length > 0 && !expectedTypes.includes(actualType)) {
-    throw new TypeError(`Migrated state does not match schema at ${path}`);
-  }
-  if (schema.const !== undefined && JSON.stringify(value) !== JSON.stringify(schema.const)) {
-    throw new TypeError(`Migrated state does not match schema at ${path}`);
-  }
-  if (schema.enum !== undefined &&
-      !schema.enum.some(candidate => JSON.stringify(candidate) === JSON.stringify(value))) {
-    throw new TypeError(`Migrated state does not match schema at ${path}`);
-  }
-  if (value === null || typeof value !== 'object') return;
-  if (Array.isArray(value)) {
-    if (schema.items !== undefined) {
-      value.forEach((item, index) => validateMigratedState(item, schema.items!, `${path}/${index}`));
-    }
-    return;
-  }
-  const record = value as Readonly<Record<string, unknown>>;
-  for (const required of schema.required ?? []) {
-    if (!Object.hasOwn(record, required)) {
-      throw new TypeError(`Migrated state is missing ${path}/${required}`);
-    }
-  }
-  const properties = schema.properties ?? {};
-  for (const [key, child] of Object.entries(record)) {
-    const childSchema = properties[key];
-    if (childSchema !== undefined) {
-      validateMigratedState(child, childSchema, `${path}/${key}`);
-    } else if (schema.additionalProperties === false) {
-      throw new TypeError(`Migrated state has an unexpected property at ${path}/${key}`);
-    }
-  }
+/** Input for an append-only RunStore business milestone Activity. */
+export interface CheckpointMilestoneActivityInput {
+  readonly identity: ExecuteStepActivityInput['identity'];
+  readonly runId: string;
+  readonly nodeId: string;
+  readonly operationRef: string;
+  readonly name: string;
+  readonly data?: unknown;
+  readonly dataDigest?: string;
+  readonly dataSchema?: JsonSchema;
 }
 
-/** A frozen worker-local handler registry for exactly one bundled revision. */
+/** Frozen worker-local handler registry for exactly one bundled revision. */
 export type StepHandlerRegistry = Readonly<Record<
   string,
   (input: unknown, secondaryInput?: unknown) => unknown | Promise<unknown>
@@ -91,12 +69,36 @@ export type StepHandlerRegistry = Readonly<Record<
 /** Frozen worker-local registry for author-owned exclusive-choice predicates. */
 export type ChoiceHandlerRegistry = Readonly<Record<string, (state: unknown) => boolean | Promise<boolean>>>;
 
+/** Activity-side extension bindings and provenance telemetry hook. */
+export interface StepActivityOptions {
+  readonly executionHooks?: readonly {
+    readonly name: string;
+    readonly wrapStep: StepWrapper;
+  }[];
+  readonly provenanceSink?: (
+    provenance: NonNullable<ExecuteStepActivityInput['promptProvenance']>,
+  ) => void;
+  readonly contextFactory?: (
+    identity: AgentContextIdentity & { readonly principal: PrincipalRef },
+  ) => AgentContext;
+}
+
+/** Serializable schedule tick request executed outside the workflow isolate. */
+export interface EvaluateSchedulePrefilterActivityInput {
+  readonly handlersDigest: string;
+  readonly handlerRef: string;
+  readonly runId: string;
+  readonly snapshot: unknown;
+}
+
 /** Executes a step only when the frozen handler digest matches the pinned request. */
 export function createStepActivity(
   handlersDigest: string,
   registry: StepHandlerRegistry,
+  options: StepActivityOptions = {},
 ): (input: ExecuteStepActivityInput) => Promise<unknown> {
   const frozen = Object.freeze({ ...registry });
+  const hooks = Object.freeze([...(options.executionHooks ?? [])]);
   return async (input) => {
     if (input.handlersDigest !== handlersDigest) {
       throw ApplicationFailure.nonRetryable(
@@ -105,18 +107,127 @@ export function createStepActivity(
       );
     }
     const handler = frozen[input.handlerRef ?? input.nodeId] ?? frozen[input.nodeId];
-    if (!handler) {
+    if (!handler && input.kind !== 'capability' && input.kind !== 'reasoning') {
       throw ApplicationFailure.nonRetryable(
         'REVISION_UNAVAILABLE',
         'RevisionUnavailable',
       );
     }
-    if (input.activityArgs === undefined || input.activityArgs.length < 2) {
-      return await handler(
-        input.activityArgs === undefined ? input.args : input.activityArgs[0],
+    assertCredentialFreePayload(input.args, 'step input');
+    assertCredentialFreePayload(input.activityArgs, 'step secondary input');
+    if (input.promptProvenance) options.provenanceSink?.(
+      Object.freeze({ ...input.promptProvenance }),
+    );
+
+    const args = createFrozenJsonSnapshot(input.args);
+    const secondaryArgs = input.activityArgs?.map(value =>
+      createFrozenJsonSnapshot(value),
+    );
+    if (options.contextFactory && !input.runId) {
+      throw ApplicationFailure.nonRetryable(
+        'RUN_IDENTITY_UNBOUND',
+        'ActivityPortUnbound',
       );
     }
-    return await handler(input.activityArgs[0], input.activityArgs[1]);
+    const context = input.runId === undefined
+      ? undefined
+      : options.contextFactory?.({
+          tenantId: input.identity.tenantRef,
+          principalId: input.identity.initiator.kind === 'user'
+            ? input.identity.initiator.entityRef
+            : input.identity.initiator.servicePrincipalId,
+          runId: input.runId,
+          principal: input.identity.initiator,
+        });
+    if (!handler && context === undefined) {
+      throw ApplicationFailure.nonRetryable(
+        'AGENT_CONTEXT_PORT_UNBOUND',
+        'ActivityPortUnbound',
+      );
+    }
+    const invoke = (): unknown | Promise<unknown> => {
+      if (!handler) {
+        if (input.kind === 'capability' && input.capability) {
+          return context!.capability.dispatch(
+            input.capability,
+            args as JsonObject,
+          );
+        }
+        if (input.kind === 'reasoning') {
+          return context!.model.invoke({
+            ...(input.reasoning ?? {}),
+            state: args,
+          } as JsonObject);
+        }
+        throw ApplicationFailure.nonRetryable(
+          'REVISION_UNAVAILABLE',
+          'RevisionUnavailable',
+        );
+      }
+      if (secondaryArgs !== undefined) {
+        return secondaryArgs.length >= 2
+          ? handler(secondaryArgs[0], secondaryArgs[1])
+          : handler(secondaryArgs[0]);
+      }
+      return context === undefined ? handler(args) : handler(args, context);
+    };
+    const result = await executeWithExtensions(
+      hooks,
+      Object.freeze({
+        nodeId: input.nodeId,
+        operationRef: input.operationRef,
+        tenantRef: input.identity.tenantRef,
+        principal: input.identity.initiator,
+      }) as unknown as JsonObject,
+      invoke,
+    );
+    assertCredentialFreePayload(result, 'step result');
+
+    if (input.resultContract === 'void') {
+      if (result !== undefined) {
+        throw ApplicationFailure.nonRetryable(
+          'TERMINAL_OUTCOME_MUST_RETURN_VOID',
+          'TerminalOutcomeContractError',
+        );
+      }
+      return undefined;
+    }
+    if (input.resultSchema !== undefined) {
+      try {
+        validateJsonSchemaValue(result, input.resultSchema);
+      } catch (error) {
+        throw ApplicationFailure.nonRetryable(
+          'PARALLEL_RESULT_SCHEMA_VIOLATION',
+          'StateContractValidationError',
+          error instanceof Error ? error.message : 'Invalid branch result',
+        );
+      }
+    }
+    if (input.resultContract === 'delta') {
+      if (!input.stateSchema) {
+        throw ApplicationFailure.nonRetryable(
+          'STATE_SCHEMA_REQUIRED',
+          'StateContractValidationError',
+        );
+      }
+      try {
+        return validateAndMergeStateDelta(
+          input.stateForMerge === undefined
+            ? args
+            : createFrozenJsonSnapshot(input.stateForMerge),
+          result,
+          input.stateSchema,
+        );
+      } catch (error) {
+        throw ApplicationFailure.nonRetryable(
+          'STATE_CONTRACT_VIOLATION',
+          'StateContractValidationError',
+          error instanceof Error ? error.message : 'Invalid state delta',
+        );
+      }
+    }
+    if (result === undefined) return undefined;
+    return createFrozenJsonSnapshot(result);
   };
 }
 
@@ -140,7 +251,7 @@ export function createChoiceActivity(
         'RevisionUnavailable',
       );
     }
-    const result = await handler(input.state);
+    const result = await handler(createFrozenJsonSnapshot(input.state));
     if (typeof result !== 'boolean') {
       throw ApplicationFailure.nonRetryable(
         'INVALID_CHOICE_RESULT',
@@ -186,14 +297,10 @@ export function createMigrationActivity(
       );
     }
     try {
-      const migrated = await handler(input.state);
+      const migrated = await handler(createFrozenJsonSnapshot(input.state));
       assertCredentialFreePayload(migrated, 'state migration result');
-      const serialized = JSON.stringify(migrated);
-      if (serialized === undefined) {
-        throw new TypeError('Migrated state is not JSON serializable');
-      }
-      const validated = JSON.parse(serialized) as unknown;
-      validateMigratedState(validated, input.stateSchema);
+      const validated = createFrozenJsonSnapshot(migrated);
+      validateJsonSchemaValue(validated, input.stateSchema);
       return validated;
     } catch (error) {
       throw ApplicationFailure.nonRetryable(
@@ -203,6 +310,98 @@ export function createMigrationActivity(
       );
     }
   };
+}
+
+/** Creates the idempotent RunStore business-milestone Activity. */
+export function createCheckpointMilestoneActivity(
+  store: Pick<RunStore, 'checkpoint'> | undefined,
+): (input: CheckpointMilestoneActivityInput) => Promise<unknown> {
+  const receipts = new Map<string, Promise<unknown>>();
+  return async input => {
+    if (!store) {
+      throw ApplicationFailure.nonRetryable(
+        'RUN_STORE_UNBOUND',
+        'ActivityPortUnbound',
+      );
+    }
+
+    assertCredentialFreePayload(input.data, 'checkpoint milestone data');
+    if (input.dataSchema && input.data !== undefined) {
+      validateJsonSchemaValue(input.data, input.dataSchema);
+    }
+    if (input.data !== undefined && input.dataDigest !== undefined) {
+      const actual = `sha256:${sha256Hex(canonicalJsonStringify(input.data))}`;
+      if (actual !== input.dataDigest) {
+        throw ApplicationFailure.nonRetryable(
+          'SECURITY_DIGEST_MISMATCH',
+          'MilestoneDigestMismatch',
+        );
+      }
+    }
+    const existing = receipts.get(input.operationRef);
+    if (existing) return existing;
+    const receipt = store.checkpoint(
+      input.identity.tenantRef,
+      input.runId,
+      input.name,
+      input.data === undefined ? undefined : createFrozenJsonSnapshot(input.data),
+    );
+    receipts.set(input.operationRef, receipt);
+    return receipt;
+  };
+}
+
+/** Executes a pure compiled schedule prefilter as a deterministic gatekeeper. */
+export function createSchedulePrefilterActivity(
+  handlersDigest: string,
+  registry: Readonly<Record<string, (...args: readonly never[]) => unknown>>,
+): (input: EvaluateSchedulePrefilterActivityInput) => Promise<boolean> {
+  const frozen = Object.freeze({ ...registry });
+  return async input => {
+    if (input.handlersDigest !== handlersDigest) {
+      throw ApplicationFailure.nonRetryable('REVISION_UNAVAILABLE', 'RevisionUnavailable');
+    }
+    const handler = frozen[input.handlerRef] as
+      | ((snapshot: unknown) => boolean | Promise<boolean>)
+      | undefined;
+    if (!handler) {
+      throw ApplicationFailure.nonRetryable('SCHEDULE_PREFILTER_UNAVAILABLE', 'RevisionUnavailable');
+    }
+    const result = await handler(createFrozenJsonSnapshot(input.snapshot));
+    if (typeof result !== 'boolean') {
+      throw ApplicationFailure.nonRetryable(
+        'SCHEDULE_PREFILTER_MUST_RETURN_BOOLEAN',
+        'SchedulePrefilterContractError',
+      );
+    }
+    return result;
+  };
+}
+
+/** Applies registered transforms only to author-emitted custom events. */
+export function transformAuthorEvent(
+  event: JsonObject,
+  hooks: readonly {
+    readonly name: string;
+    readonly transformEvent: EventTransformer;
+  }[],
+): JsonObject | null {
+  const eventType = event['type'];
+  if (typeof eventType !== 'string' || !eventType.startsWith('author.')) {
+    return deepFreezeEvent(event);
+  }
+  let transformed: JsonObject | null = deepFreezeEvent(event);
+  for (const hook of hooks) {
+    if (transformed === null) break;
+    const next = hook.transformEvent(createFrozenJsonSnapshot(transformed));
+    if (next === null) return null;
+    assertCredentialFreePayload(next, 'author event transform');
+    if (typeof next['type'] !== 'string' || !next['type'].startsWith('author.')) {
+      throw new TypeError('Event transforms cannot mutate canonical platform events.');
+    }
+    transformed = deepFreezeEvent(next);
+  }
+  return transformed;
 }
 
 /** Verifies a full DefinitionRef against the frozen registry before execution. */
@@ -241,4 +440,54 @@ export async function activityInfo(): Promise<{
     taskQueue: info.taskQueue,
     attempt: info.attempt,
   });
+}
+
+async function executeWithExtensions(
+  hooks: readonly { readonly name: string; readonly wrapStep: StepWrapper }[],
+  context: JsonObject,
+  handler: () => unknown | Promise<unknown>,
+): Promise<unknown> {
+  let failure: unknown;
+  let terminal = handler;
+  let invoked = true;
+  for (let index = hooks.length - 1; index >= 0; index -= 1) {
+    const hook = hooks[index]!;
+    const next = terminal;
+    terminal = async () => {
+      const previous = invoked;
+      invoked = false;
+      try {
+        const result = await hook.wrapStep(context, async () => {
+          invoked = true;
+          try {
+            return await next();
+          } catch (error) {
+            failure = error;
+            throw error;
+          }
+        });
+        if (!invoked && previous) {
+          throw new TypeError(`Workflow extension "${hook.name}" did not continue execution`);
+        }
+        return result;
+      } catch (error) {
+        failure ??= error;
+        throw error;
+      }
+    };
+  }
+  try {
+    return await terminal();
+  } catch (error) {
+    failure ??= error;
+    throw failure;
+  } finally {
+    if (failure !== undefined && hooks.length > 0) {
+      throw failure;
+    }
+  }
+}
+
+function deepFreezeEvent(event: JsonObject): JsonObject {
+  return createFrozenJsonSnapshot(event);
 }

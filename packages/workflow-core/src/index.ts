@@ -41,5 +41,6 @@ export * from './provenance/prompt-provenance.js';
 export * from './schedules/templates.js';
 export * from './skills/skill-packs.js';
 export * from './slash-prompts/slash-prompts.js';
+export * from './state/runtime-state.js';
 export * from './streaming/streaming.js';
 export * from './testing/author-harness.js';
