@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 import React from 'react';
-// @ts-expect-error The package supplies react-dom at runtime without its type package.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { RunInspector } from '../RunInspector.js';

@@ -13,8 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { Clock } from '@ai-crew-suite/workflow-core';
-import type { TenantRef } from '@ai-crew-suite/workflow-core';
+import type { Clock, TenantRef } from '@ai-crew-suite/workflow-core';
 
 /** Data classification order used to prevent routing to weaker endpoints. */
 export type DataSensitivity = 'public' | 'internal' | 'confidential' | 'restricted';

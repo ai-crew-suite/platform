@@ -12,6 +12,11 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * V8-sandbox-safe deterministic workflow interpreter. Bundled into Temporal's deterministic V8 isolate.
+ *
+ * - Executes compiled, immutable `graphIR` definitions inside Temporal's deterministic V8 workflow isolate using `VersioningBehavior.PINNED`
+ * - Handles loops (clamped `<= 50` iterations), exclusive choice routing (`no_branch_matched`), bounded parallel fan-out/join, human approval/clarification/re-consent suspension timers (`AWAITING_REAUTH` `7d` default / `30d` ceiling), LIFO compensation, opt-in goal reconciliation (`ADR-012`), and proactive `continueAsNew` history rollovers (`8 MiB` / `8,000` events watermark) with same-revision version handoff and `.configureVersion` mid-flight migrations
  */
 import {
   condition,

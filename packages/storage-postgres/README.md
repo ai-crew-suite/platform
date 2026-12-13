@@ -1,5 +1,6 @@
 # `@ai-crew-suite/storage-postgres`
 
+> **Package:** `@ai-crew-suite/storage-postgres`
 > **Architectural Zone:** Zone C (Adapters) — `ADR-019`
 > **Workstream Owner:** W05 (`docs/implementation/05-persistence-memory-rag.md`)
 

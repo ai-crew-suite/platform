@@ -16,8 +16,7 @@
 import { createHash } from 'node:crypto';
 import { Client, Connection } from '@temporalio/client';
 import { VersioningBehavior } from '@temporalio/common';
-import type { RunIdentity, RunStore } from '@ai-crew-suite/workflow-core';
-import type { DefinitionRef } from '@ai-crew-suite/workflow-core';
+import type { DefinitionRef, RunIdentity, RunStore } from '@ai-crew-suite/workflow-core';
 import { toClientConnectionOptions, type ValidatedTemporalConnection } from './connection.js';
 
 /** Inputs for admission and pinned dispatch of one run. */

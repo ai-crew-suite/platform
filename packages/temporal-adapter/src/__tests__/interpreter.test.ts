@@ -17,17 +17,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DefinitionManifest, RunIdentity } from '@ai-crew-suite/workflow-core';
 
 const activities = vi.hoisted(() => ({
-  executeStepActivity: vi.fn(),
+  compensateActivity: vi.fn(),
+  continueAsNew: vi.fn(),
   evaluateChoiceActivity: vi.fn(),
+  executeStepActivity: vi.fn(),
+  handlers: new Map<unknown, (value?: unknown) => unknown>(),
+  historyInfo: vi.fn(),
   migrateStateActivity: vi.fn(),
-  verifyReauthActivity: vi.fn(),
   reserveBudgetActivity: vi.fn(),
   settleBudgetActivity: vi.fn(),
-  compensateActivity: vi.fn(),
-  historyInfo: vi.fn(),
-  continueAsNew: vi.fn(),
   startChild: vi.fn(),
-  handlers: new Map<unknown, (value?: unknown) => unknown>(),
+  verifyReauthActivity: vi.fn(),
 }));
 
 vi.mock('@temporalio/workflow', () => ({

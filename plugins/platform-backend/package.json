@@ -16,7 +16,7 @@
     "@backstage/backend-plugin-api": "backstage:^",
     "@backstage/config": "backstage:^",
     "@types/express": "catalog:dev",
-    "@types/pg": "8.15.6",
+    "@types/pg": "8.23.1",
     "express": "catalog:prod",
     "pg": "catalog:prod"
   },

@@ -13,15 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { LanguageModel } from 'ai';
-import type { ToolSet } from 'ai';
+import type { LanguageModel, ToolSet } from 'ai';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
-import type { DataSensitivity } from './routing.js';
 import type {
   BudgetLimits,
   RunIdentity,
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
+import type { DataSensitivity } from './routing.js';
 
 /** Provider-neutral logical model reference used for routing. */
 export interface LogicalModelConfig {

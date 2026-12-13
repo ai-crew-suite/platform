@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@ai-crew-suite/workflow-core": "workspace:*",
-    "express": "^4.22.1"
+    "express": "^4.22.3"
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",
@@ -25,6 +25,6 @@
     "test:unit:coverage": "node ../../node_modules/vitest/vitest.mjs run --passWithNoTests --coverage --config ../../vitest.config.ts"
   },
   "devDependencies": {
-    "@types/express": "^4"
+    "@types/express": "^4.17.25"
   }
 }
