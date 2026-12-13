@@ -36,6 +36,9 @@ export const CONTROL_PLANE_PERMISSIONS = Object.freeze({
   operatorRead: 'ai-crew-suite.operator.read',
   operatorRecover: 'ai-crew-suite.operator.recover',
   policyRecover: 'ai-crew-suite.policy.recover',
+  workflowRead: 'ai-crew-suite.workflow.read',
+  workflowPromote: 'ai-crew-suite.workflow.promote',
+  policyManage: 'ai-crew-suite.policy.manage',
 } as const);
 
 /** One registered permission action. */
@@ -61,4 +64,5 @@ export const BASELINE_USER_PERMISSIONS: ReadonlySet<ControlPlanePermission> = ne
   CONTROL_PLANE_PERMISSIONS.memoryForget,
   CONTROL_PLANE_PERMISSIONS.usageRead,
   CONTROL_PLANE_PERMISSIONS.feedbackWrite,
+  CONTROL_PLANE_PERMISSIONS.workflowRead,
 ]);

@@ -44,6 +44,65 @@ export interface ControlPlaneClarificationRecord {
   readonly response?: unknown;
 }
 
+/** Immutable revision currently promoted for new workflow runs. */
+export interface WorkflowPromotionRecord {
+  readonly tenantId: string;
+  readonly definitionId: string;
+  readonly revision: string;
+  readonly handlersDigest: string;
+  readonly manifestDigest: string;
+  readonly approvalRef: string;
+  readonly approvedBy: string;
+  readonly version: number;
+  readonly promotedAt: string;
+}
+
+/** Tenant-wide administrative policy projection. */
+export interface ControlPlanePolicyRecord {
+  readonly tenantId: string;
+  readonly killSwitchEnabled: boolean;
+  readonly reason: string;
+  readonly changedBy: string;
+  readonly version: number;
+  readonly updatedAt: string;
+}
+
+/** Durable operator recovery request for one run. */
+export interface ControlPlaneRecoveryRecord {
+  readonly tenantId: string;
+  readonly recoveryId: string;
+  readonly runId: string;
+  readonly requestedBy: string;
+  readonly action: 'resume' | 'retry' | 'reconcile';
+  readonly status: 'requested' | 'signalled' | 'reconciled' | 'failed';
+  readonly auditRef: string;
+  readonly request: unknown;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** Redacted projection of a cataloged workflow revision. */
+export interface ControlPlaneWorkflowRecord {
+  readonly definitionId: string;
+  readonly revision: string;
+  readonly handlersDigest: string;
+  readonly manifestDigest: string;
+  readonly manifest: Readonly<Record<string, unknown>>;
+  readonly registeredAt: string;
+  readonly active: boolean;
+}
+
+/** Live database counters used by the operator fleet projection. */
+export interface ControlPlaneFleetSnapshot {
+  readonly observedAt: string;
+  readonly activeRuns: number;
+  readonly terminalRuns: number;
+  readonly waitingRuns: number;
+  readonly reconciliationRequiredRuns: number;
+  readonly schedules: number;
+  readonly pendingRecoveries: number;
+}
+
 /** Tenant-scoped PostgreSQL persistence for Backstage-only coordination records. */
 export class PostgresControlPlaneStore {
   public constructor(private readonly pool: PgPool) {}
@@ -360,6 +419,405 @@ export class PostgresControlPlaneStore {
       return {
         scoreId: String(result.rows[0]?.['score_id'] ?? input.scoreId),
         updated: result.rows[0]?.['inserted'] !== true,
+      };
+    });
+  }
+
+  /** Lists cataloged revisions and their authoritative active promotion marker. */
+  public async listWorkflows(
+    tenantId: string,
+  ): Promise<readonly ControlPlaneWorkflowRecord[]> {
+    return inTenantTransaction(this.pool, tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT revision.definition_id, revision.revision,
+                revision.handlers_digest, revision.manifest_digest,
+                revision.manifest_json, revision.registered_at_utc,
+                promotion.active_revision = revision.revision
+                  AND promotion.handlers_digest = revision.handlers_digest
+                  AND promotion.manifest_digest = revision.manifest_digest AS active
+         FROM public.revision_catalog AS revision
+         LEFT JOIN public.control_plane_workflow_promotions AS promotion
+           ON promotion.tenant_id = revision.tenant_id
+          AND promotion.definition_id = revision.definition_id
+         WHERE revision.tenant_id = $1
+         ORDER BY revision.definition_id ASC, revision.registered_at_utc DESC`,
+        [tenantId],
+      );
+      return result.rows.map(row => ({
+        definitionId: String(row['definition_id']),
+        revision: String(row['revision']),
+        handlersDigest: String(row['handlers_digest']),
+        manifestDigest: String(row['manifest_digest']),
+        manifest: this.parseJson<Readonly<Record<string, unknown>>>(row['manifest_json']),
+        registeredAt: new Date(row['registered_at_utc'] as Date | string).toISOString(),
+        active: row['active'] === true,
+      }));
+    });
+  }
+
+  /** Atomically advances the active immutable workflow revision with CAS. */
+  public async promoteWorkflowRevision(input: {
+    readonly tenantId: string;
+    readonly definitionId: string;
+    readonly revision: string;
+    readonly handlersDigest: string;
+    readonly manifestDigest: string;
+    readonly expectedVersion: number;
+    readonly approvalRef: string;
+    readonly approvedBy: string;
+  }): Promise<WorkflowPromotionRecord | undefined> {
+    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) {
+      throw new RangeError('expectedVersion must be a non-negative safe integer');
+    }
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `INSERT INTO public.control_plane_workflow_promotions (
+           tenant_id, definition_id, active_revision, handlers_digest,
+           manifest_digest, approval_ref, approved_by, version
+         ) SELECT $1, $2, $3, $4, $5, $6, $7, 1
+         WHERE $8 = 0
+         ON CONFLICT (tenant_id, definition_id) DO UPDATE
+           SET active_revision = EXCLUDED.active_revision,
+               handlers_digest = EXCLUDED.handlers_digest,
+               manifest_digest = EXCLUDED.manifest_digest,
+               approval_ref = EXCLUDED.approval_ref,
+               approved_by = EXCLUDED.approved_by,
+               version = control_plane_workflow_promotions.version + 1,
+               promoted_at_utc = clock_timestamp()
+         WHERE control_plane_workflow_promotions.version = $8
+         RETURNING *`,
+        [
+          input.tenantId,
+          input.definitionId,
+          input.revision,
+          input.handlersDigest,
+          input.manifestDigest,
+          input.approvalRef,
+          input.approvedBy,
+          input.expectedVersion,
+        ],
+      );
+      const row = result.rows[0];
+      return row === undefined ? undefined : {
+        tenantId: String(row['tenant_id']),
+        definitionId: String(row['definition_id']),
+        revision: String(row['active_revision']),
+        handlersDigest: String(row['handlers_digest']),
+        manifestDigest: String(row['manifest_digest']),
+        approvalRef: String(row['approval_ref']),
+        approvedBy: String(row['approved_by']),
+        version: Number(row['version']),
+        promotedAt: new Date(row['promoted_at_utc'] as Date | string).toISOString(),
+      };
+    });
+  }
+
+  /** Reads the authoritative active promotion for one workflow. */
+  public async getWorkflowPromotion(
+    tenantId: string,
+    definitionId: string,
+  ): Promise<WorkflowPromotionRecord | undefined> {
+    return inTenantTransaction(this.pool, tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.control_plane_workflow_promotions
+         WHERE tenant_id = $1 AND definition_id = $2`,
+        [tenantId, definitionId],
+      );
+      const row = result.rows[0];
+      return row === undefined ? undefined : {
+        tenantId: String(row['tenant_id']),
+        definitionId: String(row['definition_id']),
+        revision: String(row['active_revision']),
+        handlersDigest: String(row['handlers_digest']),
+        manifestDigest: String(row['manifest_digest']),
+        approvalRef: String(row['approval_ref']),
+        approvedBy: String(row['approved_by']),
+        version: Number(row['version']),
+        promotedAt: new Date(row['promoted_at_utc'] as Date | string).toISOString(),
+      };
+    });
+  }
+
+  /** Reads the durable tenant kill-switch state without process-local caching. */
+  public async getPolicyState(
+    tenantId: string,
+  ): Promise<ControlPlanePolicyRecord> {
+    return inTenantTransaction(this.pool, tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.control_plane_policy_state WHERE tenant_id = $1`,
+        [tenantId],
+      );
+      const row = result.rows[0];
+      return row === undefined ? {
+        tenantId,
+        killSwitchEnabled: false,
+        reason: 'default policy state',
+        changedBy: 'system:default',
+        version: 0,
+        updatedAt: new Date(0).toISOString(),
+      } : {
+        tenantId: String(row['tenant_id']),
+        killSwitchEnabled: row['kill_switch_enabled'] === true,
+        reason: String(row['reason']),
+        changedBy: String(row['changed_by']),
+        version: Number(row['version']),
+        updatedAt: new Date(row['updated_at_utc'] as Date | string).toISOString(),
+      };
+    });
+  }
+
+  /** Applies an optimistic, durable tenant kill-switch change. */
+  public async setKillSwitch(input: {
+    readonly tenantId: string;
+    readonly enabled: boolean;
+    readonly reason: string;
+    readonly changedBy: string;
+    readonly expectedVersion: number;
+  }): Promise<ControlPlanePolicyRecord | undefined> {
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `INSERT INTO public.control_plane_policy_state (
+           tenant_id, kill_switch_enabled, reason, changed_by, version
+         ) SELECT $1, $2, $3, $4, 1
+         WHERE $5 = 0
+         ON CONFLICT (tenant_id) DO UPDATE
+           SET kill_switch_enabled = EXCLUDED.kill_switch_enabled,
+               reason = EXCLUDED.reason,
+               changed_by = EXCLUDED.changed_by,
+               version = control_plane_policy_state.version + 1,
+               updated_at_utc = clock_timestamp()
+         WHERE control_plane_policy_state.version = $5
+         RETURNING *`,
+        [
+          input.tenantId,
+          input.enabled,
+          input.reason,
+          input.changedBy,
+          input.expectedVersion,
+        ],
+      );
+      const row = result.rows[0];
+      return row === undefined ? undefined : {
+        tenantId: String(row['tenant_id']),
+        killSwitchEnabled: row['kill_switch_enabled'] === true,
+        reason: String(row['reason']),
+        changedBy: String(row['changed_by']),
+        version: Number(row['version']),
+        updatedAt: new Date(row['updated_at_utc'] as Date | string).toISOString(),
+      };
+    });
+  }
+
+  /** Records an idempotent durable operator recovery request. */
+  public async recordRecovery(input: {
+    readonly tenantId: string;
+    readonly recoveryId: string;
+    readonly runId: string;
+    readonly requestedBy: string;
+    readonly action: ControlPlaneRecoveryRecord['action'];
+    readonly auditRef: string;
+    readonly request: unknown;
+  }): Promise<'created' | 'replayed' | 'conflict'> {
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const inserted = await client.query(
+        `INSERT INTO public.control_plane_recoveries (
+           tenant_id, recovery_id, run_id, requested_by, action, audit_ref,
+           request_json
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+         ON CONFLICT (tenant_id, recovery_id) DO NOTHING
+         RETURNING recovery_id`,
+        [
+          input.tenantId,
+          input.recoveryId,
+          input.runId,
+          input.requestedBy,
+          input.action,
+          input.auditRef,
+          toJson(input.request),
+        ],
+      );
+      if (inserted.rowCount === 1) return 'created';
+      const existing = await client.query<Record<string, unknown>>(
+        `SELECT run_id, requested_by, action, request_json
+         FROM public.control_plane_recoveries
+         WHERE tenant_id = $1 AND recovery_id = $2`,
+        [input.tenantId, input.recoveryId],
+      );
+      const row = existing.rows[0];
+      return row?.['run_id'] === input.runId &&
+          row?.['requested_by'] === input.requestedBy &&
+          row?.['action'] === input.action &&
+          toJson(row?.['request_json']) === toJson(input.request)
+        ? 'replayed'
+        : 'conflict';
+    });
+  }
+
+  /** Marks recovery signaling outcome without changing run execution state. */
+  public async updateRecoveryStatus(input: {
+    readonly tenantId: string;
+    readonly recoveryId: string;
+    readonly status: ControlPlaneRecoveryRecord['status'];
+  }): Promise<boolean> {
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const result = await client.query(
+        `UPDATE public.control_plane_recoveries
+         SET status = $3, updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND recovery_id = $2`,
+        [input.tenantId, input.recoveryId, input.status],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  /** Acquires a bounded PostgreSQL-backed stream subscriber lease. */
+  public async acquireRunSubscriber(input: {
+    readonly tenantId: string;
+    readonly runId: string;
+    readonly subscriberId: string;
+    readonly principalId: string;
+    readonly maxSubscribers: number;
+    readonly leaseSeconds: number;
+  }): Promise<boolean> {
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 0))`,
+        [input.tenantId, input.runId],
+      );
+      await client.query(
+        `DELETE FROM public.control_plane_stream_subscribers
+         WHERE tenant_id = $1 AND run_id = $2
+           AND lease_until_utc <= clock_timestamp()`,
+        [input.tenantId, input.runId],
+      );
+      const count = await client.query<{ active: string }>(
+        `SELECT count(*)::text AS active
+         FROM public.control_plane_stream_subscribers
+         WHERE tenant_id = $1 AND run_id = $2`,
+        [input.tenantId, input.runId],
+      );
+      if (Number(count.rows[0]?.active ?? 0) >= input.maxSubscribers) return false;
+      const inserted = await client.query(
+        `INSERT INTO public.control_plane_stream_subscribers (
+           tenant_id, run_id, subscriber_id, principal_id, lease_until_utc
+         ) VALUES ($1, $2, $3, $4, clock_timestamp() + $5::double precision * interval '1 second')
+         RETURNING subscriber_id`,
+        [
+          input.tenantId,
+          input.runId,
+          input.subscriberId,
+          input.principalId,
+          input.leaseSeconds,
+        ],
+      );
+      return inserted.rowCount === 1;
+    });
+  }
+
+  /** Renews one lease so a stale process cannot consume the subscriber cap. */
+  public async renewRunSubscriber(input: {
+    readonly tenantId: string;
+    readonly runId: string;
+    readonly subscriberId: string;
+    readonly leaseSeconds: number;
+  }): Promise<boolean> {
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const result = await client.query(
+        `UPDATE public.control_plane_stream_subscribers
+         SET lease_until_utc =
+           clock_timestamp() + $4::double precision * interval '1 second'
+         WHERE tenant_id = $1 AND run_id = $2 AND subscriber_id = $3`,
+        [
+          input.tenantId,
+          input.runId,
+          input.subscriberId,
+          input.leaseSeconds,
+        ],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  /** Releases a subscriber lease immediately on stream completion. */
+  public async releaseRunSubscriber(
+    tenantId: string,
+    runId: string,
+    subscriberId: string,
+  ): Promise<void> {
+    await inTenantTransaction(this.pool, tenantId, async client => {
+      await client.query(
+        `DELETE FROM public.control_plane_stream_subscribers
+         WHERE tenant_id = $1 AND run_id = $2 AND subscriber_id = $3`,
+        [tenantId, runId, subscriberId],
+      );
+    });
+  }
+
+  /** Returns only durable goal-tagged evidence, never inferred client goal state. */
+  public async listRunGoalTimeline(
+    tenantId: string,
+    runId: string,
+  ): Promise<readonly Record<string, unknown>[]> {
+    return inTenantTransaction(this.pool, tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT seq, event_id, event_type, timestamp_utc, payload_json
+         FROM public.run_events
+         WHERE tenant_id = $1 AND run_id = $2
+           AND (
+             payload_json ? 'goalId'
+             OR payload_json ? 'goalRevision'
+             OR payload_json ? 'contractDigest'
+             OR event_type LIKE 'goal.%'
+           )
+         ORDER BY seq ASC`,
+        [tenantId, runId],
+      );
+      return result.rows.map(row => ({
+        seq: Number(row['seq']),
+        eventId: String(row['event_id']),
+        type: String(row['event_type']),
+        occurredAt: new Date(row['timestamp_utc'] as Date | string).toISOString(),
+        payload: this.parseJson(row['payload_json']),
+      }));
+    });
+  }
+
+  /** Reads current run and recovery counters directly from PostgreSQL. */
+  public async getFleetSnapshot(
+    tenantId: string,
+  ): Promise<ControlPlaneFleetSnapshot> {
+    return inTenantTransaction(this.pool, tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT clock_timestamp() AS observed_at,
+           count(*) FILTER (
+             WHERE status NOT IN ('completed', 'failed', 'cancelled', 'timed_out')
+           )::integer AS active_runs,
+           count(*) FILTER (
+             WHERE status IN ('completed', 'failed', 'cancelled', 'timed_out')
+           )::integer AS terminal_runs,
+           count(*) FILTER (
+             WHERE status = 'waiting_for_human_or_reauth'
+           )::integer AS waiting_runs,
+           count(*) FILTER (
+             WHERE status IN ('reconciliation_required', 'dispatch_outcome_unknown')
+           )::integer AS reconciliation_required_runs,
+           (SELECT count(*)::integer FROM public.control_plane_schedules
+            WHERE tenant_id = $1 AND status <> 'deleted') AS schedules,
+           (SELECT count(*)::integer FROM public.control_plane_recoveries
+            WHERE tenant_id = $1 AND status IN ('requested', 'signalled')) AS pending_recoveries
+         FROM public.runs
+         WHERE tenant_id = $1`,
+        [tenantId],
+      );
+      const row = result.rows[0]!;
+      return {
+        observedAt: new Date(row['observed_at'] as Date | string).toISOString(),
+        activeRuns: Number(row['active_runs'] ?? 0),
+        terminalRuns: Number(row['terminal_runs'] ?? 0),
+        waitingRuns: Number(row['waiting_runs'] ?? 0),
+        reconciliationRequiredRuns: Number(row['reconciliation_required_runs'] ?? 0),
+        schedules: Number(row['schedules'] ?? 0),
+        pendingRecoveries: Number(row['pending_recoveries'] ?? 0),
       };
     });
   }

@@ -30,6 +30,25 @@ export interface StartRunInput {
   readonly args: readonly unknown[];
 }
 
+/** Live, redacted Temporal queue metrics for operator health displays. */
+export interface TemporalQueueHealth {
+  readonly queue: string;
+  readonly observedAt: string;
+  readonly pollers: number;
+  readonly approximateBacklogCount: number;
+  readonly approximateBacklogAgeSeconds?: number;
+  readonly tasksAddRate: number;
+  readonly tasksDispatchRate: number;
+  readonly rateLimitingActive: boolean;
+  readonly status: 'ready' | 'saturated' | 'unhealthy' | 'unknown';
+}
+
+/** Backstage-safe gateway for Temporal run control. */
+interface TemporalDuration {
+  readonly seconds?: string | number | { toString(): string } | null;
+  readonly nanos?: number | null;
+}
+
 /** Backstage-safe gateway for Temporal run control. */
 export class TemporalRunGateway {
   private readonly client: Client;
@@ -66,6 +85,45 @@ export class TemporalRunGateway {
   /** Verifies live Temporal service connectivity without dispatching a workflow. */
   public async probe(): Promise<void> {
     await this.connection.workflowService.getSystemInfo({});
+  }
+
+  /** Reads live queue backlog and poller observations without probing workers directly. */
+  public async getFleetHealth(
+    taskQueues: readonly string[],
+  ): Promise<readonly TemporalQueueHealth[]> {
+    const observedAt = new Date().toISOString();
+    return await Promise.all(taskQueues.map(async queue => {
+      const response = await this.connection.workflowService.describeTaskQueue({
+        namespace: this.namespace,
+        taskQueue: { name: queue },
+        reportStats: true,
+      });
+      const stats = response.stats;
+      const pollers = response.pollers.length;
+      const backlog = Number(stats?.approximateBacklogCount?.toString() ?? 0);
+      const duration = stats?.approximateBacklogAge as TemporalDuration | undefined;
+      const seconds = duration?.seconds === undefined || duration.seconds === null
+        ? undefined
+        : Number(duration.seconds.toString()) + Number(duration.nanos ?? 0) / 1e9;
+      const addRate = Number(stats?.tasksAddRate ?? 0);
+      const dispatchRate = Number(stats?.tasksDispatchRate ?? 0);
+      const rateLimitingActive = stats?.rateLimitingActive === true;
+      return {
+        queue,
+        observedAt,
+        pollers,
+        approximateBacklogCount: backlog,
+        ...(seconds === undefined ? {} : { approximateBacklogAgeSeconds: seconds }),
+        tasksAddRate: addRate,
+        tasksDispatchRate: dispatchRate,
+        rateLimitingActive,
+        status: pollers === 0
+          ? 'unhealthy'
+          : rateLimitingActive || backlog > dispatchRate * 30
+            ? 'saturated'
+            : 'ready',
+      };
+    }));
   }
 
   /** Closes the shared native connection during Backstage shutdown. */

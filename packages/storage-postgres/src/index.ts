@@ -103,6 +103,17 @@ interface StoredArtifact {
   readonly metadata: ArtifactMetadata;
 }
 
+interface NotificationClient extends PgClient {
+  on(
+    event: 'notification',
+    listener: (notification: { readonly payload?: string }) => void,
+  ): this;
+  removeListener(
+    event: 'notification',
+    listener: (notification: { readonly payload?: string }) => void,
+  ): this;
+}
+
 function mapRun(row: RunDbRow): RunRecord {
   const applicationOwned: ApplicationOwnedRunFields = {
     tenantRef: row['tenant_id'],
@@ -704,16 +715,90 @@ export class PostgresRunStore implements RunStore {
     tenantRef: string,
     runId: string,
     afterSeq = 0,
+    limit = 10_000,
   ): Promise<readonly RunEventEnvelope[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
+      throw new RangeError('Event replay limit must be between 1 and 10000');
+    }
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query<Record<string, unknown>>(
         `SELECT * FROM public.run_events
          WHERE tenant_id = $1 AND run_id = $2 AND seq > $3
-         ORDER BY seq ASC`,
-        [tenantRef, runId, afterSeq],
+         ORDER BY seq ASC LIMIT $4`,
+        [tenantRef, runId, afterSeq, limit],
       );
       return result.rows.map(mapEvent);
     });
+  }
+
+  /** Reads intentional event gaps for lossless replay cursor validation. */
+  async listEventAbandonments(
+    tenantRef: string,
+    runId: string,
+  ): Promise<readonly {
+    readonly seqFrom: number;
+    readonly seqTo: number;
+    readonly reason: string;
+  }[]> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT seq_from, seq_to, reason
+         FROM public.run_event_abandonments
+         WHERE tenant_id = $1 AND run_id = $2
+         ORDER BY seq_from ASC, seq_to ASC`,
+        [tenantRef, runId],
+      );
+      return result.rows.map(row => ({
+        seqFrom: Number(row['seq_from']),
+        seqTo: Number(row['seq_to']),
+        reason: String(row['reason']),
+      }));
+    });
+  }
+
+  /** Waits for the existing PostgreSQL run-event notification channel or timeout. */
+  async waitForRunEventNotification(
+    tenantRef: string,
+    runId: string,
+    timeoutMs: number,
+  ): Promise<void> {
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
+      throw new RangeError('Run event notification timeout must be bounded');
+    }
+    const client = await this.pool.connect() as NotificationClient;
+    let listening = false;
+    try {
+      await client.query('LISTEN ai_crew_run_events');
+      listening = true;
+      await new Promise<void>(resolve => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          client.removeListener('notification', onNotification);
+          resolve();
+        };
+        const onNotification = (notification: { readonly payload?: string }) => {
+          try {
+            const payload = JSON.parse(notification.payload ?? '{}') as Record<string, unknown>;
+            if (payload['tenantId'] === tenantRef && payload['runId'] === runId) {
+              finish();
+            }
+          } catch {
+            // Ignore unrelated or malformed channel payloads; durable polling remains authoritative.
+          }
+        };
+        const timeout = setTimeout(finish, timeoutMs);
+        client.on('notification', onNotification);
+      });
+    } finally {
+      try {
+        if (listening) await client.query('UNLISTEN ai_crew_run_events');
+      } finally {
+        client.release();
+      }
+    }
   }
 }
 

@@ -29,7 +29,12 @@ function createClient(fetch: typeof globalThis.fetch) {
 
 describe('PlatformClient', () => {
   it('[REQ-327] offers diagnostics a read-only, caller-authenticated evidence client', async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ code: 'FORBIDDEN' }), {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      code: 'FORBIDDEN',
+      message: 'The requested action is forbidden.',
+      retryable: false,
+      correlationId: 'correlation-1',
+    }), {
       status: 403,
       headers: { 'content-type': 'application/json' },
     }));
@@ -39,7 +44,7 @@ describe('PlatformClient', () => {
     await expect(reader.getRun('private-run')).rejects.toMatchObject({
       name: 'PlatformApiError',
       status: 403,
-      message: 'Platform API request failed with HTTP 403',
+      message: 'The requested action is forbidden.',
     });
     expect(fetch).toHaveBeenCalledWith(
       'http://platform.test/api/platform/runs/private-run',
@@ -89,8 +94,13 @@ describe('PlatformClient', () => {
     );
   });
 
-  it('[REQ-303] preserves the HTTP status and response payload in typed API errors', async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ reason: 'denied' }), {
+  it('[REQ-303] preserves only a canonical validated error payload', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      code: 'FORBIDDEN',
+      message: 'The requested action is forbidden.',
+      retryable: false,
+      correlationId: 'correlation-2',
+    }), {
       status: 403,
       headers: { 'content-type': 'application/json' },
     }));
@@ -98,17 +108,22 @@ describe('PlatformClient', () => {
     await expect(createClient(fetch).getRun('private-run')).rejects.toMatchObject({
       name: 'PlatformApiError',
       status: 403,
-      payload: { reason: 'denied' },
+      payload: {
+        code: 'FORBIDDEN',
+        message: 'The requested action is forbidden.',
+        retryable: false,
+        correlationId: 'correlation-2',
+      },
     } satisfies Partial<PlatformApiError>);
   });
 
   it('[REQ-304/305/306] replays from Last-Event-ID and decodes SSE frames split across chunks', async () => {
     const encoder = new TextEncoder();
     const chunks = [
-      'id: 20\ndata: {"eventId":"e20",',
+      'id: v1/tenant-a/run-1/20\ndata: {"eventId":"e20",',
       '"seq":20,"type":"step.started"}\n\n',
-      'id: 21\ndata: {"eventId":"e21","seq":21,',
-      '"type":"step.completed"}\n\n',
+      'id: v1/tenant-a/run-1/21\ndata: {"eventId":"e21","seq":21,',
+      '"type":"run.completed"}\n\n',
     ];
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -124,7 +139,7 @@ describe('PlatformClient', () => {
 
     expect(events).toEqual([
       { eventId: 'e20', seq: 20, type: 'step.started' },
-      { eventId: 'e21', seq: 21, type: 'step.completed' },
+      { eventId: 'e21', seq: 21, type: 'run.completed' },
     ]);
     expect(fetch).toHaveBeenCalledWith(
       'http://platform.test/api/platform/runs/run%2Fwith%20space/events',
@@ -133,7 +148,12 @@ describe('PlatformClient', () => {
   });
 
   it('[REQ-307] reports non-success responses when opening an event stream', async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ code: 'not_found' }), {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      code: 'NOT_FOUND',
+      message: 'The requested resource was not found.',
+      retryable: false,
+      correlationId: 'correlation-3',
+    }), {
       status: 404,
       headers: { 'content-type': 'application/json' },
     }));
@@ -141,5 +161,111 @@ describe('PlatformClient', () => {
     await expect(async () => {
       for await (const event of createClient(fetch).streamRunEvents('missing-run')) void event;
     }).rejects.toMatchObject({ name: 'PlatformApiError', status: 404 });
+  });
+
+  it('[REQ-615] uses a safe fallback for non-JSON proxy failures', async () => {
+    const fetch = vi.fn(async () => new Response(
+      '<html><body>upstream secret stack</body></html>',
+      { status: 502 },
+    ));
+
+    await expect(createClient(fetch).getRun('run-1')).rejects.toMatchObject({
+      name: 'PlatformApiError',
+      status: 502,
+      payload: {
+        code: 'UPSTREAM_UNAVAILABLE',
+        message: 'The request could not be completed. Please try again.',
+        retryable: true,
+        correlationId: 'unavailable',
+      },
+    });
+  });
+
+  it('[REQ-038] reconnects from the last emitted SSE id after a dropped connection', async () => {
+    const encoder = new TextEncoder();
+    const first = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(
+          'id: v1/tenant-a/run-1/20\ndata: {"eventId":"e20","seq":20,"type":"step.started"}\n\n',
+        ));
+        controller.close();
+      },
+    });
+    const second = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(
+          'id: v1/tenant-a/run-1/21\ndata: {"eventId":"e21","seq":21,"type":"run.completed"}\n\n',
+        ));
+        controller.close();
+      },
+    });
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(first, { status: 200 }))
+      .mockResolvedValueOnce(new Response(second, { status: 200 }));
+
+    const events = [];
+    for await (const event of createClient(fetch).streamRunEvents(
+      'run-1',
+      'v1/tenant-a/run-1/19',
+      { reconnectDelayMs: 1 },
+    )) {
+      events.push(event);
+    }
+
+    expect(events).toHaveLength(2);
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'http://platform.test/api/platform/runs/run-1/events',
+      { headers: { 'Last-Event-ID': 'v1/tenant-a/run-1/20' } },
+    );
+  });
+
+  it('[REQ-038/611] performs snapshot resync after a 410 cursor expiry', async () => {
+    const encoder = new TextEncoder();
+    const run = {
+      applicationOwned: {},
+      temporalProjection: { status: 'running', lastEventSeq: 5 },
+    };
+    const fetch = vi.fn(async (
+      input: string | URL | Request,
+      _init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (url.endsWith('/runs/run-1/events') && fetch.mock.calls.length === 1) {
+        return new Response(JSON.stringify({
+          code: 'CURSOR_EXPIRED',
+          message: 'The stream cursor has expired.',
+          retryable: false,
+          correlationId: 'correlation-4',
+        }), { status: 410 });
+      }
+      if (url.endsWith('/runs/run-1')) return new Response(JSON.stringify(run));
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(
+            'id: v1/tenant-a/run-1/6\ndata: {"eventId":"e6","seq":6,"type":"run.completed"}\n\n',
+          ));
+          controller.close();
+        },
+      }), { status: 200 });
+    });
+
+    const events = [];
+    for await (const event of createClient(fetch).streamRunEvents(
+      'run-1',
+      'v1/tenant-a/run-1/2',
+    )) {
+      events.push(event);
+    }
+
+    expect(events[0]).toMatchObject({
+      type: 'run.resync',
+      snapshot: { run, status: 'running' },
+    });
+    expect(events.at(-1)).toMatchObject({ type: 'run.completed', seq: 6 });
+    const eventCalls = fetch.mock.calls.filter(call =>
+      String(call[0]).endsWith('/runs/run-1/events')
+    );
+    expect(eventCalls[1]?.[1]).toEqual({ headers: {} });
   });
 });

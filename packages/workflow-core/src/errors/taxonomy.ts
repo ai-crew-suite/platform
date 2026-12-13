@@ -23,7 +23,19 @@ export type FailureDisposition =
   | 'suspend'
   | 'terminal';
 
-export type ErrorHttpStatus = 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503 | 504;
+export type ErrorHttpStatus =
+  | 400
+  | 401
+  | 403
+  | 404
+  | 409
+  | 410
+  | 422
+  | 429
+  | 500
+  | 502
+  | 503
+  | 504;
 
 /** Registered canonical OWN-10 error codes. */
 export type PlatformErrorCode =
@@ -94,7 +106,7 @@ export const OWN10_TAXONOMY: Readonly<
   NOT_FOUND: entry('terminal', 404, 'NOT_FOUND'),
   CONFLICT: entry('terminal', 409, 'CONFLICT'),
   SESSION_BUSY: entry('terminal', 409, 'SESSION_BUSY'),
-  CURSOR_EXPIRED: entry('terminal', 409, 'CURSOR_EXPIRED'),
+  CURSOR_EXPIRED: entry('terminal', 410, 'CURSOR_EXPIRED'),
   RATE_LIMITED: entry('retry', 429, 'RATE_LIMITED'),
   QUOTA_EXCEEDED: entry('terminal', 429, 'QUOTA_EXCEEDED'),
   FINOPS_BUDGET_EXCEEDED: entry('terminal', 429, 'FINOPS_BUDGET_EXCEEDED'),

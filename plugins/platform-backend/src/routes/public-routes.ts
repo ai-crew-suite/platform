@@ -31,6 +31,7 @@ import type {
 import {
   assertCredentialFreePayload,
   decodeRunEventCursor,
+  encodeRunEventCursor,
   encodeSessionKey,
   PlatformError,
   validateGraphIR,
@@ -85,7 +86,21 @@ export interface PublicRouteDependencies {
       tenantRef: string,
       runId: string,
       afterSeq?: number,
+      limit?: number,
     ) => Promise<readonly RunEventEnvelope[]>;
+    readonly listEventAbandonments?: (
+      tenantRef: string,
+      runId: string,
+    ) => Promise<readonly {
+      readonly seqFrom: number;
+      readonly seqTo: number;
+      readonly reason: string;
+    }[]>;
+    readonly waitForRunEventNotification?: (
+      tenantRef: string,
+      runId: string,
+      timeoutMs: number,
+    ) => Promise<void>;
   };
   readonly sessionStore: SessionStore;
   readonly revisionStore: RevisionCatalogStore;
@@ -104,6 +119,10 @@ export interface PublicRouteDependencies {
   readonly getServableVersions?: () => Promise<readonly string[]>;
   readonly cursorSecret?: string;
   readonly trustedProxyIps?: readonly string[];
+  readonly fleetTaskQueues?: readonly string[];
+  readonly sseSubscriberCap?: number;
+  readonly ssePollIntervalMs?: number;
+  readonly sseMaxEventBytes?: number;
   readonly listRuns?: (
     tenantRef: string,
     principalRef: string,
@@ -470,10 +489,84 @@ function validateUpload(contentType: string, bytes: Buffer): void {
   if (!magicMatches) throw new PlatformError('VALIDATION_FAILED');
 }
 
+function pinnedManifestParts(
+  pinnedManifestRef: string,
+): {
+  readonly definitionId: string;
+  readonly revision: string;
+  readonly manifestDigest: string;
+} {
+  const parts = pinnedManifestRef.split(':');
+  if (parts.length < 3) throw new PlatformError('REVISION_UNAVAILABLE');
+  const manifestDigest = parts.pop()!;
+  const revision = parts.pop()!;
+  const definitionId = parts.join(':');
+  if (!definitionId || !revision || !manifestDigest) {
+    throw new PlatformError('REVISION_UNAVAILABLE');
+  }
+  return { definitionId, revision, manifestDigest };
+}
+
+function publicManifest(record: RevisionRecord): Readonly<Record<string, unknown>> {
+  const manifest = record.manifest as unknown as DefinitionManifest;
+  return Object.freeze({
+    definitionId: record.definitionId,
+    revision: record.revision,
+    manifestDigest: record.manifestDigest,
+    inputJsonSchema: manifest.inputJsonSchema,
+    outputJsonSchema: manifest.outputJsonSchema,
+    requiredCapabilities: manifest.requiredCapabilities,
+    optionalCapabilities: manifest.optionalCapabilities ?? [],
+    stateSchemaVersion: manifest.stateSchemaVersion,
+    ui: manifest.ui,
+  });
+}
+
+function terminalEvent(event: RunEventEnvelope): boolean {
+  return event.type === 'run.completed' ||
+    event.type === 'run.failed' ||
+    event.type === 'run.cancelled' ||
+    event.type === 'run.terminal' ||
+    event.type === 'run.error';
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+async function waitForSseDrain(
+  response: express.Response,
+  timeoutMs = 2_000,
+): Promise<boolean> {
+  if (response.writableEnded) return false;
+  return await Promise.race([
+    new Promise<boolean>(resolve => response.once('drain', () => resolve(true))),
+    delay(timeoutMs).then(() => false),
+  ]);
+}
+
 /** Creates the public REST and SSE routes for Layer 1. */
 export function createPublicRouter(deps: PublicRouteDependencies): express.Router {
   const router = express.Router();
   const cursorSecret = deps.cursorSecret ?? randomUUID();
+  const sseSubscriberCap = Math.min(
+    100,
+    Math.max(1, deps.sseSubscriberCap ?? 25),
+  );
+  const ssePollIntervalMs = Math.min(
+    5_000,
+    Math.max(50, deps.ssePollIntervalMs ?? 250),
+  );
+  const sseMaxEventBytes = Math.min(
+    256 * 1024,
+    Math.max(1_024, deps.sseMaxEventBytes ?? 64 * 1024),
+  );
+  const fleetTaskQueues = deps.fleetTaskQueues ?? [
+    'interpreter',
+    'act.reasoning',
+    'act.capability',
+    'act.light',
+  ];
 
   router.use((req, res, next) => {
     stripUntrustedIdentityHeaders(req, deps.trustedProxyIps);
@@ -565,6 +658,157 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     }
   };
 
+  const readTemporalQueues = async (): Promise<{
+    readonly status: 'ready' | 'degraded' | 'blocked';
+    readonly queues: readonly Readonly<Record<string, unknown>>[];
+  }> => {
+    try {
+      const queues = typeof deps.temporal.getFleetHealth === 'function'
+        ? await deps.temporal.getFleetHealth(fleetTaskQueues)
+        : [];
+      if (queues.length !== fleetTaskQueues.length) {
+        return {
+          status: 'degraded',
+          queues: queues.map(queue => ({ ...queue })),
+        };
+      }
+      const status = queues.some(queue => queue.status === 'unhealthy')
+        ? 'blocked'
+        : queues.some(queue => queue.status === 'saturated' || queue.status === 'unknown')
+          ? 'degraded'
+          : 'ready';
+      return {
+        status,
+        queues: queues.map(queue => ({ ...queue })),
+      };
+    } catch {
+      return { status: 'blocked', queues: [] };
+    }
+  };
+
+  const preflight = async (
+    ingress: ResolvedIngress,
+    manifest: DefinitionManifest,
+    input: unknown,
+    connectionIds: readonly string[] | undefined,
+    validateInput: boolean,
+  ): Promise<Readonly<Record<string, unknown>>> => {
+    const policy = await deps.controlPlaneStore.getPolicyState(ingress.tenantRef);
+    const policyAxis = {
+      status: policy.killSwitchEnabled ? 'blocked' : 'ready',
+      killSwitchEnabled: policy.killSwitchEnabled,
+      version: policy.version,
+      observedAt: policy.updatedAt,
+    } as const;
+
+    let schemaStatus: 'ready' | 'blocked' = 'ready';
+    let schemaErrors: readonly string[] = [];
+    if (validateInput) {
+      try {
+        rejectRoutePrototypeKeys(input);
+        validateManifestPayload(manifest, input);
+        assertCredentialFreePayload(input, 'preflight input');
+      } catch {
+        schemaStatus = 'blocked';
+        schemaErrors = ['input does not satisfy the pinned workflow schema'];
+      }
+    }
+    const schemaAxis = {
+      status: schemaStatus,
+      schemaVersion: manifest.manifestVersion,
+      errors: schemaErrors,
+    } as const;
+
+    const requiredCapabilityChecks: Array<Record<string, unknown>> = [];
+    const optionalCapabilityChecks: Array<Record<string, unknown>> = [];
+    let requiresConnection = false;
+    let capabilityConfigurationBlocked = false;
+    for (const capabilityId of manifest.requiredCapabilities) {
+      const descriptor = deps.capabilityCatalog?.get(capabilityId);
+      if (!descriptor) {
+        capabilityConfigurationBlocked = true;
+        requiredCapabilityChecks.push({
+          capabilityId,
+          status: 'blocked_missing_required',
+        });
+        continue;
+      }
+      const requiresUserStanding = descriptor.supportedStandings.some(
+        standing => standing === 'user' || standing === 'service+actor',
+      );
+      requiresConnection ||= requiresUserStanding;
+      requiredCapabilityChecks.push({
+        capabilityId,
+        status: 'configuration_ready',
+      });
+    }
+    for (const capabilityId of manifest.optionalCapabilities ?? []) {
+      optionalCapabilityChecks.push({
+        capabilityId,
+        status: deps.capabilityCatalog?.get(capabilityId)
+          ? 'configuration_ready'
+          : 'degraded_optional',
+      });
+    }
+    let credentialBlocked = capabilityConfigurationBlocked;
+    let connections: readonly {
+      readonly connectionId: string;
+      readonly status: string;
+    }[] = [];
+    if (requiresConnection || (connectionIds?.length ?? 0) > 0) {
+      try {
+        if (!deps.connectionLookup) {
+          credentialBlocked = true;
+        } else {
+          connections = await deps.connectionLookup.listForPrincipal({
+            tenantRef: ingress.tenantRef,
+            principal: ingress.principalRef,
+            ...(connectionIds ? { connectionIds } : {}),
+          });
+          credentialBlocked ||=
+            connections.some(connection => connection.status !== 'connected') ||
+            connections.length === 0 ||
+            (connectionIds !== undefined &&
+              connectionIds.some(connectionId =>
+                !connections.some(connection => connection.connectionId === connectionId)
+              ));
+        }
+      } catch {
+        credentialBlocked = true;
+      }
+    }
+    const credentialAxis = {
+      status: credentialBlocked ? 'blocked' : 'ready',
+      required: requiredCapabilityChecks,
+      optional: optionalCapabilityChecks,
+      connections: connections.map(connection => ({
+        connectionId: connection.connectionId,
+        status: connection.status,
+      })),
+    } as const;
+
+    const workerAxis = await readTemporalQueues();
+    const axes = [policyAxis, credentialAxis, workerAxis, schemaAxis];
+    const status = axes.some(axis => axis.status === 'blocked')
+      ? 'blocked'
+      : axes.some(axis => axis.status === 'degraded') ||
+          optionalCapabilityChecks.some(item => item['status'] === 'degraded_optional')
+        ? 'degraded'
+        : 'ready';
+    return {
+      status,
+      policy: policyAxis,
+      credential: credentialAxis,
+      worker: workerAxis,
+      schema: schemaAxis,
+      operation: {
+        status,
+        advisory: true,
+        recheckedAtInvocation: true,
+      },
+    };
+  };
+
   router.get('/readyz', async (_req, res) => {
     await Promise.all([
       deps.probeDatabase().catch(() => {
@@ -581,9 +825,166 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     });
   });
 
+  router.get('/workflows', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.workflowRead);
+    const records = await deps.controlPlaneStore.listWorkflows(ingress.tenantRef);
+    const definitions = records
+      .filter((record, index, all) =>
+        record.active ||
+        !all.some(candidate =>
+          candidate.definitionId === record.definitionId && candidate.active
+        ) &&
+        all.findIndex(candidate =>
+          candidate.definitionId === record.definitionId
+        ) === index
+      );
+    const items = await Promise.all(definitions.map(async record => {
+      const manifest = record.manifest as unknown as DefinitionManifest;
+      const readiness = await preflight(
+        ingress,
+        manifest,
+        undefined,
+        undefined,
+        false,
+      );
+      return {
+        ...publicManifest({
+          ...record,
+          tenantRef: ingress.tenantRef,
+          registeredAt: record.registeredAt,
+        }),
+        active: record.active,
+        workerReadiness: readiness['worker'],
+        capabilityReadiness: readiness['credential'],
+        readiness: readiness['status'],
+      };
+    }));
+    res.json({ items });
+  });
+
+  router.post('/preflight', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runAdmit);
+    if (!isRecord(req.body)) throw new PlatformError('VALIDATION_FAILED');
+    rejectRoutePrototypeKeys(req.body);
+    const definitionId = safeString(req.body['definitionId'], 'definitionId');
+    const requestedRevision = typeof req.body['revision'] === 'string'
+      ? req.body['revision']
+      : undefined;
+    const revisions = await deps.revisionStore.listRevisions(
+      ingress.tenantRef,
+      definitionId,
+    );
+    const promotion = await deps.controlPlaneStore.getWorkflowPromotion(
+      ingress.tenantRef,
+      definitionId,
+    );
+    const selected = revisions.find(record =>
+      requestedRevision === undefined
+        ? promotion !== undefined &&
+          record.revision === promotion.revision &&
+          record.manifestDigest === promotion.manifestDigest &&
+          record.handlersDigest === promotion.handlersDigest
+        : record.revision === requestedRevision
+    );
+    if (!selected) throw new PlatformError('REVISION_UNAVAILABLE');
+    const manifest = selected.manifest as unknown as DefinitionManifest;
+    res.json({
+      definitionId,
+      revision: selected.revision,
+      manifestDigest: selected.manifestDigest,
+      ...await preflight(
+        ingress,
+        manifest,
+        req.body['input'],
+        connectionIdsFrom(req.body['connectionIds']),
+        true,
+      ),
+    });
+  });
+
+  router.post('/workflows/:workflowId/promote', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.workflowPromote);
+    if (!isRecord(req.body)) throw new PlatformError('VALIDATION_FAILED');
+    rejectRoutePrototypeKeys(req.body);
+    const revisionId = safeString(req.body['revision'], 'revision');
+    const approvalRef = safeString(req.body['approvalRef'], 'approvalRef');
+    const expectedVersion = req.body['expectedVersion'];
+    if (!Number.isSafeInteger(expectedVersion) || Number(expectedVersion) < 0) {
+      throw new PlatformError('VALIDATION_FAILED', {
+        params: { field: 'expectedVersion' },
+      });
+    }
+    const revisions = await deps.revisionStore.listRevisions(
+      ingress.tenantRef,
+      req.params.workflowId,
+    );
+    const revision = revisions.find(candidate =>
+      candidate.revision === revisionId &&
+      (
+        req.body['manifestDigest'] === undefined ||
+        req.body['manifestDigest'] === candidate.manifestDigest
+      )
+    );
+    if (!revision) throw new PlatformError('REVISION_UNAVAILABLE');
+    const manifest = revision.manifest as unknown as DefinitionManifest;
+    if (
+      !verifyDefinitionManifestDigest(manifest) ||
+      validateGraphIR(manifest).length > 0
+    ) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    if (!deps.auditAction) throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+    const auditRef = randomUUID();
+    await deps.auditAction(
+      ingress,
+      'workflow.revision.promotion_authorized',
+      {
+        auditRef,
+        definitionId: req.params.workflowId,
+        revision: revision.revision,
+        manifestDigest: revision.manifestDigest,
+        handlersDigest: revision.handlersDigest,
+        approvalRef,
+        expectedVersion,
+      },
+    );
+    const promoted = await deps.controlPlaneStore.promoteWorkflowRevision({
+      tenantId: ingress.tenantRef,
+      definitionId: req.params.workflowId,
+      revision: revision.revision,
+      manifestDigest: revision.manifestDigest,
+      handlersDigest: revision.handlersDigest,
+      expectedVersion: Number(expectedVersion),
+      approvalRef,
+      approvedBy: principalIdOf(ingress),
+    });
+    if (!promoted) throw new PlatformError('CONFLICT');
+    deps.logger?.info('workflow revision promoted', {
+      tenantId: ingress.tenantRef,
+      principalId: principalIdOf(ingress),
+      definitionId: promoted.definitionId,
+      revision: promoted.revision,
+      manifestDigest: promoted.manifestDigest,
+      version: promoted.version,
+      auditRef,
+    });
+    res.json({ ...promoted, auditRef });
+  });
+
   router.post('/runs', async (req, res) => {
     const ingress = await resolveAuthenticatedIngress(deps, req);
     await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runAdmit);
+    if (typeof deps.controlPlaneStore.getPolicyState === 'function') {
+      const policy = await deps.controlPlaneStore.getPolicyState(ingress.tenantRef);
+      if (policy.killSwitchEnabled) {
+        throw new PlatformError('POLICY_DENIED', {
+          params: { reason: 'administrative kill switch' },
+        });
+      }
+    }
     if (!isRecord(req.body) || containsCallerIdentity(req.body)) {
       throw new PlatformError('VALIDATION_FAILED');
     }
@@ -602,6 +1003,20 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       (!('manifestDigest' in body) || record.manifestDigest === body['manifestDigest'])
     );
     if (!active) throw new PlatformError('REVISION_UNAVAILABLE');
+    if (typeof deps.controlPlaneStore.getWorkflowPromotion === 'function') {
+      const promotion = await deps.controlPlaneStore.getWorkflowPromotion(
+        ingress.tenantRef,
+        definitionId,
+      );
+      if (
+        !promotion ||
+        promotion.revision !== active.revision ||
+        promotion.manifestDigest !== active.manifestDigest ||
+        promotion.handlersDigest !== active.handlersDigest
+      ) {
+        throw new PlatformError('REVISION_UNAVAILABLE');
+      }
+    }
     if (!verifyDefinitionManifestDigest(active.manifest as unknown as DefinitionManifest)) {
       throw new PlatformError('CONFLICT');
     }
@@ -706,61 +1121,323 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     res.json(await requireOwnedRun(deps, ingress, req.params.runId));
   });
 
+  router.get('/runs/:runId/effective-config', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
+    const run = await requireOwnedRun(deps, ingress, req.params.runId);
+    const pinned = pinnedManifestParts(
+      run.applicationOwned.pinnedManifestRef,
+    );
+    const revisions = await deps.revisionStore.listRevisions(
+      ingress.tenantRef,
+      pinned.definitionId,
+    );
+    const revision = revisions.find(candidate =>
+      candidate.revision === pinned.revision &&
+      candidate.manifestDigest === pinned.manifestDigest
+    );
+    if (!revision) throw new PlatformError('REVISION_UNAVAILABLE');
+    const manifest = revision.manifest as unknown as DefinitionManifest;
+    const policyEntries = Object.entries(run.applicationOwned.policySnapshot).map(
+      ([key, value]) => ({
+        key,
+        effectiveValue: redactRunEventPayload(value),
+        sourceLayer: 'run-pinned-policy',
+        lockedByPolicy: true,
+        lockReason: 'effective policy is immutable for an admitted run',
+        provenance: 'locked-by-policy',
+      }),
+    );
+    res.json({
+      runId: run.applicationOwned.runId,
+      readOnly: true,
+      workflowProvenance: {
+        definitionId: pinned.definitionId,
+        revision: pinned.revision,
+        manifestDigest: pinned.manifestDigest,
+        handlersDigest: revision.handlersDigest,
+        pinned: true,
+      },
+      graphIR: manifest.graphIR,
+      modelProvenance: redactRunEventPayload(
+        manifest.agentDefinition ?? manifest.policies ?? {},
+      ),
+      effectiveConfiguration: policyEntries,
+      identityProvenance: {
+        principalRef: run.applicationOwned.principalRef,
+        connectionBindings: run.applicationOwned.runIdentity.connectionBindings.map(
+          binding => ({
+            connectionId: binding.connectionId,
+            providerInstanceId: binding.providerInstanceId,
+            standing: binding.standing,
+          }),
+        ),
+      },
+    });
+  });
+
+  router.get('/runs/:runId/goals', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
+    const run = await requireOwnedRun(deps, ingress, req.params.runId);
+    const pinned = pinnedManifestParts(run.applicationOwned.pinnedManifestRef);
+    const revisions = await deps.revisionStore.listRevisions(
+      ingress.tenantRef,
+      pinned.definitionId,
+    );
+    const revision = revisions.find(candidate =>
+      candidate.revision === pinned.revision &&
+      candidate.manifestDigest === pinned.manifestDigest
+    );
+    if (!revision) throw new PlatformError('REVISION_UNAVAILABLE');
+    const manifest = revision.manifest as unknown as DefinitionManifest;
+    res.json({
+      runId: run.applicationOwned.runId,
+      contract: redactRunEventPayload(manifest.goalReconciliation ?? {}),
+      items: (await deps.controlPlaneStore.listRunGoalTimeline(
+        ingress.tenantRef,
+        run.applicationOwned.runId,
+      )).map(item => ({
+        ...item,
+        payload: redactRunEventPayload(item['payload']),
+      })),
+    });
+  });
+
   router.get('/runs/:runId/events', async (req, res) => {
     const ingress = await resolveAuthenticatedIngress(deps, req);
     await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
     const runId = req.params.runId;
     res.locals['runId'] = runId;
-    await requireOwnedRun(deps, ingress, runId);
+    const run = await requireOwnedRun(deps, ingress, runId);
     const lastEventId = req.header('Last-Event-ID');
-    let afterSeq = 0;
-    let abandonedSequences: number[] = [];
-    const replayEvents = deps.runStore.listEvents
-      ? await deps.runStore.listEvents(ingress.tenantRef, runId, 0)
+    const retainedEvents = deps.runStore.listEvents
+      ? await deps.runStore.listEvents(ingress.tenantRef, runId, 0, 256)
       : [];
-    abandonedSequences = replayEvents
-      .filter(event => event.type === 'sequence_abandoned')
-      .map(event => event.seq);
+    const abandonments = deps.runStore.listEventAbandonments
+      ? await deps.runStore.listEventAbandonments(ingress.tenantRef, runId)
+      : retainedEvents
+          .filter(event => event.type === 'sequence_abandoned')
+          .map(event => ({
+            seqFrom: event.seq,
+            seqTo: event.seq,
+            reason: 'persisted sequence abandonment',
+          }));
+    let afterSeq = 0;
+    try {
+      afterSeq = lastEventId
+        ? decodeRunEventCursor(lastEventId, {
+            tenantRef: ingress.tenantRef,
+            runId,
+          }).seq
+        : 0;
+    } catch {
+      throw new PlatformError('VALIDATION_FAILED', {
+        params: { field: 'Last-Event-ID' },
+      });
+    }
+    const firstRetainedSeq = retainedEvents[0]?.seq;
+    if (!lastEventId && firstRetainedSeq !== undefined && firstRetainedSeq > 1) {
+      afterSeq = firstRetainedSeq - 1;
+    }
+    const lastRetainedSeq = retainedEvents.at(-1)?.seq ?? 0;
+    const cursorPointsAtRetainedEvent = retainedEvents.some(event => event.seq === afterSeq);
+    const cursorPointsAtAbandonmentEnd = abandonments.some(
+      range => range.seqTo === afterSeq,
+    );
+    if (
+      afterSeq > run.temporalProjection.lastEventSeq ||
+      (
+        afterSeq > 0 &&
+        run.temporalProjection.lastEventSeq > 0 &&
+        retainedEvents.length === 0
+      ) ||
+      (
+        afterSeq > 0 &&
+        firstRetainedSeq !== undefined &&
+        afterSeq < firstRetainedSeq - 1 &&
+        !cursorPointsAtAbandonmentEnd
+      ) ||
+      (
+        afterSeq > 0 &&
+        !cursorPointsAtRetainedEvent &&
+        !cursorPointsAtAbandonmentEnd &&
+        afterSeq <= lastRetainedSeq
+      )
+    ) {
+      throw new PlatformError('CURSOR_EXPIRED');
+    }
     if (lastEventId) {
-      afterSeq = decodeRunEventCursor(lastEventId, {
+      let expectedSeq = afterSeq + 1;
+      for (const event of retainedEvents) {
+        if (event.seq <= afterSeq) continue;
+        if (
+          event.seq !== expectedSeq &&
+          !abandonments.some(
+            range => range.seqFrom <= expectedSeq && range.seqTo >= event.seq - 1,
+          )
+        ) {
+          throw new PlatformError('CURSOR_EXPIRED');
+        }
+        expectedSeq = event.seq + 1;
+      }
+    }
+
+    const subscriberId = randomUUID();
+    const acquired = await deps.controlPlaneStore.acquireRunSubscriber({
+      tenantId: ingress.tenantRef,
+      runId,
+      subscriberId,
+      principalId: principalIdOf(ingress),
+      maxSubscribers: sseSubscriberCap,
+      leaseSeconds: Math.max(30, Math.ceil(ssePollIntervalMs / 1000) * 4),
+    });
+    if (!acquired) {
+      throw new PlatformError('RATE_LIMITED', {
+        retryAfterMs: 1_000,
+        params: { reason: 'stream subscriber limit' },
+      });
+    }
+
+    let disconnected = false;
+    const markDisconnected = () => {
+      disconnected = true;
+    };
+    req.once('close', markDisconnected);
+    res.once('close', markDisconnected);
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keepalive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    let previousSeq = afterSeq;
+    let leaseRenewedAt = Date.now();
+    let terminal = false;
+    let keepaliveAt = Date.now();
+    const writeEvent = async (event: RunEventEnvelope): Promise<void> => {
+      const redacted = Object.freeze({
+        ...event,
+        payload: redactRunEventPayload(event.payload),
+      });
+      const serialized = JSON.stringify(redacted);
+      if (Buffer.byteLength(serialized, 'utf8') > sseMaxEventBytes) {
+        throw new PlatformError('RATE_LIMITED', {
+          retryAfterMs: 1_000,
+          params: { reason: 'stream event exceeds bound' },
+        });
+      }
+      const cursor = encodeRunEventCursor({
         tenantRef: ingress.tenantRef,
         runId,
-      }, abandonedSequences).seq;
-    }
-    const events = deps.runStore.listEvents
-      ? await deps.runStore.listEvents(ingress.tenantRef, runId, afterSeq)
-      : [];
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keepalive');
-    res.flushHeaders();
-    res.write(': keepalive\n\n');
-    let previousSeq = afterSeq;
+        seq: event.seq,
+      });
+      const writable = res.write(
+        `id: ${cursor}\nevent: ${event.type}\ndata: ${serialized}\n\n`,
+      );
+      if (!writable && !await waitForSseDrain(res)) {
+        throw new PlatformError('RATE_LIMITED', {
+          retryAfterMs: 1_000,
+          params: { reason: 'stream subscriber backpressure' },
+        });
+      }
+      previousSeq = event.seq;
+      if (terminalEvent(event)) terminal = true;
+    };
+
     try {
-      for (const event of events) {
-        if (event.seq > previousSeq + 1 && !abandonedSequences.includes(previousSeq + 1)) {
-          const gap = {
-            eventId: `abandoned:${previousSeq + 1}:${event.seq - 1}`,
-            runId,
-            seq: previousSeq + 1,
-            type: 'sequence_abandoned',
-            payload: { fromSeq: previousSeq + 1, toSeq: event.seq - 1 },
-          };
-          res.write('event: sequence_abandoned\n');
-          res.write(`data: ${JSON.stringify(gap)}\n\n`);
+      res.write(': keepalive\n\n');
+      while (!disconnected && !terminal && !res.writableEnded) {
+        const events = deps.runStore.listEvents
+          ? await deps.runStore.listEvents(
+              ingress.tenantRef,
+              runId,
+              previousSeq,
+              256,
+            )
+          : [];
+        if (events.length === 0) {
+          const latestRun = await deps.runStore.getRun?.(ingress.tenantRef, runId);
+          if (latestRun?.temporalProjection.terminalOutcome !== undefined) break;
+          if (Date.now() - keepaliveAt >= 15_000) {
+            res.write(': keepalive\n\n');
+            keepaliveAt = Date.now();
+          }
+          if (deps.runStore.waitForRunEventNotification) {
+            await deps.runStore.waitForRunEventNotification(
+              ingress.tenantRef,
+              runId,
+              Math.min(1_000, Math.max(ssePollIntervalMs, 250)),
+            );
+          } else {
+            await delay(ssePollIntervalMs);
+          }
+        } else {
+          for (const event of events) {
+            if (event.seq > previousSeq + 1) {
+              const gapFrom = previousSeq + 1;
+              const gapTo = event.seq - 1;
+              const liveAbandonments =
+                deps.runStore.listEventAbandonments
+                  ? await deps.runStore.listEventAbandonments(
+                      ingress.tenantRef,
+                      runId,
+                    )
+                  : abandonments;
+              const covered = liveAbandonments.some(range =>
+                range.seqFrom <= gapFrom && range.seqTo >= gapTo
+              );
+              if (!covered) throw new PlatformError('CURSOR_EXPIRED');
+              await writeEvent({
+                eventVersion: 1,
+                tenantRef: ingress.tenantRef,
+                runId,
+                logicalRunId: runId,
+                seq: gapTo,
+                eventId: encodeRunEventCursor({
+                  tenantRef: ingress.tenantRef,
+                  runId,
+                  seq: gapTo,
+                }),
+                timestampIso: new Date().toISOString(),
+                category: 'sequence',
+                type: 'sequence_abandoned',
+                payload: { fromSeq: gapFrom, toSeq: gapTo },
+              });
+            }
+            await writeEvent(event);
+            if (terminal) break;
+          }
         }
-        res.write(`id: ${event.eventId}\n`);
-        res.write(`event: ${event.type}\n`);
-        res.write(`data: ${JSON.stringify({
-          ...event,
-          payload: redactRunEventPayload(event.payload),
-        })}\n\n`);
-        previousSeq = event.seq;
+        if (Date.now() - leaseRenewedAt >= 10_000) {
+          const renewed = await deps.controlPlaneStore.renewRunSubscriber({
+            tenantId: ingress.tenantRef,
+            runId,
+            subscriberId,
+            leaseSeconds: 30,
+          });
+          if (!renewed) throw new PlatformError('RATE_LIMITED');
+          leaseRenewedAt = Date.now();
+        }
       }
     } catch (error) {
-      writeSseRunError(res, error);
+      if (!disconnected && !res.writableEnded) writeSseRunError(res, error);
     } finally {
-      res.end();
+      req.off('close', markDisconnected);
+      try {
+        await deps.controlPlaneStore.releaseRunSubscriber(
+          ingress.tenantRef,
+          runId,
+          subscriberId,
+        );
+      } catch (error) {
+        deps.logger?.info('stream subscriber lease release failed', {
+          tenantId: ingress.tenantRef,
+          runId,
+          subscriberId,
+          error: error instanceof Error ? error.name : 'unknown',
+        });
+      }
+      if (!res.writableEnded) res.end();
     }
   });
 
@@ -866,6 +1543,75 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       res.json({ status: 'requested', outcome: 'stopping' });
     } catch {
       throw new PlatformError('DISPATCH_OUTCOME_UNKNOWN');
+    }
+  });
+
+  router.post('/runs/:runId/recover', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.operatorRecover);
+    const run = await requireOwnedRun(deps, ingress, req.params.runId);
+    if (!isRecord(req.body)) throw new PlatformError('VALIDATION_FAILED');
+    rejectRoutePrototypeKeys(req.body);
+    const action = req.body['action'];
+    if (action !== 'resume' && action !== 'retry' && action !== 'reconcile') {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    if (!deps.auditAction) throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+    const recoveryId = safeString(
+      req.body['recoveryId'] ?? randomUUID(),
+      'recoveryId',
+    );
+    const auditRef = randomUUID();
+    await deps.auditAction(ingress, 'run.recovery_requested', {
+      auditRef,
+      recoveryId,
+      runId: run.applicationOwned.runId,
+      action,
+    });
+    const recorded = await deps.controlPlaneStore.recordRecovery({
+      tenantId: ingress.tenantRef,
+      recoveryId,
+      runId: run.applicationOwned.runId,
+      requestedBy: principalIdOf(ingress),
+      action,
+      auditRef,
+      request: req.body,
+    });
+    if (recorded === 'conflict') throw new PlatformError('CONFLICT');
+    try {
+      const workflowId = deriveWorkflowId(
+        ingress.tenantRef,
+        run.applicationOwned.admissionIdempotencyKey,
+      );
+      if (action === 'reconcile') {
+        await deps.temporal.queryRun(workflowId, 'getStatus');
+      } else {
+        await deps.temporal.signalRun(
+          workflowId,
+          `operator.${action}`,
+          [{ recoveryId, auditRef }],
+        );
+      }
+      await deps.controlPlaneStore.updateRecoveryStatus({
+        tenantId: ingress.tenantRef,
+        recoveryId,
+        status: action === 'reconcile' ? 'reconciled' : 'signalled',
+      });
+      res.status(202).json({
+        runId: run.applicationOwned.runId,
+        recoveryId,
+        action,
+        status: action === 'reconcile' ? 'reconciled' : 'signalled',
+        auditRef,
+        replayed: recorded === 'replayed',
+      });
+    } catch {
+      await deps.controlPlaneStore.updateRecoveryStatus({
+        tenantId: ingress.tenantRef,
+        recoveryId,
+        status: 'failed',
+      });
+      throw new PlatformError('UPSTREAM_UNAVAILABLE');
     }
   });
 
@@ -1262,20 +2008,47 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     res.json(await deps.finOpsSummary(ingress.tenantRef, req.params.runId));
   });
 
-  router.get('/operator/fleet-health', async (req, res) => {
+  const fleetHealthHandler = async (
+    req: express.Request,
+    res: express.Response,
+  ): Promise<void> => {
     const ingress = await resolveAuthenticatedIngress(deps, req);
     await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.operatorRead);
     await deps.probeDatabase();
-    await deps.temporal.probe();
+    const database = await deps.controlPlaneStore.getFleetSnapshot(
+      ingress.tenantRef,
+    );
+    const temporal = await readTemporalQueues();
+    const policy = await deps.controlPlaneStore.getPolicyState(ingress.tenantRef);
     res.json({
-      queues: [],
-      workers: [],
+      queues: temporal.queues,
+      workers: temporal.queues.map(queue => ({
+        queue: queue['queue'],
+        pollers: queue['pollers'],
+        status: queue['status'],
+      })),
       retentionCeilingDays: 35,
-      status: 'ready',
+      status: temporal.status === 'blocked'
+        ? 'unhealthy'
+        : temporal.status === 'degraded'
+          ? 'degraded'
+          : 'ready',
       tenantId: ingress.tenantRef,
-      sources: { temporal: 'ready', workerMetrics: 'unknown', visibility: 'ready' },
+      database,
+      policy: {
+        killSwitchEnabled: policy.killSwitchEnabled,
+        version: policy.version,
+        observedAt: policy.updatedAt,
+      },
+      sources: {
+        temporal: temporal.status,
+        workerMetrics: 'temporal_task_queue',
+        visibility: 'ready',
+      },
     });
-  });
+  };
+  router.get('/fleet/health', fleetHealthHandler);
+  router.get('/operator/fleet-health', fleetHealthHandler);
 
   router.post('/operator/retention/:runId/recover', async (req, res) => {
     const ingress = await resolveAuthenticatedIngress(deps, req);
@@ -1384,6 +2157,49 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     if (!deps.auditAction) throw new PlatformError('DEPENDENCY_UNAVAILABLE');
     await deps.auditAction(ingress, 'policy.recovery_requested', {});
     res.json({ recovered: false, state: 'pending_review', audited: true });
+  });
+
+  router.get('/policy/kill-switch', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.operatorRead);
+    res.json(await deps.controlPlaneStore.getPolicyState(ingress.tenantRef));
+  });
+
+  router.post('/policy/kill-switch', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.policyManage);
+    if (!isRecord(req.body) || typeof req.body['enabled'] !== 'boolean') {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    rejectRoutePrototypeKeys(req.body);
+    const expectedVersion = req.body['expectedVersion'];
+    if (!Number.isSafeInteger(expectedVersion) || Number(expectedVersion) < 0) {
+      throw new PlatformError('VALIDATION_FAILED', {
+        params: { field: 'expectedVersion' },
+      });
+    }
+    if (!deps.auditAction) throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+    const reason = safeString(req.body['reason'], 'reason');
+    await deps.auditAction(ingress, 'policy.kill_switch_change_authorized', {
+      enabled: req.body['enabled'],
+      expectedVersion,
+      reason,
+    });
+    const policy = await deps.controlPlaneStore.setKillSwitch({
+      tenantId: ingress.tenantRef,
+      enabled: req.body['enabled'],
+      reason,
+      changedBy: principalIdOf(ingress),
+      expectedVersion: Number(expectedVersion),
+    });
+    if (!policy) throw new PlatformError('CONFLICT');
+    deps.logger?.info('policy kill switch changed', {
+      tenantId: ingress.tenantRef,
+      principalId: principalIdOf(ingress),
+      enabled: policy.killSwitchEnabled,
+      version: policy.version,
+    });
+    res.json(policy);
   });
 
   wrapAsyncRouteHandlers(router);

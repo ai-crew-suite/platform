@@ -13,23 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { createFrontendPlugin, PageBlueprint } from '@backstage/frontend-plugin-api';
+import {
+  ApiBlueprint,
+  createApiFactory,
+  createFrontendPlugin,
+  discoveryApiRef,
+  fetchApiRef,
+  PageBlueprint,
+} from '@backstage/frontend-plugin-api';
 import React from 'react';
+import { platformApiRef } from './api/platform-api.js';
+import { PlatformClient } from './api/platform-client.js';
+import { PlatformPluginPage } from './components/PlatformPage.js';
 
 export {
   PlatformClient,
   PlatformApiError,
   createPlatformRunEvidenceReader,
+  parsePlatformErrorEnvelope,
 } from './api/platform-client.js';
 export type {
+  CapabilityPreflightResult,
   PlatformClientDependencies,
+  PlatformErrorEnvelope,
   PlatformRunEvidenceReader,
+  PlatformRunStreamPart,
   RunAdmissionResponse,
+  RunErrorEvent,
+  RunEventStreamOptions,
   RunPage,
+  RunResyncEvent,
   RunSnapshot,
+  WorkflowDiscoveryItem,
 } from './api/platform-client.js';
+export { platformApiRef } from './api/platform-api.js';
 export { RunInspector } from './components/RunInspector.js';
-export type { RunInspectorProps, RunInspectorState } from './components/RunInspector.js';
+export type {
+  RunInspectorProps,
+  RunInspectorState,
+} from './components/RunInspector.js';
 export { TraceLink } from './components/TraceLink.js';
 export type { TraceLinkProps } from './components/TraceLink.js';
 export { FollowUpSuggestions } from './components/FollowUpSuggestions.js';
@@ -45,6 +67,7 @@ export {
   RunsList,
   UsageSummary,
   FleetHealth,
+  ControlSurfaces,
 } from './components/ControlSurfaces.js';
 export type {
   SchemaLaunchFormProps,
@@ -52,22 +75,36 @@ export type {
   RunsListProps,
   UsageSummaryProps,
   FleetHealthProps,
+  PendingInteraction,
+  ControlSurfacesProps,
 } from './components/ControlSurfaces.js';
+export {
+  PlatformPage,
+  PlatformPluginPage,
+} from './components/PlatformPage.js';
+export type { PlatformPageProps } from './components/PlatformPage.js';
 
 export default createFrontendPlugin({
   pluginId: 'platform',
   extensions: [
+    ApiBlueprint.make({
+      name: 'api',
+      params: defineParams => defineParams(
+        createApiFactory({
+          api: platformApiRef,
+          deps: {
+            discoveryApi: discoveryApiRef,
+            fetchApi: fetchApiRef,
+          },
+          factory: deps => new PlatformClient(deps),
+        }),
+      ),
+    }),
     PageBlueprint.make({
       name: 'run-inspector',
       params: {
         path: '/platform/runs',
-        loader: async () =>
-          React.createElement(
-            'section',
-            null,
-            React.createElement('h1', null, 'Run Inspector'),
-            React.createElement('p', null, 'Select a run to inspect persisted execution events.'),
-          ),
+        loader: async () => React.createElement(PlatformPluginPage),
       },
     }),
   ],

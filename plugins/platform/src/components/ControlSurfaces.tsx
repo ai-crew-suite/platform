@@ -15,10 +15,14 @@
  */
 import React from 'react';
 import type { DefinitionManifest } from '@ai-crew-suite/workflow-core';
+import {
+  PlatformApiError,
+  type PlatformClient,
+} from '../api/platform-client.js';
 
 /** Props for the launch form. */
 export interface SchemaLaunchFormProps {
-  readonly manifest: DefinitionManifest;
+  readonly manifest: Pick<DefinitionManifest, 'inputJsonSchema'>;
   readonly onSubmit: (input: Readonly<Record<string, unknown>>) => void;
 }
 
@@ -85,11 +89,17 @@ export function InteractionCard({
 export interface RunsListProps {
   readonly items: readonly Readonly<Record<string, unknown>>[];
   readonly nextCursor?: string;
-  readonly onNext?: () => void;
+  readonly onNext?: () => void | Promise<void>;
+  readonly onSelect?: (runId: string) => void;
 }
 
 /** Accessible scope-bound runs list with keyset continuation. */
-export function RunsList({ items, nextCursor, onNext }: RunsListProps): JSX.Element {
+export function RunsList({
+  items,
+  nextCursor,
+  onNext,
+  onSelect,
+}: RunsListProps): JSX.Element {
   return (
     <section aria-label="Runs">
       <table>
@@ -98,7 +108,16 @@ export function RunsList({ items, nextCursor, onNext }: RunsListProps): JSX.Elem
         <tbody>
           {items.map(item => (
             <tr key={String(item['runId'])}>
-              <td>{String(item['runId'])}</td>
+              <td>
+                {onSelect ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelect(String(item['runId']))}
+                  >
+                    {String(item['runId'])}
+                  </button>
+                ) : String(item['runId'])}
+              </td>
               <td>{String(item['status'] ?? 'UNKNOWN')}</td>
             </tr>
           ))}
@@ -137,6 +156,226 @@ export function FleetHealth({ health }: FleetHealthProps): JSX.Element {
     <section aria-label="Operator fleet health">
       <h2>Fleet health</h2>
       <span>{String(record['status'] ?? 'unknown')}</span>
+    </section>
+  );
+}
+
+/** Pending approval or clarification decision shown by the connected controls. */
+export interface PendingInteraction {
+  readonly kind: 'approvals' | 'clarifications';
+  readonly waitId: string;
+  readonly title: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+/** Props for the live operator and owner control surfaces. */
+export interface ControlSurfacesProps {
+  readonly client: PlatformClient;
+  readonly runId?: string;
+  readonly interactions?: readonly PendingInteraction[];
+}
+
+/** Connects operator, feedback, memory, and interaction controls to the API. */
+export function ControlSurfaces({
+  client,
+  runId,
+  interactions = [],
+}: ControlSurfacesProps): JSX.Element {
+  const [loading, setLoading] = React.useState(true);
+  const [fleet, setFleet] = React.useState<Readonly<Record<string, unknown>>>();
+  const [killSwitch, setKillSwitch] = React.useState<
+    Readonly<Record<string, unknown>>
+  >();
+  const [memories, setMemories] = React.useState<
+    readonly Readonly<Record<string, unknown>>[]
+  >([]);
+  const [error, setError] = React.useState<string>();
+  const [resolved, setResolved] = React.useState<readonly string[]>([]);
+  const [feedback, setFeedback] = React.useState<string>();
+  const [newMemory, setNewMemory] = React.useState('');
+
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    setError(undefined);
+    const [fleetResult, policyResult, memoryResult] = await Promise.allSettled([
+      client.getFleetHealth(),
+      client.getKillSwitch(),
+      client.listMemory(),
+    ]);
+    if (fleetResult.status === 'fulfilled') setFleet(fleetResult.value);
+    if (policyResult.status === 'fulfilled') setKillSwitch(policyResult.value);
+    if (memoryResult.status === 'fulfilled') setMemories(memoryResult.value.items);
+    const failed = [fleetResult, policyResult, memoryResult].find(
+      result => result.status === 'rejected',
+    );
+    if (failed?.status === 'rejected') {
+      const reason = failed.reason as unknown;
+      setError(
+        reason instanceof PlatformApiError
+          ? reason.message
+          : 'Some control surfaces are unavailable.',
+      );
+    }
+    setLoading(false);
+  }, [client]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const toggleKillSwitch = async () => {
+    try {
+      const next = await client.setKillSwitch({
+        enabled: killSwitch?.['killSwitchEnabled'] !== true,
+        expectedVersion: Number(killSwitch?.['version'] ?? 0),
+        reason: 'Backstage operator control-plane action',
+      });
+      setKillSwitch(next);
+    } catch (caught) {
+      setError(caught instanceof PlatformApiError
+        ? caught.message
+        : 'Unable to update kill switch.');
+    }
+  };
+
+  return (
+    <section aria-label="Platform controls">
+      {loading && <p role="status">Loading control surfaces…</p>}
+      {error && <p role="alert">{error}</p>}
+      {!loading && fleet && <FleetHealth health={fleet} />}
+      {!loading && killSwitch && (
+        <section aria-label="Policy kill switch">
+          <h2>Policy kill switch</h2>
+          <p>
+            {killSwitch['killSwitchEnabled'] === true ? 'Enabled' : 'Disabled'}
+            {' '}at version {String(killSwitch['version'] ?? 0)}
+          </p>
+          <button type="button" onClick={() => void toggleKillSwitch()}>
+            {killSwitch['killSwitchEnabled'] === true ? 'Disable' : 'Enable'} kill switch
+          </button>
+        </section>
+      )}
+      <section aria-label="Pending interactions">
+        <h2>Pending interactions</h2>
+        {interactions.length === 0 && <p>No pending interactions</p>}
+        {interactions.map(interaction => (
+          <InteractionCard
+            key={interaction.waitId}
+            kind={interaction.kind === 'approvals' ? 'approval' : 'clarification'}
+            title={interaction.title}
+            resolved={resolved.includes(interaction.waitId)}
+            onResolve={() => {
+              if (!runId) {
+                setError('A run must be selected before settling an interaction.');
+                return;
+              }
+              void client.resolveInteraction(
+                runId,
+                interaction.kind,
+                interaction.waitId,
+                interaction.payload,
+              ).then(() => {
+                setResolved(current => [...current, interaction.waitId]);
+              }).catch(caught => {
+                setError(caught instanceof PlatformApiError
+                  ? caught.message
+                  : 'Unable to settle interaction.');
+              });
+            }}
+          />
+        ))}
+      </section>
+      <section aria-label="Operator feedback">
+        <h2>Feedback</h2>
+        {!runId ? (
+          <p>Select a run to submit feedback</p>
+        ) : (
+          <>
+            {feedback && <p role="status">{feedback}</p>}
+            {(['up', 'down'] as const).map(vote => (
+              <button
+                key={vote}
+                type="button"
+                onClick={() => {
+                  void client.submitFeedback(runId, {
+                    turnId: 'current',
+                    vote,
+                  }).then(() => setFeedback(`Feedback recorded: ${vote}`))
+                    .catch(caught => setError(
+                      caught instanceof PlatformApiError
+                        ? caught.message
+                        : 'Unable to submit feedback.',
+                    ));
+                }}
+              >
+                {vote === 'up' ? 'Thumbs up' : 'Thumbs down'}
+              </button>
+            ))}
+          </>
+        )}
+      </section>
+      <section aria-label="Memory management">
+        <h2>Memory</h2>
+        <form
+          aria-label="Create memory"
+          onSubmit={event => {
+            event.preventDefault();
+            const text = newMemory.trim();
+            if (!text) return;
+            void client.createMemory(crypto.randomUUID(), {
+              type: 'Fact',
+              text,
+              sourceIds: runId ? [runId] : [],
+            }).then(() => {
+              setNewMemory('');
+              return load();
+            }).catch(caught => setError(
+              caught instanceof PlatformApiError
+                ? caught.message
+                : 'Unable to create memory.',
+            ));
+          }}
+        >
+          <label>
+            Memory text
+            <textarea
+              value={newMemory}
+              onChange={event => setNewMemory(event.target.value)}
+            />
+          </label>
+          <button type="submit" disabled={!newMemory.trim()}>Stage memory</button>
+        </form>
+        {memories.length === 0 ? (
+          <p>No managed memories</p>
+        ) : (
+          <ul>
+            {memories.map(memory => {
+              const memoryId = String(memory['memoryId'] ?? memory['candidateId'] ?? '');
+              return (
+                <li key={memoryId || JSON.stringify(memory)}>
+                  <span>{String(memory['text'] ?? memory['content'] ?? memoryId)}</span>
+                  {memoryId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void client.deleteMemory(memoryId)
+                          .then(load)
+                          .catch(caught => setError(
+                            caught instanceof PlatformApiError
+                              ? caught.message
+                              : 'Unable to delete memory.',
+                          ));
+                      }}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </section>
   );
 }

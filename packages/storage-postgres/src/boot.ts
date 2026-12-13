@@ -189,6 +189,10 @@ const REQUIRED_TABLES = [
   'control_plane_webhook_deliveries',
   'control_plane_clarifications',
   'control_plane_followups',
+  'control_plane_workflow_promotions',
+  'control_plane_policy_state',
+  'control_plane_recoveries',
+  'control_plane_stream_subscribers',
   'operator_feedback',
 ] as const;
 
