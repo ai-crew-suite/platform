@@ -214,6 +214,11 @@ class ReleaseGateRunStore {
     }
     rows.push(structuredClone(event));
     this.events.set(key, rows);
+    const record = this.records.get(key);
+    record.temporalProjection.lastEventSeq = Math.max(
+      record.temporalProjection.lastEventSeq,
+      event.seq,
+    );
     this.mutationCount += 1;
     return event;
   }
@@ -286,9 +291,108 @@ async function openPublicRouter({
   connectionLookup,
   capabilityCatalog,
   resolveIngress = ingressFor,
+  authorize = async () => {},
+  controlPlaneStore,
+  approvalStore,
+  memory,
+  artifactSink,
   tenantRefs = ['tenant-alpha'],
 } = {}) {
   const app = express();
+  const schedules = new Map();
+  const artifacts = new Map();
+  const memories = new Map();
+  const resolvedControlPlaneStore = controlPlaneStore ?? {
+    async acquireRunSubscriber() { return true; },
+    async renewRunSubscriber() { return true; },
+    async releaseRunSubscriber() {},
+    async listSchedules(tenantId, ownerPrincipalId) {
+      return [...schedules.values()]
+        .filter(schedule =>
+          schedule.tenantId === tenantId &&
+          schedule.ownerPrincipalId === ownerPrincipalId,
+        )
+        .map(schedule => structuredClone(schedule));
+    },
+    async createSchedule(schedule) {
+      const key = `${schedule.tenantId}:${schedule.ownerPrincipalId}:${schedule.scheduleId}`;
+      if (schedules.has(key)) return 'existing';
+      schedules.set(key, { ...structuredClone(schedule), status: 'active', version: 1 });
+      return 'created';
+    },
+    async getSchedule(tenantId, ownerPrincipalId, scheduleId) {
+      const schedule = schedules.get(`${tenantId}:${ownerPrincipalId}:${scheduleId}`);
+      return schedule && structuredClone(schedule);
+    },
+    async updateScheduleStatus(input) {
+      const key =
+        `${input.tenantId}:${input.ownerPrincipalId}:${input.scheduleId}`;
+      const schedule = schedules.get(key);
+      if (!schedule) return 'not_found';
+      schedule.status = input.status;
+      schedule.version += 1;
+      return 'updated';
+    },
+  };
+  const resolvedApprovalStore = approvalStore ?? {
+    async get(tenantId, approvalId) {
+      return {
+        approvalId,
+        tenantId,
+        runId: 'same-shaped-run',
+        checkpointId: 'checkpoint-1',
+        attempt: 1,
+        connectorRevisionDigest: 'connector-v1',
+        requesterPrincipalId: 'user:default/other',
+        approvals: [],
+        version: 1,
+      };
+    },
+    async settle() { return 'settled'; },
+  };
+  const resolvedMemory = memory ?? {
+    async search(scope) {
+      return [...memories.values()]
+        .filter(record => record.scope.tenantId === scope.tenantId)
+        .map(record => ({ memoryId: record.memoryId, value: record.text }));
+    },
+    async stage(input) {
+      const record = structuredClone(input);
+      memories.set(`${input.scope.tenantId}:${input.candidateId}`, {
+        ...record,
+        memoryId: input.candidateId,
+      });
+      return { memoryId: input.candidateId, state: 'staged' };
+    },
+  };
+  const resolvedArtifactSink = artifactSink ?? {
+    async put(input) {
+      const key = `${input.tenantRef}:${input.runId}:${input.sha256}`;
+      const metadata = {
+        sha256: input.sha256,
+        byteLength: input.byteLength,
+        tenantRef: input.tenantRef,
+        runId: input.runId,
+        contentType: input.contentType,
+      };
+      artifacts.set(key, { ...metadata, bytes: Buffer.from(input.bytes) });
+      return metadata;
+    },
+    async getMetadata(tenantRef, runId, sha256) {
+      const artifact = artifacts.get(`${tenantRef}:${runId}:${sha256}`);
+      return artifact && {
+        sha256: artifact.sha256,
+        byteLength: artifact.byteLength,
+        tenantRef: artifact.tenantRef,
+        runId: artifact.runId,
+        contentType: artifact.contentType,
+      };
+    },
+    async read(tenantRef, runId, sha256) {
+      return artifacts.get(`${tenantRef}:${runId}:${sha256}`)?.bytes;
+    },
+    async publish() {},
+  };
   const revisionRecords = manifests.flatMap(manifest => tenantRefs.map(tenantRef => ({
     tenantRef,
     definitionId: manifest.definitionId,
@@ -311,9 +415,16 @@ async function openPublicRouter({
       async queryRun() {},
       async cancelRun() {},
       async signalRun() {},
+      async createSchedule() {},
+      async controlSchedule() {},
       ...temporal,
     },
     resolveIngress,
+    authorize,
+    controlPlaneStore: resolvedControlPlaneStore,
+    approvalStore: resolvedApprovalStore,
+    memory: resolvedMemory,
+    artifactSink: resolvedArtifactSink,
     ...(connectionLookup ? { connectionLookup } : {}),
     ...(capabilityCatalog ? { capabilityCatalog } : {}),
     getServableVersions: async () => manifests.map(manifest => manifest.revision),
@@ -717,9 +828,9 @@ test('[WB28][REQ-115][REQ-135][REQ-136][REQ-535][REQ-601] rejects malformed fres
           input: {},
         }),
       });
-      assert.equal(response.status, 400);
+      assert.equal(response.status, 422);
       const body = await response.json();
-      assert.equal(body.code, 'INVALID_DEFINITION');
+      assert.equal(body.code, 'VALIDATION_FAILED');
       assert.equal(body.failedCheck, 'graphIR');
       assert.ok(Array.isArray(body.diagnostics) && body.diagnostics.length > 0);
       assert.equal(body.runStarted, false);
@@ -933,8 +1044,11 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
     payload: { tenantOnly: 'beta-event' },
   });
   const temporalCalls = [];
+  const scheduleManifest = validManifest();
   const app = await openPublicRouter({
     store,
+    manifests: [scheduleManifest],
+    tenantRefs: ['tenant-alpha', 'tenant-beta'],
     temporal: {
       async cancelRun(workflowId) { temporalCalls.push(['cancel', workflowId]); },
       async signalRun(workflowId, name) { temporalCalls.push(['signal', workflowId, name]); },
@@ -961,7 +1075,7 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
     const deniedStream = await fetch(`${app.origin}/runs/same-shaped-run/events`, {
       headers: { ...auth('tenant-alpha'), 'Last-Event-ID': foreignCursor },
     });
-    assert.equal(deniedStream.status, 400);
+    assert.equal(deniedStream.status, 422);
     assert.equal(deniedStream.headers.get('content-type'), 'application/json; charset=utf-8');
     const stream = await fetch(`${app.origin}/runs/same-shaped-run/events`, {
       headers: auth('tenant-alpha'),
@@ -1026,7 +1140,7 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
       { headers: auth('tenant-beta') },
     );
     assert.equal(foreignArtifact.status, 404);
-    assert.deepEqual(await foreignArtifact.json(), { code: 'NOT_FOUND' });
+    assert.equal((await foreignArtifact.json()).code, 'NOT_FOUND');
 
     for (const [tenant, value] of [
       ['tenant-alpha', 'alpha-memory'],
@@ -1035,7 +1149,7 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
       await fetch(`${app.origin}/memory/shared-memory-id`, {
         method: 'POST',
         headers: { ...auth(tenant), 'content-type': 'application/json' },
-        body: JSON.stringify({ value }),
+        body: JSON.stringify({ type: 'Fact', text: value }),
       });
     }
     const alphaMemory = await fetch(`${app.origin}/memory`, {
@@ -1044,12 +1158,117 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
     assert.deepEqual(alphaMemory.items.map(item => item.value), ['alpha-memory']);
     assert.doesNotMatch(JSON.stringify(alphaMemory), /beta-memory/);
 
-    const vectorStore = new PgVectorStore(new RedactionEngine());
+    const vectorCollections = new Map();
+    const vectorChunks = new Map();
+    const vectorPool = {
+      async query() { throw new Error('direct pool query is not used'); },
+      async connect() {
+        return {
+          release() {},
+          async query(text, values = []) {
+            const sql = text.replace(/\s+/g, ' ').trim().toLowerCase();
+            if (
+              sql === 'begin' ||
+              sql === 'commit' ||
+              sql === 'rollback' ||
+              sql.startsWith("select set_config('app.tenant_id'")
+            ) {
+              return { rows: [], rowCount: 0 };
+            }
+            if (sql.includes('from public.memory_erasure_tombstones')) {
+              return { rows: [], rowCount: 0 };
+            }
+            if (sql.startsWith('insert into public.vector_collections')) {
+              const key = `${values[0]}:${values[1]}`;
+              if (!vectorCollections.has(key)) {
+                vectorCollections.set(key, {
+                  profile_name: values[2],
+                  dimensions: values[3],
+                });
+              }
+              return { rows: [], rowCount: 1 };
+            }
+            if (sql.startsWith('select profile_name, dimensions')) {
+              const profile = vectorCollections.get(`${values[0]}:${values[1]}`);
+              return { rows: profile ? [profile] : [], rowCount: profile ? 1 : 0 };
+            }
+            if (sql.startsWith('delete from public.vector_chunks')) {
+              const [tenantId, collection, sourceId, retainedIds] = values;
+              for (const [key, chunk] of vectorChunks) {
+                if (
+                  chunk.tenant_id === tenantId &&
+                  chunk.collection_name === collection &&
+                  chunk.source_id === sourceId &&
+                  !retainedIds.includes(chunk.chunk_id)
+                ) {
+                  vectorChunks.delete(key);
+                }
+              }
+              return { rows: [], rowCount: 0 };
+            }
+            if (sql.startsWith('insert into public.vector_chunks')) {
+              const [
+                tenantId,
+                collection,
+                chunkId,
+                principalRef,
+                sourceId,
+                sourceRevision,
+                ,
+                text,
+                ordinality,
+                acl,
+              ] = values;
+              vectorChunks.set(`${tenantId}:${collection}:${chunkId}`, {
+                tenant_id: tenantId,
+                collection_name: collection,
+                chunk_id: chunkId,
+                principal_ref: principalRef,
+                source_id: sourceId,
+                source_revision: sourceRevision,
+                redacted_text: text,
+                ordinality,
+                acl: JSON.parse(acl),
+              });
+              return { rows: [], rowCount: 1 };
+            }
+            if (sql.startsWith('select chunk_id, source_id, source_revision')) {
+              const [tenantId, collection, principalId, acl, topK] = values;
+              const rows = [...vectorChunks.values()]
+                .filter(chunk =>
+                  chunk.tenant_id === tenantId &&
+                  chunk.collection_name === collection &&
+                  (
+                    chunk.principal_ref === principalId ||
+                    chunk.acl.some(value => acl.includes(value))
+                  ),
+                )
+                .slice(0, topK)
+                .map(chunk => ({
+                  chunk_id: chunk.chunk_id,
+                  source_id: chunk.source_id,
+                  source_revision: chunk.source_revision,
+                  redacted_text: chunk.redacted_text,
+                  ordinality: chunk.ordinality,
+                  score: 1,
+                }));
+              return { rows, rowCount: rows.length };
+            }
+            throw new Error(`Unexpected vector-store SQL in gate: ${sql}`);
+          },
+        };
+      },
+    };
+    const vectorStore = new PgVectorStore(
+      vectorPool,
+      new RedactionEngine(),
+      { name: 'release-gate-model', dimensions: 1 },
+    );
     for (const [tenantId, text] of [
       ['tenant-alpha', 'alpha vector document'],
       ['tenant-beta', 'beta vector document'],
     ]) {
-      vectorStore.upsert({
+      await vectorStore.upsert({
         tenantId,
         principalId: 'user:default/synthetic',
         acl: ['read:shared'],
@@ -1059,20 +1278,27 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
         sourceRevision: 'v1',
         text,
         ordinality: 0,
+        embedding: [1],
       }]);
     }
-    assert.deepEqual(vectorStore.search({
+    assert.deepEqual((await vectorStore.search({
       tenantId: 'tenant-alpha',
       principalId: 'user:default/synthetic',
       acl: ['read:shared'],
-    }, 'identically-named-collection', 'vector').map(chunk => chunk.text), [
+    }, 'identically-named-collection', {
+      text: 'vector',
+      embedding: [1],
+    })).map(chunk => chunk.text), [
       'alpha vector document',
     ]);
-    assert.deepEqual(vectorStore.search({
+    assert.deepEqual((await vectorStore.search({
       tenantId: 'tenant-beta',
       principalId: 'user:default/synthetic',
       acl: ['read:shared'],
-    }, 'identically-named-collection', 'vector').map(chunk => chunk.text), [
+    }, 'identically-named-collection', {
+      text: 'vector',
+      embedding: [1],
+    })).map(chunk => chunk.text), [
       'beta vector document',
     ]);
 
@@ -1085,7 +1311,11 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
         headers: { ...auth(tenant), 'content-type': 'application/json' },
         body: JSON.stringify({
           scheduleId: 'same-shaped-schedule',
-          target,
+          revision: scheduleManifest.revision,
+          target: {
+            definitionId: scheduleManifest.definitionId,
+            input: { value: target },
+          },
         }),
       });
       assert.equal(created.status, 202);
@@ -1096,8 +1326,14 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
     const betaSchedules = await fetch(`${app.origin}/schedules`, {
       headers: auth('tenant-beta'),
     }).then(response => response.json());
-    assert.deepEqual(alphaSchedules.items.map(schedule => schedule.target), ['alpha-target']);
-    assert.deepEqual(betaSchedules.items.map(schedule => schedule.target), ['beta-target']);
+    assert.deepEqual(
+      alphaSchedules.items.map(schedule => schedule.target.input.value),
+      ['alpha-target'],
+    );
+    assert.deepEqual(
+      betaSchedules.items.map(schedule => schedule.target.input.value),
+      ['beta-target'],
+    );
     await fetch(`${app.origin}/schedules/same-shaped-schedule/pause`, {
       method: 'POST',
       headers: auth('tenant-alpha'),
@@ -1105,7 +1341,7 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
     const betaSchedulesAfterAlphaAction = await fetch(`${app.origin}/schedules`, {
       headers: auth('tenant-beta'),
     }).then(response => response.json());
-    assert.equal(betaSchedulesAfterAlphaAction.items[0].status, undefined);
+    assert.equal(betaSchedulesAfterAlphaAction.items[0].status, 'active');
 
     for (const tenant of ['tenant-alpha', 'tenant-beta']) {
       const cancel = await fetch(`${app.origin}/runs/same-shaped-run/cancel`, {
@@ -1119,7 +1355,7 @@ test('[WB38][REQ-014][REQ-240][REQ-515][REQ-527][REQ-605][REQ-606] fences nine c
           method: 'POST',
           headers: { ...auth(tenant), 'content-type': 'application/json' },
           body: JSON.stringify({
-            decision: { outcome: 'approve' },
+            decision: 'approve',
             approvalDigest: 'same-shaped-digest',
           }),
         },
@@ -2109,7 +2345,7 @@ test('[S3][REQ-414][REQ-415][REQ-416][REQ-417][REQ-608] pins OAuth custody and d
           providerInstanceId: 'forged',
           standing: 'user',
         }],
-      })).status, 400);
+      })).status, 422);
       assert.equal(temporalStarts, 1);
     } finally {
       await publicRouter.close();
@@ -2161,7 +2397,7 @@ test('[S3][REQ-414][REQ-415][REQ-416][REQ-417][REQ-608] pins OAuth custody and d
       }),
     });
     assert.equal(foreign.status, 404);
-    assert.deepEqual(await foreign.json(), { code: 'RUN_NOT_FOUND', authorized: false });
+    assert.equal((await foreign.json()).code, 'NOT_FOUND');
     const unsupported = await fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

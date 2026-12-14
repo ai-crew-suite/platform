@@ -1318,14 +1318,28 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       : [active.revision];
     if (!servable.includes(active.revision)) throw new PlatformError('MISSING_PINNED_DEPENDENCY');
     const manifest = active.manifest as unknown as DefinitionManifest;
-    if (validateGraphIR(manifest).length > 0) {
-      throw new PlatformError('VALIDATION_FAILED');
+    const graphDiagnostics = validateGraphIR(manifest);
+    if (graphDiagnostics.length > 0) {
+      throw new PlatformError('VALIDATION_FAILED', {
+        params: {
+          failedCheck: 'graphIR',
+          diagnostics: graphDiagnostics.map(diagnostic => diagnostic.code).join(','),
+          activeRevisionId: active.revision,
+          runStarted: false,
+        },
+      });
     }
     try {
       validateManifestPayload(manifest, body['input']);
       assertCredentialFreePayload(body['input'], 'run admission payload');
     } catch {
-      throw new PlatformError('VALIDATION_FAILED');
+      throw new PlatformError('VALIDATION_FAILED', {
+        params: {
+          failedCheck: 'inputSchema',
+          activeRevisionId: active.revision,
+          runStarted: false,
+        },
+      });
     }
 
     const sessionInput = body['session'];
@@ -1382,7 +1396,12 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
         ...(claimedRunId === undefined ? {} : { runId: claimedRunId }),
       });
       res.locals['runId'] = outcome.runId;
-      res.status(202).json(outcome);
+      res.status(202).json({
+        ...outcome,
+        ...(outcome.status === 'dispatch_outcome_unknown'
+          ? { message: 'Start outcome being confirmed' }
+          : {}),
+      });
     } catch (error) {
       if (sessionKey !== undefined && claimedRunId !== undefined) {
         await deps.sessionStore.releaseRun(sessionKey, claimedRunId);
@@ -1985,7 +2004,11 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       );
       res.json({ dispatchOutcome: 'confirmed_start', reconciliationRequired: false });
     } catch {
-      throw new PlatformError('DISPATCH_OUTCOME_UNKNOWN');
+      res.json({
+        code: 'dispatch_outcome_unknown',
+        dispatchOutcome: 'unknown',
+        reconciliationRequired: true,
+      });
     }
   });
 

@@ -25,6 +25,10 @@ export interface PlatformErrorEnvelope {
   readonly retryAfterSeconds?: number;
   readonly correlationId: string;
   readonly activeRunId?: string;
+  readonly activeRevisionId?: string;
+  readonly failedCheck?: string;
+  readonly diagnostics?: readonly string[];
+  readonly runStarted?: boolean;
 }
 
 const SAFE_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
@@ -138,6 +142,22 @@ export function platformErrorEnvelope(
       correlationId,
       ...(typeof normalized.params['activeRunId'] === 'string'
         ? { activeRunId: normalized.params['activeRunId'] }
+        : {}),
+      ...(typeof normalized.params['activeRevisionId'] === 'string'
+        ? { activeRevisionId: normalized.params['activeRevisionId'] }
+        : {}),
+      ...(typeof normalized.params['failedCheck'] === 'string'
+        ? { failedCheck: normalized.params['failedCheck'] }
+        : {}),
+      ...(typeof normalized.params['diagnostics'] === 'string'
+        ? {
+            diagnostics: normalized.params['diagnostics']
+              .split(',')
+              .filter(Boolean),
+          }
+        : {}),
+      ...(typeof normalized.params['runStarted'] === 'boolean'
+        ? { runStarted: normalized.params['runStarted'] }
         : {}),
     },
     ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
