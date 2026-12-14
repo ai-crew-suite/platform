@@ -196,13 +196,13 @@ __metadata:
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
-    "@opentelemetry/api": "npm:^1.9.0"
-    "@opentelemetry/core": "npm:^2.2.0"
-    "@opentelemetry/exporter-trace-otlp-proto": "npm:^0.208.0"
-    "@opentelemetry/resources": "npm:^2.2.0"
-    "@opentelemetry/sdk-node": "npm:^0.208.0"
-    "@opentelemetry/sdk-trace-base": "npm:^2.2.0"
-    "@opentelemetry/semantic-conventions": "npm:^1.38.0"
+    "@opentelemetry/api": "npm:^1.10.0"
+    "@opentelemetry/core": "npm:^3.1.2"
+    "@opentelemetry/exporter-trace-otlp-proto": "npm:^0.302.0"
+    "@opentelemetry/resources": "npm:^3.1.2"
+    "@opentelemetry/sdk-node": "npm:^0.302.0"
+    "@opentelemetry/sdk-trace": "npm:^3.1.2"
+    "@opentelemetry/semantic-conventions": "npm:^1.45.0"
     "@temporalio/activity": "npm:1.28.0"
     "@temporalio/common": "npm:1.28.0"
     "@temporalio/worker": "npm:1.28.0"
@@ -1645,7 +1645,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/app-defaults@backstage:^::backstage=1.55.3&npm=1.7.12, @backstage/app-defaults@npm:^1.7.12":
+"@backstage/app-defaults@backstage:^::backstage=1.57.4&npm=1.8.0, @backstage/app-defaults@npm:^1.8.0":
   version: 1.8.0
   resolution: "@backstage/app-defaults@npm:1.8.0"
   dependencies:
@@ -1669,7 +1669,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/backend-app-api@npm:^1.8.0":
+"@backstage/backend-app-api@npm:^1.9.0":
   version: 1.9.0
   resolution: "@backstage/backend-app-api@npm:1.9.0"
   dependencies:
@@ -1683,9 +1683,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/backend-defaults@backstage:^::backstage=1.55.3&npm=0.18.0, @backstage/backend-defaults@npm:^0.18.0":
-  version: 0.18.2
-  resolution: "@backstage/backend-defaults@npm:0.18.2"
+"@backstage/backend-defaults@backstage:^::backstage=1.57.4&npm=0.19.1, @backstage/backend-defaults@npm:^0.19.1":
+  version: 0.19.1
+  resolution: "@backstage/backend-defaults@npm:0.19.1"
   dependencies:
     "@aws-sdk/abort-controller": "npm:^3.347.0"
     "@aws-sdk/client-codecommit": "npm:^3.350.0"
@@ -1695,20 +1695,19 @@ __metadata:
     "@aws-sdk/types": "npm:^3.347.0"
     "@azure/identity": "npm:^4.0.0"
     "@azure/storage-blob": "npm:^12.5.0"
-    "@backstage/backend-app-api": "npm:^1.8.0"
+    "@backstage/backend-app-api": "npm:^1.9.0"
     "@backstage/backend-dev-utils": "npm:^0.1.7"
-    "@backstage/backend-plugin-api": "npm:^1.11.0"
-    "@backstage/cli-node": "npm:^0.3.5"
-    "@backstage/config": "npm:^1.3.10"
-    "@backstage/config-loader": "npm:^1.11.4"
-    "@backstage/connections": "npm:^0.4.1"
-    "@backstage/errors": "npm:^1.3.2"
-    "@backstage/integration": "npm:^2.1.3"
-    "@backstage/integration-aws-node": "npm:^0.2.3"
-    "@backstage/plugin-auth-node": "npm:^0.7.7"
-    "@backstage/plugin-events-node": "npm:^0.4.27"
-    "@backstage/plugin-permission-common": "npm:^0.9.12"
-    "@backstage/plugin-permission-node": "npm:^0.11.5"
+    "@backstage/backend-plugin-api": "npm:^1.12.0"
+    "@backstage/config": "npm:^1.3.11"
+    "@backstage/config-loader": "npm:^1.11.5"
+    "@backstage/connections": "npm:^0.4.2"
+    "@backstage/errors": "npm:^1.4.0"
+    "@backstage/integration": "npm:^2.3.0"
+    "@backstage/integration-aws-node": "npm:^0.2.4"
+    "@backstage/plugin-auth-node": "npm:^0.7.8"
+    "@backstage/plugin-events-node": "npm:^0.5.0"
+    "@backstage/plugin-permission-common": "npm:^0.9.13"
+    "@backstage/plugin-permission-node": "npm:^0.11.6"
     "@backstage/types": "npm:^1.2.2"
     "@google-cloud/storage": "npm:^7.0.0"
     "@keyv/memcache": "npm:^2.0.1"
@@ -1735,13 +1734,13 @@ __metadata:
     infinispan: "npm:^0.16.0"
     iovalkey: "npm:^0.3.3"
     is-glob: "npm:^4.0.3"
-    jose: "npm:^5.0.0"
+    jose: "npm:^6.1.0"
     keyv: "npm:^5.2.1"
     knex: "npm:^3.0.0"
     lodash: "npm:^4.17.21"
     logform: "npm:^2.3.2"
     luxon: "npm:^3.0.0"
-    minimatch: "npm:^10.2.1"
+    minimatch: "npm:^11.0.1"
     mysql2: "npm:^3.0.0"
     node-fetch: "npm:^2.7.0"
     node-forge: "npm:^1.3.2"
@@ -1769,7 +1768,7 @@ __metadata:
       optional: true
     better-sqlite3:
       optional: true
-  checksum: 10c0/6a41e0b9b46813b536930d74b670f7663741dfd09b280ca9117321971b7114ca9e22b4c56911b47a5bd36b0e7986bdd7955fb3697ecace53c3a6c1891e02fad3
+  checksum: 10c0/cf6c1d3a77bdfaa22f41cb9faf37bb360f085d3122579f9976d1f736bc998cc86b34837780d72c83baaaec622960a36f124dfe07aa864c28ff5748903a58ad5f
   languageName: node
   linkType: hard
 
@@ -1805,7 +1804,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/backend-plugin-api@backstage:^::backstage=1.55.3&npm=1.10.1, @backstage/backend-plugin-api@npm:^1.10.1, @backstage/backend-plugin-api@npm:^1.11.0, @backstage/backend-plugin-api@npm:^1.12.0":
+"@backstage/backend-plugin-api@backstage:^::backstage=1.57.4&npm=1.12.0, @backstage/backend-plugin-api@npm:^1.12.0":
   version: 1.12.0
   resolution: "@backstage/backend-plugin-api@npm:1.12.0"
   dependencies:
@@ -1866,7 +1865,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/cli-defaults@backstage:^::backstage=1.55.3&npm=0.1.6, @backstage/cli-defaults@npm:^0.1.6, @backstage/cli-defaults@npm:^0.1.8":
+"@backstage/cli-defaults@backstage:^::backstage=1.57.4&npm=0.1.8, @backstage/cli-defaults@npm:^0.1.8":
   version: 0.1.8
   resolution: "@backstage/cli-defaults@npm:0.1.8"
   dependencies:
@@ -2138,7 +2137,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/cli-module-new@backstage:^::backstage=1.55.3&npm=0.1.7, @backstage/cli-module-new@npm:^0.1.7, @backstage/cli-module-new@npm:^0.1.9":
+"@backstage/cli-module-new@backstage:^::backstage=1.57.4&npm=0.1.9, @backstage/cli-module-new@npm:^0.1.9":
   version: 0.1.9
   resolution: "@backstage/cli-module-new@npm:0.1.9"
   dependencies:
@@ -2268,7 +2267,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/cli-node@npm:^0.3.4, @backstage/cli-node@npm:^0.3.5, @backstage/cli-node@npm:^0.3.6":
+"@backstage/cli-node@npm:^0.3.4, @backstage/cli-node@npm:^0.3.6":
   version: 0.3.6
   resolution: "@backstage/cli-node@npm:0.3.6"
   dependencies:
@@ -2299,7 +2298,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/cli@backstage:^::backstage=1.55.3&npm=0.36.6, @backstage/cli@npm:^0.36.6":
+"@backstage/cli@backstage:^::backstage=1.57.4&npm=0.36.8, @backstage/cli@npm:^0.36.6, @backstage/cli@npm:^0.36.8":
   version: 0.36.8
   resolution: "@backstage/cli@npm:0.36.8"
   dependencies:
@@ -2353,7 +2352,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/config-loader@npm:^1.11.4, @backstage/config-loader@npm:^1.11.5":
+"@backstage/config-loader@npm:^1.11.5":
   version: 1.11.5
   resolution: "@backstage/config-loader@npm:1.11.5"
   dependencies:
@@ -2376,7 +2375,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/config@backstage:^::backstage=1.55.3&npm=1.3.9, @backstage/config@npm:^1.3.10, @backstage/config@npm:^1.3.11, @backstage/config@npm:^1.3.9":
+"@backstage/config@backstage:^::backstage=1.57.4&npm=1.3.11, @backstage/config@npm:^1.3.10, @backstage/config@npm:^1.3.11, @backstage/config@npm:^1.3.9":
   version: 1.3.11
   resolution: "@backstage/config@npm:1.3.11"
   dependencies:
@@ -2387,7 +2386,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/connections@npm:^0.4.1, @backstage/connections@npm:^0.4.2":
+"@backstage/connections@npm:^0.4.2":
   version: 0.4.2
   resolution: "@backstage/connections@npm:0.4.2"
   dependencies:
@@ -2399,7 +2398,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/core-app-api@backstage:^::backstage=1.55.3&npm=1.20.5, @backstage/core-app-api@npm:^1.20.2, @backstage/core-app-api@npm:^1.20.5, @backstage/core-app-api@npm:^1.20.7":
+"@backstage/core-app-api@backstage:^::backstage=1.57.4&npm=1.20.8, @backstage/core-app-api@npm:^1.20.2, @backstage/core-app-api@npm:^1.20.7, @backstage/core-app-api@npm:^1.20.8":
   version: 1.20.8
   resolution: "@backstage/core-app-api@npm:1.20.8"
   dependencies:
@@ -2484,7 +2483,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/core-components@backstage:^::backstage=1.55.3&npm=0.18.14, @backstage/core-components@npm:^0.18.14, @backstage/core-components@npm:^0.18.15, @backstage/core-components@npm:^0.18.16":
+"@backstage/core-components@backstage:^::backstage=1.57.4&npm=0.18.16, @backstage/core-components@npm:^0.18.14, @backstage/core-components@npm:^0.18.15, @backstage/core-components@npm:^0.18.16":
   version: 0.18.16
   resolution: "@backstage/core-components@npm:0.18.16"
   dependencies:
@@ -2544,7 +2543,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/core-plugin-api@backstage:^::backstage=1.55.3&npm=1.12.10, @backstage/core-plugin-api@npm:^1.12.10, @backstage/core-plugin-api@npm:^1.12.11, @backstage/core-plugin-api@npm:^1.13.0":
+"@backstage/core-plugin-api@backstage:^::backstage=1.57.4&npm=1.13.0, @backstage/core-plugin-api@npm:^1.12.10, @backstage/core-plugin-api@npm:^1.12.11, @backstage/core-plugin-api@npm:^1.13.0":
   version: 1.13.0
   resolution: "@backstage/core-plugin-api@npm:1.13.0"
   dependencies:
@@ -2647,7 +2646,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/frontend-defaults@backstage:^::backstage=1.55.3&npm=0.5.6, @backstage/frontend-defaults@npm:^0.5.6, @backstage/frontend-defaults@npm:^0.5.8":
+"@backstage/frontend-defaults@backstage:^::backstage=1.57.4&npm=0.5.8, @backstage/frontend-defaults@npm:^0.5.8":
   version: 0.5.8
   resolution: "@backstage/frontend-defaults@npm:0.5.8"
   dependencies:
@@ -2670,7 +2669,29 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/frontend-plugin-api@backstage:^::backstage=1.55.3&npm=0.18.1, @backstage/frontend-plugin-api@npm:^0.18.1, @backstage/frontend-plugin-api@npm:^0.18.2":
+"@backstage/frontend-plugin-api@backstage:^::backstage=1.57.4&npm=1.0.0, @backstage/frontend-plugin-api@npm:^1.0.0":
+  version: 1.0.0
+  resolution: "@backstage/frontend-plugin-api@npm:1.0.0"
+  dependencies:
+    "@backstage/config": "npm:^1.3.11"
+    "@backstage/errors": "npm:^1.4.0"
+    "@backstage/filter-predicates": "npm:^0.2.1"
+    "@backstage/types": "npm:^1.2.2"
+    "@backstage/version-bridge": "npm:^1.1.0"
+    "@standard-schema/spec": "npm:^1.1.0"
+  peerDependencies:
+    "@types/react": ^18.0.0
+    react: ^18.0.0
+    react-dom: ^18.0.0
+    react-router-dom: ^6.30.2 || ^7.18.3
+  peerDependenciesMeta:
+    "@types/react":
+      optional: true
+  checksum: 10c0/2b90e1b722508abfb0e1c62ac3b829c97b6f08b0d038edd6fe131e08e893e821f3f907e9920786616d24a1407a96931d46c218892ba86ff3f4d6fb63696879aa
+  languageName: node
+  linkType: hard
+
+"@backstage/frontend-plugin-api@npm:^0.18.1, @backstage/frontend-plugin-api@npm:^0.18.2":
   version: 0.18.2
   resolution: "@backstage/frontend-plugin-api@npm:0.18.2"
   dependencies:
@@ -2693,29 +2714,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/frontend-plugin-api@npm:^1.0.0":
-  version: 1.0.0
-  resolution: "@backstage/frontend-plugin-api@npm:1.0.0"
-  dependencies:
-    "@backstage/config": "npm:^1.3.11"
-    "@backstage/errors": "npm:^1.4.0"
-    "@backstage/filter-predicates": "npm:^0.2.1"
-    "@backstage/types": "npm:^1.2.2"
-    "@backstage/version-bridge": "npm:^1.1.0"
-    "@standard-schema/spec": "npm:^1.1.0"
-  peerDependencies:
-    "@types/react": ^18.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
-    react-router-dom: ^6.30.2 || ^7.18.3
-  peerDependenciesMeta:
-    "@types/react":
-      optional: true
-  checksum: 10c0/2b90e1b722508abfb0e1c62ac3b829c97b6f08b0d038edd6fe131e08e893e821f3f907e9920786616d24a1407a96931d46c218892ba86ff3f4d6fb63696879aa
-  languageName: node
-  linkType: hard
-
-"@backstage/integration-aws-node@npm:^0.2.3, @backstage/integration-aws-node@npm:^0.2.4":
+"@backstage/integration-aws-node@npm:^0.2.4":
   version: 0.2.4
   resolution: "@backstage/integration-aws-node@npm:0.2.4"
   dependencies:
@@ -2751,7 +2750,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/integration@npm:^2.1.2, @backstage/integration@npm:^2.1.3, @backstage/integration@npm:^2.2.0, @backstage/integration@npm:^2.3.0":
+"@backstage/integration@npm:^2.1.2, @backstage/integration@npm:^2.2.0, @backstage/integration@npm:^2.3.0":
   version: 2.3.0
   resolution: "@backstage/integration@npm:2.3.0"
   dependencies:
@@ -2796,7 +2795,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-api-docs@backstage:^::backstage=1.55.3&npm=0.14.5, @backstage/plugin-api-docs@npm:^0.14.5":
+"@backstage/plugin-api-docs@backstage:^::backstage=1.57.4&npm=0.14.9, @backstage/plugin-api-docs@npm:^0.14.9":
   version: 0.14.9
   resolution: "@backstage/plugin-api-docs@npm:0.14.9"
   dependencies:
@@ -2832,26 +2831,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-app-react@backstage:^::backstage=1.55.3&npm=0.2.7, @backstage/plugin-app-react@npm:^0.2.7, @backstage/plugin-app-react@npm:^0.2.8":
-  version: 0.2.8
-  resolution: "@backstage/plugin-app-react@npm:0.2.8"
-  dependencies:
-    "@backstage/core-plugin-api": "npm:^1.12.11"
-    "@backstage/frontend-plugin-api": "npm:^0.18.2"
-    "@material-ui/core": "npm:^4.9.13"
-  peerDependencies:
-    "@types/react": ^17.0.0 || ^18.0.0
-    react: ^17.0.0 || ^18.0.0
-    react-dom: ^17.0.0 || ^18.0.0
-    react-router-dom: ^6.30.2
-  peerDependenciesMeta:
-    "@types/react":
-      optional: true
-  checksum: 10c0/35fec77b404c683e9795c2fa4dd3089a434cc20442bce5b851cdf6afa2f3f5bc7e7389e3e01ee21241707b217d64965d24b0ae4f8ac4fc818f6e60afb921fff8
-  languageName: node
-  linkType: hard
-
-"@backstage/plugin-app-react@npm:^0.3.0":
+"@backstage/plugin-app-react@backstage:^::backstage=1.57.4&npm=0.3.0, @backstage/plugin-app-react@npm:^0.3.0":
   version: 0.3.0
   resolution: "@backstage/plugin-app-react@npm:0.3.0"
   dependencies:
@@ -2870,7 +2850,26 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-app-visualizer@backstage:^::backstage=1.55.3&npm=0.2.8, @backstage/plugin-app-visualizer@npm:^0.2.8":
+"@backstage/plugin-app-react@npm:^0.2.8":
+  version: 0.2.8
+  resolution: "@backstage/plugin-app-react@npm:0.2.8"
+  dependencies:
+    "@backstage/core-plugin-api": "npm:^1.12.11"
+    "@backstage/frontend-plugin-api": "npm:^0.18.2"
+    "@material-ui/core": "npm:^4.9.13"
+  peerDependencies:
+    "@types/react": ^17.0.0 || ^18.0.0
+    react: ^17.0.0 || ^18.0.0
+    react-dom: ^17.0.0 || ^18.0.0
+    react-router-dom: ^6.30.2
+  peerDependenciesMeta:
+    "@types/react":
+      optional: true
+  checksum: 10c0/35fec77b404c683e9795c2fa4dd3089a434cc20442bce5b851cdf6afa2f3f5bc7e7389e3e01ee21241707b217d64965d24b0ae4f8ac4fc818f6e60afb921fff8
+  languageName: node
+  linkType: hard
+
+"@backstage/plugin-app-visualizer@backstage:^::backstage=1.57.4&npm=0.2.10, @backstage/plugin-app-visualizer@npm:^0.2.10":
   version: 0.2.10
   resolution: "@backstage/plugin-app-visualizer@npm:0.2.10"
   dependencies:
@@ -2936,7 +2935,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-auth-backend-module-guest-provider@backstage:^::backstage=1.55.3&npm=0.2.23, @backstage/plugin-auth-backend-module-guest-provider@npm:^0.2.23":
+"@backstage/plugin-auth-backend-module-guest-provider@backstage:^::backstage=1.57.4&npm=0.2.25, @backstage/plugin-auth-backend-module-guest-provider@npm:^0.2.25":
   version: 0.2.25
   resolution: "@backstage/plugin-auth-backend-module-guest-provider@npm:0.2.25"
   dependencies:
@@ -2949,16 +2948,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-auth-backend@backstage:^::backstage=1.55.3&npm=0.30.1, @backstage/plugin-auth-backend@npm:^0.30.1":
-  version: 0.30.3
-  resolution: "@backstage/plugin-auth-backend@npm:0.30.3"
+"@backstage/plugin-auth-backend@backstage:^::backstage=1.57.4&npm=0.31.1, @backstage/plugin-auth-backend@npm:^0.31.1":
+  version: 0.31.1
+  resolution: "@backstage/plugin-auth-backend@npm:0.31.1"
   dependencies:
-    "@backstage/backend-plugin-api": "npm:^1.11.0"
-    "@backstage/catalog-model": "npm:^1.10.2"
-    "@backstage/config": "npm:^1.3.10"
-    "@backstage/errors": "npm:^1.3.2"
-    "@backstage/plugin-auth-node": "npm:^0.7.7"
-    "@backstage/plugin-catalog-node": "npm:^2.2.6"
+    "@backstage/backend-plugin-api": "npm:^1.12.0"
+    "@backstage/catalog-model": "npm:^1.10.3"
+    "@backstage/config": "npm:^1.3.11"
+    "@backstage/errors": "npm:^1.4.0"
+    "@backstage/plugin-auth-node": "npm:^0.7.8"
+    "@backstage/plugin-catalog-node": "npm:^3.0.0"
     "@backstage/types": "npm:^1.2.2"
     "@google-cloud/firestore": "npm:^7.0.0"
     connect-session-knex: "npm:^4.0.0"
@@ -2967,20 +2966,20 @@ __metadata:
     express-promise-router: "npm:^4.1.0"
     express-session: "npm:^1.17.1"
     ipaddr.js: "npm:^2.3.0"
-    jose: "npm:^5.0.0"
+    jose: "npm:^6.1.0"
     knex: "npm:^3.0.0"
     lodash: "npm:^4.17.21"
     luxon: "npm:^3.0.0"
     matcher: "npm:^4.0.0"
-    minimatch: "npm:^10.2.1"
+    minimatch: "npm:^11.0.1"
     passport: "npm:^0.7.0"
     zod: "npm:^3.25.76 || ^4.0.0"
     zod-validation-error: "npm:^5.0.0"
-  checksum: 10c0/44e6c968b3d8df5f6124bbdb28f6c2b4e5d21a7e2186e2b70052a362f7ef355c21c1c42d01ba2c36f391d80f79091e8f2ee5c906abe76d1960515bac8785e432
+  checksum: 10c0/5176be22aa43668d1c439f6992aa6ecf5c5c4dcdc0eaca8c49ec81bf48884ac930bdff417158819951071b2b4a48efd66b46acd2a1c9f8f4a2f0f62e338fec94
   languageName: node
   linkType: hard
 
-"@backstage/plugin-auth-node@npm:^0.7.7, @backstage/plugin-auth-node@npm:^0.7.8":
+"@backstage/plugin-auth-node@npm:^0.7.8":
   version: 0.7.8
   resolution: "@backstage/plugin-auth-node@npm:0.7.8"
   dependencies:
@@ -3024,7 +3023,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-catalog-backend-module-logs@backstage:^::backstage=1.55.3&npm=0.1.26, @backstage/plugin-catalog-backend-module-logs@npm:^0.1.26":
+"@backstage/plugin-catalog-backend-module-logs@backstage:^::backstage=1.57.4&npm=0.1.28, @backstage/plugin-catalog-backend-module-logs@npm:^0.1.28":
   version: 0.1.28
   resolution: "@backstage/plugin-catalog-backend-module-logs@npm:0.1.28"
   dependencies:
@@ -3035,7 +3034,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-catalog-backend-module-scaffolder-entity-model@backstage:^::backstage=1.55.3&npm=0.2.24, @backstage/plugin-catalog-backend-module-scaffolder-entity-model@npm:^0.2.24":
+"@backstage/plugin-catalog-backend-module-scaffolder-entity-model@backstage:^::backstage=1.57.4&npm=0.2.26, @backstage/plugin-catalog-backend-module-scaffolder-entity-model@npm:^0.2.26":
   version: 0.2.26
   resolution: "@backstage/plugin-catalog-backend-module-scaffolder-entity-model@npm:0.2.26"
   dependencies:
@@ -3048,7 +3047,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-catalog-backend@backstage:^::backstage=1.55.3&npm=4.0.0, @backstage/plugin-catalog-backend@npm:^4.0.0, @backstage/plugin-catalog-backend@npm:^4.0.3":
+"@backstage/plugin-catalog-backend@backstage:^::backstage=1.57.4&npm=4.0.6, @backstage/plugin-catalog-backend@npm:^4.0.3, @backstage/plugin-catalog-backend@npm:^4.0.6":
   version: 4.0.6
   resolution: "@backstage/plugin-catalog-backend@npm:4.0.6"
   dependencies:
@@ -3089,7 +3088,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-catalog-common@backstage:^::backstage=1.55.3&npm=1.2.0, @backstage/plugin-catalog-common@npm:^1.2.0, @backstage/plugin-catalog-common@npm:^1.2.1, @backstage/plugin-catalog-common@npm:^1.2.2":
+"@backstage/plugin-catalog-common@backstage:^::backstage=1.57.4&npm=1.2.2, @backstage/plugin-catalog-common@npm:^1.2.2":
   version: 1.2.2
   resolution: "@backstage/plugin-catalog-common@npm:1.2.2"
   dependencies:
@@ -3100,7 +3099,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-catalog-graph@backstage:^::backstage=1.55.3&npm=0.6.8, @backstage/plugin-catalog-graph@npm:^0.6.8":
+"@backstage/plugin-catalog-graph@backstage:^::backstage=1.57.4&npm=0.6.10, @backstage/plugin-catalog-graph@npm:^0.6.10":
   version: 0.6.10
   resolution: "@backstage/plugin-catalog-graph@npm:0.6.10"
   dependencies:
@@ -3133,31 +3132,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-catalog-node@backstage:^::backstage=1.55.3&npm=2.2.5, @backstage/plugin-catalog-node@npm:^2.2.5, @backstage/plugin-catalog-node@npm:^2.2.6":
-  version: 2.2.6
-  resolution: "@backstage/plugin-catalog-node@npm:2.2.6"
-  dependencies:
-    "@backstage/backend-plugin-api": "npm:^1.11.0"
-    "@backstage/catalog-client": "npm:^1.16.3"
-    "@backstage/catalog-model": "npm:^1.10.2"
-    "@backstage/errors": "npm:^1.3.2"
-    "@backstage/plugin-catalog-common": "npm:^1.2.1"
-    "@backstage/plugin-permission-common": "npm:^0.9.12"
-    "@backstage/plugin-permission-node": "npm:^0.11.5"
-    "@backstage/types": "npm:^1.2.2"
-    "@opentelemetry/api": "npm:^1.9.0"
-    lodash: "npm:^4.17.21"
-    yaml: "npm:^2.0.0"
-  peerDependencies:
-    "@backstage/backend-test-utils": ^1.11.8
-  peerDependenciesMeta:
-    "@backstage/backend-test-utils":
-      optional: true
-  checksum: 10c0/1d08123127ab5ae8648d671a3067edb999c8d2caa33b6ad5108769559dbdfd1b41137797d0975766cbb5e0fbcbb2c0499e2a45a5bb280237f2a39791142aee90
-  languageName: node
-  linkType: hard
-
-"@backstage/plugin-catalog-node@npm:^3.0.0":
+"@backstage/plugin-catalog-node@backstage:^::backstage=1.57.4&npm=3.0.0, @backstage/plugin-catalog-node@npm:^3.0.0":
   version: 3.0.0
   resolution: "@backstage/plugin-catalog-node@npm:3.0.0"
   dependencies:
@@ -3277,7 +3252,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-catalog@backstage:^::backstage=1.55.3&npm=2.0.9, @backstage/plugin-catalog@npm:^2.0.9, @backstage/plugin-catalog@npm:^2.1.0":
+"@backstage/plugin-catalog@backstage:^::backstage=1.57.4&npm=2.1.0, @backstage/plugin-catalog@npm:^2.1.0":
   version: 2.1.0
   resolution: "@backstage/plugin-catalog@npm:2.1.0"
   dependencies:
@@ -3327,7 +3302,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-events-backend@backstage:^::backstage=1.55.3&npm=0.6.6, @backstage/plugin-events-backend@npm:^0.6.6":
+"@backstage/plugin-events-backend@backstage:^::backstage=1.57.4&npm=0.6.8, @backstage/plugin-events-backend@npm:^0.6.8":
   version: 0.6.8
   resolution: "@backstage/plugin-events-backend@npm:0.6.8"
   dependencies:
@@ -3344,23 +3319,6 @@ __metadata:
     express-promise-router: "npm:^4.1.0"
     knex: "npm:^3.0.0"
   checksum: 10c0/e5d64f6f1cd1c6bee2705f5d6c0b3955488474911ab8e492b331d5cc29f55af2b8c511949614a736a718947581d64d22314a34be72cac92091a5a4a19d53ef84
-  languageName: node
-  linkType: hard
-
-"@backstage/plugin-events-node@npm:^0.4.27":
-  version: 0.4.27
-  resolution: "@backstage/plugin-events-node@npm:0.4.27"
-  dependencies:
-    "@backstage/backend-plugin-api": "npm:^1.11.0"
-    "@backstage/errors": "npm:^1.3.2"
-    "@backstage/types": "npm:^1.2.2"
-    "@types/content-type": "npm:^1.1.8"
-    "@types/express": "npm:^4.17.6"
-    content-type: "npm:^1.0.5"
-    cross-fetch: "npm:^4.0.0"
-    express: "npm:^4.22.0"
-    uri-template: "npm:^2.0.0"
-  checksum: 10c0/714e186b4667cf34f12b9a761be62d1ff66873753100a89ae8ebd2f89497f4199b8d4c3e3f5426915e805a03f8300df9af1b81f0b14035efa3fd52c1cb88d340
   languageName: node
   linkType: hard
 
@@ -3404,7 +3362,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-kubernetes-backend@backstage:^::backstage=1.55.3&npm=0.21.11, @backstage/plugin-kubernetes-backend@npm:^0.21.11":
+"@backstage/plugin-kubernetes-backend@backstage:^::backstage=1.57.4&npm=0.21.15, @backstage/plugin-kubernetes-backend@npm:^0.21.15":
   version: 0.21.15
   resolution: "@backstage/plugin-kubernetes-backend@npm:0.21.15"
   dependencies:
@@ -3506,7 +3464,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-kubernetes@backstage:^::backstage=1.55.3&npm=0.12.23, @backstage/plugin-kubernetes@npm:^0.12.23":
+"@backstage/plugin-kubernetes@backstage:^::backstage=1.57.4&npm=0.12.25, @backstage/plugin-kubernetes@npm:^0.12.25":
   version: 0.12.25
   resolution: "@backstage/plugin-kubernetes@npm:0.12.25"
   dependencies:
@@ -3531,7 +3489,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-notifications-backend@backstage:^::backstage=1.55.3&npm=0.6.9, @backstage/plugin-notifications-backend@npm:^0.6.9":
+"@backstage/plugin-notifications-backend@backstage:^::backstage=1.57.4&npm=0.6.11, @backstage/plugin-notifications-backend@npm:^0.6.11":
   version: 0.6.11
   resolution: "@backstage/plugin-notifications-backend@npm:0.6.11"
   dependencies:
@@ -3573,7 +3531,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-notifications@backstage:^::backstage=1.55.3&npm=0.6.0, @backstage/plugin-notifications@npm:^0.6.0":
+"@backstage/plugin-notifications@backstage:^::backstage=1.57.4&npm=0.6.2, @backstage/plugin-notifications@npm:^0.6.2":
   version: 0.6.2
   resolution: "@backstage/plugin-notifications@npm:0.6.2"
   dependencies:
@@ -3604,17 +3562,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-org@backstage:^::backstage=1.55.3&npm=0.7.9, @backstage/plugin-org@npm:^0.7.9":
-  version: 0.7.9
-  resolution: "@backstage/plugin-org@npm:0.7.9"
+"@backstage/plugin-org@backstage:^::backstage=1.57.4&npm=0.8.1, @backstage/plugin-org@npm:^0.8.1":
+  version: 0.8.1
+  resolution: "@backstage/plugin-org@npm:0.8.1"
   dependencies:
-    "@backstage/catalog-model": "npm:^1.10.1"
-    "@backstage/core-components": "npm:^0.18.14"
-    "@backstage/core-plugin-api": "npm:^1.12.10"
-    "@backstage/frontend-plugin-api": "npm:^0.18.1"
-    "@backstage/plugin-catalog-common": "npm:^1.2.0"
-    "@backstage/plugin-catalog-react": "npm:^3.2.3"
-    "@backstage/ui": "npm:^0.18.0"
+    "@backstage/catalog-model": "npm:^1.10.3"
+    "@backstage/core-components": "npm:^0.18.16"
+    "@backstage/core-plugin-api": "npm:^1.13.0"
+    "@backstage/frontend-plugin-api": "npm:^1.0.0"
+    "@backstage/plugin-catalog-common": "npm:^1.2.2"
+    "@backstage/plugin-catalog-react": "npm:^4.0.0"
+    "@backstage/ui": "npm:^0.20.0"
     "@material-ui/core": "npm:^4.12.2"
     "@material-ui/icons": "npm:^4.9.1"
     "@material-ui/lab": "npm:4.0.0-alpha.61"
@@ -3626,18 +3584,18 @@ __metadata:
     react-use: "npm:^17.2.4"
     zod: "npm:^4.0.0"
   peerDependencies:
-    "@types/react": ^17.0.0 || ^18.0.0
-    react: ^17.0.0 || ^18.0.0
-    react-dom: ^17.0.0 || ^18.0.0
+    "@types/react": ^18.0.0
+    react: ^18.0.0
+    react-dom: ^18.0.0
     react-router-dom: ^6.30.2
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/816f9fd244e0de8b2c73db22e83556c07bd944823733f1b6bba8f4fb8536bacd1a4206beca258794539f46de9cc69d2b6764e64fc86490368b7fb5c5a249dfe7
+  checksum: 10c0/8b99f6efe8934ee6dce3a5fb893ff6a19cb5bb6ed8704926948afe2ad951c75e6987959477af48c23e36c29fe55a3200d55680e2cdb9b602099f1d102b551788
   languageName: node
   linkType: hard
 
-"@backstage/plugin-permission-backend@backstage:^::backstage=1.55.3&npm=0.7.16, @backstage/plugin-permission-backend@npm:^0.7.16":
+"@backstage/plugin-permission-backend@backstage:^::backstage=1.57.4&npm=0.7.18, @backstage/plugin-permission-backend@npm:^0.7.18":
   version: 0.7.18
   resolution: "@backstage/plugin-permission-backend@npm:0.7.18"
   dependencies:
@@ -3656,7 +3614,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-permission-common@backstage:^::backstage=1.55.3&npm=0.9.11, @backstage/plugin-permission-common@npm:^0.9.11, @backstage/plugin-permission-common@npm:^0.9.12, @backstage/plugin-permission-common@npm:^0.9.13":
+"@backstage/plugin-permission-common@backstage:^::backstage=1.57.4&npm=0.9.13, @backstage/plugin-permission-common@npm:^0.9.12, @backstage/plugin-permission-common@npm:^0.9.13":
   version: 0.9.13
   resolution: "@backstage/plugin-permission-common@npm:0.9.13"
   dependencies:
@@ -3670,7 +3628,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-permission-node@backstage:^::backstage=1.55.3&npm=0.11.4, @backstage/plugin-permission-node@npm:^0.11.4, @backstage/plugin-permission-node@npm:^0.11.5, @backstage/plugin-permission-node@npm:^0.11.6":
+"@backstage/plugin-permission-node@backstage:^::backstage=1.57.4&npm=0.11.6, @backstage/plugin-permission-node@npm:^0.11.6":
   version: 0.11.6
   resolution: "@backstage/plugin-permission-node@npm:0.11.6"
   dependencies:
@@ -3708,7 +3666,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-proxy-backend@backstage:^::backstage=1.55.3&npm=0.6.18, @backstage/plugin-proxy-backend@npm:^0.6.18":
+"@backstage/plugin-proxy-backend@backstage:^::backstage=1.57.4&npm=0.6.20, @backstage/plugin-proxy-backend@npm:^0.6.20":
   version: 0.6.20
   resolution: "@backstage/plugin-proxy-backend@npm:0.6.20"
   dependencies:
@@ -3731,7 +3689,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-scaffolder-backend@backstage:^::backstage=1.55.3&npm=4.2.0, @backstage/plugin-scaffolder-backend@npm:^4.2.0":
+"@backstage/plugin-scaffolder-backend@backstage:^::backstage=1.57.4&npm=4.3.1, @backstage/plugin-scaffolder-backend@npm:^4.3.1":
   version: 4.3.1
   resolution: "@backstage/plugin-scaffolder-backend@npm:4.3.1"
   dependencies:
@@ -3883,7 +3841,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-scaffolder@backstage:^::backstage=1.55.3&npm=1.39.0, @backstage/plugin-scaffolder@npm:^1.39.0":
+"@backstage/plugin-scaffolder@backstage:^::backstage=1.57.4&npm=1.41.0, @backstage/plugin-scaffolder@npm:^1.41.0":
   version: 1.41.0
   resolution: "@backstage/plugin-scaffolder@npm:1.41.0"
   dependencies:
@@ -3949,7 +3907,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-search-backend-module-catalog@backstage:^::backstage=1.55.3&npm=0.3.19, @backstage/plugin-search-backend-module-catalog@npm:^0.3.19":
+"@backstage/plugin-search-backend-module-catalog@backstage:^::backstage=1.57.4&npm=0.3.21, @backstage/plugin-search-backend-module-catalog@npm:^0.3.21":
   version: 0.3.21
   resolution: "@backstage/plugin-search-backend-module-catalog@npm:0.3.21"
   dependencies:
@@ -3967,7 +3925,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-search-backend-module-techdocs@backstage:^::backstage=1.55.3&npm=0.4.18, @backstage/plugin-search-backend-module-techdocs@npm:^0.4.18":
+"@backstage/plugin-search-backend-module-techdocs@backstage:^::backstage=1.57.4&npm=0.4.20, @backstage/plugin-search-backend-module-techdocs@npm:^0.4.20":
   version: 0.4.20
   resolution: "@backstage/plugin-search-backend-module-techdocs@npm:0.4.20"
   dependencies:
@@ -4004,7 +3962,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-search-backend@backstage:^::backstage=1.55.3&npm=2.1.7, @backstage/plugin-search-backend@npm:^2.1.7":
+"@backstage/plugin-search-backend@backstage:^::backstage=1.57.4&npm=2.1.9, @backstage/plugin-search-backend@npm:^2.1.9":
   version: 2.1.9
   resolution: "@backstage/plugin-search-backend@npm:2.1.9"
   dependencies:
@@ -4066,7 +4024,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-search@backstage:^::backstage=1.55.3&npm=1.7.8, @backstage/plugin-search@npm:^1.7.8":
+"@backstage/plugin-search@backstage:^::backstage=1.57.4&npm=1.8.0, @backstage/plugin-search@npm:^1.8.0":
   version: 1.8.0
   resolution: "@backstage/plugin-search@npm:1.8.0"
   dependencies:
@@ -4098,7 +4056,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-signals-backend@backstage:^::backstage=1.55.3&npm=0.3.19, @backstage/plugin-signals-backend@npm:^0.3.19":
+"@backstage/plugin-signals-backend@backstage:^::backstage=1.57.4&npm=0.3.21, @backstage/plugin-signals-backend@npm:^0.3.21":
   version: 0.3.21
   resolution: "@backstage/plugin-signals-backend@npm:0.3.21"
   dependencies:
@@ -4125,25 +4083,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-signals-react@npm:^0.0.26":
-  version: 0.0.26
-  resolution: "@backstage/plugin-signals-react@npm:0.0.26"
-  dependencies:
-    "@backstage/core-plugin-api": "npm:^1.12.10"
-    "@backstage/types": "npm:^1.2.2"
-    "@material-ui/core": "npm:^4.12.4"
-  peerDependencies:
-    "@types/react": ^17.0.0 || ^18.0.0
-    react: ^17.0.0 || ^18.0.0
-    react-dom: ^17.0.0 || ^18.0.0
-    react-router-dom: ^6.30.2
-  peerDependenciesMeta:
-    "@types/react":
-      optional: true
-  checksum: 10c0/f42874cf02f30ceb04d52bb6eccd1916c9f8277bf16ad3e09bcafc274704d9d02f1f7b9c5633c4693f52a779d6b3704685481a39e3510f20b908e9e0e5e4fd61
-  languageName: node
-  linkType: hard
-
 "@backstage/plugin-signals-react@npm:^0.0.28":
   version: 0.0.28
   resolution: "@backstage/plugin-signals-react@npm:0.0.28"
@@ -4163,31 +4102,31 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-signals@backstage:^::backstage=1.55.3&npm=0.0.35, @backstage/plugin-signals@npm:^0.0.35":
-  version: 0.0.35
-  resolution: "@backstage/plugin-signals@npm:0.0.35"
+"@backstage/plugin-signals@backstage:^::backstage=1.57.4&npm=0.0.37, @backstage/plugin-signals@npm:^0.0.37":
+  version: 0.0.37
+  resolution: "@backstage/plugin-signals@npm:0.0.37"
   dependencies:
-    "@backstage/core-components": "npm:^0.18.14"
-    "@backstage/core-plugin-api": "npm:^1.12.10"
-    "@backstage/frontend-plugin-api": "npm:^0.18.1"
-    "@backstage/plugin-signals-react": "npm:^0.0.26"
-    "@backstage/theme": "npm:^0.7.3"
+    "@backstage/core-components": "npm:^0.18.16"
+    "@backstage/core-plugin-api": "npm:^1.13.0"
+    "@backstage/frontend-plugin-api": "npm:^1.0.0"
+    "@backstage/plugin-signals-react": "npm:^0.0.28"
+    "@backstage/theme": "npm:^0.7.4"
     "@backstage/types": "npm:^1.2.2"
     "@material-ui/core": "npm:^4.12.4"
     "@remixicon/react": "npm:>=4.6.0 <4.9.0"
   peerDependencies:
-    "@types/react": ^17.0.0 || ^18.0.0
-    react: ^17.0.0 || ^18.0.0
-    react-dom: ^17.0.0 || ^18.0.0
+    "@types/react": ^18.0.0
+    react: ^18.0.0
+    react-dom: ^18.0.0
     react-router-dom: ^6.30.2
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/abc480da7c2947517c792cb17f9dc754ca256efa6748d24fc1f41d973226a2f3e29505377ec274658f20374ea4d8897c9f4e01737d524a848886cc351ab34884
+  checksum: 10c0/f417e146360fefc0c1e53ee64afcba00cbadc9c4d44f5478db2963f55df5699fd341071d03d72591fd6bb18a28bcc20f5310a913f467ac140224892be06d32db
   languageName: node
   linkType: hard
 
-"@backstage/plugin-techdocs-backend@backstage:^::backstage=1.55.3&npm=2.3.0, @backstage/plugin-techdocs-backend@npm:^2.3.0":
+"@backstage/plugin-techdocs-backend@backstage:^::backstage=1.57.4&npm=2.4.3, @backstage/plugin-techdocs-backend@npm:^2.4.3":
   version: 2.4.3
   resolution: "@backstage/plugin-techdocs-backend@npm:2.4.3"
   dependencies:
@@ -4340,7 +4279,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/plugin-user-settings@backstage:^::backstage=1.55.3&npm=0.9.7, @backstage/plugin-user-settings@npm:^0.9.7":
+"@backstage/plugin-user-settings@backstage:^::backstage=1.57.4&npm=0.9.9, @backstage/plugin-user-settings@npm:^0.9.9":
   version: 0.9.9
   resolution: "@backstage/plugin-user-settings@npm:0.9.9"
   dependencies:
@@ -4414,7 +4353,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/theme@backstage:^::backstage=1.55.3&npm=0.7.3, @backstage/theme@npm:^0.7.3, @backstage/theme@npm:^0.7.4":
+"@backstage/theme@backstage:^::backstage=1.57.4&npm=0.7.4, @backstage/theme@npm:^0.7.3, @backstage/theme@npm:^0.7.4":
   version: 0.7.4
   resolution: "@backstage/theme@npm:0.7.4"
   dependencies:
@@ -4434,14 +4373,39 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@backstage/types@backstage:^::backstage=1.55.3&npm=1.2.2, @backstage/types@npm:^1.2.2":
+"@backstage/types@backstage:^::backstage=1.57.4&npm=1.2.2, @backstage/types@npm:^1.2.2":
   version: 1.2.2
   resolution: "@backstage/types@npm:1.2.2"
   checksum: 10c0/3c947cf83c058a56b0cfd90d91483e9a5c1c913f7978a0d5a3c0fd9b502d08e9bdf279afba626826eee84159e698ee4cdaa70040789ac47fc8a25df9f1925612
   languageName: node
   linkType: hard
 
-"@backstage/ui@backstage:^::backstage=1.55.3&npm=0.18.0, @backstage/ui@npm:^0.18.0":
+"@backstage/ui@backstage:^::backstage=1.57.4&npm=0.20.0, @backstage/ui@npm:^0.20.0":
+  version: 0.20.0
+  resolution: "@backstage/ui@npm:0.20.0"
+  dependencies:
+    "@backstage/version-bridge": "npm:^1.1.0"
+    "@braintree/sanitize-url": "npm:^7.1.2"
+    "@internationalized/date": "npm:^3.12.0"
+    "@remixicon/react": "npm:>=4.6.0 <4.9.0"
+    "@tanstack/react-table": "npm:^8.21.3"
+    clsx: "npm:^2.1.1"
+    marked: "npm:^15.0.12"
+    react-aria: "npm:~3.53.0"
+    react-aria-components: "npm:~1.22.0"
+    react-stately: "npm:~3.51.0"
+  peerDependencies:
+    "@types/react": ^18.0.0
+    react: ^18.0.0
+    react-dom: ^18.0.0
+  peerDependenciesMeta:
+    "@types/react":
+      optional: true
+  checksum: 10c0/d85af249a65455891234032e955fd9c229f3d9d4215652c42c633e857f0036e516611e6f95e9ca838f23ac298deebd8a6f62616d5e994d4b828148cef8d2ef00
+  languageName: node
+  linkType: hard
+
+"@backstage/ui@npm:^0.18.0":
   version: 0.18.0
   resolution: "@backstage/ui@npm:0.18.0"
   dependencies:
@@ -4492,31 +4456,6 @@ __metadata:
     "@types/react":
       optional: true
   checksum: 10c0/b43342214431dba6ff4198dae3b0908263df4e9e7e2fb53ef2811c9aaf1f6c5b78bd96f3d23f08fe3ee6c4d84b1222559b197ceb96395a9a4347c3408ac05311
-  languageName: node
-  linkType: hard
-
-"@backstage/ui@npm:^0.20.0":
-  version: 0.20.0
-  resolution: "@backstage/ui@npm:0.20.0"
-  dependencies:
-    "@backstage/version-bridge": "npm:^1.1.0"
-    "@braintree/sanitize-url": "npm:^7.1.2"
-    "@internationalized/date": "npm:^3.12.0"
-    "@remixicon/react": "npm:>=4.6.0 <4.9.0"
-    "@tanstack/react-table": "npm:^8.21.3"
-    clsx: "npm:^2.1.1"
-    marked: "npm:^15.0.12"
-    react-aria: "npm:~3.53.0"
-    react-aria-components: "npm:~1.22.0"
-    react-stately: "npm:~3.51.0"
-  peerDependencies:
-    "@types/react": ^18.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
-  peerDependenciesMeta:
-    "@types/react":
-      optional: true
-  checksum: 10c0/d85af249a65455891234032e955fd9c229f3d9d4215652c42c633e857f0036e516611e6f95e9ca838f23ac298deebd8a6f62616d5e994d4b828148cef8d2ef00
   languageName: node
   linkType: hard
 
@@ -5871,7 +5810,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@grpc/grpc-js@npm:^1.10.9, @grpc/grpc-js@npm:^1.11.1, @grpc/grpc-js@npm:^1.13.6, @grpc/grpc-js@npm:^1.7.1":
+"@grpc/grpc-js@npm:^1.10.9, @grpc/grpc-js@npm:^1.11.1, @grpc/grpc-js@npm:^1.13.6, @grpc/grpc-js@npm:^1.14.5, @grpc/grpc-js@npm:^1.7.1":
   version: 1.14.7
   resolution: "@grpc/grpc-js@npm:1.14.7"
   dependencies:
@@ -8115,6 +8054,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/api-config@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/api-config@npm:0.302.0"
+  checksum: 10c0/b4eb14e525f5d0e216de6b3a71d7db28e311d1b583f649e388df21a1a0f83e4a64ac5795d44b801efddf4c6ae5cfbde61c11996cb89f0043c243845bd5b72959
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/api-logs@npm:0.208.0":
   version: 0.208.0
   resolution: "@opentelemetry/api-logs@npm:0.208.0"
@@ -8140,7 +8086,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/core@npm:2.12.1, @opentelemetry/core@npm:^2.2.0":
+"@opentelemetry/context-async-hooks@npm:3.1.2":
+  version: 3.1.2
+  resolution: "@opentelemetry/context-async-hooks@npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.0.0 <1.11.0"
+  checksum: 10c0/872e507ce7a1ea7290f0702d7345ff02c9e3c2352d4aef74fd39d8cbc60312394fc46205fa6043ddda930503a6dc3155de7626417ac8b9eda88d19abc24fe550
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/core@npm:2.12.1":
   version: 2.12.1
   resolution: "@opentelemetry/core@npm:2.12.1"
   dependencies:
@@ -8162,6 +8117,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/core@npm:3.1.2, @opentelemetry/core@npm:^3.1.2":
+  version: 3.1.2
+  resolution: "@opentelemetry/core@npm:3.1.2"
+  dependencies:
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/70f2eb3b1be2a0b8337864babf9d90ab4d9317ee2fdec1ca0c9bdeae33b76d5d3ce52ff9e966c8e1c2a2eba09b161cbe5be432b82f394fb54322b46e53e448de
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/exporter-logs-otlp-grpc@npm:0.208.0":
   version: 0.208.0
   resolution: "@opentelemetry/exporter-logs-otlp-grpc@npm:0.208.0"
@@ -8175,6 +8141,20 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
   checksum: 10c0/c205dd7af592f059842aaf0f0e700eb7da323eceff6baa5ccc96af989a540f6300d213e02553db22373772303602022c3fd341f5f5ecadc2314fe260fa8cae1e
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/exporter-logs-otlp-grpc@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-logs-otlp-grpc@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+    "@opentelemetry/sdk-logs": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/fcb52df6944e9ec2f532d2ce4b11af90a55eec4c248817abce07435a869eff5bc194a41fd4e85c4936be304026d6f488f4ba5520b124d0a3d55d500676178b2b
   languageName: node
   linkType: hard
 
@@ -8193,6 +8173,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/exporter-logs-otlp-http@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-logs-otlp-http@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+    "@opentelemetry/sdk-logs": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/f911f2d2c91baa31233ea4880b2b5b40e3fc870ef015093d84a8e18e3f24c112c3d0b746627e178705e01dba0422f3b389025aebc07fcdd3ac37160ed397141b
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/exporter-logs-otlp-proto@npm:0.208.0":
   version: 0.208.0
   resolution: "@opentelemetry/exporter-logs-otlp-proto@npm:0.208.0"
@@ -8207,6 +8200,19 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
   checksum: 10c0/7ee42b19d78aec7a77d4ad9d21ec5477f7e95ebb19d2aa9965cff97494037230ebd17ea214a632b3d2e01f2cb3a90a27a2af91143d8a9aa69eeee7f590ee4193
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/exporter-logs-otlp-proto@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-logs-otlp-proto@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+    "@opentelemetry/sdk-logs": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/ad4171121631100de6498ed6ea33dc92ee339312560e016f407ff3c3aba8bc0c160ec83f083c84ed55f891c5711fad82c35a0cdf543f802e22b317d0b4957b52
   languageName: node
   linkType: hard
 
@@ -8228,6 +8234,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/exporter-metrics-otlp-grpc@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-metrics-otlp-grpc@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.302.0"
+    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/faf83bd97069098026fda8590fe6b96022b7292807fb36ffd51e85e880585f58590722781890dcd71ebc2e33f63af28e71f76ceb5719ba2460290c403a40017c
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/exporter-metrics-otlp-http@npm:0.208.0":
   version: 0.208.0
   resolution: "@opentelemetry/exporter-metrics-otlp-http@npm:0.208.0"
@@ -8240,6 +8259,20 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
   checksum: 10c0/538fd74cddf99fe2da67d5364109eed3e490f28daaaa26e44ba79764388a872f6e67525a1fdfe1eb057c22656b11a9de7e5f3026f7bc7a6db9b79d57eeacdbdd
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/exporter-metrics-otlp-http@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-metrics-otlp-http@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+    "@opentelemetry/sdk-metrics": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/21b08e8b9d9fff4cb138017b5d1e2cb9d2a959a4673489b8cce4b132f008f27ff747787906dcb0b221d76822d2a036152545dea94117efeb82132fa23ea7a06e
   languageName: node
   linkType: hard
 
@@ -8259,6 +8292,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/exporter-metrics-otlp-proto@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-metrics-otlp-proto@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.302.0"
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/71550fed053d5c45f7ccb02a0b9124f78e3cea128ed333e8993698a962a1fca70f30d7bed0f36e2939d91d48e654b7d8ec6c1edcdeb8e809d62154632d28ffe0
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/exporter-prometheus@npm:0.208.0":
   version: 0.208.0
   resolution: "@opentelemetry/exporter-prometheus@npm:0.208.0"
@@ -8269,6 +8315,20 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
   checksum: 10c0/240e37a4b67ed63b5845875f93937ce68e7477336cd24a24140f539137957ef806ed49cc398877badcdc784d5bc31232fca9e91c8493ef814f5becdd195b43d2
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/exporter-prometheus@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-prometheus@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/resources": "npm:3.1.2"
+    "@opentelemetry/sdk-metrics": "npm:3.1.2"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/5e89f394e52857106add1cf187bcf271a5935ccc416b8e1e750d7debfe253ba2cdc620f13fe67f5cef999f6aaa015dba6e672ad4e42e971306c72363e8eff425
   languageName: node
   linkType: hard
 
@@ -8289,6 +8349,20 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/exporter-trace-otlp-grpc@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-trace-otlp-grpc@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+    "@opentelemetry/sdk-trace": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/014d4d1012eef86d6c0887131ef9bdde4ba3f3d2c80b2412821c68453e955882c67b7fd2100c9e44a4303c5a2190e6089c46ca6053a9f91e9e9b5e90901425d9
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/exporter-trace-otlp-http@npm:0.208.0":
   version: 0.208.0
   resolution: "@opentelemetry/exporter-trace-otlp-http@npm:0.208.0"
@@ -8301,6 +8375,19 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
   checksum: 10c0/5e901388febb6e797aa7ed1705373df322df4ba47eaf545a85bb4e1e3b3056993a455d9d6a68e94dc57e6c8112d580129b374bf2982595244edf664663b93e66
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/exporter-trace-otlp-http@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-trace-otlp-http@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+    "@opentelemetry/sdk-trace": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/ca8782d2154e559429a78b56a074fe8c76dd6b4c0c34584e3006a4263dd6fe67e5949f1d6486f4c756b4d04cfbf4f7aa31dfc25d2932ab78811dc3c4ce6c6ce6
   languageName: node
   linkType: hard
 
@@ -8319,6 +8406,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/exporter-trace-otlp-proto@npm:0.302.0, @opentelemetry/exporter-trace-otlp-proto@npm:^0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/exporter-trace-otlp-proto@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+    "@opentelemetry/sdk-trace": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/365f11ad2b5d1acff004cd4a937ffec7bbe9f4bc909e542d75b3418b3dac4529f6d84e1aeae2b8eb6d4c33f25ceeba069ca0c356924e8dae102d459fbc455d79
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/exporter-zipkin@npm:2.2.0":
   version: 2.2.0
   resolution: "@opentelemetry/exporter-zipkin@npm:2.2.0"
@@ -8330,6 +8430,19 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.0.0
   checksum: 10c0/4a5dd55ac904481577800896ebbf967ef5c51dc22965809cada120bbe9d57cc2764dde8f56fdcf239fdd41ab8bad8f9cd444c480b6a1e9101206ac1d4db595db
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/exporter-zipkin@npm:3.1.2":
+  version: 3.1.2
+  resolution: "@opentelemetry/exporter-zipkin@npm:3.1.2"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/sdk-trace": "npm:3.1.2"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/6549ec28d00c501c0cb313fa3457d46f7272abecbd357d98d07cfb8ddd4cf0e24d92707168e36f0b64be60a45081a1582d8370db59f98fb5fe5f231cf8fa9bbd
   languageName: node
   linkType: hard
 
@@ -8346,6 +8459,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/instrumentation@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/instrumentation@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/api-config": "npm:0.302.0"
+    import-in-the-middle: "npm:^3.0.0"
+    require-in-the-middle: "npm:^8.0.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/a025a2b150d4b53bf43c5bd4bd1e7c293487f823170707961f9fe7c8283bc5dafd9cbc05d0a884eb61b48319fc45919a4400861c76c058927effcadd153c35c4
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/otlp-exporter-base@npm:0.208.0":
   version: 0.208.0
   resolution: "@opentelemetry/otlp-exporter-base@npm:0.208.0"
@@ -8355,6 +8481,18 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
   checksum: 10c0/c2b2014da16e2a2be0ebe525b1a62b3e64e286fc9c2575444e4c75bbe0060a83762172180dc7a97cdaaaa8c6765076073edea30340459fc1820cd43468ff98b0
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/otlp-exporter-base@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/otlp-exporter-base@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/3457d993cc41bb42733614a49ce6e90240f95bb7b6db91ae51d8f3a9064fb9713ff16577fbd6f231e7da561c5d96c8f4d7d3cc1991c48e7d931141701d2b4e5f
   languageName: node
   linkType: hard
 
@@ -8369,6 +8507,20 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
   checksum: 10c0/baf25dc56f6a5bcf97a1c7fc39a4daef19268ae4be74aad105948cd7370913d5c0693af5dbc68eee6eb0059058a2f20159658a5f878b7343f82689704a88ebd8
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/otlp-grpc-exporter-base@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/otlp-grpc-exporter-base@npm:0.302.0"
+  dependencies:
+    "@grpc/grpc-js": "npm:^1.14.5"
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-transformer": "npm:0.302.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/17828a97a36a3b3a5a11998743f263c25f932eab04edaa5c01c2222a1dd09a2c012852406cd438e99eb80d998c1c6773dfe9ad0db0b3edbbb4a7520010970e2c
   languageName: node
   linkType: hard
 
@@ -8389,6 +8541,21 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/otlp-transformer@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/otlp-transformer@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/resources": "npm:3.1.2"
+    "@opentelemetry/sdk-logs": "npm:3.1.2"
+    "@opentelemetry/sdk-metrics": "npm:3.1.2"
+    "@opentelemetry/sdk-trace": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/9ce8fa25748519791fb0beb54f83fac18d684c4d1aa924ada6f29d71c114fd07b5fbd13a01e6ce47694cba9c140d735b20ced2826bf93d36835c605c9c5339c6
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/propagator-b3@npm:2.2.0":
   version: 2.2.0
   resolution: "@opentelemetry/propagator-b3@npm:2.2.0"
@@ -8397,6 +8564,17 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ">=1.0.0 <1.10.0"
   checksum: 10c0/a4a8963566abae528f021ad24a315d3676a759d864caa56cc2b62a7c8bf22174947c27cee95283f770c0f241e6c176ca0502e19cd4eedc0b7513bd9263eaa464
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/propagator-b3@npm:3.1.2":
+  version: 3.1.2
+  resolution: "@opentelemetry/propagator-b3@npm:3.1.2"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/aa8647c3cfa30daa372ec454b8c514194ed8e744855e3ae8cec0c4172a90bf2243abf4352e4a95882ea1d4b19b48429839a02f4135d7fe3e83f3e217126d304f
   languageName: node
   linkType: hard
 
@@ -8411,7 +8589,31 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/resources@npm:2.12.1, @opentelemetry/resources@npm:^2.2.0":
+"@opentelemetry/resources@npm:2.2.0":
+  version: 2.2.0
+  resolution: "@opentelemetry/resources@npm:2.2.0"
+  dependencies:
+    "@opentelemetry/core": "npm:2.2.0"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.3.0 <1.10.0"
+  checksum: 10c0/f08fa69ccccb6d14b6932fabe6f8e097c0dfc41ae8f4c0f6c54fb04bc3d9c04e742da3e22d7240d74b585287101126d97a0da192b493a9724dc07a56ca1b77e0
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/resources@npm:3.1.2, @opentelemetry/resources@npm:^3.1.2":
+  version: 3.1.2
+  resolution: "@opentelemetry/resources@npm:3.1.2"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/5af71461cd9ff53ae7f0d1451288a50965833ed3b305dac4583d19a8e33de3102079f3d95b57bffbe4fc4502891415eed34e8e23760e84126506d4fcdab7949d
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/resources@npm:^2.2.0":
   version: 2.12.1
   resolution: "@opentelemetry/resources@npm:2.12.1"
   dependencies:
@@ -8423,15 +8625,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/resources@npm:2.2.0":
-  version: 2.2.0
-  resolution: "@opentelemetry/resources@npm:2.2.0"
+"@opentelemetry/sdk-config@npm:0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/sdk-config@npm:0.302.0"
   dependencies:
-    "@opentelemetry/core": "npm:2.2.0"
-    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+    "@opentelemetry/api-config": "npm:0.302.0"
+    "@opentelemetry/core": "npm:3.1.2"
+    yaml: "npm:^2.8.3"
   peerDependencies:
-    "@opentelemetry/api": ">=1.3.0 <1.10.0"
-  checksum: 10c0/f08fa69ccccb6d14b6932fabe6f8e097c0dfc41ae8f4c0f6c54fb04bc3d9c04e742da3e22d7240d74b585287101126d97a0da192b493a9724dc07a56ca1b77e0
+    "@opentelemetry/api": ^1.10.0
+  checksum: 10c0/dae177229fc57bee126a70943e55ee51b0d5b217389febd523ccafa4858f8e57e0ac162261b2871d436970293bb806a50e678192c144709eabb9b386c52eee77
   languageName: node
   linkType: hard
 
@@ -8448,6 +8651,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/sdk-logs@npm:3.1.2":
+  version: 3.1.2
+  resolution: "@opentelemetry/sdk-logs@npm:3.1.2"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/resources": "npm:3.1.2"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/c72243606a9e891d6cb364bd8336de1446e3e2a4447da1a094bc2e20fbf7a1d09df3679eaeb7b54d230cd9eadb82c8d73bf8b8e24614e6710d2ce8e6f70990cf
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/sdk-metrics@npm:2.2.0":
   version: 2.2.0
   resolution: "@opentelemetry/sdk-metrics@npm:2.2.0"
@@ -8457,6 +8673,18 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ">=1.9.0 <1.10.0"
   checksum: 10c0/a2668f9ef937123552a5ab96ec23675931ae7d3223ec7a31c8aac95fbbfb0b03a54a873f17f2356b04db7031421e7e3d7e3bf9d96d9069a0b97c680a2c158bc4
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/sdk-metrics@npm:3.1.2":
+  version: 3.1.2
+  resolution: "@opentelemetry/sdk-metrics@npm:3.1.2"
+  dependencies:
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/resources": "npm:3.1.2"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/53b0bd235c1b1119d3a8c03e4c3efd6dacef3e407fe666fbb361d97adbe54e7f2b00600d8312cb66d2cba5e93bf7721a6315f59675489e938434cde407526384
   languageName: node
   linkType: hard
 
@@ -8492,6 +8720,40 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@opentelemetry/sdk-node@npm:^0.302.0":
+  version: 0.302.0
+  resolution: "@opentelemetry/sdk-node@npm:0.302.0"
+  dependencies:
+    "@opentelemetry/api-config": "npm:0.302.0"
+    "@opentelemetry/context-async-hooks": "npm:3.1.2"
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/exporter-logs-otlp-grpc": "npm:0.302.0"
+    "@opentelemetry/exporter-logs-otlp-http": "npm:0.302.0"
+    "@opentelemetry/exporter-logs-otlp-proto": "npm:0.302.0"
+    "@opentelemetry/exporter-metrics-otlp-grpc": "npm:0.302.0"
+    "@opentelemetry/exporter-metrics-otlp-http": "npm:0.302.0"
+    "@opentelemetry/exporter-metrics-otlp-proto": "npm:0.302.0"
+    "@opentelemetry/exporter-prometheus": "npm:0.302.0"
+    "@opentelemetry/exporter-trace-otlp-grpc": "npm:0.302.0"
+    "@opentelemetry/exporter-trace-otlp-http": "npm:0.302.0"
+    "@opentelemetry/exporter-trace-otlp-proto": "npm:0.302.0"
+    "@opentelemetry/exporter-zipkin": "npm:3.1.2"
+    "@opentelemetry/instrumentation": "npm:0.302.0"
+    "@opentelemetry/otlp-exporter-base": "npm:0.302.0"
+    "@opentelemetry/otlp-grpc-exporter-base": "npm:0.302.0"
+    "@opentelemetry/propagator-b3": "npm:3.1.2"
+    "@opentelemetry/resources": "npm:3.1.2"
+    "@opentelemetry/sdk-config": "npm:0.302.0"
+    "@opentelemetry/sdk-logs": "npm:3.1.2"
+    "@opentelemetry/sdk-metrics": "npm:3.1.2"
+    "@opentelemetry/sdk-trace": "npm:3.1.2"
+    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
+  peerDependencies:
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/fa0f91c86c39aeb2ac033d6eec3a18961fa4bb5431fe1eb5a7d36b1669540d0ae4834039ab754153079877e0ca7d5f307d84135b3e7039bdfc11d63ebb650c67
+  languageName: node
+  linkType: hard
+
 "@opentelemetry/sdk-trace-base@npm:2.2.0":
   version: 2.2.0
   resolution: "@opentelemetry/sdk-trace-base@npm:2.2.0"
@@ -8502,20 +8764,6 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ">=1.3.0 <1.10.0"
   checksum: 10c0/a67715b71d7253cd61ea79954f56491796ac7a660d03d5381fd81defd4546042bb465b27e1b6eee4b1ed32c00305a5349a16d04fd44314c9a1d371a0a638107a
-  languageName: node
-  linkType: hard
-
-"@opentelemetry/sdk-trace-base@npm:^2.2.0":
-  version: 2.12.1
-  resolution: "@opentelemetry/sdk-trace-base@npm:2.12.1"
-  dependencies:
-    "@opentelemetry/core": "npm:2.12.1"
-    "@opentelemetry/resources": "npm:2.12.1"
-    "@opentelemetry/sdk-trace": "npm:2.12.1"
-    "@opentelemetry/semantic-conventions": "npm:^1.29.0"
-  peerDependencies:
-    "@opentelemetry/api": ">=1.3.0 <1.10.0"
-  checksum: 10c0/cd852ea39f03ea59f7a85a2c0515705cabcba016c5bcfa951c11aeb5d4b8e41ee27a9248f377a289756e6e770b4e22e435e368f3e0731fb01469f510741de883
   languageName: node
   linkType: hard
 
@@ -8532,20 +8780,20 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/sdk-trace@npm:2.12.1":
-  version: 2.12.1
-  resolution: "@opentelemetry/sdk-trace@npm:2.12.1"
+"@opentelemetry/sdk-trace@npm:3.1.2, @opentelemetry/sdk-trace@npm:^3.1.2":
+  version: 3.1.2
+  resolution: "@opentelemetry/sdk-trace@npm:3.1.2"
   dependencies:
-    "@opentelemetry/core": "npm:2.12.1"
-    "@opentelemetry/resources": "npm:2.12.1"
+    "@opentelemetry/core": "npm:3.1.2"
+    "@opentelemetry/resources": "npm:3.1.2"
     "@opentelemetry/semantic-conventions": "npm:^1.29.0"
   peerDependencies:
-    "@opentelemetry/api": ">=1.3.0 <1.10.0"
-  checksum: 10c0/7eaaeeaccd4df3f245e79065d7bc1d2460793cf8da9883e15a3dba1bd11d0f10a93ba983633e372e11045ac3e4ff9abb576396608ebd4cd5cc1dc73325fa8c06
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
+  checksum: 10c0/587d517d0fdfe88fc0b649d30c834e69d4ccc007002f6b4ba4b381923957f14f0d8e4c8a19eef5f17d539db1cace09c5315bb5e42a03ead9eb8d9292ba58db62
   languageName: node
   linkType: hard
 
-"@opentelemetry/semantic-conventions@npm:^1.29.0, @opentelemetry/semantic-conventions@npm:^1.38.0":
+"@opentelemetry/semantic-conventions@npm:^1.29.0, @opentelemetry/semantic-conventions@npm:^1.45.0":
   version: 1.45.0
   resolution: "@opentelemetry/semantic-conventions@npm:1.45.0"
   checksum: 10c0/0b29d18a617f1eda2b57677f3363f856af6cdae68df2a24e958c17a4b0454ba3edc654e43b11dab102e624430557c69869af46521beaa39ae6c04f311bbd9390
@@ -18244,6 +18492,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"es-module-lexer@npm:^3.0.4":
+  version: 3.0.6
+  resolution: "es-module-lexer@npm:3.0.6"
+  checksum: 10c0/ff6b05a95656c6c12460726bbda7c4a015755021002c726a6aabc5e988045737047c40697233cfb13c5f4c10ca6dab3bc39d68de372da3612ef7e42b0a80a8fc
+  languageName: node
+  linkType: hard
+
 "es-object-atoms@npm:^1.0.0, es-object-atoms@npm:^1.1.1, es-object-atoms@npm:^1.1.2":
   version: 1.1.2
   resolution: "es-object-atoms@npm:1.1.2"
@@ -21428,6 +21683,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"import-in-the-middle@npm:^3.0.0":
+  version: 3.7.2
+  resolution: "import-in-the-middle@npm:3.7.2"
+  dependencies:
+    cjs-module-lexer: "npm:^2.2.0"
+    es-module-lexer: "npm:^3.0.4"
+    module-details-from-path: "npm:^1.0.4"
+  checksum: 10c0/be9c216ad11f0bff9a1da4ab283d31df4ada59b703bb77e40b9fcdc5054343e4659f657bf05bb898e7739659549271b9b7a272138b611c74ba5b98130bd9d09b
+  languageName: node
+  linkType: hard
+
 "import-meta-resolve@npm:^4.2.0":
   version: 4.2.0
   resolution: "import-meta-resolve@npm:4.2.0"
@@ -22627,13 +22893,6 @@ __metadata:
   version: 0.15.0
   resolution: "jmespath@npm:0.15.0"
   checksum: 10c0/95fe1cabb4a12fc2b443a7aa9e85dca52a87437038276765fc54bfbb651a03f5f739266c0b3520531e7cf67986f716308edad8fadb8fbc26bf82a146f881d2e3
-  languageName: node
-  linkType: hard
-
-"jose@npm:^5.0.0":
-  version: 5.10.0
-  resolution: "jose@npm:5.10.0"
-  checksum: 10c0/e20d9fc58d7e402f2e5f04e824b8897d5579aae60e64cb88ebdea1395311c24537bf4892f7de413fab1acf11e922797fb1b42269bc8fc65089a3749265ccb7b0
   languageName: node
   linkType: hard
 
@@ -24798,7 +25057,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"minimatch@npm:^10.2.1, minimatch@npm:^10.2.2":
+"minimatch@npm:^10.2.2":
   version: 10.2.6
   resolution: "minimatch@npm:10.2.6"
   dependencies:
@@ -33553,7 +33812,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"yaml@npm:*, yaml@npm:^2.0.0, yaml@npm:^2.2.1, yaml@npm:^2.9.0":
+"yaml@npm:*, yaml@npm:^2.0.0, yaml@npm:^2.2.1, yaml@npm:^2.8.3, yaml@npm:^2.9.0":
   version: 2.9.1
   resolution: "yaml@npm:2.9.1"
   bin:
