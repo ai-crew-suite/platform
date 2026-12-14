@@ -16,20 +16,22 @@
 import express, { type Request, type Response } from 'express';
 import type { Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { TokenBrokerEngine } from '@ai-crew-suite/capability-adapter/broker';
 import {
-  createTenantRef,
-  assertValidCredentialIntent,
-  standingKind,
-} from '@ai-crew-suite/workflow-core';
-import type { AuditLogSink } from '@ai-crew-suite/workflow-core';
+  TokenBrokerEngine,
+} from '@ai-crew-suite/capability-adapter/broker';
+import type {
+  OAuthConsentFlowStore,
+  PgPool,
+} from '@ai-crew-suite/storage-postgres';
 import {
   PostgresAuditLogSink,
   PostgresOAuthConsentFlowStore,
 } from '@ai-crew-suite/storage-postgres';
-import type { OAuthConsentFlowStore } from '@ai-crew-suite/storage-postgres';
-import { PostgresCredentialStore } from '@ai-crew-suite/storage-postgres/broker';
+import {
+  PostgresCredentialStore,
+} from '@ai-crew-suite/storage-postgres/broker';
 import type {
+  AuditLogSink,
   CredentialExchangeAdapter,
   CredentialIntent,
   CredentialStore,
@@ -39,7 +41,11 @@ import type {
   RunStore,
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
-import type { PgPool } from '@ai-crew-suite/storage-postgres';
+import {
+  createTenantRef,
+  assertValidCredentialIntent,
+  standingKind,
+} from '@ai-crew-suite/workflow-core';
 
 /** Standalone B2 broker runtime configuration. */
 export interface TokenBrokerRuntimeConfig {

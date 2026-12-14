@@ -13,7 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { ModelRequest, ModelEligibilityPolicy } from '@ai-crew-suite/reasoning-core';
+import type {
+  ModelRequest,
+  ModelEligibilityPolicy,
+} from '@ai-crew-suite/reasoning-core';
 import {
   CooldownRegistry,
   resolveModelCandidates,

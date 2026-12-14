@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 import { randomUUID } from 'node:crypto';
-import { inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
 import type { PgClient, PgPool } from '@ai-crew-suite/storage-postgres';
+import { inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
 import type { RedactionEngine } from './redaction-engine.js';
 
 /** Verified hierarchical scope used for every governed memory operation. */

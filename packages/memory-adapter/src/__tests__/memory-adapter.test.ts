@@ -16,8 +16,8 @@
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { migrate } from '@ai-crew-suite/storage-postgres';
 import type { PgPool } from '@ai-crew-suite/storage-postgres';
+import { migrate } from '@ai-crew-suite/storage-postgres';
 import {
   GovernedMem0Gateway,
   PgVectorStore,

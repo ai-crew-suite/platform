@@ -14,7 +14,7 @@
     "@backstage/core-components": "backstage:^",
     "@backstage/frontend-plugin-api": "backstage:^",
     "@material-ui/core": "catalog:prod",
-    "@types/react": "18.3.12",
+    "@types/react": "18.3.33",
     "react": "catalog:prod"
   },
   "devDependencies": {

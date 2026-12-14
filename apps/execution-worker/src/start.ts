@@ -13,8 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { startExecutionWorker } from './main.js';
 import { Pool } from 'pg';
+import type {
+  GroundingLoadedSource,
+  GroundingSourceRequest,
+} from '@ai-crew-suite/memory-adapter';
+import {
+  GroundingService,
+  RedactionEngine,
+} from '@ai-crew-suite/memory-adapter';
 import {
   ArtifactInspectionService,
   EnvironmentArtifactEncryptionKeyProvider,
@@ -22,14 +29,7 @@ import {
   PostgresRunSourceProvenanceStore,
   PostgresRunStore,
 } from '@ai-crew-suite/storage-postgres';
-import {
-  GroundingService,
-  RedactionEngine,
-} from '@ai-crew-suite/memory-adapter';
-import type {
-  GroundingLoadedSource,
-  GroundingSourceRequest,
-} from '@ai-crew-suite/memory-adapter';
+import { startExecutionWorker } from './main.js';
 
 function required(name: string): string {
   const value = process.env[name]?.trim();

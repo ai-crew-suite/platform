@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { randomUUID } from 'node:crypto';
+import type express from 'express';
 import {
   coreServices,
   createBackendPlugin,
@@ -23,7 +25,6 @@ import {
   createTenantRef,
   PlatformError,
 } from '@ai-crew-suite/workflow-core';
-import type express from 'express';
 import type {
   AuditLogSink,
   CapabilityDescriptor,
@@ -64,7 +65,6 @@ import {
   validateIngressBindings,
   validateInternalServiceToken,
 } from './auth/ingress.js';
-import { randomUUID } from 'node:crypto';
 import { createTokenBrokerConnectionLookup } from './auth/connection-bindings.js';
 import { createPublicRouter } from './routes/public-routes.js';
 import { createInternalRouter } from './routes/internal-routes.js';

@@ -13,11 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { describe, expect, it } from 'vitest';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import { CooldownRegistry } from '@ai-crew-suite/reasoning-core';
 import type { Clock } from '@ai-crew-suite/workflow-core';
 import type { ModelRequest } from '@ai-crew-suite/reasoning-core';
-import { describe, expect, it } from 'vitest';
 import { checkInferenceReadiness } from '../readiness.js';
 import type { InferenceReadinessOptions, ReadinessTarget, ResolvedModelTarget } from '../index.js';
 

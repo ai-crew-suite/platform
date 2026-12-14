@@ -13,11 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-export * from './broker-client.js';
-export * from './capability-response-cache.js';
-export * from './gitops-trust.js';
-export * from './safe-execution.js';
-
+import { randomUUID } from 'node:crypto';
 import type {
   CapabilityDescriptor,
   CapabilityInvocationIntent,
@@ -34,7 +30,11 @@ import {
   sha256Hex,
   standingKind,
 } from '@ai-crew-suite/workflow-core';
-import { randomUUID } from 'node:crypto';
+
+export * from './broker-client.js';
+export * from './capability-response-cache.js';
+export * from './gitops-trust.js';
+export * from './safe-execution.js';
 
 function deepFreeze<T>(value: T): T {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {

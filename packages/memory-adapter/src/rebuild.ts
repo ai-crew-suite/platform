@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { fromJson, inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
 import type { PgPool } from '@ai-crew-suite/storage-postgres';
+import { fromJson, inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
 import type { PgVectorProfile } from './pgvector-store.js';
 
 /** Embedding port injected into canonical-memory rebuild coordination. */

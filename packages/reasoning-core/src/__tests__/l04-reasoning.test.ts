@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
+import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import {
   createModelUsage,
   renderPromptBoundary,
@@ -25,7 +26,6 @@ import type {
   PromptRenderInput,
   ToolExecutionOutcome,
 } from '../index.js';
-import { createTenantRef } from '@ai-crew-suite/workflow-core';
 
 describe('L0.4 reasoning-core contracts', () => {
   it('preserves unknown usage instead of defaulting missing usage to zero', () => {

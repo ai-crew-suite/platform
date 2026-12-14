@@ -15,8 +15,8 @@
  */
 import { z } from 'zod';
 import type { BudgetLimits, Clock } from '@ai-crew-suite/workflow-core';
-import type { ModelExecutor, ModelRequest, ModelResponse } from './model-contracts.js';
 import { PlatformError } from '@ai-crew-suite/workflow-core';
+import type { ModelExecutor, ModelRequest, ModelResponse } from './model-contracts.js';
 
 /** Zod boundary for candidate memories emitted before a compaction boundary. */
 export const MemoryFlushCandidateSchema = z.object({

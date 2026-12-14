@@ -15,8 +15,8 @@
  */
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { HttpAuthService, PermissionsService } from '@backstage/backend-plugin-api';
 import type { Request } from 'express';
+import type { HttpAuthService, PermissionsService } from '@backstage/backend-plugin-api';
 import type {
   AuditLogSink,
   PrincipalRef,

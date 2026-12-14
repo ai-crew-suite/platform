@@ -16,6 +16,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { encodeSessionKey } from '@ai-crew-suite/workflow-core';
 import {
   ArtifactInspectionService,
   PostgresArtifactSink,
@@ -25,7 +26,7 @@ import {
   SchemaUpcasterRegistry,
 } from '../../index.js';
 import type { ArtifactEncryptionKeyProvider, PgPool } from '../../index.js';
-import { encodeSessionKey } from '@ai-crew-suite/workflow-core';
+
 
 const migrationDirectory = fileURLToPath(new URL('../../../migrations/', import.meta.url));
 const packageFile = fileURLToPath(new URL('../../../package.json', import.meta.url));

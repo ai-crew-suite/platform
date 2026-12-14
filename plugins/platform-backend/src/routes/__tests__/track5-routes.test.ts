@@ -15,11 +15,11 @@
  */
 import { createServer } from 'node:http';
 import express from 'express';
+import { describe, expect, it, vi } from 'vitest';
 import { GroundingService } from '@ai-crew-suite/memory-adapter';
 import { createTenantRef, encodeSessionKey } from '@ai-crew-suite/workflow-core';
 import type { RunRecord, SessionCompactionCheckpoint } from '@ai-crew-suite/workflow-core';
 import type { ControlPlaneVoiceSessionRecord } from '@ai-crew-suite/storage-postgres';
-import { describe, expect, it, vi } from 'vitest';
 import { createPublicRouter } from '../public-routes.js';
 
 interface Track5Harness {

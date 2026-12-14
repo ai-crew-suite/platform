@@ -13,9 +13,29 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { LoggerService } from '@backstage/backend-plugin-api';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import type {
+  GovernedMem0Gateway,
+  GovernedMemoryScope,
+  GroundingContextRequest,
+  GroundingLoadedSource,
+  GroundingSourceRequest,
+} from '@ai-crew-suite/memory-adapter';
+import {
+  GroundingService,
+  RedactionEngine,
+} from '@ai-crew-suite/memory-adapter';
+import type {
+  ApprovalStore,
+  ControlPlaneScheduleRecord,
+  PostgresControlPlaneStore,
+  PostgresRunSourceProvenanceStore,
+  RunSourceProvenanceRecord,
+} from '@ai-crew-suite/storage-postgres';
+import type { TemporalRunGateway } from '@ai-crew-suite/temporal-adapter/client';
+import { deriveWorkflowId } from '@ai-crew-suite/temporal-adapter/client';
 import type {
   ApprovalDecision,
   ArtifactSink,
@@ -39,26 +59,6 @@ import {
   validateGraphIR,
   verifyDefinitionManifestDigest,
 } from '@ai-crew-suite/workflow-core';
-import type {
-  ApprovalStore,
-  ControlPlaneScheduleRecord,
-  PostgresControlPlaneStore,
-  PostgresRunSourceProvenanceStore,
-  RunSourceProvenanceRecord,
-} from '@ai-crew-suite/storage-postgres';
-import type {
-  GovernedMem0Gateway,
-  GovernedMemoryScope,
-  GroundingContextRequest,
-  GroundingSourceRequest,
-} from '@ai-crew-suite/memory-adapter';
-import {
-  GroundingService,
-  RedactionEngine,
-} from '@ai-crew-suite/memory-adapter';
-import type { GroundingLoadedSource } from '@ai-crew-suite/memory-adapter';
-import type { TemporalRunGateway } from '@ai-crew-suite/temporal-adapter/client';
-import { deriveWorkflowId } from '@ai-crew-suite/temporal-adapter/client';
 import type {
   CapabilityStandingCatalogPort,
   ConnectionLookupPort,

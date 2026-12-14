@@ -13,6 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { jsonSchema } from 'ai';
+import type { LanguageModel, ToolSet } from 'ai';
+import { describe, expect, it } from 'vitest';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import { CooldownRegistry, createModelUsage } from '@ai-crew-suite/reasoning-core';
 import type {
@@ -28,9 +31,6 @@ import type {
   SettlementResult,
   UsageSummary,
 } from '@ai-crew-suite/workflow-core';
-import { jsonSchema } from 'ai';
-import type { LanguageModel, ToolSet } from 'ai';
-import { describe, expect, it } from 'vitest';
 import { AiModelExecutor } from '../index.js';
 import type {
   InferenceRuntime,

@@ -13,12 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import type { Request } from 'express';
 import type {
   AuthService,
   DiscoveryService,
   HttpAuthService,
 } from '@backstage/backend-plugin-api';
-import type { Request } from 'express';
 import { RedactionEngine } from '@ai-crew-suite/memory-adapter';
 import type {
   GroundingLoadedSource,

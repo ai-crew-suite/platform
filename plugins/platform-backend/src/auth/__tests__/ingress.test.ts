@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { randomBytes } from 'node:crypto';
+import type { Request } from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import {
@@ -24,7 +25,6 @@ import {
   validateIngressBindings,
   validateInternalServiceToken,
 } from '../ingress.js';
-import type { Request } from 'express';
 
 describe('startup ingress validation', () => {
   const bindings = {
