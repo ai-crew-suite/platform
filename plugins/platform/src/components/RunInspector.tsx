@@ -15,13 +15,22 @@ import type {
   SerializedGraphIR,
 } from '@ai-crew-suite/workflow-core';
 import type {
+  ContextProvenanceProjection,
   PlatformClient,
   PlatformRunStreamPart,
   RunSnapshot,
+  RunSourcesResponse,
 } from '../api/platform-client.js';
 import { PlatformApiError } from '../api/platform-client.js';
+import {
+  getPlatformMessages,
+  platformLanguageDirection,
+  platformLanguageTag,
+} from '../i18n/platform-messages.js';
+import { CompliancePosture } from './CompliancePosture.js';
 import { TraceLink } from './TraceLink.js';
 
+/** Presentation state controlled by callers or derived from the live API. */
 export type RunInspectorState =
   | 'ready'
   | 'loading'
@@ -30,6 +39,7 @@ export type RunInspectorState =
   | 'not_found'
   | 'forbidden';
 
+/** Props for controlled or live rendering of authorized run evidence. */
 export interface RunInspectorProps {
   readonly state?: RunInspectorState;
   /** Live client used when the inspector owns loading and stream state. */
@@ -47,6 +57,12 @@ export interface RunInspectorProps {
   readonly temporalUiHref?: string;
   readonly workflowId?: string;
   readonly onCopyTraceId?: (traceId: string) => void | Promise<void>;
+  /** Authoritative source projection for controlled rendering. */
+  readonly sources?: RunSourcesResponse;
+  /** Optional grounding completeness metadata; values are never inferred. */
+  readonly contextProvenance?: ContextProvenanceProjection;
+  /** BCP 47 display locale; it does not alter identifiers or policy data. */
+  readonly locale?: string;
 }
 
 /** Renders persisted graph topology and ordered run event outcomes. */
@@ -63,7 +79,11 @@ export function RunInspector({
   temporalUiHref,
   workflowId,
   onCopyTraceId,
+  sources,
+  contextProvenance,
+  locale,
 }: RunInspectorProps): JSX.Element {
+  const messages = getPlatformMessages(locale);
   const controlled = client === undefined || runId === undefined;
   const [liveState, setLiveState] = React.useState<RunInspectorState>(
     state ?? 'loading',
@@ -80,6 +100,7 @@ export function RunInspector({
   >({});
   const [usage, setUsage] = React.useState<unknown>();
   const [goals, setGoals] = React.useState<Readonly<Record<string, unknown>>>({});
+  const [liveSources, setLiveSources] = React.useState<RunSourcesResponse>();
 
   React.useEffect(() => {
     if (!client || !runId) return;
@@ -101,17 +122,20 @@ export function RunInspector({
           nextEffectiveConfig,
           nextUsage,
           nextGoals,
+          nextSources,
         ] = await Promise.all([
           client.getRun(runId),
           client.getEffectiveConfig(runId),
           client.getUsage(runId),
           client.getRunGoals(runId),
+          client.getRunSources(runId),
         ]);
         if (!active) return;
         setLiveSnapshot(nextSnapshot);
         setEffectiveConfig(nextEffectiveConfig);
         setUsage(nextUsage);
         setGoals(nextGoals);
+        setLiveSources(nextSources);
         setLiveState('ready');
         for await (const part of client.streamRunEvents(
           runId,
@@ -158,6 +182,7 @@ export function RunInspector({
   const resolvedSnapshot = controlled ? snapshot : liveSnapshot;
   const resolvedEvents = controlled ? events : liveEvents;
   const resolvedError = controlled ? errorMessage : liveError;
+  const resolvedSources = controlled ? sources : liveSources;
   const orderedEvents = useMemo(
     () => [...resolvedEvents].sort((a, b) => a.seq - b.seq),
     [resolvedEvents],
@@ -168,22 +193,63 @@ export function RunInspector({
     [graphIR, liveGraph],
   );
 
-  if (resolvedState === 'loading') return <div role="status">Loading run…</div>;
-  if (resolvedState === 'not_found') return <div role="alert">Run not found</div>;
-  if (resolvedState === 'forbidden') return <div role="alert">Forbidden</div>;
+  if (resolvedState === 'loading') return (
+    <>
+      <div role="status" lang={platformLanguageTag(locale)}>{messages.loadingRun}</div>
+      <CompliancePosture locale={locale} />
+    </>
+  );
+  if (resolvedState === 'not_found') return (
+    <>
+      <div role="alert" lang={platformLanguageTag(locale)}>{messages.runNotFound}</div>
+      <CompliancePosture locale={locale} />
+    </>
+  );
+  if (resolvedState === 'forbidden') return (
+    <>
+      <div role="alert" lang={platformLanguageTag(locale)}>{messages.forbidden}</div>
+      <CompliancePosture locale={locale} />
+    </>
+  );
   if (resolvedState === 'error') {
-    return <div role="alert">{resolvedError ?? 'Unable to load run'}</div>;
+    return (
+      <>
+        <div role="alert" lang={platformLanguageTag(locale)}>
+          {resolvedError ?? messages.unableToLoadRun}
+        </div>
+        <CompliancePosture locale={locale} />
+      </>
+    );
   }
   if (resolvedState === 'empty' || !resolvedSnapshot) {
-    return <div role="status">No run selected</div>;
+    return (
+      <>
+        <div role="status" lang={platformLanguageTag(locale)}>
+          {messages.noRunSelected}
+        </div>
+        <CompliancePosture locale={locale} />
+      </>
+    );
   }
 
+  const sourceStages = resolvedSources ? [
+    [messages.availableSources, resolvedSources.availableSources],
+    [messages.selectedSources, resolvedSources.selectedSources],
+    [messages.retrievedSources, resolvedSources.retrievedSources],
+    [messages.promptIncludedSources, resolvedSources.promptIncludedSources],
+    [messages.citedSources, resolvedSources.citedSources],
+  ] as const : [];
+
   return (
-    <section aria-label="Run inspector">
+    <section
+      aria-label={messages.runInspector}
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
+    >
       {resolvedSnapshot.status === 'dispatch_outcome_unknown' && (
         <div role="status">
-          <strong>Start outcome being confirmed</strong>
-          Dispatch status is being reconciled.
+          <strong>{messages.confirmingStart}</strong>
+          {' '}{messages.reconcilingDispatch}
         </div>
       )}
       {traceId && (
@@ -193,42 +259,128 @@ export function RunInspector({
           temporalUiHref={temporalUiHref}
           workflowId={workflowId}
           onCopyTraceId={onCopyTraceId}
+          locale={locale}
         />
       )}
-      <h2>Graph</h2>
-      <ol aria-label="Graph steps">
+      <h2>{messages.graph}</h2>
+      <ol aria-label={messages.graphSteps}>
         {graphNodes.map(node => (
-          <li key={node.id}>{node.id} ({node.type})</li>
+          <li key={node.id}><bdi>{node.id}</bdi> (<bdi>{node.type}</bdi>)</li>
         ))}
       </ol>
-      <h2>Timeline</h2>
+      <h2>{messages.timeline}</h2>
       {orderedEvents.length === 0 ? (
-        <p>No persisted run events</p>
+        <p>{messages.noPersistedEvents}</p>
       ) : (
-        <ol aria-label="Persisted run events">
+        <ol aria-label={messages.persistedRunEvents}>
           {orderedEvents.map(event => (
             <li key={event.eventId}>
-              {event.seq}: {event.type}
+              <bdi>{event.seq}: {event.type}</bdi>
             </li>
           ))}
         </ol>
       )}
-      <h2>Provenance</h2>
-      <pre aria-label="Run provenance">{JSON.stringify(
-        {
-          workflow: effectiveConfig['workflowProvenance'],
-          model: effectiveConfig['modelProvenance'],
-        },
-        null,
-        2,
-      )}</pre>
-      <h2>Usage and cost</h2>
-      <pre aria-label="Run usage">{JSON.stringify(usage ?? { status: 'UNKNOWN' }, null, 2)}</pre>
-      <h2>Goal reconciliation</h2>
-      <pre aria-label="Goal timeline">{JSON.stringify(goals, null, 2)}</pre>
-      {resolvedSnapshot.terminalOutcome && (
-        <p aria-label="Terminal outcome">{resolvedSnapshot.terminalOutcome}</p>
+      {resolvedSources && (
+        <section aria-labelledby="run-sources-heading">
+          <h2 id="run-sources-heading">{messages.sourcesAndCitations}</h2>
+          {sourceStages.map(([label, records]) => (
+            <section key={label} aria-label={label}>
+              <h3>{label}</h3>
+              {records.length === 0 ? (
+                <p>{messages.noSourcesAtStage}</p>
+              ) : (
+                <ul>
+                  {records.map(record => (
+                    <li key={`${record.sourceId}:${record.sourceRevision}:${record.stageRevision}:${record.stage}`}>
+                      <dl>
+                        <dt>{messages.source}</dt>
+                        <dd><bdi>{record.sourceId}</bdi></dd>
+                        <dt>{messages.revision}</dt>
+                        <dd><bdi>{record.sourceRevision}</bdi></dd>
+                        <dt>{messages.state}</dt>
+                        <dd><bdi>{record.state}</bdi></dd>
+                        {record.exclusionReason !== null && (
+                          <>
+                            <dt>{messages.exclusionReason}</dt>
+                            <dd><bdi>{record.exclusionReason}</bdi></dd>
+                          </>
+                        )}
+                        {record.omissionReason !== null && (
+                          <>
+                            <dt>{messages.omissionReason}</dt>
+                            <dd><bdi>{record.omissionReason}</bdi></dd>
+                          </>
+                        )}
+                      </dl>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+        </section>
       )}
+      {contextProvenance?.retrievalDegradation === 'partial_degraded' && (
+        <p role="status">{messages.partialContext}</p>
+      )}
+      {(contextProvenance?.attachmentCompleteness ||
+        contextProvenance?.omissions?.length) && (
+        <section aria-label={messages.contextCompleteness}>
+          <h2>{messages.contextCompleteness}</h2>
+          {contextProvenance.attachmentCompleteness && (
+            <p>
+              {messages.attachments}:{' '}
+              <bdi>
+                {contextProvenance.attachmentCompleteness.complete
+                  ? messages.complete
+                  : messages.incomplete}
+                {' '}({contextProvenance.attachmentCompleteness.loaded}/
+                {contextProvenance.attachmentCompleteness.expected})
+              </bdi>
+            </p>
+          )}
+          {contextProvenance.omissions?.map(omission => (
+            <div key={omission.sourceId}>
+              <p><bdi>{omission.sourceId}</bdi>: <bdi>{omission.reason}</bdi></p>
+              {omission.omittedRanges.length > 0 && (
+                <p>
+                  {messages.omittedRanges}:{' '}
+                  <bdi>{omission.omittedRanges.map(range =>
+                    `${range.start}-${range.end}`,
+                  ).join(', ')}</bdi>
+                </p>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+      <h2>{messages.provenance}</h2>
+      <pre aria-label={messages.runProvenance}><bdi>{JSON.stringify(
+          {
+            workflow: effectiveConfig['workflowProvenance'],
+            model: effectiveConfig['modelProvenance'],
+          },
+          null,
+          2,
+        )}</bdi></pre>
+      <h2>{messages.usageAndCost}</h2>
+      <pre aria-label={messages.runUsage}><bdi>{JSON.stringify(
+          usage ?? { status: 'UNKNOWN' },
+          null,
+          2,
+        )}</bdi></pre>
+      <h2>{messages.goalReconciliation}</h2>
+      <pre aria-label={messages.goalTimeline}><bdi>{JSON.stringify(
+          goals,
+          null,
+          2,
+        )}</bdi></pre>
+      {resolvedSnapshot.terminalOutcome && (
+        <p aria-label={messages.terminalOutcome}>
+          <bdi>{resolvedSnapshot.terminalOutcome}</bdi>
+        </p>
+      )}
+      <CompliancePosture locale={locale} />
     </section>
   );
 }

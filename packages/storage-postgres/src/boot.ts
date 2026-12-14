@@ -194,6 +194,13 @@ const REQUIRED_TABLES = [
   'control_plane_recoveries',
   'control_plane_stream_subscribers',
   'operator_feedback',
+  'run_source_provenance',
+  'memory_rebuild_runs',
+  'memory_rebuild_items',
+  'memory_erasure_tombstones',
+  'control_plane_voice_sessions',
+  'control_plane_voice_control_signals',
+  'control_plane_notification_dispatches',
 ] as const;
 
 /** Connectivity, migration, extension, contract, and upcaster boot gate. */

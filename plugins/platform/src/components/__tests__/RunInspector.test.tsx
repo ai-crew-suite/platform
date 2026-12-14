@@ -13,23 +13,89 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @vitest-environment jsdom
 import React from 'react';
+import { cleanup, render } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import axe from 'axe-core';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { RunSnapshot } from '../../api/platform-client.js';
 import { RunInspector } from '../RunInspector.js';
+
+afterEach(() => cleanup());
 
 describe('RunInspector', () => {
   it('[REQ-308/309] distinguishes loading, empty, not-found, forbidden, and error states accessibly', () => {
-    const render = (state: 'loading' | 'not_found' | 'forbidden' | 'error') =>
+    const renderMarkup = (state: 'loading' | 'not_found' | 'forbidden' | 'error') =>
       renderToStaticMarkup(
         <RunInspector state={state} errorMessage="Network unavailable" />,
       );
 
-    expect(render('loading')).toContain('role="status"');
-    expect(render('loading')).toContain('Loading run');
+    expect(renderMarkup('loading')).toContain('role="status"');
+    expect(renderMarkup('loading')).toContain('Loading run');
     expect(renderToStaticMarkup(<RunInspector state="empty" />)).toContain('No run selected');
-    expect(render('not_found')).toContain('Run not found');
-    expect(render('forbidden')).toContain('Forbidden');
-    expect(render('error')).toContain('Network unavailable');
+    expect(renderMarkup('not_found')).toContain('Run not found');
+    expect(renderMarkup('forbidden')).toContain('Forbidden');
+    expect(renderMarkup('error')).toContain('Network unavailable');
+  });
+
+  it('renders authoritative source and context states with localized display text', async () => {
+    const snapshot = {
+      run: {},
+      status: 'completed',
+      terminalOutcome: 'succeeded',
+      events: [],
+    } as unknown as RunSnapshot;
+    const source = {
+      sourceId: 'catalog:service',
+      sourceRevision: 'sha256:revision',
+      sourceKind: 'catalog' as const,
+      stage: 'available' as const,
+      state: 'excluded' as const,
+      exclusionReason: 'policy_filtered',
+      omissionReason: 'optional_over_budget',
+      stageRevision: 3,
+    };
+    const { container, getByText } = render(
+      <RunInspector
+        state="ready"
+        snapshot={snapshot}
+        locale="es-MX"
+        sources={{
+          availableSources: [source],
+          selectedSources: [],
+          retrievedSources: [],
+          promptIncludedSources: [],
+          citedSources: [],
+        }}
+        contextProvenance={{
+          retrievalDegradation: 'partial_degraded',
+          omissions: [{
+            sourceId: 'artifact:release',
+            reason: 'attachment_incomplete',
+            omittedRanges: [{ start: 4, end: 8 }],
+          }],
+          attachmentCompleteness: {
+            complete: false,
+            expected: 2,
+            loaded: 1,
+          },
+        }}
+      />,
+    );
+
+    expect(getByText('Fuentes y citas')).toBeTruthy();
+    expect(getByText('catalog:service')).toBeTruthy();
+    expect(getByText('policy_filtered')).toBeTruthy();
+    expect(getByText('Designed-For Regulated Deployments')).toBeTruthy();
+    expect(container.textContent).toContain('not a certification');
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag22aa'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });

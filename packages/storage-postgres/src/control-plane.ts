@@ -103,6 +103,53 @@ export interface ControlPlaneFleetSnapshot {
   readonly pendingRecoveries: number;
 }
 
+/** Durable voice-session projection bound to an exact tenant and run. */
+export interface ControlPlaneVoiceSessionRecord {
+  readonly tenantId: string;
+  readonly voiceSessionId: string;
+  readonly runId: string;
+  readonly principalId: string;
+  readonly status: 'active' | 'paused' | 'ended' | 'revoked';
+  readonly controlRevision: number;
+  readonly metadata: Readonly<Record<string, unknown>>;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** Durable voice control signal; execution authorization remains in the backend. */
+export interface ControlPlaneVoiceSignalRecord {
+  readonly tenantId: string;
+  readonly signalId: string;
+  readonly voiceSessionId: string;
+  readonly signal: 'steer' | 'abort';
+  readonly expectedControlRevision: number;
+  readonly issuedBy: string;
+  readonly deliveryStatus: 'pending' | 'delivered' | 'failed';
+  readonly deliveredAt?: string;
+  readonly failureReason?: string;
+  readonly createdAt: string;
+}
+
+/** Read-only deep-link metadata carried by a notification dispatch. */
+export interface NotificationDeepLink {
+  readonly route: string;
+  readonly label: string;
+  readonly runId: string;
+}
+
+/** Tenant-fenced notification delivery evidence with no action authority. */
+export interface ControlPlaneNotificationDispatchRecord {
+  readonly tenantId: string;
+  readonly notificationId: string;
+  readonly runId: string;
+  readonly recipientPrincipalId: string;
+  readonly channel: string;
+  readonly deliveryStatus: 'pending' | 'dispatched' | 'delivered' | 'failed' | 'read';
+  readonly deepLink: NotificationDeepLink;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
 /** Tenant-scoped PostgreSQL persistence for Backstage-only coordination records. */
 export class PostgresControlPlaneStore {
   public constructor(private readonly pool: PgPool) {}
@@ -822,6 +869,317 @@ export class PostgresControlPlaneStore {
     });
   }
 
+  /** Creates or loads one immutable tenant/run voice-session identity. */
+  public async createVoiceSession(input: {
+    readonly tenantId: string;
+    readonly voiceSessionId: string;
+    readonly runId: string;
+    readonly principalId: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  }): Promise<ControlPlaneVoiceSessionRecord> {
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      await client.query(
+        `INSERT INTO public.control_plane_voice_sessions (
+           tenant_id, voice_session_id, run_id, principal_id, metadata_json
+         ) VALUES ($1, $2, $3, $4, $5::jsonb)
+         ON CONFLICT (tenant_id, voice_session_id) DO NOTHING`,
+        [
+          input.tenantId,
+          input.voiceSessionId,
+          input.runId,
+          input.principalId,
+          toJson(input.metadata ?? {}),
+        ],
+      );
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.control_plane_voice_sessions
+         WHERE tenant_id = $1 AND voice_session_id = $2`,
+        [input.tenantId, input.voiceSessionId],
+      );
+      const row = result.rows[0];
+      if (
+        row === undefined ||
+        row['run_id'] !== input.runId ||
+        row['principal_id'] !== input.principalId
+      ) {
+        throw new Error('Voice session identity is already bound to different data');
+      }
+      return this.mapVoiceSession(row);
+    });
+  }
+
+  /** Atomically records a control signal only at the expected voice revision. */
+  public async recordVoiceControlSignal(input: {
+    readonly tenantId: string;
+    readonly voiceSessionId: string;
+    readonly signalId: string;
+    readonly signal: ControlPlaneVoiceSignalRecord['signal'];
+    readonly expectedControlRevision: number;
+    readonly issuedBy: string;
+    readonly payloadDigest: string;
+  }): Promise<'recorded' | 'conflict' | 'replayed'> {
+    if (
+      !Number.isSafeInteger(input.expectedControlRevision) ||
+      input.expectedControlRevision < 0 ||
+      !/^[0-9a-f]{64}$/.test(input.payloadDigest)
+    ) {
+      throw new RangeError('Voice control revision or payload digest is invalid');
+    }
+
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const inserted = await client.query(
+        `UPDATE public.control_plane_voice_sessions
+         SET control_revision = control_revision + 1,
+             updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND voice_session_id = $2
+           AND control_revision = $3 AND status NOT IN ('ended', 'revoked')
+           AND principal_id = $4
+         RETURNING control_revision`,
+        [
+          input.tenantId,
+          input.voiceSessionId,
+          input.expectedControlRevision,
+          input.issuedBy,
+        ],
+      );
+      if (inserted.rowCount !== 1) {
+        const replay = await client.query(
+          `SELECT 1 FROM public.control_plane_voice_control_signals
+           WHERE tenant_id = $1 AND signal_id = $2 AND voice_session_id = $3
+             AND signal = $4 AND expected_control_revision = $5 AND issued_by = $6
+             AND payload_digest = $7`,
+          [
+            input.tenantId,
+            input.signalId,
+            input.voiceSessionId,
+            input.signal,
+            input.expectedControlRevision,
+            input.issuedBy,
+            input.payloadDigest,
+          ],
+        );
+        return replay.rowCount === 1 ? 'replayed' : 'conflict';
+      }
+      await client.query(
+        `INSERT INTO public.control_plane_voice_control_signals (
+           tenant_id, signal_id, voice_session_id, signal,
+           expected_control_revision, issued_by, payload_digest
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          input.tenantId,
+          input.signalId,
+          input.voiceSessionId,
+          input.signal,
+          input.expectedControlRevision,
+          input.issuedBy,
+          input.payloadDigest,
+        ],
+      );
+      return 'recorded';
+    });
+  }
+
+  /** Reconciles one durable voice signal delivery after Temporal accepts or rejects it. */
+  public async markVoiceControlSignalStatus(input: {
+    readonly tenantId: string;
+    readonly voiceSessionId: string;
+    readonly signalId: string;
+    readonly status: 'delivered' | 'failed';
+    readonly failureReason?: string;
+  }): Promise<boolean> {
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `UPDATE public.control_plane_voice_control_signals
+         SET delivery_status = $4,
+             delivered_at_utc = CASE WHEN $4 = 'delivered'
+               THEN clock_timestamp() ELSE NULL END,
+             failure_reason = $5
+         WHERE tenant_id = $1 AND voice_session_id = $2 AND signal_id = $3
+         RETURNING signal`,
+        [
+          input.tenantId,
+          input.voiceSessionId,
+          input.signalId,
+          input.status,
+          input.failureReason?.slice(0, 500) ?? null,
+        ],
+      );
+      if (result.rowCount !== 1) return false;
+      if (input.status === 'delivered' && result.rows[0]?.['signal'] === 'abort') {
+        await client.query(
+          `UPDATE public.control_plane_voice_sessions
+           SET status = 'ended', updated_at_utc = clock_timestamp()
+           WHERE tenant_id = $1 AND voice_session_id = $2`,
+          [input.tenantId, input.voiceSessionId],
+        );
+      }
+      return true;
+    });
+  }
+
+  /** Loads one exact tenant voice session. */
+  public async getVoiceSession(
+    tenantId: string,
+    voiceSessionId: string,
+  ): Promise<ControlPlaneVoiceSessionRecord | undefined> {
+    return inTenantTransaction(this.pool, tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.control_plane_voice_sessions
+         WHERE tenant_id = $1 AND voice_session_id = $2`,
+        [tenantId, voiceSessionId],
+      );
+      return result.rows[0] === undefined
+        ? undefined
+        : this.mapVoiceSession(result.rows[0]);
+    });
+  }
+
+  /** Lists bounded control signals for one exact tenant voice session. */
+  public async listVoiceControlSignals(
+    tenantId: string,
+    voiceSessionId: string,
+    limit = 100,
+  ): Promise<readonly ControlPlaneVoiceSignalRecord[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+      throw new RangeError('Voice signal limit must be between 1 and 500');
+    }
+    return inTenantTransaction(this.pool, tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.control_plane_voice_control_signals
+         WHERE tenant_id = $1 AND voice_session_id = $2
+         ORDER BY created_at_utc DESC, signal_id ASC
+         LIMIT $3`,
+        [tenantId, voiceSessionId, limit],
+      );
+      return result.rows.map(row => ({
+        tenantId: String(row['tenant_id']),
+        signalId: String(row['signal_id']),
+        voiceSessionId: String(row['voice_session_id']),
+        signal: row['signal'] as ControlPlaneVoiceSignalRecord['signal'],
+        expectedControlRevision: Number(row['expected_control_revision']),
+        issuedBy: String(row['issued_by']),
+        deliveryStatus: row['delivery_status'] as
+          ControlPlaneVoiceSignalRecord['deliveryStatus'],
+        ...(row['delivered_at_utc'] === null
+          ? {}
+          : {
+              deliveredAt: new Date(
+                row['delivered_at_utc'] as Date | string,
+              ).toISOString(),
+            }),
+        ...(row['failure_reason'] === null
+          ? {}
+          : { failureReason: String(row['failure_reason']) }),
+        createdAt: new Date(row['created_at_utc'] as Date | string).toISOString(),
+      }));
+    });
+  }
+
+  /** Creates a read-only notification delivery projection with no action payload. */
+  public async createNotificationDispatch(input: {
+    readonly tenantId: string;
+    readonly notificationId: string;
+    readonly runId: string;
+    readonly recipientPrincipalId: string;
+    readonly channel: string;
+    readonly deepLink: NotificationDeepLink;
+  }): Promise<'created' | 'replayed' | 'conflict'> {
+    if (
+      input.deepLink.runId !== input.runId ||
+      !input.deepLink.route.startsWith('/') ||
+      input.deepLink.route.startsWith('//')
+    ) {
+      throw new TypeError('Notification deep link must be run-bound and relative');
+    }
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const inserted = await client.query(
+        `INSERT INTO public.control_plane_notification_dispatches (
+           tenant_id, notification_id, run_id, recipient_principal_id,
+           channel, deep_link_json
+         ) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+         ON CONFLICT (tenant_id, notification_id) DO NOTHING
+         RETURNING notification_id`,
+        [
+          input.tenantId,
+          input.notificationId,
+          input.runId,
+          input.recipientPrincipalId,
+          input.channel,
+          toJson(input.deepLink),
+        ],
+      );
+      if (inserted.rowCount === 1) return 'created';
+      const existing = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.control_plane_notification_dispatches
+         WHERE tenant_id = $1 AND notification_id = $2`,
+        [input.tenantId, input.notificationId],
+      );
+      const row = existing.rows[0];
+      return row?.['run_id'] === input.runId &&
+          row?.['recipient_principal_id'] === input.recipientPrincipalId &&
+          row?.['channel'] === input.channel &&
+          toJson(row?.['deep_link_json']) === toJson(input.deepLink)
+        ? 'replayed'
+        : 'conflict';
+    });
+  }
+
+  /** Marks delivery/read status for one tenant and recipient-bound notification. */
+  public async markNotificationStatus(input: {
+    readonly tenantId: string;
+    readonly notificationId: string;
+    readonly recipientPrincipalId: string;
+    readonly status: ControlPlaneNotificationDispatchRecord['deliveryStatus'];
+  }): Promise<boolean> {
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const result = await client.query(
+        `UPDATE public.control_plane_notification_dispatches
+         SET delivery_status = $4, updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND notification_id = $2
+           AND recipient_principal_id = $3`,
+        [
+          input.tenantId,
+          input.notificationId,
+          input.recipientPrincipalId,
+          input.status,
+        ],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  /** Lists deep-link-only notification projections for one exact recipient. */
+  public async listNotificationDispatches(
+    tenantId: string,
+    recipientPrincipalId: string,
+    limit = 100,
+  ): Promise<readonly ControlPlaneNotificationDispatchRecord[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+      throw new RangeError('Notification limit must be between 1 and 500');
+    }
+    return inTenantTransaction(this.pool, tenantId, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.control_plane_notification_dispatches
+         WHERE tenant_id = $1 AND recipient_principal_id = $2
+         ORDER BY updated_at_utc DESC, notification_id ASC
+         LIMIT $3`,
+        [tenantId, recipientPrincipalId, limit],
+      );
+      return result.rows.map(row => ({
+        tenantId: String(row['tenant_id']),
+        notificationId: String(row['notification_id']),
+        runId: String(row['run_id']),
+        recipientPrincipalId: String(row['recipient_principal_id']),
+        channel: String(row['channel']),
+        deliveryStatus: row['delivery_status'] as
+          ControlPlaneNotificationDispatchRecord['deliveryStatus'],
+        deepLink: this.parseJson<NotificationDeepLink>(row['deep_link_json']),
+        createdAt: new Date(row['created_at_utc'] as Date | string).toISOString(),
+        updatedAt: new Date(row['updated_at_utc'] as Date | string).toISOString(),
+      }));
+    });
+  }
+
   /** Verifies that the required control-plane tables remain queryable. */
   public async probe(): Promise<void> {
     const result = await this.pool.query<{ connected: number }>(
@@ -837,5 +1195,21 @@ export class PostgresControlPlaneStore {
 
   private parseJson<T>(value: unknown): T {
     return typeof value === 'string' ? JSON.parse(value) as T : value as T;
+  }
+
+  private mapVoiceSession(
+    row: Record<string, unknown>,
+  ): ControlPlaneVoiceSessionRecord {
+    return {
+      tenantId: String(row['tenant_id']),
+      voiceSessionId: String(row['voice_session_id']),
+      runId: String(row['run_id']),
+      principalId: String(row['principal_id']),
+      status: row['status'] as ControlPlaneVoiceSessionRecord['status'],
+      controlRevision: Number(row['control_revision']),
+      metadata: this.parseJson<Readonly<Record<string, unknown>>>(row['metadata_json']),
+      createdAt: new Date(row['created_at_utc'] as Date | string).toISOString(),
+      updatedAt: new Date(row['updated_at_utc'] as Date | string).toISOString(),
+    };
   }
 }

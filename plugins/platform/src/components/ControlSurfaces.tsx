@@ -19,23 +19,35 @@ import {
   PlatformApiError,
   type PlatformClient,
 } from '../api/platform-client.js';
+import {
+  getPlatformMessages,
+  platformLanguageDirection,
+  platformLanguageTag,
+} from '../i18n/platform-messages.js';
+import { CompliancePosture } from './CompliancePosture.js';
 
 /** Props for the launch form. */
 export interface SchemaLaunchFormProps {
   readonly manifest: Pick<DefinitionManifest, 'inputJsonSchema'>;
   readonly onSubmit: (input: Readonly<Record<string, unknown>>) => void;
+  /** BCP 47 display locale. */
+  readonly locale?: string;
 }
 
 /** Schema-driven launch form with associated field labels. */
 export function SchemaLaunchForm({
   manifest,
   onSubmit,
+  locale,
 }: SchemaLaunchFormProps): JSX.Element {
+  const messages = getPlatformMessages(locale);
   const properties = manifest.inputJsonSchema.properties ?? {};
   const [value, setValue] = React.useState<Record<string, unknown>>({});
   return (
     <form
-      aria-label="Launch workflow"
+      aria-label={messages.launchWorkflow}
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
       onSubmit={event => {
         event.preventDefault();
         onSubmit(value);
@@ -43,7 +55,7 @@ export function SchemaLaunchForm({
     >
       {Object.entries(properties).map(([name, property]) => (
         <label key={name}>
-          {name}
+          <bdi>{name}</bdi>
           <input
             name={name}
             type={property.type === 'boolean' ? 'checkbox' : property.type === 'number' ? 'number' : 'text'}
@@ -55,7 +67,7 @@ export function SchemaLaunchForm({
           />
         </label>
       ))}
-      <button type="submit">Launch</button>
+      <button type="submit">{messages.launch}</button>
     </form>
   );
 }
@@ -66,6 +78,8 @@ export interface InteractionCardProps {
   readonly title: string;
   readonly onResolve: () => void;
   readonly resolved?: boolean;
+  /** BCP 47 display locale. */
+  readonly locale?: string;
 }
 
 /** Renders an accessible action card for a pending interaction. */
@@ -74,12 +88,29 @@ export function InteractionCard({
   title,
   onResolve,
   resolved = false,
+  locale,
 }: InteractionCardProps): JSX.Element {
+  const messages = getPlatformMessages(locale);
   return (
-    <section aria-label={`${kind} action`} aria-live="polite">
-      <h2>{title}</h2>
+    <section
+      aria-label={
+        kind === 'approval'
+          ? messages.approvalAction
+          : kind === 'clarification'
+            ? messages.clarificationAction
+            : messages.reauthorizationAction
+      }
+      aria-live="polite"
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
+    >
+      <h2><bdi>{title}</bdi></h2>
       <button type="button" onClick={onResolve} disabled={resolved}>
-        {resolved ? 'Resolved' : kind === 'reauth' ? 'Re-authorize' : 'Resolve'}
+        {resolved
+          ? messages.resolved
+          : kind === 'reauth'
+            ? messages.reauthorize
+            : messages.resolve}
       </button>
     </section>
   );
@@ -91,6 +122,8 @@ export interface RunsListProps {
   readonly nextCursor?: string;
   readonly onNext?: () => void | Promise<void>;
   readonly onSelect?: (runId: string) => void;
+  /** BCP 47 display locale. */
+  readonly locale?: string;
 }
 
 /** Accessible scope-bound runs list with keyset continuation. */
@@ -99,12 +132,20 @@ export function RunsList({
   nextCursor,
   onNext,
   onSelect,
+  locale,
 }: RunsListProps): JSX.Element {
+  const messages = getPlatformMessages(locale);
   return (
-    <section aria-label="Runs">
+    <section
+      aria-label={messages.runs}
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
+    >
       <table>
-        <caption>Runs</caption>
-        <thead><tr><th scope="col">Run</th><th scope="col">Status</th></tr></thead>
+        <caption>{messages.runs}</caption>
+        <thead>
+          <tr><th scope="col">{messages.run}</th><th scope="col">{messages.status}</th></tr>
+        </thead>
         <tbody>
           {items.map(item => (
             <tr key={String(item['runId'])}>
@@ -114,16 +155,18 @@ export function RunsList({
                     type="button"
                     onClick={() => onSelect(String(item['runId']))}
                   >
-                    {String(item['runId'])}
+                    <bdi>{String(item['runId'])}</bdi>
                   </button>
-                ) : String(item['runId'])}
+                ) : <bdi>{String(item['runId'])}</bdi>}
               </td>
-              <td>{String(item['status'] ?? 'UNKNOWN')}</td>
+              <td><bdi>{String(item['status'] ?? 'UNKNOWN')}</bdi></td>
             </tr>
           ))}
         </tbody>
       </table>
-      {nextCursor && <button type="button" onClick={onNext}>Next page</button>}
+      {nextCursor && (
+        <button type="button" onClick={onNext}>{messages.nextPage}</button>
+      )}
     </section>
   );
 }
@@ -131,15 +174,25 @@ export function RunsList({
 /** Props for the usage summary. */
 export interface UsageSummaryProps {
   readonly summary?: unknown;
+  /** BCP 47 display locale. */
+  readonly locale?: string;
 }
 
 /** Displays FinOps usage while preserving unknown measurements. */
-export function UsageSummary({ summary }: UsageSummaryProps): JSX.Element {
+export function UsageSummary({
+  summary,
+  locale,
+}: UsageSummaryProps): JSX.Element {
+  const messages = getPlatformMessages(locale);
   const record = (summary ?? {}) as Record<string, unknown>;
   return (
-    <section aria-label="FinOps usage">
-      <h2>Usage</h2>
-      <span>{String(record['status'] ?? 'UNKNOWN')}</span>
+    <section
+      aria-label={messages.finopsUsage}
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
+    >
+      <h2>{messages.usage}</h2>
+      <span><bdi>{String(record['status'] ?? 'UNKNOWN')}</bdi></span>
     </section>
   );
 }
@@ -147,15 +200,25 @@ export function UsageSummary({ summary }: UsageSummaryProps): JSX.Element {
 /** Props for an operator fleet health panel. */
 export interface FleetHealthProps {
   readonly health?: unknown;
+  /** BCP 47 display locale. */
+  readonly locale?: string;
 }
 
 /** Displays fleet health without claiming unknown sources are healthy. */
-export function FleetHealth({ health }: FleetHealthProps): JSX.Element {
+export function FleetHealth({
+  health,
+  locale,
+}: FleetHealthProps): JSX.Element {
+  const messages = getPlatformMessages(locale);
   const record = (health ?? {}) as Record<string, unknown>;
   return (
-    <section aria-label="Operator fleet health">
-      <h2>Fleet health</h2>
-      <span>{String(record['status'] ?? 'unknown')}</span>
+    <section
+      aria-label={messages.operatorFleetHealth}
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
+    >
+      <h2>{messages.fleetHealth}</h2>
+      <span><bdi>{String(record['status'] ?? 'unknown')}</bdi></span>
     </section>
   );
 }
@@ -173,6 +236,8 @@ export interface ControlSurfacesProps {
   readonly client: PlatformClient;
   readonly runId?: string;
   readonly interactions?: readonly PendingInteraction[];
+  /** BCP 47 display locale; it never affects control requests or policy. */
+  readonly locale?: string;
 }
 
 /** Connects operator, feedback, memory, and interaction controls to the API. */
@@ -180,7 +245,11 @@ export function ControlSurfaces({
   client,
   runId,
   interactions = [],
+  locale,
 }: ControlSurfacesProps): JSX.Element {
+  const messages = getPlatformMessages(locale);
+  const messagesRef = React.useRef(messages);
+  messagesRef.current = messages;
   const [loading, setLoading] = React.useState(true);
   const [fleet, setFleet] = React.useState<Readonly<Record<string, unknown>>>();
   const [killSwitch, setKillSwitch] = React.useState<
@@ -213,7 +282,7 @@ export function ControlSurfaces({
       setError(
         reason instanceof PlatformApiError
           ? reason.message
-          : 'Some control surfaces are unavailable.',
+          : messagesRef.current.controlsUnavailable,
       );
     }
     setLoading(false);
@@ -234,39 +303,49 @@ export function ControlSurfaces({
     } catch (caught) {
       setError(caught instanceof PlatformApiError
         ? caught.message
-        : 'Unable to update kill switch.');
+        : messages.unableToUpdateKillSwitch);
     }
   };
 
   return (
-    <section aria-label="Platform controls">
-      {loading && <p role="status">Loading control surfaces…</p>}
+    <section
+      aria-label={messages.platformControls}
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
+    >
+      {loading && <p role="status">{messages.loadingControls}</p>}
       {error && <p role="alert">{error}</p>}
-      {!loading && fleet && <FleetHealth health={fleet} />}
+      {!loading && fleet && <FleetHealth health={fleet} locale={locale} />}
       {!loading && killSwitch && (
-        <section aria-label="Policy kill switch">
-          <h2>Policy kill switch</h2>
+        <section aria-label={messages.policyKillSwitch}>
+          <h2>{messages.policyKillSwitch}</h2>
           <p>
-            {killSwitch['killSwitchEnabled'] === true ? 'Enabled' : 'Disabled'}
-            {' '}at version {String(killSwitch['version'] ?? 0)}
+            {killSwitch['killSwitchEnabled'] === true
+              ? messages.enabled
+              : messages.disabled}
+            {' '}{messages.version}{' '}
+            <bdi>{String(killSwitch['version'] ?? 0)}</bdi>
           </p>
           <button type="button" onClick={() => void toggleKillSwitch()}>
-            {killSwitch['killSwitchEnabled'] === true ? 'Disable' : 'Enable'} kill switch
+            {killSwitch['killSwitchEnabled'] === true
+              ? messages.disableKillSwitch
+              : messages.enableKillSwitch}
           </button>
         </section>
       )}
-      <section aria-label="Pending interactions">
-        <h2>Pending interactions</h2>
-        {interactions.length === 0 && <p>No pending interactions</p>}
+      <section aria-label={messages.pendingInteractions}>
+        <h2>{messages.pendingInteractions}</h2>
+        {interactions.length === 0 && <p>{messages.noPendingInteractions}</p>}
         {interactions.map(interaction => (
           <InteractionCard
             key={interaction.waitId}
             kind={interaction.kind === 'approvals' ? 'approval' : 'clarification'}
             title={interaction.title}
+            locale={locale}
             resolved={resolved.includes(interaction.waitId)}
             onResolve={() => {
               if (!runId) {
-                setError('A run must be selected before settling an interaction.');
+                setError(messages.selectRunForInteraction);
                 return;
               }
               void client.resolveInteraction(
@@ -279,16 +358,16 @@ export function ControlSurfaces({
               }).catch(caught => {
                 setError(caught instanceof PlatformApiError
                   ? caught.message
-                  : 'Unable to settle interaction.');
+                  : messages.unableToSettleInteraction);
               });
             }}
           />
         ))}
       </section>
-      <section aria-label="Operator feedback">
-        <h2>Feedback</h2>
+      <section aria-label={messages.operatorFeedback}>
+        <h2>{messages.feedback}</h2>
         {!runId ? (
-          <p>Select a run to submit feedback</p>
+          <p>{messages.selectRunForFeedback}</p>
         ) : (
           <>
             {feedback && <p role="status">{feedback}</p>}
@@ -300,24 +379,24 @@ export function ControlSurfaces({
                   void client.submitFeedback(runId, {
                     turnId: 'current',
                     vote,
-                  }).then(() => setFeedback(`Feedback recorded: ${vote}`))
+                  }).then(() => setFeedback(`${messages.feedbackRecorded}: ${vote}`))
                     .catch(caught => setError(
                       caught instanceof PlatformApiError
                         ? caught.message
-                        : 'Unable to submit feedback.',
+                        : messages.unableToSubmitFeedback,
                     ));
                 }}
               >
-                {vote === 'up' ? 'Thumbs up' : 'Thumbs down'}
+                {vote === 'up' ? messages.thumbsUp : messages.thumbsDown}
               </button>
             ))}
           </>
         )}
       </section>
-      <section aria-label="Memory management">
-        <h2>Memory</h2>
+      <section aria-label={messages.memoryManagement}>
+        <h2>{messages.memory}</h2>
         <form
-          aria-label="Create memory"
+          aria-label={messages.createMemory}
           onSubmit={event => {
             event.preventDefault();
             const text = newMemory.trim();
@@ -332,28 +411,32 @@ export function ControlSurfaces({
             }).catch(caught => setError(
               caught instanceof PlatformApiError
                 ? caught.message
-                : 'Unable to create memory.',
+                : messages.unableToCreateMemory,
             ));
           }}
         >
           <label>
-            Memory text
+            {messages.memoryText}
             <textarea
               value={newMemory}
               onChange={event => setNewMemory(event.target.value)}
             />
           </label>
-          <button type="submit" disabled={!newMemory.trim()}>Stage memory</button>
+          <button type="submit" disabled={!newMemory.trim()}>
+            {messages.stageMemory}
+          </button>
         </form>
         {memories.length === 0 ? (
-          <p>No managed memories</p>
+          <p>{messages.noManagedMemories}</p>
         ) : (
           <ul>
             {memories.map(memory => {
               const memoryId = String(memory['memoryId'] ?? memory['candidateId'] ?? '');
               return (
                 <li key={memoryId || JSON.stringify(memory)}>
-                  <span>{String(memory['text'] ?? memory['content'] ?? memoryId)}</span>
+                  <span>
+                    <bdi>{String(memory['text'] ?? memory['content'] ?? memoryId)}</bdi>
+                  </span>
                   {memoryId && (
                     <button
                       type="button"
@@ -363,11 +446,11 @@ export function ControlSurfaces({
                           .catch(caught => setError(
                             caught instanceof PlatformApiError
                               ? caught.message
-                              : 'Unable to delete memory.',
+                              : messages.unableToDeleteMemory,
                           ));
                       }}
                     >
-                      Delete
+                      {messages.delete}
                     </button>
                   )}
                 </li>
@@ -376,6 +459,7 @@ export function ControlSurfaces({
           </ul>
         )}
       </section>
+      <CompliancePosture locale={locale} />
     </section>
   );
 }

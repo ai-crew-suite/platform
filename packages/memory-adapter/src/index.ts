@@ -34,6 +34,13 @@ export * from './mem0-gateway.js';
 export * from './pgvector-store.js';
 export * from './artifact-sink.js';
 export * from './context-projection.js';
+export * from './grounding.js';
+export * from './rebuild.js';
+export { RedisEphemeralCache } from '@ai-crew-suite/storage-postgres';
+export type {
+  RedisEphemeralCommands,
+  RedisProjectionKind,
+} from '@ai-crew-suite/storage-postgres';
 
 export { RedactionEngine as SharedRedactionEngine } from './redaction-engine.js';
 export { GovernedMem0Gateway as Mem0Gateway } from './mem0-gateway.js';

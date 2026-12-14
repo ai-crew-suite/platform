@@ -39,6 +39,11 @@ export const CONTROL_PLANE_PERMISSIONS = Object.freeze({
   workflowRead: 'ai-crew-suite.workflow.read',
   workflowPromote: 'ai-crew-suite.workflow.promote',
   policyManage: 'ai-crew-suite.policy.manage',
+  contextGround: 'ai-crew-suite.context.ground',
+  followUpSuggestionsRead: 'ai-crew-suite.follow-up-suggestions.read',
+  voiceControl: 'ai-crew-suite.voice.control',
+  notificationDispatch: 'ai-crew-suite.notification.dispatch',
+  notificationRead: 'ai-crew-suite.notification.read',
 } as const);
 
 /** One registered permission action. */
@@ -65,4 +70,9 @@ export const BASELINE_USER_PERMISSIONS: ReadonlySet<ControlPlanePermission> = ne
   CONTROL_PLANE_PERMISSIONS.usageRead,
   CONTROL_PLANE_PERMISSIONS.feedbackWrite,
   CONTROL_PLANE_PERMISSIONS.workflowRead,
+  CONTROL_PLANE_PERMISSIONS.contextGround,
+  CONTROL_PLANE_PERMISSIONS.followUpSuggestionsRead,
+  CONTROL_PLANE_PERMISSIONS.voiceControl,
+  CONTROL_PLANE_PERMISSIONS.notificationDispatch,
+  CONTROL_PLANE_PERMISSIONS.notificationRead,
 ]);

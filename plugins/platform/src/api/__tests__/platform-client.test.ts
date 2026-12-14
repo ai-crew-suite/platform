@@ -268,4 +268,109 @@ describe('PlatformClient', () => {
     );
     expect(eventCalls[1]?.[1]).toEqual({ headers: {} });
   });
+
+  it('maps Track 5 routes without client authority or raw media fields', async () => {
+    const responses = [
+      {
+        availableSources: [], selectedSources: [], retrievedSources: [],
+        promptIncludedSources: [], citedSources: [],
+      },
+      { items: [{ id: 'suggestion-1', prompt: 'Summarize' }], status: 'available' },
+      { kind: 'run', reference: 'run:run-1', runId: 'run-1', status: 'completed' },
+      { adapterAvailable: true, supported: true, state: 'ready' },
+      {
+        voiceSessionId: 'voice-1',
+        runId: 'run-1',
+        status: 'active',
+        controlRevision: 0,
+        metadata: { handshake: 'metadata-only' },
+      },
+      {
+        voiceSessionId: 'voice-1',
+        signal: 'steer',
+        status: 'recorded',
+        controlRevision: 1,
+      },
+      { items: [] },
+      { runId: 'run-1', route: '/runs/run-1' },
+      { notificationId: 'notification-1', runId: 'run-1', status: 'dispatched' },
+      {
+        checkpointId: 'checkpoint-1',
+        status: 'compacted',
+        coveredThroughEventSeq: 4,
+        compactionRevision: 2,
+      },
+      {
+        status: 'ready',
+        critical: { database: 'ready', temporal: 'ready', policy: 'ready' },
+        optional: { provider: 'degraded_optional', collector: 'degraded_optional' },
+        compliancePosture: 'Designed-For Regulated Deployments',
+        complianceDisclaimer:
+          'Design posture only; this service is not a certification or compliance attestation.',
+      },
+      {
+        status: 'ready',
+        critical: { database: 'ready', temporal: 'ready', policy: 'ready' },
+        optional: { provider: 'degraded_optional', collector: 'degraded_optional' },
+        compliancePosture: 'Designed-For Regulated Deployments',
+        complianceDisclaimer:
+          'Design posture only; this service is not a certification or compliance attestation.',
+      },
+    ];
+    const fetch = vi.fn(async (
+      _input: string | URL | Request,
+      _init?: RequestInit,
+    ) => new Response(JSON.stringify(responses.shift()), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+    const client = createClient(fetch);
+
+    await client.getRunSources('run/1');
+    await client.getFollowUpSuggestions('run/1');
+    await client.resolveMention('run:run-1');
+    await client.getVoiceStatus();
+    await client.createVoiceSession('run-1', { locale: 'ar-EG' });
+    await client.controlVoiceSession('voice-1', {
+      action: 'steer',
+      expectedRevision: 0,
+      signalId: 'signal-1',
+      text: 'Continue',
+    });
+    await client.listNotifications();
+    await client.openNotification('notification-1');
+    await client.dispatchRunNotification('run/1');
+    await client.compactSession('session-1', {
+      expectedCompactionRevision: 1,
+      coveredThroughEventSeq: 4,
+    });
+    const metadata = await client.getPlatformMetadata();
+    const readiness = await client.getReadiness();
+
+    expect(String(fetch.mock.calls[0]?.[0])).toContain('/runs/run%2F1/sources');
+    expect(fetch.mock.calls[4]?.[1]?.body).toBe(JSON.stringify({
+      runId: 'run-1',
+      metadata: { locale: 'ar-EG' },
+    }));
+    expect(fetch.mock.calls[5]?.[1]?.body).not.toContain('audio');
+    expect(fetch.mock.calls[8]?.[1]?.body).toBe('{}');
+    expect(fetch.mock.calls[9]?.[1]?.body).toBe(JSON.stringify({
+      expectedCompactionRevision: 1,
+      coveredThroughEventSeq: 4,
+    }));
+    expect(metadata.compliancePosture).toBe('Designed-For Regulated Deployments');
+    expect(readiness).toEqual(metadata);
+  });
+
+  it('preserves mention resolution 404 as PlatformApiError', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      code: 'NOT_FOUND',
+      message: 'The requested resource was not found.',
+      retryable: false,
+      correlationId: 'correlation-mention',
+    }), { status: 404 }));
+
+    await expect(createClient(fetch).resolveMention('catalog:missing'))
+      .rejects.toMatchObject({ name: 'PlatformApiError', status: 404 });
+  });
 });

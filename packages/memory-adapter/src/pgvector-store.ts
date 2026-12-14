@@ -109,6 +109,15 @@ export class PgVectorStore {
       chunkIds.add(chunk.chunkId);
     }
     await inTenantTransaction(this.pool, scope.tenantId, async client => {
+      const erased = await client.query(
+        `SELECT 1 FROM public.memory_erasure_tombstones
+         WHERE tenant_id = $1 AND candidate_id = ANY($2::text[])
+         LIMIT 1`,
+        [scope.tenantId, [...new Set(chunks.map(chunk => chunk.sourceId))]],
+      );
+      if (erased.rowCount === 1) {
+        throw new TypeError('Memory erasure tombstone blocks vector upsert');
+      }
       await this.ensureCollection(client, scope.tenantId, collection);
       const sourceIds = [...new Set(chunks.map(chunk => chunk.sourceId))];
       for (const sourceId of sourceIds) {
@@ -252,7 +261,8 @@ export class PgVectorStore {
     const stored = await client.query<Record<string, unknown>>(
       `SELECT profile_name, dimensions
        FROM public.vector_collections
-       WHERE tenant_id = $1 AND collection_name = $2`,
+       WHERE tenant_id = $1 AND collection_name = $2
+         AND rebuild_status = 'ready'`,
       [tenantId, collection],
     );
     const row = stored.rows[0];

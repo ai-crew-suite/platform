@@ -34,16 +34,32 @@ export {
 } from './api/platform-client.js';
 export type {
   CapabilityPreflightResult,
+  ContextProvenanceProjection,
+  FollowUpSuggestionResult,
+  FollowUpSuggestionsResponse,
+  NotificationSummary,
+  OpenedNotification,
+  PlatformMetadata,
   PlatformClientDependencies,
   PlatformErrorEnvelope,
   PlatformRunEvidenceReader,
   PlatformRunStreamPart,
+  ResolvedMention,
+  RunNotificationDispatch,
+  RunSourceClientRecord,
+  RunSourcesResponse,
   RunAdmissionResponse,
   RunErrorEvent,
   RunEventStreamOptions,
   RunPage,
   RunResyncEvent,
   RunSnapshot,
+  SessionCompactionInput,
+  SessionCompactionResponse,
+  VoiceControlInput,
+  VoiceControlResponse,
+  VoiceSessionResponse,
+  VoiceStatusResponse,
   WorkflowDiscoveryItem,
 } from './api/platform-client.js';
 export { platformApiRef } from './api/platform-api.js';
@@ -52,6 +68,16 @@ export type {
   RunInspectorProps,
   RunInspectorState,
 } from './components/RunInspector.js';
+export { CompliancePosture } from './components/CompliancePosture.js';
+export type { CompliancePostureProps } from './components/CompliancePosture.js';
+export {
+  COMPLIANCE_DISCLAIMER,
+  COMPLIANCE_POSTURE,
+  getPlatformMessages,
+  platformLanguageDirection,
+  platformLanguageTag,
+} from './i18n/platform-messages.js';
+export type { PlatformMessages } from './i18n/platform-messages.js';
 export { TraceLink } from './components/TraceLink.js';
 export type { TraceLinkProps } from './components/TraceLink.js';
 export { FollowUpSuggestions } from './components/FollowUpSuggestions.js';

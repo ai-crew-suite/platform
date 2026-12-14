@@ -22,6 +22,7 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { NativeConnection, Worker, bundleWorkflowCode } from '@temporalio/worker';
 import { VersioningBehavior } from '@temporalio/common';
 import {
+  ApplicationFailure,
   activityInfo as temporalActivityInfo,
   cancellationSignal,
 } from '@temporalio/activity';
@@ -56,10 +57,21 @@ import type {
 } from '@ai-crew-suite/workflow-core';
 import type {
   ArtifactSink as MemoryArtifactSink,
+  GroundingContextRequest,
+  GroundingService,
+  TurnGroundingContext,
   PgVectorChunkInput,
   PgVectorScope,
   PgVectorStore,
 } from '@ai-crew-suite/memory-adapter';
+import type {
+  ArtifactInspectionChunk,
+  ArtifactInspectionRequest,
+  ArtifactInspectionService,
+  AvailableRunSource,
+  RunSourceProvenanceRecord,
+  RunSourceStage,
+} from '@ai-crew-suite/storage-postgres';
 import {
   validateTemporalConnectionConfig,
   toNativeConnectionOptions,
@@ -83,6 +95,140 @@ import { WorkerHealth } from './health.js';
 import { projectMetricAttributes } from './observability/metric-attributes.js';
 import { OptionalSpanProcessor } from './observability/optional-span-processor.js';
 import type { OptionalSpanProcessorOptions } from './observability/optional-span-processor.js';
+
+const MAX_INLINE_INSPECTION_BYTES = 64 * 1024;
+const SOURCE_STAGE_ORDER = [
+  'available',
+  'selected',
+  'retrieved',
+  'included',
+  'cited',
+] as const satisfies readonly RunSourceStage[];
+
+/** Bounded UTF-8 output inspection performed without publishing the source. */
+export interface InlineLargeOutputInspection {
+  readonly kind: 'inline';
+  readonly tenantRef?: string;
+  readonly runId: string;
+  readonly text: string;
+  readonly offset: number;
+  readonly length: number;
+  readonly topK: number;
+}
+
+/** Exact artifact inspection delegated to the server-authorized reader. */
+export interface ArtifactLargeOutputInspection {
+  readonly kind: 'artifact';
+  readonly request: ArtifactInspectionRequest;
+}
+
+/** Discriminated input accepted by the bounded large-output Activity. */
+export type InspectLargeOutputInput =
+  | InlineLargeOutputInspection
+  | ArtifactLargeOutputInspection;
+
+/** One safe inline byte chunk with provenance; it never contains the source blob. */
+export interface InlineInspectionChunk {
+  readonly tenantRef: string;
+  readonly runId: string;
+  readonly source: {
+    readonly kind: 'inline';
+    readonly byteLength: number;
+    readonly byteOffset: number;
+    readonly returnedBytes: number;
+  };
+  readonly text: string;
+  readonly provenance: {
+    readonly retrievedBy: 'worker-inline-inspection';
+    readonly authorizationChecked: false;
+    readonly publicationRequired: false;
+  };
+}
+
+/** Bounded Activity result for either inline or published artifact inspection. */
+export interface InspectLargeOutputResult {
+  readonly chunks: readonly (InlineInspectionChunk | ArtifactInspectionChunk)[];
+  readonly provenance: {
+    readonly kind: InspectLargeOutputInput['kind'];
+    readonly boundedBytes: number;
+  };
+}
+
+/** Durable provenance port used only after a grounding projection succeeds. */
+export interface RunSourceProvenancePort {
+  list?(
+    tenantId: string,
+    runId: string,
+    limit?: number,
+  ): Promise<readonly RunSourceProvenanceRecord[]>;
+  recordAvailable(input: AvailableRunSource): Promise<RunSourceProvenanceRecord>;
+  transition(input: {
+    readonly tenantId: string;
+    readonly runId: string;
+    readonly sourceId: string;
+    readonly sourceRevision: string;
+    readonly expectedStageRevision: number;
+    readonly stage: RunSourceStage;
+  }): Promise<'advanced' | 'conflict' | 'not_found'>;
+  exclude(
+    tenantId: string,
+    runId: string,
+    sourceId: string,
+    sourceRevision: string,
+    reason: string,
+  ): Promise<boolean>;
+}
+
+/** Grounding request plus the server-owned authorization marker for provenance. */
+export interface HydrateGroundingContextInput extends GroundingContextRequest {
+  readonly authorizationFilterMarker?: string;
+}
+
+/** Metadata-only diff safe to emit alongside the hydrated grounding context. */
+export interface GroundingContextDiff {
+  readonly projectionVersion: TurnGroundingContext['projectionVersion'];
+  readonly selected: readonly {
+    readonly sourceId: string;
+    readonly sourceRevision: string;
+    readonly kind: TurnGroundingContext['provenance'][number]['kind'];
+  }[];
+  readonly omitted: readonly {
+    readonly sourceId: string;
+    readonly reason: TurnGroundingContext['omissions'][number]['reason'] | 'revoked';
+    readonly ranges: readonly {
+      readonly start: number;
+      readonly end: number;
+    }[];
+  }[];
+  readonly attachmentCompleteness: TurnGroundingContext['attachmentCompleteness'];
+  readonly retrievalDegradation: TurnGroundingContext['degradation'];
+}
+
+/** Hydrated context and a metadata-only explanation of its projection. */
+export interface HydrateGroundingContextResult {
+  readonly context: TurnGroundingContext;
+  readonly contextDiff: GroundingContextDiff;
+}
+
+/** Exact source references cited by an authoritative model output activity. */
+export interface RecordGroundedCitationsInput {
+  readonly tenantId: string;
+  readonly runId: string;
+  readonly authorizationFilterMarker: string;
+  readonly citations: readonly {
+    readonly sourceId: string;
+    readonly sourceRevision: string;
+  }[];
+}
+
+/** Durable citation transition receipt with no inferred prompt-text authority. */
+export interface RecordGroundedCitationsResult {
+  readonly cited: readonly {
+    readonly sourceId: string;
+    readonly sourceRevision: string;
+    readonly stageRevision: number;
+  }[];
+}
 
 /** Optional collector target and finite queue bounds for worker trace export. */
 export interface WorkerTelemetryConfig extends OptionalSpanProcessorOptions {
@@ -123,6 +269,9 @@ export interface WorkerRuntimePorts {
   readonly promptProvenanceObserver?: (
     attributes: Readonly<Record<string, string>>,
   ) => void;
+  readonly artifactInspection?: Pick<ArtifactInspectionService, 'inspect'>;
+  readonly grounding?: Pick<GroundingService, 'build'>;
+  readonly sourceProvenance?: RunSourceProvenancePort;
   readonly capabilityRegistry?: readonly string[];
   readonly slashPromptRegistry?: readonly SlashPromptDeclaration[];
   readonly streaming?: {
@@ -206,9 +355,6 @@ export function validateWorkerRuntimeConfig(
   }
   if (!config.revisionRegisterUrl?.trim() || !config.internalServiceToken?.trim()) {
     throw new TypeError('revision registration URL and service token are required');
-  }
-  if (!config.tenantRef?.trim()) {
-    throw new TypeError('tenantRef is required for manifest registration');
   }
   for (const [name, endpoint] of [
     ['tokenBrokerVerificationUrl', config.tokenBrokerVerificationUrl],
@@ -425,6 +571,9 @@ export async function registerManifest(
   config: WorkerRuntimeConfig,
   manifest: DefinitionManifest,
 ): Promise<void> {
+  if (!config.tenantRef?.trim()) {
+    throw new TypeError('tenantRef is required for manifest registration');
+  }
   const response = await fetch(config.revisionRegisterUrl, {
     method: 'POST',
     headers: {
@@ -579,8 +728,410 @@ export function createWorkerActivities(
       fixture.handlers.scheduleHandlers,
     ),
     checkpointMilestoneActivity: createCheckpointMilestoneActivity(ports.runStore),
+    inspectLargeOutput: (input: InspectLargeOutputInput) =>
+      inspectLargeOutput(input, ports.artifactInspection),
+    hydrateGroundingContext: (input: HydrateGroundingContextInput) =>
+      hydrateGroundingContext(input, ports),
+    recordGroundedCitations: (input: RecordGroundedCitationsInput) =>
+      recordGroundedCitations(input, ports.sourceProvenance),
     activityInfo,
   });
+}
+
+/** Inspects bounded inline bytes or delegates exact published-artifact ranges. */
+export async function inspectLargeOutput(
+  input: InspectLargeOutputInput,
+  artifactInspection?: Pick<ArtifactInspectionService, 'inspect'>,
+): Promise<InspectLargeOutputResult> {
+  if (typeof input !== 'object' || input === null) {
+    throw invalidActivityInput('Output inspection input is required', 'TypeError');
+  }
+  if (input.kind === 'artifact') {
+    assertArtifactInspectionRequest(input.request);
+    if (artifactInspection === undefined) {
+      throw ApplicationFailure.nonRetryable(
+        'ARTIFACT_INSPECTION_SERVICE_UNBOUND',
+        'ActivityPortUnbound',
+      );
+    }
+    let chunks: readonly ArtifactInspectionChunk[];
+    try {
+      chunks = await artifactInspection.inspect(input.request);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === 'Artifact inspection authorization denied'
+      ) {
+        throw ApplicationFailure.nonRetryable(
+          error.message,
+          'ArtifactAuthorizationDenied',
+        );
+      }
+      throw error;
+    }
+    const expectedChunks = Math.min(input.request.sha256s.length, input.request.topK);
+    if (
+      chunks.length > expectedChunks ||
+      chunks.length !== expectedChunks ||
+      chunks.some(chunk =>
+        chunk.source.returnedBytes !== input.request.length ||
+        chunk.source.byteOffset !== input.request.offset ||
+        chunk.source.byteLength < input.request.offset + input.request.length ||
+        chunk.tenantRef !== input.request.tenantRef ||
+        chunk.runId !== input.request.runId
+      )
+    ) {
+      throw invalidActivityInput(
+        'Artifact inspection service returned data outside the requested range',
+        'RangeError',
+      );
+    }
+    return Object.freeze({
+      chunks: Object.freeze(chunks),
+      provenance: Object.freeze({
+        kind: 'artifact',
+        boundedBytes: chunks.reduce(
+          (total, chunk) => total + chunk.source.returnedBytes,
+          0,
+        ),
+      }),
+    });
+  }
+  if (input.kind !== 'inline') {
+    throw invalidActivityInput('Unsupported output inspection kind', 'TypeError');
+  }
+  if (
+    typeof input.tenantRef !== 'string' ||
+    typeof input.runId !== 'string' ||
+    input.tenantRef.trim().length === 0 ||
+    input.runId.trim().length === 0
+  ) {
+    throw invalidActivityInput('Inline inspection tenant and run are required', 'TypeError');
+  }
+  if (
+    typeof input.text !== 'string' ||
+    !Number.isSafeInteger(input.offset) ||
+    input.offset < 0 ||
+    !Number.isSafeInteger(input.length) ||
+    input.length < 1 ||
+    input.length > MAX_INLINE_INSPECTION_BYTES ||
+    !Number.isSafeInteger(input.topK) ||
+    input.topK < 1 ||
+    input.topK > 1
+  ) {
+    throw invalidActivityInput('Inline inspection bounds are invalid', 'RangeError');
+  }
+  const source = new TextEncoder().encode(input.text);
+  if (source.byteLength > MAX_INLINE_INSPECTION_BYTES) {
+    throw invalidActivityInput('Inline inspection source exceeds 64KiB', 'RangeError');
+  }
+  if (input.offset + input.length > source.byteLength) {
+    throw invalidActivityInput(
+      'Inline inspection range exceeds source bounds',
+      'RangeError',
+    );
+  }
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(
+      source.subarray(input.offset, input.offset + input.length),
+    );
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw invalidActivityInput(
+        'Inline inspection range must align to UTF-8 code point bounds',
+        'RangeError',
+      );
+    }
+    throw error;
+  }
+  const chunk: InlineInspectionChunk = Object.freeze({
+    tenantRef: input.tenantRef,
+    runId: input.runId,
+    source: Object.freeze({
+      kind: 'inline',
+      byteLength: source.byteLength,
+      byteOffset: input.offset,
+      returnedBytes: input.length,
+    }),
+    text,
+    provenance: Object.freeze({
+      retrievedBy: 'worker-inline-inspection',
+      authorizationChecked: false,
+      publicationRequired: false,
+    }),
+  });
+  return Object.freeze({
+    chunks: Object.freeze([chunk]),
+    provenance: Object.freeze({
+      kind: 'inline',
+      boundedBytes: input.length,
+    }),
+  });
+}
+
+function assertArtifactInspectionRequest(request: ArtifactInspectionRequest): void {
+  if (
+    typeof request !== 'object' ||
+    request === null ||
+    typeof request.tenantRef !== 'string' ||
+    typeof request.runId !== 'string' ||
+    request.tenantRef.trim().length === 0 ||
+    request.runId.trim().length === 0
+  ) {
+    throw invalidActivityInput(
+      'Artifact inspection tenant and run are required',
+      'TypeError',
+    );
+  }
+  if (
+    !Array.isArray(request.sha256s) ||
+    request.sha256s.length < 1 ||
+    request.sha256s.length > 20 ||
+    request.sha256s.some(sha =>
+      typeof sha !== 'string' || !/^[0-9a-f]{64}$/.test(sha)
+    ) ||
+    !Number.isSafeInteger(request.offset) ||
+    request.offset < 0 ||
+    !Number.isSafeInteger(request.length) ||
+    request.length < 1 ||
+    request.length > MAX_INLINE_INSPECTION_BYTES ||
+    !Number.isSafeInteger(request.topK) ||
+    request.topK < 1 ||
+    request.topK > 20 ||
+    request.length * request.sha256s.length > MAX_INLINE_INSPECTION_BYTES ||
+    request.sha256s.length > request.topK
+  ) {
+    throw invalidActivityInput('Artifact inspection bounds are invalid', 'RangeError');
+  }
+}
+
+/** Builds server-authorized grounding and persists monotonic source lineage. */
+export async function hydrateGroundingContext(
+  input: HydrateGroundingContextInput,
+  ports: Pick<WorkerRuntimePorts, 'grounding' | 'sourceProvenance'>,
+): Promise<HydrateGroundingContextResult> {
+  if (ports.grounding === undefined) {
+    throw ApplicationFailure.nonRetryable(
+      'GROUNDING_SERVICE_UNBOUND',
+      'ActivityPortUnbound',
+    );
+  }
+
+  const built = await ports.grounding.build(input);
+  const revoked = new Set<string>();
+
+  if (ports.sourceProvenance !== undefined) {
+    const marker = input.authorizationFilterMarker?.trim();
+    if (!marker) {
+      throw invalidActivityInput(
+        'Grounding provenance requires an authorization filter marker',
+        'TypeError',
+      );
+    }
+    for (const source of input.sources) {
+      const available = await ports.sourceProvenance.recordAvailable({
+        tenantId: input.tenantId,
+        runId: input.runId,
+        sourceId: source.sourceId,
+        sourceRevision: source.sourceRevision,
+        sourceKind: source.kind,
+        authorizationFilterMarker: marker,
+      });
+      if (available.revoked) {
+        revoked.add(source.sourceId);
+        continue;
+      }
+      const included = built.provenance.some(
+        provenance => provenance.sourceId === source.sourceId &&
+          provenance.sourceRevision === source.sourceRevision,
+      );
+      if (included) {
+        await advanceGroundingProvenance(ports.sourceProvenance, available);
+      } else {
+        const omission = built.omissions.find(
+          item => item.sourceId === source.sourceId,
+        );
+        const excluded = await ports.sourceProvenance.exclude(
+          input.tenantId,
+          input.runId,
+          source.sourceId,
+          source.sourceRevision,
+          `grounding_${omission?.reason ?? 'unavailable'}`,
+        );
+        if (!excluded) {
+          throw new TypeError('Grounding source exclusion could not be persisted');
+        }
+      }
+    }
+  }
+
+  const records = built.records.filter(record => !revoked.has(record.sourceId));
+  const provenance = built.provenance.filter(record => !revoked.has(record.sourceId));
+  const revokedRequired = input.sources.some(source =>
+    revoked.has(source.sourceId) && source.required
+  );
+  if (
+    revokedRequired ||
+    (
+      input.requireCompleteEvidence === true &&
+      revoked.size > 0
+    )
+  ) {
+    throw invalidActivityInput(
+      'Required or complete-evidence grounding was revoked',
+      'TypeError',
+    );
+  }
+  const context: TurnGroundingContext = records.length === built.records.length
+    ? built
+    : Object.freeze({
+      ...built,
+      records: Object.freeze(records),
+      provenance: Object.freeze(provenance),
+      degradation: 'partial_degraded',
+    });
+  const selected = provenance.map(source => Object.freeze({
+    sourceId: source.sourceId,
+    sourceRevision: source.sourceRevision,
+    kind: source.kind,
+  }));
+  const omitted: Array<GroundingContextDiff['omitted'][number]> =
+    built.omissions.map(omission => Object.freeze({
+    sourceId: omission.sourceId,
+    reason: omission.reason,
+    ranges: omission.omittedRanges,
+  }));
+  for (const source of input.sources) {
+    if (revoked.has(source.sourceId)) {
+      omitted.push(Object.freeze({
+        sourceId: source.sourceId,
+        reason: 'revoked',
+        ranges: source.ranges ?? [],
+      }));
+    }
+  }
+  return Object.freeze({
+    context,
+    contextDiff: Object.freeze({
+      projectionVersion: context.projectionVersion,
+      selected: Object.freeze(selected),
+      omitted: Object.freeze(omitted),
+      attachmentCompleteness: context.attachmentCompleteness,
+      retrievalDegradation: context.degradation,
+    }),
+  });
+}
+
+/** Advances only authorized, included, non-revoked source records to cited. */
+export async function recordGroundedCitations(
+  input: RecordGroundedCitationsInput,
+  provenance?: Pick<RunSourceProvenancePort, 'list' | 'transition'>,
+): Promise<RecordGroundedCitationsResult> {
+  if (
+    input.tenantId.trim().length === 0 ||
+    input.runId.trim().length === 0 ||
+    input.authorizationFilterMarker.trim().length === 0 ||
+    input.citations.length < 1 ||
+    input.citations.length > 100 ||
+    new Set(input.citations.map(citation =>
+      `${citation.sourceId}\0${citation.sourceRevision}`
+    )).size !== input.citations.length
+  ) {
+    throw invalidActivityInput(
+      'Citation identity and authorization are required',
+      'TypeError',
+    );
+  }
+  if (provenance === undefined || provenance.list === undefined) {
+    throw ApplicationFailure.nonRetryable(
+      'SOURCE_PROVENANCE_SERVICE_UNBOUND',
+      'ActivityPortUnbound',
+    );
+  }
+  const records = await provenance.list(input.tenantId, input.runId, 500);
+  const cited: RecordGroundedCitationsResult['cited'][number][] = [];
+  for (const citation of input.citations) {
+    const record = records.find(candidate =>
+      candidate.sourceId === citation.sourceId &&
+      candidate.sourceRevision === citation.sourceRevision
+    );
+    if (
+      record === undefined ||
+      record.revoked ||
+      record.excluded ||
+      record.stage !== 'included' ||
+      record.authorizationFilterMarker !== input.authorizationFilterMarker
+    ) {
+      throw invalidActivityInput(
+        'Citation does not resolve to authorized included evidence',
+        'TypeError',
+      );
+    }
+    const outcome = await provenance.transition({
+      tenantId: input.tenantId,
+      runId: input.runId,
+      sourceId: record.sourceId,
+      sourceRevision: record.sourceRevision,
+      expectedStageRevision: record.stageRevision,
+      stage: 'cited',
+    });
+    if (outcome !== 'advanced') {
+      throw invalidActivityInput(
+        'Citation provenance transition conflicted',
+        'TypeError',
+      );
+    }
+    cited.push({
+      sourceId: record.sourceId,
+      sourceRevision: record.sourceRevision,
+      stageRevision: record.stageRevision + 1,
+    });
+  }
+  return { cited: Object.freeze(cited) };
+}
+
+async function advanceGroundingProvenance(
+  port: RunSourceProvenancePort,
+  initial: RunSourceProvenanceRecord,
+): Promise<void> {
+  const targetStages: readonly RunSourceStage[] = [
+    'selected',
+    'retrieved',
+    'included',
+  ];
+  let current = initial;
+  for (const stage of targetStages) {
+    if (
+      SOURCE_STAGE_ORDER.indexOf(current.stage) >=
+      SOURCE_STAGE_ORDER.indexOf(stage)
+    ) {
+      continue;
+    }
+    const result = await port.transition({
+      tenantId: current.tenantId,
+      runId: current.runId,
+      sourceId: current.sourceId,
+      sourceRevision: current.sourceRevision,
+      expectedStageRevision: current.stageRevision,
+      stage,
+    });
+    if (result !== 'advanced') {
+      throw new TypeError('Grounding provenance transition conflicted');
+    }
+    current = Object.freeze({
+      ...current,
+      stage,
+      stageRevision: current.stageRevision + 1,
+    });
+  }
+}
+
+function invalidActivityInput(
+  message: string,
+  type: 'TypeError' | 'RangeError',
+): Error {
+  return ApplicationFailure.nonRetryable(message, type);
 }
 
 function executeGoalWorkerStep(
@@ -989,6 +1540,9 @@ export async function startExecutionWorker(
   ports: WorkerRuntimePorts = {},
 ): Promise<{ readonly worker: Worker; readonly workers: readonly Worker[]; readonly health: WorkerHealth }> {
   const config = validateWorkerRuntimeConfig(rawConfig);
+  if (!config.tenantRef?.trim()) {
+    throw new TypeError('tenantRef is required for manifest registration');
+  }
   freezeWorkerRegistries(ports);
   const fixture = createWalkingSkeletonFixture();
   await verifyWorkerBundle(fixture);

@@ -188,7 +188,13 @@ export function createInternalRouter(deps: InternalRouteDependencies): express.R
       (body.action === 'named-user-action' ||
         (surface === 'TechDocs' && body.action === 'edit'));
     if (deniedForUnsupportedService) {
-      throw new PlatformError('FORBIDDEN');
+      res.status(403).json({
+        authorized: false,
+        tenantId: body.tenantId,
+        runId: body.runId,
+        standingDisclosure: 'service standing is disclosed and may not edit TechDocs',
+      });
+      return;
     }
     res.json({
       authorized: true,

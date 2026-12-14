@@ -14,6 +14,11 @@
  * limitations under the License.
  */
 import React from 'react';
+import {
+  getPlatformMessages,
+  platformLanguageDirection,
+  platformLanguageTag,
+} from '../i18n/platform-messages.js';
 
 /** A viewer URL resolved by the authenticated control-plane integration. */
 export interface TraceLinkProps {
@@ -26,6 +31,8 @@ export interface TraceLinkProps {
   readonly workflowId?: string;
   /** Overrides the browser clipboard fallback; receives the trace ID only. */
   readonly onCopyTraceId?: (traceId: string) => void | Promise<void>;
+  /** BCP 47 display locale; identifiers and URLs remain unchanged. */
+  readonly locale?: string;
 }
 
 function safeHref(href: string | undefined): string | undefined {
@@ -47,15 +54,21 @@ export function TraceLink({
   temporalUiHref,
   workflowId,
   onCopyTraceId,
+  locale,
 }: TraceLinkProps): JSX.Element | null {
+  const messages = getPlatformMessages(locale);
   const resolvedTraceId = traceId?.trim();
   if (!resolvedTraceId) return null;
 
   const viewerHref = safeHref(traceViewerHref);
   const temporalHref = workflowId?.trim() ? safeHref(temporalUiHref) : undefined;
   return (
-    <section aria-label="Execution trace">
-      <span>Trace ID: {resolvedTraceId}</span>
+    <section
+      aria-label={messages.executionTrace}
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
+    >
+      <span><bdi>{messages.traceId}: {resolvedTraceId}</bdi></span>
       <button
         type="button"
         onClick={() => {
@@ -66,16 +79,16 @@ export function TraceLink({
           }
         }}
       >
-        Copy trace ID
+        {messages.copyTraceId}
       </button>
       {viewerHref && (
         <a href={viewerHref} target="_blank" rel="noopener noreferrer">
-          Open trace viewer
+          {messages.openTraceViewer}
         </a>
       )}
       {temporalHref && (
         <a href={temporalHref} target="_blank" rel="noopener noreferrer">
-          Open Temporal workflow ({workflowId})
+          <bdi>{messages.openTemporalWorkflow} ({workflowId})</bdi>
         </a>
       )}
     </section>

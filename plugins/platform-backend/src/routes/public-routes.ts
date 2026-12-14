@@ -26,6 +26,8 @@ import type {
   RunRecord,
   RunStore,
   SessionKey,
+  SessionCompactionCheckpoint,
+  SessionTranscriptEntry,
   SessionStore,
 } from '@ai-crew-suite/workflow-core';
 import {
@@ -41,11 +43,20 @@ import type {
   ApprovalStore,
   ControlPlaneScheduleRecord,
   PostgresControlPlaneStore,
+  PostgresRunSourceProvenanceStore,
+  RunSourceProvenanceRecord,
 } from '@ai-crew-suite/storage-postgres';
 import type {
   GovernedMem0Gateway,
   GovernedMemoryScope,
+  GroundingContextRequest,
+  GroundingSourceRequest,
 } from '@ai-crew-suite/memory-adapter';
+import {
+  GroundingService,
+  RedactionEngine,
+} from '@ai-crew-suite/memory-adapter';
+import type { GroundingLoadedSource } from '@ai-crew-suite/memory-adapter';
 import type { TemporalRunGateway } from '@ai-crew-suite/temporal-adapter/client';
 import { deriveWorkflowId } from '@ai-crew-suite/temporal-adapter/client';
 import type {
@@ -75,6 +86,91 @@ import {
 
 type LoggerLike = Pick<LoggerService, 'info'>;
 
+/** Redacted client-facing follow-up suggestion without execution authority. */
+export interface FollowUpSuggestion {
+  readonly id: string;
+  readonly prompt: string;
+  readonly kind?: string;
+}
+
+/** Availability-explicit follow-up suggestion projection. */
+export interface FollowUpSuggestionsResponse {
+  readonly items: readonly FollowUpSuggestion[];
+  readonly status: 'available' | 'budget_exhausted' | 'unavailable';
+}
+
+/** Metadata-only mention resolution safe for the verified principal. */
+export interface ResolvedMention {
+  readonly kind: 'run' | 'catalog' | 'techdocs';
+  readonly reference: string;
+  readonly id?: string;
+  readonly runId?: string;
+  readonly title?: string;
+  readonly summary?: string;
+  readonly status?: RunRecord['temporalProjection']['status'];
+}
+
+/** Voice control capability posture without unsupported feature advertising. */
+export interface VoiceStatusResponse {
+  readonly adapterAvailable: boolean;
+  readonly supported: boolean;
+  readonly state: 'ready' | 'disabled';
+}
+
+/** Metadata-only voice session projection; never an audio delivery contract. */
+export interface VoiceSessionResponse {
+  readonly voiceSessionId: string;
+  readonly runId: string;
+  readonly status: 'active' | 'paused' | 'ended' | 'revoked';
+  readonly controlRevision: number;
+  readonly metadata: Readonly<Record<string, unknown>>;
+}
+
+/** Notification summary containing only relative navigation state. */
+export interface NotificationSummary {
+  readonly notificationId: string;
+  readonly runId: string;
+  readonly status: string;
+  readonly route: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** Read result for a notification deep link after live authorization. */
+export interface OpenedNotification {
+  readonly runId: string;
+  readonly route: string;
+}
+
+/** Client projection of one durable run-source provenance record. */
+export interface RunSourceClientRecord {
+  readonly sourceId: string;
+  readonly sourceRevision: string;
+  readonly sourceKind: RunSourceProvenanceRecord['sourceKind'];
+  readonly stage: RunSourceProvenanceRecord['stage'];
+  readonly state: 'excluded' | 'included';
+  readonly exclusionReason: string | null;
+  readonly omissionReason: string | null;
+  readonly stageRevision: number;
+}
+
+/** Durable monotonic stages exposed without inferring lineage from prompt text. */
+export interface RunSourcesResponse {
+  readonly availableSources: readonly RunSourceClientRecord[];
+  readonly selectedSources: readonly RunSourceClientRecord[];
+  readonly retrievedSources: readonly RunSourceClientRecord[];
+  readonly promptIncludedSources: readonly RunSourceClientRecord[];
+  readonly citedSources: readonly RunSourceClientRecord[];
+}
+
+/** Server-created idle-session compaction acknowledgement. */
+export interface SessionCompactionResponse {
+  readonly checkpointId: string;
+  readonly status: 'compacted';
+  readonly coveredThroughEventSeq: number;
+  readonly compactionRevision: number;
+}
+
 /** Dependencies for public control-plane routes. */
 export interface PublicRouteDependencies {
   readonly runStore: RunStore & {
@@ -102,7 +198,12 @@ export interface PublicRouteDependencies {
       timeoutMs: number,
     ) => Promise<void>;
   };
-  readonly sessionStore: SessionStore;
+  readonly sessionStore: SessionStore & {
+    readonly appendIdleCompactionCheckpoint?: (
+      key: SessionKey,
+      checkpoint: SessionCompactionCheckpoint,
+    ) => Promise<'compacted' | 'conflict'>;
+  };
   readonly revisionStore: RevisionCatalogStore;
   readonly temporal: TemporalRunGateway;
   readonly controlPlaneStore: PostgresControlPlaneStore;
@@ -151,6 +252,54 @@ export interface PublicRouteDependencies {
     eventType: string,
     payload: Readonly<Record<string, unknown>>,
   ) => Promise<void>;
+  readonly sourceProvenance?: Pick<
+    PostgresRunSourceProvenanceStore,
+    'list' | 'recordAvailable' | 'transition' | 'exclude'
+  >;
+  readonly grounding?: Pick<GroundingService, 'build'>;
+  readonly groundingLoader?: (
+    request: express.Request,
+    tenantId: string,
+    runId: string,
+    source: GroundingSourceRequest,
+  ) => Promise<GroundingLoadedSource>;
+  readonly mentionResolver?: {
+    resolve(input: {
+      readonly tenantId: string;
+      readonly principalId: string;
+      readonly reference: string;
+      readonly kind: 'catalog' | 'techdocs';
+    }, request: express.Request): Promise<Readonly<{
+      readonly id: string;
+      readonly title: string;
+      readonly summary?: string;
+    }> | undefined>;
+  };
+  readonly suggestionProvider?: {
+    budgetAvailable(input: {
+      readonly tenantId: string;
+      readonly principalId: string;
+      readonly runId: string;
+    }): boolean | Promise<boolean>;
+    suggest(input: {
+      readonly tenantId: string;
+      readonly principalId: string;
+      readonly runId: string;
+    }): Promise<readonly {
+      readonly id: string;
+      readonly prompt: string;
+      readonly kind?: string;
+    }[]>;
+  };
+  readonly voiceControl?: Pick<TemporalRunGateway, 'bridgeVoiceControl'>;
+  readonly sessionSummarizer?: {
+    summarize(input: {
+      readonly tenantId: string;
+      readonly sessionKey: string;
+      readonly coveredThroughEventSeq: number;
+      readonly transcript: readonly SessionTranscriptEntry[];
+    }): Promise<unknown>;
+  };
   readonly logger?: LoggerLike;
 }
 
@@ -270,6 +419,22 @@ async function requireOwnedRun(
     run.applicationOwned.principalRef !== principalIdOf(ingress)
   ) {
     throw new PlatformError('FORBIDDEN');
+  }
+  return run;
+}
+
+async function requireAntiProbingOwnedRun(
+  deps: PublicRouteDependencies,
+  ingress: ResolvedIngress,
+  runId: string,
+): Promise<RunRecord> {
+  const run = await deps.runStore.getRun?.(ingress.tenantRef, runId);
+  if (
+    run === undefined ||
+    run.applicationOwned.tenantRef !== ingress.tenantRef ||
+    run.applicationOwned.principalRef !== principalIdOf(ingress)
+  ) {
+    throw new PlatformError('NOT_FOUND');
   }
   return run;
 }
@@ -436,6 +601,130 @@ function rejectRoutePrototypeKeys(value: unknown): void {
   }
 }
 
+function assertBoundedJsonBody(
+  body: unknown,
+  maxBytes: number,
+): asserts body is Record<string, unknown> {
+  if (
+    !isRecord(body) ||
+    Buffer.byteLength(JSON.stringify(body), 'utf8') > maxBytes
+  ) {
+    throw new PlatformError('VALIDATION_FAILED');
+  }
+  rejectRoutePrototypeKeys(body);
+}
+
+function rejectRawMediaFields(value: unknown): void {
+  const stack: unknown[] = [value];
+  const seen = new Set<unknown>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null || seen.has(current)) continue;
+    seen.add(current);
+    for (const [key, child] of Object.entries(current as Record<string, unknown>)) {
+      if (/(?:audio|media|wav|pcm|opus|mp3|base64|blob|dataurl|payloadurl)/i.test(key)) {
+        throw new PlatformError('VALIDATION_FAILED', {
+          params: { field: 'rawMedia' },
+        });
+      }
+      if (
+        typeof child === 'string' &&
+        (
+          /^data:audio\//i.test(child) ||
+          child.length > 512 && /^[A-Za-z0-9+/]+={0,2}$/.test(child)
+        )
+      ) {
+        throw new PlatformError('VALIDATION_FAILED', {
+          params: { field: 'rawMedia' },
+        });
+      }
+      stack.push(child);
+    }
+  }
+}
+
+function publicSourceRecord(record: RunSourceProvenanceRecord): RunSourceClientRecord {
+  return Object.freeze({
+    sourceId: record.sourceId,
+    sourceRevision: record.sourceRevision,
+    sourceKind: record.sourceKind,
+    stage: record.stage,
+    state: record.excluded ? 'excluded' : 'included',
+    exclusionReason: record.exclusionReason ?? null,
+    omissionReason: record.exclusionReason ?? null,
+    stageRevision: record.stageRevision,
+  });
+}
+
+function groundingFailure(error: unknown): PlatformError {
+  if (error instanceof PlatformError) return error;
+  if (error instanceof TypeError || error instanceof RangeError) {
+    return new PlatformError('VALIDATION_FAILED');
+  }
+  if (
+    error instanceof Error &&
+    /Required grounding source|Complete grounding evidence is required/.test(error.message)
+  ) {
+    return new PlatformError('DEPENDENCY_UNAVAILABLE');
+  }
+  throw error;
+}
+
+async function persistGroundingProvenance(
+  store: NonNullable<PublicRouteDependencies['sourceProvenance']>,
+  ingress: ResolvedIngress,
+  request: GroundingContextRequest,
+  context: Awaited<ReturnType<GroundingService['build']>>,
+): Promise<void> {
+  const stages = ['available', 'selected', 'retrieved', 'included', 'cited'] as const;
+  for (const source of request.sources) {
+    const record = await store.recordAvailable({
+      tenantId: request.tenantId,
+      runId: request.runId,
+      sourceId: source.sourceId,
+      sourceRevision: source.sourceRevision,
+      sourceKind: source.kind,
+      authorizationFilterMarker: principalIdOf(ingress),
+    });
+    if (record.revoked) continue;
+    const included = context.provenance.some(candidate =>
+      candidate.sourceId === source.sourceId &&
+      candidate.sourceRevision === source.sourceRevision
+    );
+    if (!included) {
+      const omission = context.omissions.find(
+        candidate => candidate.sourceId === source.sourceId,
+      );
+      const excluded = await store.exclude(
+        request.tenantId,
+        request.runId,
+        source.sourceId,
+        source.sourceRevision,
+        `grounding_${omission?.reason ?? 'unavailable'}`,
+      );
+      if (!excluded) throw new PlatformError('CONFLICT');
+      continue;
+    }
+    let currentStage = record.stage;
+    let expectedStageRevision = record.stageRevision;
+    for (const stage of ['selected', 'retrieved', 'included'] as const) {
+      if (stages.indexOf(currentStage) >= stages.indexOf(stage)) continue;
+      const transitioned = await store.transition({
+        tenantId: request.tenantId,
+        runId: request.runId,
+        sourceId: source.sourceId,
+        sourceRevision: source.sourceRevision,
+        expectedStageRevision,
+        stage,
+      });
+      if (transitioned === 'not_found') throw new PlatformError('NOT_FOUND');
+      if (transitioned !== 'advanced') throw new PlatformError('CONFLICT');
+      currentStage = stage;
+      expectedStageRevision += 1;
+    }
+  }
+}
+
 function sessionKeyFrom(
   ingress: ResolvedIngress,
   input: unknown,
@@ -548,6 +837,7 @@ async function waitForSseDrain(
 /** Creates the public REST and SSE routes for Layer 1. */
 export function createPublicRouter(deps: PublicRouteDependencies): express.Router {
   const router = express.Router();
+  const responseRedaction = new RedactionEngine();
   const cursorSecret = deps.cursorSecret ?? randomUUID();
   const sseSubscriberCap = Math.min(
     100,
@@ -822,6 +1112,9 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       status: 'ready',
       critical: { database: 'ready', temporal: 'ready', policy: 'ready' },
       optional: { provider: 'degraded_optional', collector: 'degraded_optional' },
+      compliancePosture: 'Designed-For Regulated Deployments',
+      complianceDisclaimer:
+        'Design posture only; this service is not a certification or compliance attestation.',
     });
   });
 
@@ -1119,6 +1412,97 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
     res.locals['runId'] = req.params.runId;
     res.json(await requireOwnedRun(deps, ingress, req.params.runId));
+  });
+
+  router.get('/runs/:runId/sources', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
+    await requireOwnedRun(deps, ingress, req.params.runId);
+    if (!deps.sourceProvenance) {
+      throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+    }
+    res.locals['runId'] = req.params.runId;
+    const records = (await deps.sourceProvenance.list(
+      ingress.tenantRef,
+      req.params.runId,
+      500,
+    )).filter(record =>
+      !record.revoked &&
+      record.tenantId === ingress.tenantRef &&
+      record.runId === req.params.runId &&
+      record.authorizationFilterMarker === principalIdOf(ingress)
+    );
+    const stageAtLeast = (
+      minimum: RunSourceProvenanceRecord['stage'],
+    ): readonly RunSourceProvenanceRecord[] => {
+      const order = ['available', 'selected', 'retrieved', 'included', 'cited'];
+      return records.filter(record =>
+        order.indexOf(record.stage) >= order.indexOf(minimum)
+      );
+    };
+    const response: RunSourcesResponse = {
+      availableSources: records.map(publicSourceRecord),
+      selectedSources: stageAtLeast('selected').map(publicSourceRecord),
+      retrievedSources: stageAtLeast('retrieved').map(publicSourceRecord),
+      promptIncludedSources: stageAtLeast('included').map(publicSourceRecord),
+      citedSources: stageAtLeast('cited').map(publicSourceRecord),
+    };
+    res.json(response);
+  });
+
+  router.post('/runs/:runId/context/ground', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.contextGround);
+    await requireOwnedRun(deps, ingress, req.params.runId);
+    res.locals['runId'] = req.params.runId;
+    assertBoundedJsonBody(req.body, 64 * 1024);
+    if (
+      containsCallerIdentity(req.body) ||
+      ['tenantId', 'tenantRef', 'runId', 'principalId'].some(key =>
+        Object.hasOwn(req.body, key)
+      )
+    ) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    try {
+      assertCredentialFreePayload(req.body, 'grounding request');
+    } catch {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const grounding = deps.grounding ?? (
+      deps.groundingLoader
+        ? new GroundingService((tenantId, runId, source) =>
+            deps.groundingLoader!(req, tenantId, runId, source)
+          )
+        : undefined
+    );
+    if (!grounding) throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+    const request = {
+      ...req.body,
+      tenantId: ingress.tenantRef,
+      runId: req.params.runId,
+    } as unknown as GroundingContextRequest;
+    let context;
+    try {
+      context = await grounding.build(request);
+    } catch (error) {
+      throw groundingFailure(error);
+    }
+    if (deps.sourceProvenance) {
+      await persistGroundingProvenance(
+        deps.sourceProvenance,
+        ingress,
+        request,
+        context,
+      );
+      deps.logger?.info('run grounding provenance persisted', {
+        tenantId: ingress.tenantRef,
+        principalId: principalIdOf(ingress),
+        runId: request.runId,
+        sourceCount: request.sources.length,
+      });
+    }
+    res.json(context);
   });
 
   router.get('/runs/:runId/effective-config', async (req, res) => {
@@ -1503,6 +1887,82 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     });
   });
 
+  router.get('/runs/:runId/follow-up-suggestions', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.followUpSuggestionsRead);
+    await requireOwnedRun(deps, ingress, req.params.runId);
+    res.locals['runId'] = req.params.runId;
+    const input = {
+      tenantId: ingress.tenantRef,
+      principalId: principalIdOf(ingress),
+      runId: req.params.runId,
+    };
+    if (!deps.suggestionProvider) {
+      res.json({ items: [], status: 'unavailable' });
+      return;
+    }
+    if (!await deps.suggestionProvider.budgetAvailable(input)) {
+      res.json({ items: [], status: 'budget_exhausted' });
+      return;
+    }
+    const suggestions = await deps.suggestionProvider.suggest(input);
+    res.json({
+      status: 'available',
+      items: suggestions.slice(0, 8).map(suggestion => ({
+        id: suggestion.id,
+        ...(suggestion.kind === undefined ? {} : { kind: suggestion.kind }),
+        prompt: responseRedaction.redact(suggestion.prompt).value,
+      })),
+    });
+  });
+
+  router.post('/mentions/resolve', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
+    assertBoundedJsonBody(req.body, 16 * 1024);
+    try {
+      assertCredentialFreePayload(req.body, 'mention resolution request');
+    } catch {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const reference = safeString(req.body['reference'], 'reference');
+    if (reference.length > 512) throw new PlatformError('VALIDATION_FAILED');
+    if (reference.startsWith('run:')) {
+      const runId = reference.slice(4).trim();
+      if (!runId) throw new PlatformError('NOT_FOUND');
+      const run = await requireAntiProbingOwnedRun(deps, ingress, runId);
+      res.json({
+        kind: 'run',
+        reference,
+        runId: run.applicationOwned.runId,
+        status: run.temporalProjection.status,
+      });
+      return;
+    }
+    const separator = reference.indexOf(':');
+    const kind = separator < 0 ? '' : reference.slice(0, separator);
+    if (kind !== 'catalog' && kind !== 'techdocs') {
+      throw new PlatformError('NOT_FOUND');
+    }
+    if (!deps.mentionResolver) throw new PlatformError('NOT_FOUND');
+    const resolved = await deps.mentionResolver.resolve({
+      tenantId: ingress.tenantRef,
+      principalId: principalIdOf(ingress),
+      kind,
+      reference: reference.slice(separator + 1),
+    }, req);
+    if (!resolved) throw new PlatformError('NOT_FOUND');
+    res.json({
+      kind,
+      reference,
+      id: resolved.id,
+      title: resolved.title,
+      ...(resolved.summary === undefined
+        ? {}
+        : { summary: responseRedaction.redact(resolved.summary).value }),
+    });
+  });
+
   router.get('/runs/:runId/reconcile', async (req, res) => {
     const ingress = await resolveAuthenticatedIngress(deps, req);
     await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
@@ -1770,6 +2230,84 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     });
     if (result === 'conflict') throw new PlatformError('CONFLICT');
     res.status(202).json({ followupId, status: result, activeRunId: session.activeRunId });
+  });
+
+  router.post('/sessions/:sessionId/compact', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.sessionWrite);
+    assertBoundedJsonBody(req.body, 32 * 1024);
+    if (Object.hasOwn(req.body, 'summary') || containsCallerIdentity(req.body)) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const key = sessionKeyFrom(ingress, req.body, req.params.sessionId);
+    const expectedCompactionRevision = req.body['expectedCompactionRevision'];
+    const coveredThroughEventSeq = req.body['coveredThroughEventSeq'];
+    if (
+      !Number.isSafeInteger(expectedCompactionRevision) ||
+      Number(expectedCompactionRevision) < 0 ||
+      !Number.isSafeInteger(coveredThroughEventSeq) ||
+      Number(coveredThroughEventSeq) < 0
+    ) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const checkpointId = req.body['checkpointId'] === undefined
+      ? randomUUID()
+      : safeString(req.body['checkpointId'], 'checkpointId');
+    if (checkpointId.length > 200) throw new PlatformError('VALIDATION_FAILED');
+    if (deps.auditAction) {
+      await deps.auditAction(ingress, 'session.compaction_attempted', {
+        sessionId: req.params.sessionId,
+        expectedCompactionRevision,
+        coveredThroughEventSeq,
+      });
+    }
+    const session = await deps.sessionStore.get(key);
+    if (!session) throw new PlatformError('NOT_FOUND');
+    if (session.status !== 'idle') throw new PlatformError('CONFLICT');
+    if (
+      !deps.sessionSummarizer ||
+      !deps.sessionStore.appendIdleCompactionCheckpoint
+    ) {
+      throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+    }
+    const transcript = await deps.sessionStore.listTranscript(
+      key,
+      typeof req.body['branch'] === 'string' ? req.body['branch'] : 'main',
+    );
+    const covered = transcript.filter(
+      entry => entry.sequence <= Number(coveredThroughEventSeq),
+    );
+    const summary = await deps.sessionSummarizer.summarize({
+      tenantId: ingress.tenantRef,
+      sessionKey: encodeSessionKey(key),
+      coveredThroughEventSeq: Number(coveredThroughEventSeq),
+      transcript: covered,
+    });
+    const outcome = await deps.sessionStore.appendIdleCompactionCheckpoint(key, {
+      tenantRef: ingress.tenantRef,
+      sessionKey: encodeSessionKey(key),
+      checkpointId,
+      schemaVersion: 1,
+      coveredThroughEventSeq: Number(coveredThroughEventSeq),
+      expectedCompactionRevision: Number(expectedCompactionRevision),
+      summary,
+      sourceEntryRefs: covered.map(entry => entry.entryId),
+      createdAt: new Date().toISOString(),
+    });
+    if (outcome !== 'compacted') throw new PlatformError('CONFLICT');
+    deps.logger?.info('session compaction recorded', {
+      tenantId: ingress.tenantRef,
+      principalId: principalIdOf(ingress),
+      sessionId: req.params.sessionId,
+      checkpointId,
+    });
+    const response: SessionCompactionResponse = {
+      checkpointId,
+      status: 'compacted',
+      coveredThroughEventSeq: Number(coveredThroughEventSeq),
+      compactionRevision: Number(expectedCompactionRevision) + 1,
+    };
+    res.status(201).json(response);
   });
 
   router.get('/schedules', async (req, res) => {
@@ -2139,6 +2677,118 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     res.json({ ...result, tenantId: ingress.tenantRef, principal, runId: req.params.runId, turnId, vote });
   });
 
+  router.post('/runs/:runId/notifications', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.notificationDispatch);
+    await requireOwnedRun(deps, ingress, req.params.runId);
+    assertBoundedJsonBody(req.body, 8 * 1024);
+    if (
+      ['payload', 'actionToken', 'token', 'recipientPayload'].some(key =>
+        Object.hasOwn(req.body, key)
+      )
+    ) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    try {
+      assertCredentialFreePayload(req.body, 'notification dispatch');
+    } catch {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const principal = principalIdOf(ingress);
+    if (
+      req.body['recipientPrincipalId'] !== undefined &&
+      safeString(req.body['recipientPrincipalId'], 'recipientPrincipalId') !== principal
+    ) {
+      throw new PlatformError('NOT_FOUND');
+    }
+    const notificationId = randomUUID();
+    const created = await deps.controlPlaneStore.createNotificationDispatch({
+      tenantId: ingress.tenantRef,
+      notificationId,
+      runId: req.params.runId,
+      recipientPrincipalId: principal,
+      channel: 'in_app',
+      deepLink: {
+        route: `/runs/${encodeURIComponent(req.params.runId)}`,
+        label: 'Open run',
+        runId: req.params.runId,
+      },
+    });
+    if (created === 'conflict') throw new PlatformError('CONFLICT');
+    if (!await deps.controlPlaneStore.markNotificationStatus({
+      tenantId: ingress.tenantRef,
+      notificationId,
+      recipientPrincipalId: principal,
+      status: 'dispatched',
+    })) {
+      throw new PlatformError('CONFLICT');
+    }
+    deps.logger?.info('run notification dispatched', {
+      tenantId: ingress.tenantRef,
+      principalId: principal,
+      runId: req.params.runId,
+      notificationId,
+    });
+    res.status(201).json({
+      notificationId,
+      runId: req.params.runId,
+      status: 'dispatched',
+    });
+  });
+
+  router.get('/notifications', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.notificationRead);
+    const notifications = await deps.controlPlaneStore.listNotificationDispatches(
+      ingress.tenantRef,
+      principalIdOf(ingress),
+      100,
+    );
+    res.json({
+      items: notifications.map(notification => ({
+        notificationId: notification.notificationId,
+        runId: notification.runId,
+        status: notification.deliveryStatus,
+        route: notification.deepLink.route,
+        createdAt: notification.createdAt,
+        updatedAt: notification.updatedAt,
+      })),
+    });
+  });
+
+  router.get('/notifications/:notificationId/open', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.notificationRead);
+    const principal = principalIdOf(ingress);
+    const notification = (await deps.controlPlaneStore.listNotificationDispatches(
+      ingress.tenantRef,
+      principal,
+      500,
+    )).find(candidate => candidate.notificationId === req.params.notificationId);
+    if (!notification) throw new PlatformError('NOT_FOUND');
+    await requireAntiProbingOwnedRun(deps, ingress, notification.runId);
+    if (
+      !await deps.controlPlaneStore.markNotificationStatus({
+        tenantId: ingress.tenantRef,
+        notificationId: notification.notificationId,
+        recipientPrincipalId: principal,
+        status: 'read',
+      })
+    ) {
+      throw new PlatformError('NOT_FOUND');
+    }
+    deps.logger?.info('notification opened', {
+      tenantId: ingress.tenantRef,
+      principalId: principal,
+      runId: notification.runId,
+      notificationId: notification.notificationId,
+    });
+    res.json({
+      runId: notification.runId,
+      route: notification.deepLink.route,
+    });
+  });
+
   router.get('/goals', async (req, res) => {
     const ingress = await resolveAuthenticatedIngress(deps, req);
     await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
@@ -2147,8 +2797,190 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
 
   router.get('/voice/status', async (req, res) => {
     await resolveAuthenticatedIngress(deps, req);
-    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
-    res.json({ adapterAvailable: false, supported: false, state: 'disabled' });
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.voiceControl);
+    const enabled = deps.voiceControl !== undefined;
+    const response: VoiceStatusResponse = {
+      adapterAvailable: enabled,
+      supported: enabled,
+      state: enabled ? 'ready' : 'disabled',
+    };
+    res.json(response);
+  });
+
+  router.post('/voice/sessions', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.voiceControl);
+    if (!deps.voiceControl) throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+    assertBoundedJsonBody(req.body, 16 * 1024);
+    rejectRawMediaFields(req.body);
+    try {
+      assertCredentialFreePayload(req.body, 'voice handshake');
+    } catch {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const runId = safeString(req.body['runId'], 'runId');
+    await requireAntiProbingOwnedRun(deps, ingress, runId);
+    const metadata = req.body['metadata'] ?? {};
+    if (
+      !isRecord(metadata) ||
+      Buffer.byteLength(JSON.stringify(metadata), 'utf8') > 4 * 1024
+    ) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const voiceSessionId = randomUUID();
+    const voiceSession = await deps.controlPlaneStore.createVoiceSession({
+      tenantId: ingress.tenantRef,
+      voiceSessionId,
+      runId,
+      principalId: principalIdOf(ingress),
+      metadata: {
+        ...metadata,
+        handshake: 'metadata-only',
+      },
+    });
+    deps.logger?.info('voice session created', {
+      tenantId: ingress.tenantRef,
+      principalId: principalIdOf(ingress),
+      runId,
+      voiceSessionId,
+    });
+    const response: VoiceSessionResponse = {
+      voiceSessionId: voiceSession.voiceSessionId,
+      runId: voiceSession.runId,
+      status: voiceSession.status,
+      controlRevision: voiceSession.controlRevision,
+      metadata: voiceSession.metadata,
+    };
+    res.status(201).json(response);
+  });
+
+  router.post('/voice/sessions/:voiceSessionId/control', async (req, res) => {
+    const ingress = await resolveAuthenticatedIngress(deps, req);
+    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.voiceControl);
+    if (!deps.voiceControl) throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+    assertBoundedJsonBody(req.body, 8 * 1024);
+    rejectRawMediaFields(req.body);
+    try {
+      assertCredentialFreePayload(req.body, 'voice control');
+    } catch {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const voiceSession = await deps.controlPlaneStore.getVoiceSession(
+      ingress.tenantRef,
+      req.params.voiceSessionId,
+    );
+    const principal = principalIdOf(ingress);
+    if (
+      !voiceSession ||
+      voiceSession.principalId !== principal
+    ) {
+      throw new PlatformError('NOT_FOUND');
+    }
+    const run = await requireAntiProbingOwnedRun(
+      deps,
+      ingress,
+      voiceSession.runId,
+    );
+    const action = req.body['action'];
+    if (action !== 'steer' && action !== 'abort') {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const expectedRevision = req.body['expectedRevision'];
+    if (
+      !Number.isSafeInteger(expectedRevision) ||
+      Number(expectedRevision) < 0
+    ) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    if (action === 'abort' && Object.hasOwn(req.body, 'text')) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const rawText = action === 'steer'
+      ? safeString(req.body['text'], 'text')
+      : '';
+    if (Buffer.byteLength(rawText, 'utf8') > 2 * 1024) {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const redactedText = responseRedaction.redact(rawText).value;
+    if (typeof redactedText !== 'string') {
+      throw new PlatformError('VALIDATION_FAILED');
+    }
+    const voicePayloadDigest = createHash('sha256')
+      .update(redactedText)
+      .digest('hex');
+    const signalId = req.body['signalId'] === undefined
+      ? randomUUID()
+      : safeString(req.body['signalId'], 'signalId');
+    if (signalId.length > 200) throw new PlatformError('VALIDATION_FAILED');
+    const recorded = await deps.controlPlaneStore.recordVoiceControlSignal({
+      tenantId: ingress.tenantRef,
+      voiceSessionId: voiceSession.voiceSessionId,
+      signalId,
+      signal: action,
+      expectedControlRevision: Number(expectedRevision),
+      issuedBy: principal,
+      payloadDigest: voicePayloadDigest,
+    });
+    if (recorded === 'conflict') throw new PlatformError('CONFLICT');
+    const prior = recorded === 'replayed'
+      ? (await deps.controlPlaneStore.listVoiceControlSignals(
+          ingress.tenantRef,
+          voiceSession.voiceSessionId,
+          500,
+        )).find(signal => signal.signalId === signalId)
+      : undefined;
+    if (prior?.deliveryStatus === 'delivered') {
+      res.json({
+        voiceSessionId: voiceSession.voiceSessionId,
+        signalId,
+        signal: action,
+        status: 'replayed',
+        controlRevision: Number(expectedRevision) + 1,
+      });
+      return;
+    }
+    try {
+      await deps.voiceControl.bridgeVoiceControl({
+        workflowId: deriveWorkflowId(
+          ingress.tenantRef,
+          run.applicationOwned.admissionIdempotencyKey,
+        ),
+        voiceSessionId: voiceSession.voiceSessionId,
+        intent: action,
+        transcriptDigest: voicePayloadDigest,
+      });
+    } catch {
+      await deps.controlPlaneStore.markVoiceControlSignalStatus({
+        tenantId: ingress.tenantRef,
+        voiceSessionId: voiceSession.voiceSessionId,
+        signalId,
+        status: 'failed',
+        failureReason: 'temporal_delivery_failed',
+      });
+      throw new PlatformError('UPSTREAM_UNAVAILABLE');
+    }
+    if (!await deps.controlPlaneStore.markVoiceControlSignalStatus({
+      tenantId: ingress.tenantRef,
+      voiceSessionId: voiceSession.voiceSessionId,
+      signalId,
+      status: 'delivered',
+    })) {
+      throw new PlatformError('CONFLICT');
+    }
+    deps.logger?.info('voice control signal recorded', {
+      tenantId: ingress.tenantRef,
+      principalId: principal,
+      runId: run.applicationOwned.runId,
+      voiceSessionId: voiceSession.voiceSessionId,
+      signal: action,
+    });
+    res.json({
+      voiceSessionId: voiceSession.voiceSessionId,
+      signalId,
+      signal: action,
+      status: recorded,
+      controlRevision: Number(expectedRevision) + 1,
+    });
   });
 
   router.post('/policy/recovery', async (req, res) => {

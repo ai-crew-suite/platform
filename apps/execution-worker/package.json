@@ -14,6 +14,7 @@
     "@ai-crew-suite/memory-adapter": "workspace:*",
     "@ai-crew-suite/model-adapter": "workspace:*",
     "@ai-crew-suite/reasoning-core": "workspace:*",
+    "@ai-crew-suite/storage-postgres": "workspace:*",
     "@ai-crew-suite/temporal-adapter": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*",
     "@opentelemetry/api": "^1.9.0",
@@ -25,7 +26,11 @@
     "@opentelemetry/semantic-conventions": "^1.38.0",
     "@temporalio/activity": "1.28.0",
     "@temporalio/common": "1.12.0",
-    "@temporalio/worker": "1.12.0"
+    "@temporalio/worker": "1.12.0",
+    "pg": "catalog:prod"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",

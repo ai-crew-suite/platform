@@ -271,7 +271,7 @@ export class GovernedMem0Gateway {
     this.assertScope(scope);
     return inTenantTransaction(this.pool, scope.tenantId, async client => {
       const record = await client.query(
-        `SELECT candidate_id FROM public.memory_candidates
+        `SELECT candidate_id, revision FROM public.memory_candidates
          WHERE tenant_id = $1 AND scope_key = $2 AND candidate_id = $3
          FOR UPDATE`,
         [scope.tenantId, this.scopeKey(scope), memoryId],
@@ -295,6 +295,14 @@ export class GovernedMem0Gateway {
         return 'held_exception';
       }
       await client.query(
+        `INSERT INTO public.memory_erasure_tombstones (
+           tenant_id, candidate_id, revision
+         ) VALUES ($1, $2, $3)
+         ON CONFLICT (tenant_id, candidate_id) DO UPDATE
+           SET revision = EXCLUDED.revision, erased_at_utc = clock_timestamp()`,
+        [scope.tenantId, memoryId, Number(record.rows[0]?.['revision'] ?? 0) + 1],
+      );
+      await client.query(
         `UPDATE public.memory_candidates
          SET status = 'pending_deletion', revision = revision + 1,
              remote_status = 'pending', updated_at_utc = clock_timestamp()
@@ -309,6 +317,17 @@ export class GovernedMem0Gateway {
       await client.query(
         `DELETE FROM public.history_search
          WHERE tenant_id = $1 AND search_id = $2`,
+        [scope.tenantId, memoryId],
+      );
+      await client.query(
+        `INSERT INTO public.memory_erasure_tombstones (
+           tenant_id, candidate_id, revision
+         ) VALUES ($1, $2, (
+           SELECT revision FROM public.memory_candidates
+           WHERE tenant_id = $1 AND candidate_id = $2
+         ))
+         ON CONFLICT (tenant_id, candidate_id) DO UPDATE
+           SET revision = EXCLUDED.revision, erased_at_utc = clock_timestamp()`,
         [scope.tenantId, memoryId],
       );
       await client.query(

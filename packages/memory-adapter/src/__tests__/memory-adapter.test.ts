@@ -22,7 +22,12 @@ import {
   GovernedMem0Gateway,
   PgVectorStore,
   RedactionEngine,
+  RedisEphemeralCache,
   RetrievalOutputInspector,
+  GroundingService,
+  CanonicalMemoryRebuildOrchestrator,
+  isCanonicalMemoryRebuildEligible,
+  validateMemoryEmbeddingProfile,
 } from '../index.js';
 
 interface PgModule {
@@ -59,6 +64,200 @@ describe('W05 redaction boundaries', () => {
   it('wraps retrieved text in provenance', () => {
     const inspector = new RetrievalOutputInspector(new RedactionEngine());
     expect(inspector.inspect('doc-1', 'v1', 'safe text').projectionVersion).toBe(1);
+  });
+});
+
+describe('Track 5 ephemeral cache and grounding', () => {
+  it('falls back to the authoritative loader during Redis outages', async () => {
+    const cache = new RedisEphemeralCache({
+      async get() {
+        throw new Error('redis unavailable');
+      },
+      async set() {
+        throw new Error('redis unavailable');
+      },
+    }, 30);
+    let loads = 0;
+    await expect(cache.getOrLoadJson(
+      'tenant-a',
+      'read-projection',
+      'source-1',
+      async () => {
+        loads += 1;
+        return { authoritative: true };
+      },
+    )).resolves.toEqual({ authoritative: true });
+    expect(loads).toBe(1);
+  });
+
+  it('namespaces tenants and always supplies a mandatory TTL', async () => {
+    const writes: Array<{ key: string; options: { EX: number } }> = [];
+    const cache = new RedisEphemeralCache({
+      async get() {
+        return null;
+      },
+      async set(key, _value, options) {
+        writes.push({ key, options });
+        return 'OK';
+      },
+    }, 17);
+    await cache.getOrLoad('tenant-a', 'read-projection', 'key', async () => 'value');
+    await cache.getOrLoad('tenant-b', 'read-projection', 'key', async () => 'value');
+    expect(writes).toHaveLength(2);
+    expect(writes[0]?.key).not.toBe(writes[1]?.key);
+    expect(writes.every(write => write.options.EX === 17)).toBe(true);
+    expect(() => new RedisEphemeralCache({
+      async get() { return null; },
+      async set() { return 'OK'; },
+    }, 0)).toThrow('requires');
+  });
+
+  it('fails required grounding and discloses optional degradation', async () => {
+    const grounding = new GroundingService(async (_tenant, _run, source) =>
+      source.kind === 'catalog'
+        ? { available: true, text: 'catalog grounded text', attachmentsLoaded: 1 }
+        : { available: false });
+    await expect(grounding.build({
+      tenantId: 'tenant-a',
+      runId: 'run-1',
+      turnId: 'turn-1',
+      totalBudgetChars: 50,
+      sources: [{
+        sourceId: 'catalog-1',
+        sourceRevision: 'v1',
+        kind: 'catalog',
+        required: false,
+        maxChars: 50,
+        expectedAttachmentCount: 1,
+      }, {
+        sourceId: 'docs-1',
+        sourceRevision: 'v1',
+        kind: 'techdocs',
+        required: false,
+        maxChars: 10,
+      }],
+    })).resolves.toEqual(expect.objectContaining({
+      degradation: 'partial_degraded',
+      omissions: [expect.objectContaining({
+        sourceId: 'docs-1',
+        reason: 'unavailable',
+      })],
+      attachmentCompleteness: { complete: true, expected: 1, loaded: 1 },
+    }));
+
+    await expect(grounding.build({
+      tenantId: 'tenant-a',
+      runId: 'run-1',
+      turnId: 'turn-1',
+      totalBudgetChars: 5,
+      sources: [{
+        sourceId: 'docs-1',
+        sourceRevision: 'v1',
+        kind: 'techdocs',
+        required: true,
+        maxChars: 5,
+      }],
+    })).rejects.toThrow('unavailable');
+  });
+
+  it('rejects invalid profiles and incompatible rebuild profiles before embedding', async () => {
+    expect(() => validateMemoryEmbeddingProfile({ name: '', dimensions: 3 }))
+      .toThrow('Invalid canonical memory embedding profile');
+    const incompatiblePool = {
+      async connect() {
+        return {
+          release() {},
+          async query<Row extends Record<string, unknown>>(text: string) {
+            if (text.includes('SELECT profile_name, dimensions')) {
+              return {
+                rows: [{
+                  profile_name: 'other-model',
+                  dimensions: 9,
+                }] as unknown as Row[],
+                rowCount: 1,
+              };
+            }
+            return { rows: [] as Row[], rowCount: 0 };
+          },
+        };
+      },
+      async query<Row extends Record<string, unknown>>() {
+        return { rows: [] as Row[], rowCount: 0 };
+      },
+    } satisfies PgPool;
+    const orchestrator = new CanonicalMemoryRebuildOrchestrator(
+      incompatiblePool,
+      { name: 'expected-model', dimensions: 3 },
+      { async embed() { throw new Error('must not embed'); } },
+    );
+    await expect(orchestrator.rebuild('tenant-a', 'memory')).rejects.toThrow(
+      'incompatible',
+    );
+  });
+
+  it('excludes erasure and index tombstones from canonical rebuild eligibility', () => {
+    expect(isCanonicalMemoryRebuildEligible({
+      status: 'promoted',
+      memoryType: 'Fact',
+      erasureTombstoned: false,
+      indexTombstoned: false,
+    })).toBe(true);
+    expect(isCanonicalMemoryRebuildEligible({
+      status: 'promoted',
+      memoryType: 'Fact',
+      erasureTombstoned: true,
+      indexTombstoned: false,
+    })).toBe(false);
+    expect(isCanonicalMemoryRebuildEligible({
+      status: 'suppressed',
+      memoryType: 'Fact',
+      erasureTombstoned: false,
+      indexTombstoned: true,
+    })).toBe(false);
+  });
+
+  it('allows a validated explicit embedding-profile migration', async () => {
+    const queries: string[] = [];
+    const migrationPool = {
+      async connect() {
+        return {
+          release() {},
+          async query<Row extends Record<string, unknown>>(
+            text: string,
+          ) {
+            queries.push(text);
+            if (text.includes('SELECT profile_name, dimensions, rebuild_status')) {
+              return {
+                rows: [{
+                  profile_name: 'old-model',
+                  dimensions: 2,
+                  rebuild_status: 'ready',
+                }] as unknown as Row[],
+                rowCount: 1,
+              };
+            }
+            if (text.includes('SELECT candidate_id, scope_key')) {
+              return { rows: [] as Row[], rowCount: 0 };
+            }
+            return { rows: [] as Row[], rowCount: 0 };
+          },
+        };
+      },
+      async query<Row extends Record<string, unknown>>() {
+        return { rows: [] as Row[], rowCount: 0 };
+      },
+    } satisfies PgPool;
+    const orchestrator = new CanonicalMemoryRebuildOrchestrator(
+      migrationPool,
+      { name: 'new-model', dimensions: 3 },
+      { async embed() { throw new Error('no candidates'); } },
+      100,
+      true,
+    );
+    await orchestrator.rebuild('tenant-a', 'memory');
+    expect(queries.some(query =>
+      query.includes('profile_name = $4, dimensions = $5')
+    )).toBe(true);
   });
 });
 

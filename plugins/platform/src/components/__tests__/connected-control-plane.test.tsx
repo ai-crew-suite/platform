@@ -23,6 +23,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import axe from 'axe-core';
 import type {
   PlatformClient,
   RunSnapshot,
@@ -66,6 +67,13 @@ describe('RunInspector live wiring', () => {
       }),
       getUsage: async () => ({ status: 'KNOWN', totalRunCost: '0.25' }),
       getRunGoals: async () => ({ items: [{ seq: 2, type: 'goal.converged' }] }),
+      getRunSources: async () => ({
+        availableSources: [],
+        selectedSources: [],
+        retrievedSources: [],
+        promptIncludedSources: [],
+        citedSources: [],
+      }),
       streamRunEvents: async function* () {
         yield {
           eventVersion: 1,
@@ -110,6 +118,13 @@ describe('RunInspector live wiring', () => {
       getEffectiveConfig: vi.fn(async () => ({})),
       getUsage: vi.fn(async () => ({})),
       getRunGoals: vi.fn(async () => ({})),
+      getRunSources: vi.fn(async () => ({
+        availableSources: [],
+        selectedSources: [],
+        retrievedSources: [],
+        promptIncludedSources: [],
+        citedSources: [],
+      })),
       streamRunEvents: async function* () {},
     } as unknown as PlatformClient;
 
@@ -188,5 +203,28 @@ describe('ControlSurfaces live wiring', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(deleteMemory).toHaveBeenCalledWith('memory-1'));
+  });
+
+  it('has no WCAG 2.2 AA axe violations in representative live state', async () => {
+    const client = {
+      getFleetHealth: async () => ({ status: 'ready' }),
+      getKillSwitch: async () => ({
+        killSwitchEnabled: false,
+        version: 1,
+      }),
+      listMemory: async () => ({ items: [] }),
+    } as unknown as PlatformClient;
+    const { container } = render(
+      <ControlSurfaces client={client} runId="run-1" locale="ar-EG" />,
+    );
+    await screen.findByRole('button', { name: 'Enable kill switch' });
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag22aa'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });

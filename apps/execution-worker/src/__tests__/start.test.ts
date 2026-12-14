@@ -43,6 +43,11 @@ describe('local execution worker bootstrap', () => {
       internalServiceToken: 'control-token',
       tokenBrokerInternalServiceToken: 'broker-token',
       telemetry: { enabled: false },
+    }), expect.objectContaining({
+      runStore: expect.anything(),
+      artifactInspection: expect.anything(),
+      grounding: expect.anything(),
+      sourceProvenance: expect.anything(),
     }));
   });
 

@@ -13,14 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @vitest-environment jsdom
 import React from 'react';
+import { cleanup, render } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import axe from 'axe-core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FollowUpSuggestions } from '../FollowUpSuggestions.js';
 import type { RunSnapshot } from '../../api/platform-client.js';
 import { RunInspector } from '../RunInspector.js';
 import { TraceLink } from '../TraceLink.js';
 import { VoiceResponse } from '../VoiceResponse.js';
+
+afterEach(() => cleanup());
 
 function findButton(node: React.ReactNode): React.ReactElement | undefined {
   for (const child of React.Children.toArray(node)) {
@@ -88,10 +93,11 @@ describe('W03 presentation contracts', () => {
       suggestions: [{ id: 's-1', label: 'Explain the result', prompt: 'Explain result 42.' }],
       enabled: true,
       budgetAvailable: true,
+      locale: 'es-MX',
       onSubmitTurn: vi.fn(),
     };
     const markup = renderToStaticMarkup(<FollowUpSuggestions {...props} />);
-    expect(markup).toContain('aria-label="Follow-up suggestions"');
+    expect(markup).toContain('aria-label="Sugerencias de seguimiento"');
     expect(markup).toContain('Explain the result');
     expect(markup).not.toContain('token');
     const suggestionTree = FollowUpSuggestions(props);
@@ -108,7 +114,7 @@ describe('W03 presentation contracts', () => {
     )).toBe('');
     expect(renderToStaticMarkup(
       <FollowUpSuggestions {...props} unavailable />,
-    )).toContain('temporarily unavailable');
+    )).toContain('no están disponibles temporalmente');
   });
 
   it('[REQ-326] keeps concise spoken output beside visual output and exposes local stop', () => {
@@ -137,5 +143,30 @@ describe('W03 presentation contracts', () => {
     expect(markup).toContain('aria-label="Spoken summary"');
     expect(markup).toContain('Full structured response');
     expect(markup).toContain('Stop speaking');
+  });
+
+  it('has no WCAG 2.2 AA axe violations for server-shaped suggestions', async () => {
+    const { container } = render(
+      <FollowUpSuggestions
+        suggestions={[{
+          id: 'suggestion-1',
+          prompt: 'Summarize the deployment result.',
+          kind: 'summary',
+        }]}
+        enabled
+        budgetAvailable
+        status="available"
+        locale="ar"
+        onSubmitTurn={vi.fn()}
+      />,
+    );
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag22aa'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });

@@ -103,6 +103,162 @@ export interface CapabilityPreflightResult {
   readonly operation: Readonly<Record<string, unknown>>;
 }
 
+/** One durable source projection; revoked records are suppressed by the server. */
+export interface RunSourceClientRecord {
+  readonly sourceId: string;
+  readonly sourceRevision: string;
+  readonly sourceKind: 'catalog' | 'techdocs' | 'artifact' | 'attachment' | 'external';
+  readonly stage: 'available' | 'selected' | 'retrieved' | 'included' | 'cited';
+  readonly state: 'excluded' | 'included';
+  readonly exclusionReason: string | null;
+  readonly omissionReason: string | null;
+  readonly stageRevision: number;
+}
+
+/** Authoritative monotonic source stages returned for an authorized run. */
+export interface RunSourcesResponse {
+  readonly availableSources: readonly RunSourceClientRecord[];
+  readonly selectedSources: readonly RunSourceClientRecord[];
+  readonly retrievedSources: readonly RunSourceClientRecord[];
+  readonly promptIncludedSources: readonly RunSourceClientRecord[];
+  readonly citedSources: readonly RunSourceClientRecord[];
+}
+
+/** Optional metadata-only projection of grounding completeness for a displayed turn. */
+export interface ContextProvenanceProjection {
+  readonly retrievalDegradation?: 'none' | 'partial_degraded';
+  readonly omissions?: readonly {
+    readonly sourceId: string;
+    readonly reason: string;
+    readonly omittedRanges: readonly {
+      readonly start: number;
+      readonly end: number;
+    }[];
+  }[];
+  readonly attachmentCompleteness?: {
+    readonly complete: boolean;
+    readonly expected: number;
+    readonly loaded: number;
+  };
+}
+
+/** Redacted suggestion with no target or execution authority. */
+export interface FollowUpSuggestionResult {
+  readonly id: string;
+  readonly prompt: string;
+  readonly kind?: string;
+}
+
+/** Availability-explicit follow-up suggestion result. */
+export interface FollowUpSuggestionsResponse {
+  readonly items: readonly FollowUpSuggestionResult[];
+  readonly status: 'available' | 'budget_exhausted' | 'unavailable';
+}
+
+/** Metadata-only resolution for an authorized mention. */
+export interface ResolvedMention {
+  readonly kind: 'run' | 'catalog' | 'techdocs';
+  readonly reference: string;
+  readonly id?: string;
+  readonly runId?: string;
+  readonly title?: string;
+  readonly summary?: string;
+  readonly status?: RunRecord['temporalProjection']['status'];
+}
+
+/** Voice capability posture without an audio delivery contract. */
+export interface VoiceStatusResponse {
+  readonly adapterAvailable: boolean;
+  readonly supported: boolean;
+  readonly state: 'ready' | 'disabled';
+}
+
+/** Metadata-only voice session projection. */
+export interface VoiceSessionResponse {
+  readonly voiceSessionId: string;
+  readonly runId: string;
+  readonly status: 'active' | 'paused' | 'ended' | 'revoked';
+  readonly controlRevision: number;
+  readonly metadata: Readonly<Record<string, unknown>>;
+}
+
+/** Optimistic voice control command; `text` is accepted only for steering. */
+export interface VoiceControlInput {
+  readonly action: 'steer' | 'abort';
+  readonly expectedRevision: number;
+  readonly signalId: string;
+  readonly text?: string;
+}
+
+/** Durable acknowledgement for an accepted voice control signal. */
+export interface VoiceControlResponse {
+  readonly voiceSessionId: string;
+  readonly signalId: string;
+  readonly signal: VoiceControlInput['action'];
+  readonly status: 'recorded' | 'replayed';
+  readonly controlRevision: number;
+}
+
+/** Relative deep-link-only notification projection. */
+export interface NotificationSummary {
+  readonly notificationId: string;
+  readonly runId: string;
+  readonly status: string;
+  readonly route: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** Notification opening result after live authorization. */
+export interface OpenedNotification {
+  readonly runId: string;
+  readonly route: string;
+}
+
+/** Server-created in-app notification acknowledgement. */
+export interface RunNotificationDispatch {
+  readonly notificationId: string;
+  readonly runId: string;
+  readonly status: 'dispatched';
+}
+
+/** Caller-supplied CAS inputs for server-generated idle-session compaction. */
+export interface SessionCompactionInput {
+  readonly expectedCompactionRevision: number;
+  readonly coveredThroughEventSeq: number;
+  readonly checkpointId?: string;
+  readonly branch?: string;
+  readonly entityRef?: string;
+  readonly channel?: string;
+  readonly threadId?: string;
+  readonly sessionId?: string;
+}
+
+/** Server-generated summary checkpoint acknowledgement. */
+export interface SessionCompactionResponse {
+  readonly checkpointId: string;
+  readonly status: 'compacted';
+  readonly coveredThroughEventSeq: number;
+  readonly compactionRevision: number;
+}
+
+/** Readiness and regulated-deployment design posture exposed at `/readyz`. */
+export interface PlatformMetadata {
+  readonly status: 'ready';
+  readonly critical: {
+    readonly database: 'ready';
+    readonly temporal: 'ready';
+    readonly policy: 'ready';
+  };
+  readonly optional: {
+    readonly provider: 'degraded_optional';
+    readonly collector: 'degraded_optional';
+  };
+  readonly compliancePosture: 'Designed-For Regulated Deployments';
+  readonly complianceDisclaimer:
+    'Design posture only; this service is not a certification or compliance attestation.';
+}
+
 /** Typed Backstage discovery/fetch dependencies used by the platform client. */
 export interface PlatformClientDependencies {
   readonly discoveryApi: {
@@ -346,6 +502,97 @@ export class PlatformClient {
     return await this.request(`/runs/${encodeURIComponent(runId)}/goals`);
   }
 
+  /** Reads authoritative source lineage and exclusions for one authorized run. */
+  public async getRunSources(runId: string): Promise<RunSourcesResponse> {
+    return await this.request(`/runs/${encodeURIComponent(runId)}/sources`);
+  }
+
+  /** Reads availability-explicit, prompt-only follow-up suggestions. */
+  public async getFollowUpSuggestions(
+    runId: string,
+  ): Promise<FollowUpSuggestionsResponse> {
+    return await this.request(
+      `/runs/${encodeURIComponent(runId)}/follow-up-suggestions`,
+    );
+  }
+
+  /** Resolves a caller-authorized mention while preserving 404 anti-probing errors. */
+  public async resolveMention(reference: string): Promise<ResolvedMention> {
+    return await this.postJson<ResolvedMention>('/mentions/resolve', { reference });
+  }
+
+  /** Reads whether metadata-only voice control is currently available. */
+  public async getVoiceStatus(): Promise<VoiceStatusResponse> {
+    return await this.request('/voice/status');
+  }
+
+  /** Creates a metadata-only voice session; raw audio is never part of the contract. */
+  public async createVoiceSession(
+    runId: string,
+    metadata: Readonly<Record<string, unknown>> = {},
+  ): Promise<VoiceSessionResponse> {
+    return await this.postJson<VoiceSessionResponse>('/voice/sessions', {
+      runId,
+      metadata,
+    });
+  }
+
+  /** Applies an optimistic metadata-only voice control action. */
+  public async controlVoiceSession(
+    sessionId: string,
+    input: VoiceControlInput,
+  ): Promise<VoiceControlResponse> {
+    return await this.postJson<VoiceControlResponse>(
+      `/voice/sessions/${encodeURIComponent(sessionId)}/control`,
+      input,
+    );
+  }
+
+  /** Lists caller-authorized in-app notifications with relative deep links only. */
+  public async listNotifications(): Promise<{
+    readonly items: readonly NotificationSummary[];
+  }> {
+    return await this.request('/notifications');
+  }
+
+  /** Opens one authorized notification and returns its relative deep link. */
+  public async openNotification(notificationId: string): Promise<OpenedNotification> {
+    return await this.request(
+      `/notifications/${encodeURIComponent(notificationId)}/open`,
+    );
+  }
+
+  /** Dispatches the server-defined in-app deep link for an authorized run. */
+  public async dispatchRunNotification(
+    runId: string,
+  ): Promise<RunNotificationDispatch> {
+    return await this.postJson<RunNotificationDispatch>(
+      `/runs/${encodeURIComponent(runId)}/notifications`,
+      {},
+    );
+  }
+
+  /** Requests server-generated compaction using caller-provided CAS inputs only. */
+  public async compactSession(
+    sessionId: string,
+    payload: SessionCompactionInput,
+  ): Promise<SessionCompactionResponse> {
+    return await this.postJson<SessionCompactionResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/compact`,
+      payload,
+    );
+  }
+
+  /** Reads public platform readiness metadata without duplicating transport logic. */
+  public async getPlatformMetadata(): Promise<PlatformMetadata> {
+    return await this.request('/readyz');
+  }
+
+  /** Reads the same canonical readiness response exposed by the backend. */
+  public async getReadiness(): Promise<PlatformMetadata> {
+    return await this.request('/readyz');
+  }
+
   /** Reads authorized schedules owned by the caller. */
   public async listSchedules(): Promise<{
     readonly items: readonly Readonly<Record<string, unknown>>[];
@@ -535,10 +782,10 @@ export class PlatformClient {
     }
   }
 
-  private async postJson(
+  private async postJson<T = Readonly<Record<string, unknown>>>(
     path: string,
-    payload: Readonly<Record<string, unknown>>,
-  ): Promise<Readonly<Record<string, unknown>>> {
+    payload: object,
+  ): Promise<T> {
     return await this.request(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

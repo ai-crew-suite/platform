@@ -124,6 +124,9 @@ export function platformErrorEnvelope(
     normalized.code === 'UPSTREAM_UNAVAILABLE' ||
     normalized.code === 'DEPENDENCY_UNAVAILABLE'
       ? 503
+      : normalized.code === 'VALIDATION_FAILED' &&
+          normalized.params['field'] === 'rawMedia'
+        ? 400
       : normalized.httpStatus;
   return {
     httpStatus,

@@ -14,12 +14,18 @@
  * limitations under the License.
  */
 import React from 'react';
+import {
+  getPlatformMessages,
+  platformLanguageDirection,
+  platformLanguageTag,
+} from '../i18n/platform-messages.js';
 
 /** A redacted prompt suggestion, with no target authority or execution token. */
 export interface FollowUpSuggestion {
   readonly id: string;
-  readonly label: string;
+  readonly label?: string;
   readonly prompt: string;
+  readonly kind?: string;
 }
 
 /** Props for rendering optional, non-executing follow-up suggestions. */
@@ -28,6 +34,10 @@ export interface FollowUpSuggestionsProps {
   readonly enabled: boolean;
   readonly budgetAvailable: boolean;
   readonly unavailable?: boolean;
+  /** Server-authoritative availability status. */
+  readonly status?: 'available' | 'budget_exhausted' | 'unavailable';
+  /** BCP 47 display locale; suggestion identifiers and prompts are not translated. */
+  readonly locale?: string;
   /** Submits the prompt through the caller's ordinary authenticated turn path. */
   readonly onSubmitTurn: (prompt: string) => void;
 }
@@ -38,23 +48,38 @@ export function FollowUpSuggestions({
   enabled,
   budgetAvailable,
   unavailable = false,
+  status = 'available',
+  locale,
   onSubmitTurn,
 }: FollowUpSuggestionsProps): JSX.Element | null {
-  if (!enabled || !budgetAvailable) return null;
-  if (unavailable) {
-    return <p role="status">Follow-up suggestions are temporarily unavailable.</p>;
+  const messages = getPlatformMessages(locale);
+  if (!enabled || !budgetAvailable || status === 'budget_exhausted') return null;
+  if (unavailable || status === 'unavailable') {
+    return (
+      <p
+        role="status"
+        dir={platformLanguageDirection(locale)}
+        lang={platformLanguageTag(locale)}
+      >
+        {messages.suggestionsUnavailable}
+      </p>
+    );
   }
   if (suggestions.length === 0) return null;
 
   return (
-    <ul aria-label="Follow-up suggestions">
+    <ul
+      aria-label={messages.followUpSuggestions}
+      dir={platformLanguageDirection(locale)}
+      lang={platformLanguageTag(locale)}
+    >
       {suggestions.map(suggestion => (
         <li key={suggestion.id}>
           <button
             type="button"
             onClick={() => onSubmitTurn(suggestion.prompt)}
           >
-            {suggestion.label}
+            <bdi>{suggestion.label ?? suggestion.prompt}</bdi>
           </button>
         </li>
       ))}

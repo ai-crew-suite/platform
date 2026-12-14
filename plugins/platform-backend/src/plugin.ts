@@ -43,6 +43,7 @@ import {
   PostgresFinOpsLedgerStore,
   PostgresRevisionCatalogStore,
   PostgresRunStore,
+  PostgresRunSourceProvenanceStore,
   PostgresSessionStore,
   EnvironmentArtifactEncryptionKeyProvider,
   PersistenceBootRegistry,
@@ -69,6 +70,7 @@ import { createPublicRouter } from './routes/public-routes.js';
 import { createInternalRouter } from './routes/internal-routes.js';
 import type { ControlPlanePermission } from './permissions.js';
 import { verifyHmacWebhook } from './auth/webhook.js';
+import { BackstageGroundingAdapter } from './backstage-grounding.js';
 
 /** Runtime store registrations exposed by the fixed Backstage store extension point. */
 export interface RuntimeStoreExtensionPoint {
@@ -110,12 +112,23 @@ export default createBackendPlugin({
       deps: {
         httpRouter: coreServices.httpRouter,
         httpAuth: coreServices.httpAuth,
+        auth: coreServices.auth,
+        discovery: coreServices.discovery,
         permissions: coreServices.permissions,
         config: coreServices.rootConfig,
         logger: coreServices.logger,
         lifecycle: coreServices.lifecycle,
       },
-      async init({ httpRouter, httpAuth, permissions, config, logger, lifecycle }) {
+      async init({
+        httpRouter,
+        httpAuth,
+        auth,
+        discovery,
+        permissions,
+        config,
+        logger,
+        lifecycle,
+      }) {
         const tenantId = config.getOptionalString('aiCrewSuite.tenantId');
         if (!tenantId?.trim()) {
           throw new Error(
@@ -183,10 +196,17 @@ export default createBackendPlugin({
         const finOpsStore = new PostgresFinOpsLedgerStore(pool);
         const approvalStore = new PostgresApprovalStore(pool);
         const controlPlaneStore = new PostgresControlPlaneStore(pool);
+        const sourceProvenance = new PostgresRunSourceProvenanceStore(pool);
+        const memoryRedaction = new MemoryRedactionEngine();
         const memory = new GovernedMem0Gateway(
           pool,
-          new MemoryRedactionEngine(),
+          memoryRedaction,
         );
+        const backstageGrounding = new BackstageGroundingAdapter({
+          auth,
+          discovery,
+          httpAuth,
+        });
         const persistenceBoot = new PersistenceBootRegistry(
           pool,
           createDefaultUpcasterRegistry(),
@@ -325,6 +345,7 @@ export default createBackendPlugin({
           temporal,
           artifactSink,
           controlPlaneStore,
+          sourceProvenance,
           approvalStore,
           memory,
           authorize,
@@ -391,7 +412,55 @@ export default createBackendPlugin({
               payload,
             }));
           },
+          groundingLoader: (request, groundingTenantId, runId, source) =>
+            backstageGrounding.load(
+              request,
+              groundingTenantId,
+              runId,
+              source,
+            ),
+          mentionResolver: {
+            resolve: async (input, request) =>
+              backstageGrounding.resolveMention(
+                request,
+                input.kind,
+                input.reference,
+              ),
+          },
+          sessionSummarizer: {
+            summarize: async input => {
+              const content = input.transcript
+                .map(entry => memoryRedaction.redact(entry.payload).value)
+                .map(value => JSON.stringify(value))
+                .join('\n')
+                .slice(0, 64 * 1024);
+              return {
+                status: 'completed',
+                text: `Session checkpoint through event ${
+                  input.coveredThroughEventSeq
+                } with ${input.transcript.length} transcript entries:\n${content}`,
+              };
+            },
+          },
+          suggestionProvider: {
+            budgetAvailable: async input => {
+              const summary = await finOpsStore.getUsageSummary(
+                input.tenantId,
+                input.runId,
+              );
+              return !summary.unknownUsage.present;
+            },
+            suggest: async input => [{
+              id: `summarize:${input.runId}`,
+              kind: 'follow-up',
+              prompt: 'Summarize the run outcome and cite only included sources.',
+            }],
+          },
           logger,
+          voiceControl:
+            config.getOptionalBoolean('aiCrewSuite.voice.controlEnabled') === true
+              ? temporal
+              : undefined,
         });
 
         const internalRouter = createInternalRouter({

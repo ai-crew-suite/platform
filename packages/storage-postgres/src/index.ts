@@ -76,6 +76,9 @@ export * from './w04.js';
 export * from './boot.js';
 export * from './security.js';
 export * from './control-plane.js';
+export * from './redis-cache.js';
+export * from './inspection.js';
+export * from './source-provenance.js';
 
 interface RunDbRow extends Record<string, unknown> {
   tenant_id: string;
@@ -169,6 +172,7 @@ async function insertArtifact(
   input: ArtifactInput,
   encryption: ArtifactEncryptionKeyProvider,
   redaction: RedactionEngine,
+  lifecycleState: 'sandbox' | 'captured' = 'captured',
 ): Promise<StoredArtifact> {
   redactForPersistence(
     redaction,
@@ -205,8 +209,8 @@ async function insertArtifact(
   await client.query(
     `INSERT INTO public.artifacts (
        tenant_id, artifact_id, run_id, sha256, byte_length, content_type,
-       inline_bytes, key_version, provenance
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+      inline_bytes, key_version, provenance, lifecycle_state
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
      ON CONFLICT (tenant_id, artifact_id) DO NOTHING`,
     [
       input.tenantRef,
@@ -222,6 +226,7 @@ async function insertArtifact(
         nonce: encrypted.nonce,
         authTag: encrypted.authTag,
       }),
+      lifecycleState,
     ],
   );
   const result = await client.query(
@@ -929,6 +934,7 @@ export class PostgresSessionStore implements SessionStore {
           if (typeof principalRef !== 'string') {
             throw new Error('Session principal is unavailable for compaction indexing');
           }
+
           await this.indexHistory(
             client,
             checkpoint.tenantRef,
@@ -946,6 +952,68 @@ export class PostgresSessionStore implements SessionStore {
         }
         throw error;
       }
+    });
+  }
+
+  /** Atomically compacts a session only while idle at the expected revision and coverage. */
+  async appendIdleCompactionCheckpoint(
+    key: SessionKey,
+    checkpoint: SessionCompactionCheckpoint,
+  ): Promise<'compacted' | 'conflict'> {
+    this.assertCompaction(checkpoint);
+    if (
+      checkpoint.sessionKey !== encodeSessionKey(key) ||
+      checkpoint.tenantRef !== key.tenantRef
+    ) {
+      return 'conflict';
+    }
+    redactForPersistence(this.redaction, checkpoint, 'manual session compaction envelope');
+    const summary = redactForPersistence(
+      this.redaction,
+      checkpoint.summary,
+      'manual session compaction',
+    );
+    const expectedSeq = checkpoint.expectedCompactionRevision + 1;
+    return inTenantTransaction(this.pool, key.tenantRef, async client => {
+      const current = await client.query<Record<string, unknown>>(
+        `SELECT status, compaction_revision,
+                COALESCE((
+                  SELECT MAX(sequence) FROM public.session_transcript_entries
+                  WHERE tenant_id = $1 AND session_key = $2
+                ), 0)::bigint AS covered_sequence
+         FROM public.sessions
+         WHERE ${sessionPredicates()}
+         FOR UPDATE`,
+        sessionScopeValues(key),
+      );
+      const row = current.rows[0];
+      if (
+        row === undefined ||
+        row['status'] !== 'idle' ||
+        Number(row['compaction_revision']) !== checkpoint.expectedCompactionRevision ||
+        Number(row['covered_sequence']) < checkpoint.coveredThroughEventSeq
+      ) {
+        return 'conflict';
+      }
+      const inserted = await client.query(
+        `INSERT INTO public.session_compactions (
+           tenant_id, session_key, compaction_seq, checkpoint_id, schema_version,
+           covered_through_event_seq, summary_json, source_entry_refs, created_at_utc
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9)
+         ON CONFLICT (tenant_id, session_key, checkpoint_id) DO NOTHING`,
+        [
+          checkpoint.tenantRef,
+          checkpoint.sessionKey,
+          expectedSeq,
+          checkpoint.checkpointId,
+          checkpoint.schemaVersion,
+          checkpoint.coveredThroughEventSeq,
+          toJson(summary),
+          toJson(checkpoint.sourceEntryRefs),
+          checkpoint.createdAt,
+        ],
+      );
+      return inserted.rowCount === 1 ? 'compacted' : 'conflict';
     });
   }
 
@@ -1186,6 +1254,27 @@ export class PostgresArtifactSink implements ArtifactSink {
   ) {}
 
   async put(input: ArtifactInput): Promise<ArtifactMetadata> {
+    await this.store(input, 'captured');
+    const published = await this.publish(
+      input.tenantRef,
+      input.runId,
+      input.sha256,
+    );
+    if (published === undefined) {
+      throw new Error('Captured artifact publication failed');
+    }
+    return published;
+  }
+
+  /** Stores a sandbox artifact that is invisible until capture and publication. */
+  async putSandbox(input: ArtifactInput): Promise<ArtifactMetadata> {
+    return this.store(input, 'sandbox');
+  }
+
+  private async store(
+    input: ArtifactInput,
+    lifecycleState: 'sandbox' | 'captured',
+  ): Promise<ArtifactMetadata> {
     if (input.bytes.byteLength > 2 * 1024 * 1024) {
       throw new RangeError('Artifact exceeds the 2 MiB hard boundary');
     }
@@ -1202,11 +1291,39 @@ export class PostgresArtifactSink implements ArtifactSink {
         input,
         this.encryption,
         this.redaction,
+        lifecycleState,
       )).metadata;
     });
   }
 
-  /** Promotes a staged artifact without mutating its immutable bytes or digest. */
+  /** Captures an explicitly sandboxed artifact for subsequent publication. */
+  async capture(
+    tenantRef: string,
+    runId: string,
+    sha256: string,
+  ): Promise<ArtifactMetadata | undefined> {
+    return inTenantTransaction(this.pool, tenantRef, async client => {
+      const result = await client.query<Record<string, unknown>>(
+        `UPDATE public.artifacts
+         SET lifecycle_state = 'captured'
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
+           AND lifecycle_state = 'sandbox'
+         RETURNING sha256, byte_length, content_type`,
+        [tenantRef, runId, sha256],
+      );
+      return result.rows[0] === undefined
+        ? undefined
+        : {
+            tenantRef,
+            runId,
+            sha256: String(result.rows[0]['sha256']),
+            byteLength: Number(result.rows[0]['byte_length']),
+            contentType: String(result.rows[0]['content_type']),
+          };
+    });
+  }
+
+  /** Publishes only a captured artifact without mutating immutable bytes. */
   async publish(
     tenantRef: string,
     runId: string,
@@ -1217,17 +1334,34 @@ export class PostgresArtifactSink implements ArtifactSink {
         `UPDATE public.artifacts
          SET lifecycle_state = 'published', published_at = clock_timestamp()
          WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
-           AND lifecycle_state = 'staged'
+           AND lifecycle_state = 'captured'
          RETURNING sha256, byte_length, content_type`,
         [tenantRef, runId, sha256],
       );
       const row = result.rows[0];
-      return row === undefined ? undefined : {
+      if (row !== undefined) {
+        return {
+          tenantRef,
+          runId,
+          sha256: String(row['sha256']),
+          byteLength: Number(row['byte_length']),
+          contentType: String(row['content_type']),
+        };
+      }
+      const existing = await client.query<Record<string, unknown>>(
+        `SELECT sha256, byte_length, content_type
+         FROM public.artifacts
+         WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
+           AND lifecycle_state = 'published'`,
+        [tenantRef, runId, sha256],
+      );
+      const published = existing.rows[0];
+      return published === undefined ? undefined : {
         tenantRef,
         runId,
-        sha256: String(row['sha256']),
-        byteLength: Number(row['byte_length']),
-        contentType: String(row['content_type']),
+        sha256: String(published['sha256']),
+        byteLength: Number(published['byte_length']),
+        contentType: String(published['content_type']),
       };
     });
   }
@@ -1242,6 +1376,7 @@ export class PostgresArtifactSink implements ArtifactSink {
         `SELECT sha256, byte_length, content_type, lifecycle_state, legal_hold
          FROM public.artifacts
          WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3
+           AND lifecycle_state = 'published'
            AND (retention_until IS NULL OR retention_until > clock_timestamp())
            AND NOT EXISTS (
              SELECT 1 FROM public.legal_holds
@@ -1258,8 +1393,7 @@ export class PostgresArtifactSink implements ArtifactSink {
       const row = result.rows[0];
       if (
         row === undefined ||
-        row['lifecycle_state'] === 'expired' ||
-        row['lifecycle_state'] === 'unavailable'
+        row['lifecycle_state'] !== 'published'
       ) {
         return undefined;
       }
@@ -1274,6 +1408,30 @@ export class PostgresArtifactSink implements ArtifactSink {
   }
 
   async read(tenantRef: string, runId: string, sha256: string): Promise<Uint8Array> {
+    const metadata = await this.getMetadata(tenantRef, runId, sha256);
+    if (metadata === undefined) {
+      throw new Error('Artifact bytes are unavailable');
+    }
+    return this.readRange(tenantRef, runId, sha256, 0, metadata.byteLength);
+  }
+
+  /** Reads a bounded byte range after exact tenant/run/digest publication checks. */
+  async readRange(
+    tenantRef: string,
+    runId: string,
+    sha256: string,
+    offset: number,
+    length: number,
+  ): Promise<Uint8Array> {
+    if (
+      !Number.isSafeInteger(offset) ||
+      !Number.isSafeInteger(length) ||
+      offset < 0 ||
+      length < 0 ||
+      length > 2 * 1024 * 1024
+    ) {
+      throw new RangeError('Artifact read range is invalid');
+    }
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
         `SELECT inline_bytes, sha256, byte_length, lifecycle_state, legal_hold,
@@ -1298,7 +1456,8 @@ export class PostgresArtifactSink implements ArtifactSink {
       if (
         row === undefined ||
         row['legal_hold'] === true ||
-        !(row['inline_bytes'] instanceof Uint8Array)
+        !(row['inline_bytes'] instanceof Uint8Array) ||
+        offset + length > Number(row['byte_length'])
       ) {
         throw new Error('Artifact bytes are unavailable');
       }
@@ -1331,7 +1490,7 @@ export class PostgresArtifactSink implements ArtifactSink {
       ) {
         throw new Error('Artifact digest or length mismatch');
       }
-      return new Uint8Array(bytes);
+      return new Uint8Array(bytes.subarray(offset, offset + length));
     });
   }
 
@@ -2193,5 +2352,5 @@ export class PostgresErasureStore {
 
 export { migrate } from './migrate.js';
 export type { MigrationOptions } from './migrate.js';
-export { inTenantTransaction, toJson } from './database.js';
+export { fromJson, inTenantTransaction, toJson } from './database.js';
 export type { PgClient, PgPool, PgQueryable, PgQueryResult } from './database.js';
