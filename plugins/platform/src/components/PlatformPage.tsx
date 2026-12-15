@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import React from 'react';
+import type { PromptContextSourceSpec } from '@ai-crew-suite/workflow-core';
 import { Content, Header, Page } from '@backstage/core-components';
 import { useApi } from '@backstage/frontend-plugin-api';
 import {
@@ -28,10 +29,16 @@ import {
   RunsList,
   SchemaLaunchForm,
 } from './ControlSurfaces.js';
+import {
+  PromptContextAttachmentBar,
+  promptContextSpecs,
+  type PromptContextAttachment,
+} from './PromptContextAttachmentBar.js';
 
 /** Props for the testable platform page container. */
 export interface PlatformPageProps {
   readonly client: PlatformClient;
+  readonly initialContextSources?: readonly PromptContextSourceSpec[];
 }
 
 function readinessLabel(readiness: string): string {
@@ -41,7 +48,10 @@ function readinessLabel(readiness: string): string {
 }
 
 /** Backstage control-plane page with discovery, launch, inspection, and operations. */
-export function PlatformPage({ client }: PlatformPageProps): JSX.Element {
+export function PlatformPage({
+  client,
+  initialContextSources = [],
+}: PlatformPageProps): JSX.Element {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string>();
   const [forbidden, setForbidden] = React.useState(false);
@@ -58,6 +68,17 @@ export function PlatformPage({ client }: PlatformPageProps): JSX.Element {
   const [prompt, setPrompt] = React.useState('');
   const [busyRunId, setBusyRunId] = React.useState<string>();
   const [launchStatus, setLaunchStatus] = React.useState<string>();
+  const [attachments, setAttachments] = React.useState<
+    readonly PromptContextAttachment[]
+  >(() => initialContextSources.map(source => ({
+    kind: source.kind,
+    sourceId: source.sourceId,
+    sourceRevision: source.sourceRevision ?? 'latest',
+    required: source.required ?? false,
+    maxChars: source.maxChars ?? 16_000,
+    title: source.sourceId,
+    reference: `${source.kind}:${source.sourceId}`,
+  })));
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -110,6 +131,9 @@ export function PlatformPage({ client }: PlatformPageProps): JSX.Element {
         revision: selectedWorkflow.revision,
         manifestDigest: selectedWorkflow.manifestDigest,
         input,
+        ...(attachments.length === 0
+          ? {}
+          : { contextSources: promptContextSpecs(attachments) }),
       }, crypto.randomUUID());
       setSelectedRunId(admission.runId);
       setLaunchStatus(`Run admitted: ${admission.runId}`);
@@ -163,6 +187,12 @@ export function PlatformPage({ client }: PlatformPageProps): JSX.Element {
         {selectedWorkflow && (
           <section aria-label="Workflow launch">
             <h2>Launch {selectedWorkflow.definitionId}</h2>
+            <PromptContextAttachmentBar
+              client={client}
+              attachments={attachments}
+              onAttachmentsChange={setAttachments}
+              text={prompt}
+            />
             <SchemaLaunchForm
               manifest={{
                 inputJsonSchema: selectedWorkflow.inputJsonSchema,

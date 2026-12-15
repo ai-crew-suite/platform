@@ -139,6 +139,69 @@ describe('RunInspector live wiring', () => {
 });
 
 describe('ControlSurfaces live wiring', () => {
+  it('attaches resolved mentions to clarification submissions', async () => {
+    const resolveInteraction = vi.fn(async () => ({ resolved: true }));
+    const client = {
+      getFleetHealth: async () => ({ status: 'ready' }),
+      getKillSwitch: async () => ({
+        killSwitchEnabled: false,
+        version: 1,
+      }),
+      listMemory: async () => ({ items: [] }),
+      resolveInteraction,
+      resolveMention: async () => ({
+        kind: 'techdocs' as const,
+        reference: 'techdocs:component/payments-api',
+        id: 'component:default/payments-api',
+        title: 'Payments docs',
+      }),
+    } as unknown as PlatformClient;
+
+    render(
+      <ControlSurfaces
+        client={client}
+        runId="run-1"
+        interactions={[{
+          kind: 'clarifications',
+          waitId: 'clarification-1',
+          title: 'Which environment?',
+          payload: {
+            payloadDigest: 'sha256:clarification',
+          },
+        }]}
+      />,
+    );
+    fireEvent.change(
+      await screen.findByLabelText('Clarification response'),
+      {
+        target: {
+          value: 'Use production @techdocs:component/payments-api',
+        },
+      },
+    );
+    await screen.findByText('Payments docs');
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
+
+    await waitFor(() => {
+      expect(resolveInteraction).toHaveBeenCalledWith(
+        'run-1',
+        'clarifications',
+        'clarification-1',
+        {
+          payloadDigest: 'sha256:clarification',
+          answer: 'Use production @techdocs:component/payments-api',
+          contextSources: [{
+            kind: 'techdocs',
+            sourceId: 'component:default/payments-api',
+            sourceRevision: 'latest',
+            required: false,
+            maxChars: 16_000,
+          }],
+        },
+      );
+    });
+  });
+
   it('[REQ-613/614/626/628/629] settles interactions and calls owner/operator APIs', async () => {
     const deleteMemory = vi.fn(async () => ({ state: 'pending' }));
     const submitFeedback = vi.fn(async () => ({ updated: false }));

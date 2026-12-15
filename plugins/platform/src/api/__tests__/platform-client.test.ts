@@ -22,7 +22,7 @@ import {
 
 function createClient(fetch: typeof globalThis.fetch) {
   return new PlatformClient({
-    discoveryApi: { getBaseUrl: vi.fn(async () => 'http://platform.test/api/platform') },
+    discoveryApi: { getBaseUrl: vi.fn(async () => 'http://platform.test/api/ai-crew-suite') },
     fetchApi: { fetch },
   });
 }
@@ -47,7 +47,7 @@ describe('PlatformClient', () => {
       message: 'The requested action is forbidden.',
     });
     expect(fetch).toHaveBeenCalledWith(
-      'http://platform.test/api/platform/runs/private-run',
+      'http://platform.test/api/ai-crew-suite/runs/private-run',
     );
   });
 
@@ -65,7 +65,7 @@ describe('PlatformClient', () => {
       status: 'accepted_locally',
     });
     expect(fetch).toHaveBeenCalledWith(
-      'http://platform.test/api/platform/runs',
+      'http://platform.test/api/ai-crew-suite/runs',
       expect.objectContaining({
         method: 'POST',
         headers: {
@@ -90,7 +90,7 @@ describe('PlatformClient', () => {
       events: [],
     });
     expect(fetch).toHaveBeenCalledWith(
-      'http://platform.test/api/platform/runs/tenant%2Frun%2017',
+      'http://platform.test/api/ai-crew-suite/runs/tenant%2Frun%2017',
     );
   });
 
@@ -142,7 +142,7 @@ describe('PlatformClient', () => {
       { eventId: 'e21', seq: 21, type: 'run.completed' },
     ]);
     expect(fetch).toHaveBeenCalledWith(
-      'http://platform.test/api/platform/runs/run%2Fwith%20space/events',
+      'http://platform.test/api/ai-crew-suite/runs/run%2Fwith%20space/events',
       { headers: { 'Last-Event-ID': '19' } },
     );
   });
@@ -215,7 +215,7 @@ describe('PlatformClient', () => {
     expect(events).toHaveLength(2);
     expect(fetch).toHaveBeenNthCalledWith(
       2,
-      'http://platform.test/api/platform/runs/run-1/events',
+      'http://platform.test/api/ai-crew-suite/runs/run-1/events',
       { headers: { 'Last-Event-ID': 'v1/tenant-a/run-1/20' } },
     );
   });

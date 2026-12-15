@@ -107,7 +107,7 @@ export function createConfiguredTenantResolver(
 
 /** Client-only Backstage control-plane plugin. */
 export default createBackendPlugin({
-  pluginId: 'platform',
+  pluginId: 'ai-crew-suite',
   register(env) {
     env.registerInit({
       deps: {

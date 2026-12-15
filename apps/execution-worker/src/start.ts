@@ -41,7 +41,7 @@ const brokerPort = Number(process.env['TOKEN_BROKER_PORT'] ?? '7010');
 if (!Number.isInteger(brokerPort) || brokerPort < 1 || brokerPort > 65535) {
   throw new Error('TOKEN_BROKER_PORT must be a valid TCP port');
 }
-const platformUrl = 'http://127.0.0.1:7007/api/platform/internal/v1';
+const platformUrl = 'http://127.0.0.1:7007/api/ai-crew-suite/internal/v1';
 const pool = new Pool({
   connectionString:
     process.env['AI_CREW_SUITE_POSTGRES_CONNECTION_STRING'] ??

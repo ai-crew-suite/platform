@@ -25,6 +25,11 @@ import {
   platformLanguageTag,
 } from '../i18n/platform-messages.js';
 import { CompliancePosture } from './CompliancePosture.js';
+import {
+  PromptContextAttachmentBar,
+  promptContextSpecs,
+  type PromptContextAttachment,
+} from './PromptContextAttachmentBar.js';
 
 /** Props for the launch form. */
 export interface SchemaLaunchFormProps {
@@ -231,6 +236,76 @@ export interface PendingInteraction {
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
+interface ClarificationInteractionCardProps {
+  readonly client: PlatformClient;
+  readonly interaction: PendingInteraction;
+  readonly runId: string;
+  readonly resolved: boolean;
+  readonly onResolved: () => void;
+  readonly onError: (message: string) => void;
+}
+
+function ClarificationInteractionCard({
+  client,
+  interaction,
+  runId,
+  resolved,
+  onResolved,
+  onError,
+}: ClarificationInteractionCardProps): JSX.Element {
+  const [answer, setAnswer] = React.useState('');
+  const [attachments, setAttachments] = React.useState<
+    readonly PromptContextAttachment[]
+  >([]);
+  const [submitting, setSubmitting] = React.useState(false);
+  return (
+    <form
+      aria-label={`Clarification: ${interaction.title}`}
+      onSubmit={event => {
+        event.preventDefault();
+        setSubmitting(true);
+        void client.resolveInteraction(
+          runId,
+          'clarifications',
+          interaction.waitId,
+          {
+            ...interaction.payload,
+            answer,
+            contextSources: promptContextSpecs(attachments),
+          },
+        ).then(onResolved).catch(caught => {
+          onError(
+            caught instanceof PlatformApiError
+              ? caught.message
+              : 'Unable to settle clarification.',
+          );
+        }).finally(() => setSubmitting(false));
+      }}
+    >
+      <h2>{interaction.title}</h2>
+      <label>
+        Clarification response
+        <textarea
+          aria-label="Clarification response"
+          value={answer}
+          required
+          onChange={event => setAnswer(event.target.value)}
+        />
+      </label>
+      <PromptContextAttachmentBar
+        client={client}
+        attachments={attachments}
+        onAttachmentsChange={setAttachments}
+        text={answer}
+        label="Clarification prompt context"
+      />
+      <button type="submit" disabled={resolved || submitting || !answer.trim()}>
+        {resolved ? 'Resolved' : submitting ? 'Resolving' : 'Resolve'}
+      </button>
+    </form>
+  );
+}
+
 /** Props for the live operator and owner control surfaces. */
 export interface ControlSurfacesProps {
   readonly client: PlatformClient;
@@ -336,33 +411,60 @@ export function ControlSurfaces({
       <section aria-label={messages.pendingInteractions}>
         <h2>{messages.pendingInteractions}</h2>
         {interactions.length === 0 && <p>{messages.noPendingInteractions}</p>}
-        {interactions.map(interaction => (
-          <InteractionCard
-            key={interaction.waitId}
-            kind={interaction.kind === 'approvals' ? 'approval' : 'clarification'}
-            title={interaction.title}
-            locale={locale}
-            resolved={resolved.includes(interaction.waitId)}
-            onResolve={() => {
-              if (!runId) {
-                setError(messages.selectRunForInteraction);
-                return;
-              }
-              void client.resolveInteraction(
-                runId,
-                interaction.kind,
-                interaction.waitId,
-                interaction.payload,
-              ).then(() => {
-                setResolved(current => [...current, interaction.waitId]);
-              }).catch(caught => {
-                setError(caught instanceof PlatformApiError
-                  ? caught.message
-                  : messages.unableToSettleInteraction);
-              });
-            }}
-          />
-        ))}
+        {interactions.map(interaction => {
+          if (!runId) {
+            return (
+              <InteractionCard
+                key={interaction.waitId}
+                kind={interaction.kind === 'approvals'
+                  ? 'approval'
+                  : 'clarification'}
+                title={interaction.title}
+                locale={locale}
+                resolved={false}
+                onResolve={() => setError(messages.selectRunForInteraction)}
+              />
+            );
+          }
+          if (interaction.kind === 'clarifications') {
+            return (
+              <ClarificationInteractionCard
+                key={interaction.waitId}
+                client={client}
+                interaction={interaction}
+                runId={runId}
+                resolved={resolved.includes(interaction.waitId)}
+                onResolved={() => {
+                  setResolved(current => [...current, interaction.waitId]);
+                }}
+                onError={setError}
+              />
+            );
+          }
+          return (
+            <InteractionCard
+              key={interaction.waitId}
+              kind="approval"
+              title={interaction.title}
+              locale={locale}
+              resolved={resolved.includes(interaction.waitId)}
+              onResolve={() => {
+                void client.resolveInteraction(
+                  runId,
+                  'approvals',
+                  interaction.waitId,
+                  interaction.payload,
+                ).then(() => {
+                  setResolved(current => [...current, interaction.waitId]);
+                }).catch(caught => {
+                  setError(caught instanceof PlatformApiError
+                    ? caught.message
+                    : messages.unableToSettleInteraction);
+                });
+              }}
+            />
+          );
+        })}
       </section>
       <section aria-label={messages.operatorFeedback}>
         <h2>{messages.feedback}</h2>

@@ -27,7 +27,7 @@ If you omit `<namespace>/`, it defaults to `default` (for example, `@catalog:com
 
 1. **Permission-Checked Preview:** As you select or add a mention, the UI calls `GET /api/prompt-context/mentions/resolve` on `@ai-crew-suite/plugin-prompt-context-backend`. Mentions are resolved using your Backstage user credentials—if you do not have permission to view an entity or if it does not exist, no metadata is leaked.
 2. **Removable Context Chips:** Resolved mentions appear as removable context chips on the launch or clarification form so you can review attached sources before submitting.
-3. **Audit & Provenance Tracking:** Attached sources are validated during run admission (`POST /api/platform/runs`) and recorded in the run's source provenance log, visible in the Run Inspector.
+3. **Audit & Provenance Tracking:** Attached sources are validated during run admission (`POST /api/ai-crew-suite/runs`) and recorded in the run's source provenance log, visible in the Run Inspector.
 
 ## Decorating Catalog Entity Pages
 
@@ -45,12 +45,16 @@ When a developer opens the **AI Workflows** tab on an entity page (such as `comp
 
 If you are using Backstage's New Frontend System with automatic extension discovery, `@ai-crew-suite/plugin-platform` registers its entity content extension automatically.
 
+The registered extension ID is
+`entity-content:ai-crew-suite/workflows`. The existing standalone control-plane page
+is `page:ai-crew-suite/run-inspector` at `/ai-crew-suite/runs`.
+
 To customize its route path, tab title, or entity filter in `app-config.yaml`:
 
 ```yaml
 app:
   extensions:
-    - entity-content:ai-crew-suite-platform/workflows:
+    - entity-content:ai-crew-suite/workflows:
         config:
           path: /ai-workflows
           title: AI Workflows
@@ -62,6 +66,18 @@ app:
 ```
 
 If you omit `filter`, the **AI Workflows** tab appears on all Catalog entity pages by default.
+
+Legacy `createApp` applications can mount the exported content component inside
+their Catalog entity layout:
+
+```tsx
+import { EntityLayout } from '@backstage/plugin-catalog';
+import { EntityAiWorkflowsContent } from '@ai-crew-suite/plugin-platform';
+
+<EntityLayout.Route path="/ai-workflows" title="AI Workflows">
+  <EntityAiWorkflowsContent />
+</EntityLayout.Route>;
+```
 
 ## Precedence & Merging Behavior
 

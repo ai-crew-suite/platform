@@ -222,7 +222,7 @@ describe('W01 authoring acceptance matrix', () => {
     })).toEqual([]);
     expect(defineSlashPrompt({
       command: 'review',
-      pluginId: 'platform',
+      pluginId: 'ai-crew-suite',
       inputSchema: { type: 'object' },
       targets: [{ kind: 'workflow', targetId: 'workflow:review' }],
       previewConfirmed: true,

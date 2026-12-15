@@ -5,6 +5,46 @@
 
 `@ai-crew-suite/plugin-platform` is the Backstage React frontend plugin for **AI Crew Suite**. It renders the Run Inspector, workflow launch forms, human-in-the-loop approval and re-consent cards, FinOps usage views, and operator fleet-health surfaces over the canonical REST and Server-Sent Events (SSE) APIs exposed by `@ai-crew-suite/plugin-platform-backend`.
 
+## Frontend Extensions
+
+The plugin registers two Backstage New Frontend System extensions:
+
+- `page:ai-crew-suite/run-inspector` at `/ai-crew-suite/runs` renders the control-plane
+  workflow launcher and Run Inspector.
+- `entity-content:ai-crew-suite/workflows` renders `EntityAiWorkflowsContent` on
+  Catalog entity pages at `/ai-workflows`, with the title **AI Workflows**.
+  The tab reads the active entity with `useEntity()` and pre-populates its
+  Catalog entity, TechDocs, and Kubernetes context.
+
+Legacy `createApp` applications can mount the exported component directly:
+
+```tsx
+import { EntityLayout } from '@backstage/plugin-catalog';
+import { EntityAiWorkflowsContent } from '@ai-crew-suite/plugin-platform';
+
+<EntityLayout.Route path="/ai-workflows" title="AI Workflows">
+  <EntityAiWorkflowsContent />
+</EntityLayout.Route>
+```
+
+## Attaching Prompt Context
+
+Both the workflow launch form and clarification responses accept interactive
+Backstage mentions:
+
+- `@catalog:<entity-ref>`
+- `@techdocs:<entity-ref>`
+- `@kubernetes:<entity-ref>`
+
+Mentions can be typed in a prompt or entered through **Add context**. Resolved
+sources appear as removable chips with a required/optional toggle. Resolution
+uses the authenticated prompt-context backend; unavailable and unauthorized
+sources share the same non-enumerating notice. Selected sources are submitted as
+the run or clarification request's `contextSources`.
+
+Entity-page launches start with all three source kinds for the active entity:
+Catalog is required, while TechDocs and Kubernetes are optional.
+
 ## Responsibilities
 
 - **Typed HTTP & SSE Stream Client (`src/api/` — `ADR-010` / `RFC-006` / `WB24`):**

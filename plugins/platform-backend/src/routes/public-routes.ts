@@ -33,6 +33,7 @@ import type {
   ApprovalDecision,
   ArtifactSink,
   DefinitionManifest,
+  PromptContextSourceSpec,
   RevisionCatalogStore,
   RevisionRecord,
   RunEventEnvelope,
@@ -283,6 +284,7 @@ interface RunAdmissionInput {
   readonly scheduleId?: string;
   readonly sessionKey?: string;
   readonly runId?: string;
+  readonly contextSources?: readonly PromptContextSourceSpec[];
 }
 
 interface RunAdmissionOutcome {
@@ -337,6 +339,125 @@ function safeString(value: unknown, field: string): string {
     });
   }
   return value.trim();
+}
+
+const MAX_CONTEXT_SOURCES = 20;
+const MAX_CONTEXT_SOURCE_ID_LENGTH = 256;
+const MAX_CONTEXT_SOURCE_CHARS = 65_536;
+const CONTEXT_SOURCE_KEYS = new Set([
+  'kind',
+  'sourceId',
+  'sourceRevision',
+  'required',
+  'maxChars',
+  'ranges',
+  'expectedAttachmentCount',
+]);
+
+function contextSourcesFrom(
+  value: unknown,
+): readonly PromptContextSourceSpec[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_CONTEXT_SOURCES) {
+    throw new PlatformError('VALIDATION_FAILED', {
+      params: { field: 'contextSources' },
+    });
+  }
+  try {
+    assertCredentialFreePayload(value, 'prompt context sources');
+  } catch {
+    throw new PlatformError('VALIDATION_FAILED', {
+      params: { field: 'contextSources' },
+    });
+  }
+  return value.map(source => {
+    if (
+      !isRecord(source) ||
+      Object.keys(source).some(key => !CONTEXT_SOURCE_KEYS.has(key)) ||
+      !['catalog', 'techdocs', 'kubernetes'].includes(String(source['kind'])) ||
+      typeof source['sourceId'] !== 'string' ||
+      source['sourceId'].trim().length === 0 ||
+      source['sourceId'].length > MAX_CONTEXT_SOURCE_ID_LENGTH ||
+      (
+        source['sourceRevision'] !== undefined &&
+        (
+          typeof source['sourceRevision'] !== 'string' ||
+          source['sourceRevision'].trim().length === 0 ||
+          source['sourceRevision'].length > MAX_CONTEXT_SOURCE_ID_LENGTH
+        )
+      ) ||
+      (
+        source['required'] !== undefined &&
+        typeof source['required'] !== 'boolean'
+      ) ||
+      (
+        source['maxChars'] !== undefined &&
+        (
+          !Number.isSafeInteger(source['maxChars']) ||
+          Number(source['maxChars']) < 1 ||
+          Number(source['maxChars']) > MAX_CONTEXT_SOURCE_CHARS
+        )
+      ) ||
+      (
+        source['expectedAttachmentCount'] !== undefined &&
+        (
+          !Number.isSafeInteger(source['expectedAttachmentCount']) ||
+          Number(source['expectedAttachmentCount']) < 0 ||
+          Number(source['expectedAttachmentCount']) > 1_000
+        )
+      ) ||
+      (
+        source['ranges'] !== undefined &&
+        (
+          !Array.isArray(source['ranges']) ||
+          source['ranges'].length > 20 ||
+          source['ranges'].some(range =>
+            !isRecord(range) ||
+            Object.keys(range).some(key => !['start', 'end'].includes(key)) ||
+            !Number.isSafeInteger(range['start']) ||
+            !Number.isSafeInteger(range['end']) ||
+            Number(range['start']) < 0 ||
+            Number(range['end']) <= Number(range['start']) ||
+            Number(range['end']) > MAX_CONTEXT_SOURCE_CHARS,
+          )
+        )
+      )
+    ) {
+      throw new PlatformError('VALIDATION_FAILED', {
+        params: { field: 'contextSources' },
+      });
+    }
+    return Object.freeze({
+      kind: source['kind'] as PromptContextSourceSpec['kind'],
+      sourceId: source['sourceId'].trim(),
+      sourceRevision:
+        typeof source['sourceRevision'] === 'string'
+          ? source['sourceRevision'].trim()
+          : 'latest',
+      required: source['required'] === true,
+      maxChars:
+        typeof source['maxChars'] === 'number'
+          ? source['maxChars']
+          : 16_000,
+      ...(source['ranges'] === undefined
+        ? {}
+        : {
+            ranges: (source['ranges'] as readonly unknown[]).map(range => {
+              const record = range as Record<string, unknown>;
+              return Object.freeze({
+                start: record['start'] as number,
+                end: record['end'] as number,
+              });
+            }),
+          }),
+      ...(source['expectedAttachmentCount'] === undefined
+        ? {}
+        : {
+            expectedAttachmentCount:
+              source['expectedAttachmentCount'] as number,
+          }),
+    });
+  });
 }
 
 async function authorize(
@@ -458,6 +579,7 @@ async function admitRun(
     input: request.input,
     connectionBindings: runIdentity.connectionBindings,
     scheduleId: request.scheduleId,
+    contextSources: request.contextSources,
   });
   const admitted = await deps.runStore.insertAdmission({
     tenantRef: request.ingress.tenantRef,
@@ -492,6 +614,9 @@ async function admitRun(
       },
       taskQueue: 'interpreter',
       args: [{ definitionRef: request.manifestRecord, input: request.input }],
+      ...(request.contextSources === undefined
+        ? {}
+        : { contextSources: request.contextSources }),
     });
     await deps.runStore.transitionDispatch(
       request.ingress.tenantRef,
@@ -1200,6 +1325,7 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     }
     rejectRoutePrototypeKeys(req.body);
     const body = req.body;
+    const contextSources = contextSourcesFrom(body['contextSources']);
     const connectionIds = connectionIdsFrom(body['connectionIds']);
     const idempotencyKey = safeString(
       body['idempotencyKey'] ?? req.header('Idempotency-Key'),
@@ -1311,6 +1437,7 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
         connectionIds,
         ...(encodedSessionKey === undefined ? {} : { sessionKey: encodedSessionKey }),
         ...(claimedRunId === undefined ? {} : { runId: claimedRunId }),
+        ...(contextSources === undefined ? {} : { contextSources }),
       });
       res.locals['runId'] = outcome.runId;
       res.status(202).json({
@@ -1982,6 +2109,7 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     );
     if (!clarification) throw new PlatformError('NOT_FOUND');
     const body = isRecord(req.body) ? req.body : {};
+    const contextSources = contextSourcesFrom(body['contextSources']);
     const settlement = await deps.controlPlaneStore.settleClarification({
       tenantId: ingress.tenantRef,
       clarificationId: clarification.clarificationId,
@@ -2003,6 +2131,7 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
           clarificationId: clarification.clarificationId,
           actorPrincipalId: principalIdOf(ingress),
           value: body['answer'],
+          ...(contextSources === undefined ? {} : { contextSources }),
         }],
       );
     } catch {
@@ -2056,6 +2185,13 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     const key = sessionKeyFrom(ingress, req.body, req.params.sessionId);
     const session = await deps.sessionStore.get(key);
     if (!session?.activeRunId) throw new PlatformError('CONFLICT');
+    const contextSources = contextSourcesFrom(req.body?.['contextSources']);
+    const payload = isRecord(req.body)
+      ? {
+          ...req.body,
+          ...(contextSources === undefined ? {} : { contextSources }),
+        }
+      : req.body;
     const followupId = safeString(req.body?.['followupId'] ?? randomUUID(), 'followupId');
     const result = await deps.controlPlaneStore.enqueueFollowUp({
       tenantId: ingress.tenantRef,
@@ -2063,8 +2199,8 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
       followupId,
       principalId: principalIdOf(ingress),
       activeRunId: session.activeRunId,
-      payloadDigest: payloadDigest(req.body),
-      payload: req.body,
+      payloadDigest: payloadDigest(payload),
+      payload,
     });
     if (result === 'conflict') throw new PlatformError('CONFLICT');
     res.status(202).json({ followupId, status: result, activeRunId: session.activeRunId });

@@ -53,6 +53,7 @@ async function withAdmissionServer(
     readonly origin: string;
     readonly admitted: Array<Record<string, unknown>>;
     readonly starts: Array<Record<string, unknown>>;
+    readonly signals: Array<Record<string, unknown>>;
   }) => Promise<void>,
   options: { readonly rateLimiter?: RateLimiter } = {},
 ): Promise<void> {
@@ -84,6 +85,7 @@ async function withAdmissionServer(
   ];
   const admitted: Array<Record<string, unknown>> = [];
   const starts: Array<Record<string, unknown>> = [];
+  const signals: Array<Record<string, unknown>> = [];
   const app = express();
   app.use(createPublicRouter({
     runStore: {
@@ -94,6 +96,16 @@ async function withAdmissionServer(
         return { outcome: 'created', runId: admission.runId };
       },
       transitionDispatch: async () => true,
+      getRun: async (_tenantRef: string, runId: string) => runId === 'run-1'
+        ? {
+            applicationOwned: {
+              tenantRef: tenantA,
+              principalRef: 'user:user:default/alice',
+              runId: 'run-1',
+              admissionIdempotencyKey: 'clarification-run',
+            },
+          }
+        : undefined,
     } as never,
     sessionStore: {
       claimRun: async () => ({ outcome: 'claimed' }),
@@ -125,6 +137,13 @@ async function withAdmissionServer(
       probe: async () => undefined,
       createSchedule: async () => ({ scheduleId: 'schedule-alice' }),
       controlSchedule: async () => undefined,
+      signalRun: async (
+        workflowId: string,
+        signalName: string,
+        args: readonly unknown[],
+      ) => {
+        signals.push({ workflowId, signalName, args });
+      },
     } as never,
     controlPlaneStore: {
       createSchedule: async () => 'created',
@@ -154,6 +173,18 @@ async function withAdmissionServer(
         scoreId: input.scoreId,
         updated: false,
       }),
+      getClarification: async () => ({
+        clarificationId: 'wait-1',
+        tenantId: 'tenant-a',
+        runId: 'run-1',
+        checkpointId: 'checkpoint-1',
+        attempt: 1,
+        payloadDigest: 'sha256:clarification',
+        status: 'pending',
+        version: 1,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      }),
+      settleClarification: async () => 'settled',
     } as never,
     approvalStore: {
       get: async () => undefined,
@@ -222,6 +253,7 @@ async function withAdmissionServer(
       origin: `http://127.0.0.1:${address.port}`,
       admitted,
       starts,
+      signals,
     });
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error =>
@@ -397,6 +429,135 @@ describe('rejectPrototypeKeys', () => {
     expect(() => rejectPrototypeKeys({
       input: { safe: true, nested: { value: 'ok' } },
     })).not.toThrow();
+  });
+
+  describe('prompt-context admission', () => {
+    it('normalizes and forwards valid run context sources', async () => {
+      await withAdmissionServer(async ({ origin, starts }) => {
+        const contextSources = [{
+          kind: 'catalog',
+          sourceId: ' component:default/payments-api ',
+          required: true,
+          maxChars: 4_096,
+        }];
+        const response = await fetch(`${origin}/runs`, {
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer alice',
+            'content-type': 'application/json',
+            'idempotency-key': 'context-run',
+          },
+          body: JSON.stringify({
+            definitionId: 'binding-test',
+            revision: 'v1',
+            input: {},
+            contextSources,
+          }),
+        });
+
+        expect(response.status).toBe(202);
+        expect(starts[0]?.['contextSources']).toEqual([{
+          kind: 'catalog',
+          sourceId: 'component:default/payments-api',
+          sourceRevision: 'latest',
+          required: true,
+          maxChars: 4_096,
+        }]);
+      });
+    });
+
+    it.each([
+      ['non-array', { value: {} }],
+      ['oversized array', {
+        value: Array.from({ length: 21 }, (_, index) => ({
+          kind: 'catalog',
+          sourceId: `component:default/api-${index}`,
+        })),
+      }],
+      ['invalid kind', {
+        value: [{ kind: 'database', sourceId: 'component:default/api' }],
+      }],
+      ['oversized source ID', {
+        value: [{ kind: 'catalog', sourceId: 'a'.repeat(257) }],
+      }],
+      ['out-of-range budget', {
+        value: [{ kind: 'catalog', sourceId: 'component:default/api', maxChars: 65_537 }],
+      }],
+      ['secret-bearing item', {
+        value: [{
+          kind: 'catalog',
+          sourceId: 'component:default/api',
+          apiKey: 'ghp_secret',
+        }],
+      }],
+    ] as const)('rejects %s context sources', async (_name, context) => {
+      await withAdmissionServer(async ({ origin, starts }) => {
+        const response = await fetch(`${origin}/runs`, {
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer alice',
+            'content-type': 'application/json',
+            'idempotency-key': `invalid-${_name}`,
+          },
+          body: JSON.stringify({
+            definitionId: 'binding-test',
+            revision: 'v1',
+            input: {},
+            contextSources: context.value,
+          }),
+        });
+
+        expect(response.status).toBe(422);
+        expect(await response.json()).toMatchObject({ code: 'VALIDATION_FAILED' });
+        expect(starts).toHaveLength(0);
+      });
+    });
+  });
+
+  describe('clarification prompt context', () => {
+    it('forwards valid sources and rejects invalid sources before settlement', async () => {
+      await withAdmissionServer(async ({ origin, signals }) => {
+        const request = (contextSources: unknown) => fetch(
+          `${origin}/runs/run-1/clarifications/wait-1`,
+          {
+            method: 'POST',
+            headers: {
+              authorization: 'Bearer alice',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({
+              payloadDigest: 'sha256:clarification',
+              answer: 'Use the production namespace',
+              contextSources,
+            }),
+          },
+        );
+        const valid = [{
+          kind: 'kubernetes',
+          sourceId: 'component:default/payments-api',
+          required: false,
+          maxChars: 2_048,
+        }];
+
+        expect((await request(valid)).status).toBe(200);
+        expect(signals[0]?.['args']).toEqual([{
+          clarificationId: 'wait-1',
+          actorPrincipalId: 'user:user:default/alice',
+          value: 'Use the production namespace',
+          contextSources: [{
+            ...valid[0],
+            sourceRevision: 'latest',
+          }],
+        }]);
+
+        const invalid = await request([{
+          kind: 'catalog',
+          sourceId: 'Bearer secret',
+        }]);
+        expect(invalid.status).toBe(422);
+        expect(signals).toHaveLength(1);
+      });
+    });
   });
 });
 

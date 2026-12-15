@@ -169,7 +169,7 @@ describe('Track 4 governed authoring runtime contracts', () => {
     expect(() => freezeCapabilityRegistry(['read', 'read'])).toThrow('unique');
     expect(Object.isFrozen(freezeSlashPromptRegistry([{
       command: 'review',
-      pluginId: 'platform',
+      pluginId: 'ai-crew-suite',
       inputSchema: { type: 'object' },
       targets: [{ kind: 'workflow', targetId: 'review' }],
       previewConfirmed: true,

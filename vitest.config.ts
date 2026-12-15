@@ -26,6 +26,11 @@ export default defineConfig({
     sequence: {
       concurrent: false,
     },
+    server: {
+      deps: {
+        inline: ['material-ui-popup-state'],
+      },
+    },
     testTimeout: 5000,
     hookTimeout: 5000,
     reporters: ['dot'],

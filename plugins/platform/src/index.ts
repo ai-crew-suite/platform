@@ -21,10 +21,12 @@ import {
   fetchApiRef,
   PageBlueprint,
 } from '@backstage/frontend-plugin-api';
+import { EntityContentBlueprint } from '@backstage/plugin-catalog-react/alpha';
 import React from 'react';
 import { platformApiRef } from './api/platform-api.js';
 import { PlatformClient } from './api/platform-client.js';
 import { PlatformPluginPage } from './components/PlatformPage.js';
+import { EntityAiWorkflowsContent } from './components/EntityAiWorkflowsContent.js';
 
 export {
   PlatformClient,
@@ -109,9 +111,19 @@ export {
   PlatformPluginPage,
 } from './components/PlatformPage.js';
 export type { PlatformPageProps } from './components/PlatformPage.js';
+export { EntityAiWorkflowsContent } from './components/EntityAiWorkflowsContent.js';
+export {
+  PromptContextAttachmentBar,
+  parsePromptContextMentions,
+  promptContextSpecs,
+} from './components/PromptContextAttachmentBar.js';
+export type {
+  PromptContextAttachment,
+  PromptContextAttachmentBarProps,
+} from './components/PromptContextAttachmentBar.js';
 
 export default createFrontendPlugin({
-  pluginId: 'platform',
+  pluginId: 'ai-crew-suite',
   extensions: [
     ApiBlueprint.make({
       name: 'api',
@@ -129,8 +141,16 @@ export default createFrontendPlugin({
     PageBlueprint.make({
       name: 'run-inspector',
       params: {
-        path: '/platform/runs',
+        path: '/ai-crew-suite/runs',
         loader: async () => React.createElement(PlatformPluginPage),
+      },
+    }),
+    EntityContentBlueprint.make({
+      name: 'workflows',
+      params: {
+        path: '/ai-workflows',
+        title: 'AI Workflows',
+        loader: async () => React.createElement(EntityAiWorkflowsContent),
       },
     }),
   ],

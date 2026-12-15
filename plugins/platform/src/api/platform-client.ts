@@ -17,6 +17,7 @@ import {
   OWN10_ERROR_CODES,
   type AgentStreamPart,
   type DefinitionManifest,
+  type PromptContextSourceSpec,
   type RunRecord,
 } from '@ai-crew-suite/workflow-core';
 import type {
@@ -390,7 +391,7 @@ export class PlatformClient {
   constructor(private readonly deps: PlatformClientDependencies) {}
 
   private async baseUrl(): Promise<string> {
-    return await this.deps.discoveryApi.getBaseUrl('platform');
+    return await this.deps.discoveryApi.getBaseUrl('ai-crew-suite');
   }
 
   private async parseError(response: Response): Promise<PlatformApiError> {
@@ -421,7 +422,9 @@ export class PlatformClient {
 
   /** Admits a run and returns the stable server-issued run identity. */
   public async createRun(
-    payload: Readonly<Record<string, unknown>>,
+    payload: Readonly<Record<string, unknown>> & {
+      readonly contextSources?: readonly PromptContextSourceSpec[];
+    },
     idempotencyKey: string,
   ): Promise<RunAdmissionResponse> {
     return await this.request<RunAdmissionResponse>('/runs', {
@@ -490,10 +493,25 @@ export class PlatformClient {
     runId: string,
     kind: 'approvals' | 'clarifications',
     waitId: string,
-    payload: Readonly<Record<string, unknown>>,
+    payload: Readonly<Record<string, unknown>> & {
+      readonly contextSources?: readonly PromptContextSourceSpec[];
+    },
   ): Promise<Readonly<Record<string, unknown>>> {
     return await this.postJson(
       `/runs/${encodeURIComponent(runId)}/${kind}/${encodeURIComponent(waitId)}`,
+      payload,
+    );
+  }
+
+  /** Queues one caller-authorized follow-up with optional prompt context. */
+  public async submitFollowUp(
+    sessionId: string,
+    payload: Readonly<Record<string, unknown>> & {
+      readonly contextSources?: readonly PromptContextSourceSpec[];
+    },
+  ): Promise<Readonly<Record<string, unknown>>> {
+    return await this.postJson(
+      `/sessions/${encodeURIComponent(sessionId)}/follow-ups`,
       payload,
     );
   }
@@ -529,7 +547,9 @@ export class PlatformClient {
   }
 
   /** Resolves a caller-authorized mention while preserving 404 anti-probing errors. */
-  public async resolveMention(reference: string): Promise<ResolvedMention> {
+  public async resolveMention(
+    reference: string,
+  ): Promise<ResolvedMention | undefined> {
     const baseUrl = await this.deps.discoveryApi.getBaseUrl('prompt-context');
     const params = new URLSearchParams({ reference });
     const response = await this.deps.fetchApi.fetch(
