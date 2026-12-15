@@ -6,6 +6,7 @@
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
   "references": [
+    { "path": "../reasoning-core" },
     { "path": "../storage-postgres" },
     { "path": "../workflow-core" }
   ],

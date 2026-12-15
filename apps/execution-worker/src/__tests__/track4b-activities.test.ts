@@ -264,8 +264,11 @@ describe('Track 4B execution Activities', () => {
       sourceRevision: 'revision-1',
       text: 'x'.repeat(520 * 1024),
       projectionVersion: 1,
+      retrievalMode: 'hybrid',
+      freshness: '2026-01-01T00:00:00.000Z',
       ordinality: 0,
       score: 0.9,
+      metadata: {},
     }]);
     const publish = vi.fn(async (tenantRef: string, runId: string, sha256: string) => ({
       tenantRef,

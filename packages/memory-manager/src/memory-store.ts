@@ -17,6 +17,10 @@ import { randomUUID } from 'node:crypto';
 import type { PgClient, PgPool } from '@ai-crew-suite/storage-postgres';
 import { inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
 import type { RedactionEngine } from '@ai-crew-suite/workflow-core';
+import {
+  RetrievalOutputInspector,
+  type ProvenanceProjection,
+} from './context-projection.js';
 
 /** Verified hierarchical scope used for every governed memory operation. */
 export interface GovernedMemoryScope {
@@ -64,13 +68,21 @@ export interface GovernedMemoryRecord {
   readonly policyVersion: string;
 }
 
+/** Governed memory record with the lower-trust retrieval envelope attached. */
+export interface GovernedMemorySearchHit
+  extends GovernedMemoryRecord, ProvenanceProjection {}
+
 /** PostgreSQL-authoritative governed memory manager. */
 export class GovernedMemoryStore {
+  private readonly outputInspector: RetrievalOutputInspector;
+
   constructor(
     private readonly pool: PgPool,
     private readonly redaction: RedactionEngine,
     private readonly policyVersion = 'v1',
-  ) {}
+  ) {
+    this.outputInspector = new RetrievalOutputInspector(redaction);
+  }
 
   /** Stages a candidate and auto-admits only eligible explicit principal facts. */
   async stage(candidate: MemoryCandidate): Promise<GovernedMemoryRecord> {
@@ -151,7 +163,7 @@ export class GovernedMemoryStore {
     scope: GovernedMemoryScope,
     query: string,
     limit = 50,
-  ): Promise<readonly GovernedMemoryRecord[]> {
+  ): Promise<readonly GovernedMemorySearchHit[]> {
     this.assertScope(scope);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw new RangeError('Memory search limit must be between 1 and 100');
@@ -169,7 +181,23 @@ export class GovernedMemoryStore {
          LIMIT $4`,
         [scope.tenantId, this.scopeKey(scope), String(safeQuery).trim(), limit],
       );
-      return result.rows.map(row => this.mapRecord(row));
+      return result.rows
+        .filter(row =>
+          row['status'] === 'promoted' && row['memory_type'] !== 'Trace')
+        .map(row => {
+          const memory = this.mapRecord(row);
+          const projection = this.outputInspector.inspect(
+            memory.memoryId,
+            String(memory.revision),
+            memory.redactedText,
+            'exact',
+          );
+          return {
+            ...memory,
+            ...projection,
+            redactedText: projection.text,
+          };
+        });
     });
   }
 

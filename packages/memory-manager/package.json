@@ -13,6 +13,9 @@
     "@ai-crew-suite/storage-postgres": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*"
   },
+  "devDependencies": {
+    "@ai-crew-suite/reasoning-core": "workspace:*"
+  },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",
     "typecheck": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json --pretty false",

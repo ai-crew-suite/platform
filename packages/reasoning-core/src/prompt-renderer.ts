@@ -38,13 +38,23 @@ export interface PromptSection {
   readonly modes?: readonly AgentPromptMode[];
 }
 
-/** Provenance-stamped lower-trust content to frame outside system instructions. */
-export interface UntrustedPromptInput {
+interface UntrustedPromptInputBase {
   readonly sourceId: string;
   readonly sourceRevision: string;
   readonly projectionVersion: number;
-  readonly content: string;
 }
+
+/** Provenance-stamped lower-trust content or retrieval projection. */
+export type UntrustedPromptInput = UntrustedPromptInputBase & (
+  | {
+      readonly content: string;
+      readonly text?: never;
+    }
+  | {
+      readonly content?: never;
+      readonly text: string;
+    }
+);
 
 /** Pure renderer inputs; all time, identity, and boundary IDs are supplied. */
 export interface AgentSystemPromptInput {
@@ -263,11 +273,15 @@ export function frameUntrustedContent(
     throw new TypeError('Untrusted content boundary ID must contain safe characters');
   }
   const prefix = `external_data_${boundary}`;
+  const content = 'content' in input ? input.content : input.text;
+  if (content === undefined) {
+    throw new TypeError('Untrusted content is required');
+  }
   return [
     `<${prefix} sourceId="${escapeHeader(input.sourceId)}"`,
     `sourceRevision="${escapeHeader(input.sourceRevision)}"`,
     `projectionVersion="${input.projectionVersion}">`,
-    escapePayload(input.content),
+    escapePayload(content),
     `</${prefix}>`,
   ].join(' ');
 }

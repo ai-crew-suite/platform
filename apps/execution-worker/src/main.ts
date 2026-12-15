@@ -1212,8 +1212,11 @@ async function executeVectorWorkerStep(
           sourceRevision: result.sourceRevision,
           text: result.text,
           projectionVersion: result.projectionVersion,
+          retrievalMode: result.retrievalMode,
+          freshness: result.freshness,
           ordinality: result.ordinality,
           score: result.score,
+          metadata: result.metadata,
         })),
       },
     );
@@ -1406,7 +1409,7 @@ function parseVectorChunkValue(
     ordinality: Number(ordinality),
     ...(metadata === undefined
       ? {}
-      : { metadata: metadata as Readonly<Record<string, unknown>> }),
+      : { metadata: asJsonObject(metadata) }),
   });
 }
 

@@ -15,7 +15,11 @@
  */
 export * from './memory-store.js';
 export * from './pgvector-store.js';
-export * from './context-projection.js';
 export * from './rebuild.js';
 
+export { RetrievalOutputInspector } from './context-projection.js';
+export type {
+  ProvenanceProjection,
+  RetrievalMode,
+} from './context-projection.js';
 export { PgVectorStore as PostgresPgVectorStore } from './pgvector-store.js';

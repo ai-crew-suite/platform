@@ -15,8 +15,16 @@
  */
 import { createHash } from 'node:crypto';
 import type { PgPool } from '@ai-crew-suite/storage-postgres';
-import { inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
-import type { RedactionEngine } from '@ai-crew-suite/workflow-core';
+import {
+  fromJson,
+  inTenantTransaction,
+  toJson,
+} from '@ai-crew-suite/storage-postgres';
+import type { JsonObject, RedactionEngine } from '@ai-crew-suite/workflow-core';
+import {
+  RetrievalOutputInspector,
+  type ProvenanceProjection,
+} from './context-projection.js';
 
 /** Verified tenant/principal/ACL scope bound before pgvector ranking. */
 export interface PgVectorScope {
@@ -26,21 +34,22 @@ export interface PgVectorScope {
 }
 
 /** Bounded pgvector chunk returned with immutable provenance wrapping. */
-export interface PgVectorChunk {
+export interface PgVectorChunk extends ProvenanceProjection {
+  readonly chunkId: string;
+  readonly ordinality: number;
+  readonly score: number;
+  readonly metadata: JsonObject;
+}
+
+/** Canonical vector write carrying a validated model-space embedding. */
+export interface PgVectorChunkInput {
   readonly chunkId: string;
   readonly sourceId: string;
   readonly sourceRevision: string;
   readonly text: string;
-  readonly projectionVersion: 1;
   readonly ordinality: number;
-  readonly score: number;
-}
-
-/** Canonical vector write carrying a validated model-space embedding. */
-export interface PgVectorChunkInput
-  extends Omit<PgVectorChunk, 'projectionVersion' | 'score'> {
   readonly embedding: readonly number[];
-  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly metadata?: JsonObject;
 }
 
 /** Immutable pgvector collection embedding profile. */
@@ -71,6 +80,7 @@ const RESERVED_METADATA_KEYS = new Set([
 /** PostgreSQL pgvector repository with tenant predicates, CAS writes, and profile checks. */
 export class PgVectorStore {
   private readonly maxChunksPerUpsert: number;
+  private readonly outputInspector: RetrievalOutputInspector;
 
   constructor(
     private readonly pool: PgPool,
@@ -78,6 +88,7 @@ export class PgVectorStore {
     private readonly profile: PgVectorProfile,
   ) {
     this.maxChunksPerUpsert = profile.maxChunksPerUpsert ?? 1_000;
+    this.outputInspector = new RetrievalOutputInspector(redaction);
     if (
       profile.name.trim().length === 0 ||
       !Number.isSafeInteger(profile.dimensions) ||
@@ -136,14 +147,15 @@ export class PgVectorStore {
             throw new TypeError('Redaction canary remains in vector chunk');
           }
           const text = String(redacted.value);
+          const metadata = this.redaction.redact(chunk.metadata ?? {}).value;
           await client.query(
             `INSERT INTO public.vector_chunks (
                tenant_id, collection_name, chunk_id, principal_ref, source_id,
-               source_revision, content_sha256, redacted_text, ordinality, acl,
-               tombstone, embedding_json, embedding
+               source_revision, content_sha256, redacted_text, metadata_json,
+               ordinality, acl, tombstone, embedding_json, embedding
              ) VALUES (
-               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, FALSE,
-               $11::jsonb, $12::vector
+               $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb,
+               FALSE, $12::jsonb, $13::vector
              )
              ON CONFLICT (tenant_id, collection_name, chunk_id) DO UPDATE
                SET principal_ref = EXCLUDED.principal_ref,
@@ -151,6 +163,7 @@ export class PgVectorStore {
                    source_revision = EXCLUDED.source_revision,
                    content_sha256 = EXCLUDED.content_sha256,
                    redacted_text = EXCLUDED.redacted_text,
+                   metadata_json = EXCLUDED.metadata_json,
                    ordinality = EXCLUDED.ordinality,
                    acl = EXCLUDED.acl,
                    tombstone = FALSE,
@@ -165,6 +178,7 @@ export class PgVectorStore {
               chunk.sourceRevision,
               createHash('sha256').update(text).digest('hex'),
               text,
+              toJson(metadata),
               chunk.ordinality,
               toJson(scope.acl),
               toJson(chunk.embedding),
@@ -200,7 +214,8 @@ export class PgVectorStore {
         return [];
       }
       const result = await client.query<Record<string, unknown>>(
-        `SELECT chunk_id, source_id, source_revision, redacted_text, ordinality,
+        `SELECT chunk_id, source_id, source_revision, redacted_text, metadata_json,
+                ordinality,
                 1 - (embedding <=> $6::vector) AS score
          FROM public.vector_chunks
          WHERE tenant_id = $1 AND collection_name = $2 AND tombstone = FALSE
@@ -224,15 +239,32 @@ export class PgVectorStore {
           this.vectorLiteral(query.embedding),
         ],
       );
-      return result.rows.map(row => ({
-        chunkId: String(row['chunk_id']),
-        sourceId: String(row['source_id']),
-        sourceRevision: String(row['source_revision']),
-        text: String(row['redacted_text']),
-        projectionVersion: 1 as const,
-        ordinality: Number(row['ordinality']),
-        score: Number(row['score']),
-      }));
+      return result.rows.map(row => {
+        const sourceId = String(row['source_id']);
+        const sourceRevision = String(row['source_revision']);
+        const metadata = fromJson<JsonObject>(
+          row['metadata_json'] ?? {},
+        );
+        if (
+          metadata === null ||
+          typeof metadata !== 'object' ||
+          Array.isArray(metadata)
+        ) {
+          throw new TypeError('Vector chunk metadata must be a JSON object');
+        }
+        return {
+          chunkId: String(row['chunk_id']),
+          ...this.outputInspector.inspect(
+            sourceId,
+            sourceRevision,
+            String(row['redacted_text']),
+            'hybrid',
+          ),
+          ordinality: Number(row['ordinality']),
+          score: Number(row['score']),
+          metadata,
+        };
+      });
     });
   }
 

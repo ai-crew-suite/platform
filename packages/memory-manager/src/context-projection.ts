@@ -16,12 +16,15 @@
 
 import type { RedactionEngine } from '@ai-crew-suite/workflow-core';
 
+/** Retrieval strategy represented by a provenance projection. */
+export type RetrievalMode = 'hybrid' | 'exact' | 'lexical';
+
 /** Lower-trust provenance envelope applied after retrieval. */
 export interface ProvenanceProjection {
   readonly projectionVersion: 1;
   readonly sourceId: string;
   readonly sourceRevision: string;
-  readonly retrievalMode: 'hybrid' | 'exact' | 'lexical';
+  readonly retrievalMode: RetrievalMode;
   readonly text: string;
   readonly freshness: string;
 }
@@ -35,7 +38,7 @@ export class RetrievalOutputInspector {
     sourceId: string,
     sourceRevision: string,
     text: string,
-    retrievalMode: ProvenanceProjection['retrievalMode'] = 'hybrid',
+    retrievalMode: RetrievalMode = 'hybrid',
   ): ProvenanceProjection {
     if (sourceId.trim().length === 0 || sourceRevision.trim().length === 0) {
       throw new Error('Retrieved provenance is required');
