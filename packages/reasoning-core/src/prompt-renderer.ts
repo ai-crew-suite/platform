@@ -42,6 +42,7 @@ interface UntrustedPromptInputBase {
   readonly sourceId: string;
   readonly sourceRevision: string;
   readonly projectionVersion: number;
+  readonly kind?: 'catalog' | 'techdocs' | 'kubernetes';
 }
 
 /** Provenance-stamped lower-trust content or retrieval projection. */
@@ -56,6 +57,30 @@ export type UntrustedPromptInput = UntrustedPromptInputBase & (
     }
 );
 
+/** Structurally compatible subset of an assembled prompt-context projection. */
+export interface AssembledPromptContextProjection {
+  readonly projectionVersion: number;
+  readonly records: readonly {
+    readonly sourceId: string;
+    readonly sourceRevision: string;
+    readonly kind: 'catalog' | 'techdocs' | 'kubernetes';
+    readonly text: string;
+  }[];
+  readonly degradation: 'none' | 'partial_degraded';
+  readonly omissions: readonly {
+    readonly sourceId: string;
+    readonly reason:
+      | 'unavailable'
+      | 'plugin_not_installed'
+      | 'optional_over_budget'
+      | 'attachment_incomplete';
+    readonly omittedRanges: readonly {
+      readonly start: number;
+      readonly end: number;
+    }[];
+  }[];
+}
+
 /** Pure renderer inputs; all time, identity, and boundary IDs are supplied. */
 export interface AgentSystemPromptInput {
   readonly base: PromptRenderInput;
@@ -68,6 +93,7 @@ export interface AgentSystemPromptInput {
   readonly persona?: string;
   readonly channelContext?: string;
   readonly untrusted?: readonly UntrustedPromptInput[];
+  readonly promptContext?: AssembledPromptContextProjection;
   readonly templateValues?: Readonly<Record<string, string>>;
   readonly policyVerifiedRecoveryPaths: readonly string[];
   readonly timeAnchor?: {
@@ -280,6 +306,9 @@ export function frameUntrustedContent(
   return [
     `<${prefix} sourceId="${escapeHeader(input.sourceId)}"`,
     `sourceRevision="${escapeHeader(input.sourceRevision)}"`,
+    ...(input.kind === undefined
+      ? []
+      : [`kind="${escapeHeader(input.kind)}"`]),
     `projectionVersion="${input.projectionVersion}">`,
     escapePayload(content),
     `</${prefix}>`,
@@ -355,6 +384,27 @@ export function buildAgentSystemPrompt(
   const recoveryInstruction = recovery.length > 0
     ? `Policy-verified recovery paths: ${recovery.join('; ')}`
     : 'If policy denies an action, stop and explain the denial; do not propose alternate tools.';
+  const promptContextParts = input.promptContext === undefined
+    ? []
+    : [
+        ...(input.promptContext.degradation === 'partial_degraded'
+          ? [[
+              'prompt-context-disclosure=partial_degraded',
+              ...input.promptContext.omissions.map(omission =>
+                `sourceId=${escapeHeader(omission.sourceId)} reason=${omission.reason} ranges=${canonicalJson(omission.omittedRanges)}`
+              ),
+            ].join('; ')]
+          : []),
+        ...input.promptContext.records.map(record =>
+          frameUntrustedContent({
+            sourceId: record.sourceId,
+            sourceRevision: record.sourceRevision,
+            kind: record.kind,
+            projectionVersion: input.promptContext!.projectionVersion,
+            text: record.text,
+          }, input.idGenerator.nextId())
+        ),
+      ];
   const stableParts = [
     IMMUTABLE_INVARIANT,
     `Identity: ${input.mandatoryIdentity}`,
@@ -386,6 +436,7 @@ export function buildAgentSystemPrompt(
     ...(isFull && input.channelContext !== undefined
       ? [`channelContext: ${input.channelContext}`]
       : []),
+    ...promptContextParts,
     ...(input.base.taskPrompt.trim()
       ? [`task: ${substituteOnce(input.base.taskPrompt, {
         ...input.templateValues,

@@ -143,6 +143,8 @@ export class PromptContextAssembler {
     }
     const ids = new Set<string>();
     for (const source of request.sources) {
+      const sourceKey =
+        `${source.kind}\0${source.sourceId}\0${source.sourceRevision}`;
       const sortedRanges = [...(source.ranges ?? [])]
         .sort((left, right) => left.start - right.start);
       if (
@@ -161,7 +163,7 @@ export class PromptContextAssembler {
             source.expectedAttachmentCount > 10_000
           )
         ) ||
-        ids.has(source.sourceId) ||
+        ids.has(sourceKey) ||
         sortedRanges.some(range =>
           !Number.isSafeInteger(range.start) ||
           !Number.isSafeInteger(range.end) ||
@@ -172,7 +174,7 @@ export class PromptContextAssembler {
       ) {
         throw new RangeError('Prompt-context source bounds are invalid');
       }
-      ids.add(source.sourceId);
+      ids.add(sourceKey);
     }
   }
 

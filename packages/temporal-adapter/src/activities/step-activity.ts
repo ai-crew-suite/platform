@@ -139,6 +139,8 @@ export function createStepActivity(
     }
     assertCredentialFreePayload(input.args, 'step input');
     assertCredentialFreePayload(input.activityArgs, 'step secondary input');
+    assertCredentialFreePayload(input.promptContext, 'step prompt context');
+    assertCredentialFreePayload(input.contextSources, 'turn prompt context');
     if (input.promptProvenance) options.provenanceSink?.(
       Object.freeze({ ...input.promptProvenance }),
     );

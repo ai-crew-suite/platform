@@ -39,7 +39,9 @@ import type {
   JsonObject,
   JsonSchema,
   ParallelForEachNode,
+  PromptContextSourceSpec,
   RunIdentity,
+  StepPromptContextSpec,
 } from '@ai-crew-suite/workflow-core';
 import {
   isNodeErrorEnvelope,
@@ -56,6 +58,8 @@ export interface ExecuteGraphWorkflowInput {
   readonly args: readonly unknown[];
   readonly manifests?: readonly DefinitionManifest[];
   readonly continuation?: GraphExecutionContinuation;
+  readonly turnId?: string;
+  readonly contextSources?: readonly PromptContextSourceSpec[];
 }
 
 /** Replay-safe interpreter cursor carried through proactive history rollover. */
@@ -69,6 +73,8 @@ export interface GraphExecutionContinuation {
   readonly parallelResults: readonly (readonly [string, readonly unknown[]])[];
   readonly compensationStack?: readonly CompensationEntry[];
   readonly logicalCounters?: LogicalBudgetCounters;
+  readonly turnId?: string;
+  readonly contextSources?: readonly PromptContextSourceSpec[];
 }
 
 /** A completed compensable step retained in deterministic reverse-order state. */
@@ -102,6 +108,9 @@ export interface ExecuteStepActivityInput {
   readonly capability?: string;
   readonly reasoning?: JsonObject;
   readonly stepConfig?: JsonObject;
+  readonly promptContext?: StepPromptContextSpec;
+  readonly contextSources?: readonly PromptContextSourceSpec[];
+  readonly turnId?: string;
   readonly operationRef: string;
   readonly identity: RunIdentity;
   readonly args: unknown;
@@ -354,6 +363,8 @@ async function runParallelNode(
   input: ExecuteGraphWorkflowInput,
   state: unknown,
   operations: Map<string, number>,
+  turnId: string,
+  contextSources: readonly PromptContextSourceSpec[],
 ): Promise<readonly unknown[]> {
   if (node.config?.['hypothesisFork'] === true) {
     const branchIds = node.config['branchIds'];
@@ -381,6 +392,8 @@ async function runParallelNode(
         identity: input.identity,
         args: state,
         activityArgs: [state],
+        turnId,
+        ...(contextSources.length === 0 ? {} : { contextSources }),
         resultContract: 'result',
         ...(isJsonRecord(schema) ? { resultSchema: schema as JsonSchema } : {}),
       });
@@ -410,6 +423,8 @@ async function runParallelNode(
         identity: input.identity,
         args: state,
         activityArgs: [item, state],
+        turnId,
+        ...(contextSources.length === 0 ? {} : { contextSources }),
         resultContract: 'result',
         ...(isJsonRecord(node.config?.['itemResultSchema'])
           ? { resultSchema: node.config?.['itemResultSchema'] as JsonSchema }
@@ -467,6 +482,24 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
     wallClockMs: 0,
     totalTokens: null,
     estimatedSpendMicros: null,
+  };
+  let turnId = continuation?.turnId ?? input.turnId ?? input.runId;
+  let contextSources = [
+    ...(continuation?.contextSources ?? input.contextSources ?? []),
+  ];
+  const recordTurnContext = (value: unknown): void => {
+    if (!isJsonRecord(value)) return;
+    const nextTurnId = value['turnId'];
+    if (typeof nextTurnId === 'string' && nextTurnId.trim().length > 0) {
+      turnId = nextTurnId;
+    }
+    const attached = value['contextSources'];
+    if (Array.isArray(attached)) {
+      contextSources = [
+        ...contextSources,
+        ...attached as PromptContextSourceSpec[],
+      ];
+    }
   };
   const maxVisits = manifest.graphIR.nodes.length * (MAX_LOOP_ITERATIONS + 1);
   let executionStatus = 'RUNNING';
@@ -622,6 +655,8 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
           parallelResults: [...parallelResults],
           compensationStack,
           logicalCounters,
+          turnId,
+          contextSources,
         },
       });
     }
@@ -644,6 +679,8 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
         input,
         state,
         operationOrdinals,
+        turnId,
+        contextSources,
       ));
       const target = nextEdge(manifest, node.id, 'next');
       if (!target) break;
@@ -682,6 +719,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
         setHandler(externalSignal, value => {
           if (received !== undefined) throw new Error('EXTERNAL_SIGNAL_REPLAY');
           received = value;
+          recordTurnContext(value);
         });
       }
       const outcome = await Promise.race([
@@ -734,6 +772,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
         registerHandler(approvalSignal, (decision: unknown) => {
           if (decision !== null && typeof decision === 'object') {
             approvalDecision = decision;
+            recordTurnContext(decision);
           }
           return approvalDecision;
         });
@@ -744,6 +783,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
               throw new Error('APPROVAL_DECISION_CONFLICT');
             }
             approvalDecision = decision;
+            recordTurnContext(decision);
             return approvalDecision;
           });
         }
@@ -752,6 +792,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
           : `clarification:${node.approvalRef}:${checkpointId}`;
         registerHandler(clarificationSignal, (response: unknown) => {
           clarificationResponse = response;
+          recordTurnContext(response);
           return response;
         });
         if (typeof defineUpdate === 'function') {
@@ -761,6 +802,7 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
               throw new Error('CLARIFICATION_RESPONSE_CONFLICT');
             }
             clarificationResponse = response;
+            recordTurnContext(response);
             return response;
           });
         }
@@ -817,6 +859,8 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
           definitionRef: node.definitionRef,
           args: [state],
           logicalParentRunId: input.runId,
+          turnId,
+          contextSources,
         }],
       });
       state = await child.result();
@@ -962,6 +1006,14 @@ export async function executeGraphWorkflow(input: ExecuteGraphWorkflowInput): Pr
       ...(isJsonRecord(node.config?.['reasoning'])
         ? { reasoning: node.config['reasoning'] as JsonObject }
         : {}),
+      ...(isJsonRecord(node.config?.['promptContext'])
+        ? {
+            promptContext: node.config['promptContext'] as
+              unknown as StepPromptContextSpec,
+          }
+        : {}),
+      ...(contextSources.length === 0 ? {} : { contextSources }),
+      turnId,
       ...(node.config === undefined ? {} : { stepConfig: node.config }),
       operationRef: activityOperationKey,
       identity: input.identity,

@@ -91,6 +91,7 @@ interface UntrustedRecord extends Record<string, unknown> {
   readonly nodes?: unknown;
   readonly otherwise?: unknown;
   readonly outputJsonSchema?: unknown;
+  readonly promptContextSources?: unknown;
   readonly requiredCapabilities?: unknown;
   readonly responseSchema?: unknown;
   readonly revision?: unknown;
@@ -311,6 +312,9 @@ function isDefinitionManifest(
     value.requiredCapabilities.every(item => typeof item === 'string') &&
     Array.isArray(value.extensions) &&
     value.extensions.every(isExtensionManifestEntry) &&
+    (value.promptContextSources === undefined ||
+      (Array.isArray(value.promptContextSources) &&
+        value.promptContextSources.every(isPromptContextSource))) &&
     isRecord(value.ui)
   );
 }
@@ -359,7 +363,10 @@ function isGraphNodeValue(value: unknown): value is GraphNode {
 
   switch (value.type) {
     case 'step':
-      return typeof value.handlerRef === 'string';
+      return typeof value.handlerRef === 'string' &&
+        (value.config === undefined ||
+          value.config['promptContext'] === undefined ||
+          isPromptContextSpec(value.config['promptContext']));
     case 'choice':
       return (
         value.unmatched === 'no_branch_matched' &&
@@ -422,6 +429,59 @@ function isGraphEdgeKind(value: unknown): value is NonNullable<GraphEdge['kind']
     value === 'loop' ||
     value === 'exit'
   );
+}
+
+function isPromptContextSpec(value: unknown): boolean {
+  return isRecord(value) &&
+    Array.isArray(value['sources']) &&
+    value['sources'].length > 0 &&
+    value['sources'].every(isPromptContextSource) &&
+    (value['totalBudgetChars'] === undefined ||
+      (typeof value['totalBudgetChars'] === 'number' &&
+        Number.isSafeInteger(value['totalBudgetChars']) &&
+        value['totalBudgetChars'] > 0)) &&
+    (value['requireCompleteEvidence'] === undefined ||
+      typeof value['requireCompleteEvidence'] === 'boolean') &&
+    (
+      value['sources'].every(source =>
+        (source.maxChars ?? 16_000) <=
+          Number(value['totalBudgetChars'] ?? 32_000)
+      )
+    );
+}
+
+function isPromptContextSource(value: unknown): value is {
+  readonly kind: 'catalog' | 'techdocs' | 'kubernetes';
+  readonly sourceId: string;
+  readonly maxChars?: number;
+} {
+  return isRecord(value) &&
+    ['catalog', 'techdocs', 'kubernetes'].includes(String(value['kind'])) &&
+    typeof value['sourceId'] === 'string' &&
+    value['sourceId'].trim().length > 0 &&
+    (value['sourceRevision'] === undefined ||
+      (typeof value['sourceRevision'] === 'string' &&
+        value['sourceRevision'].trim().length > 0)) &&
+    (value['required'] === undefined || typeof value['required'] === 'boolean') &&
+    (value['maxChars'] === undefined ||
+      (typeof value['maxChars'] === 'number' &&
+        Number.isSafeInteger(value['maxChars']) &&
+        value['maxChars'] > 0)) &&
+    (value['expectedAttachmentCount'] === undefined ||
+      (typeof value['expectedAttachmentCount'] === 'number' &&
+        Number.isSafeInteger(value['expectedAttachmentCount']) &&
+        value['expectedAttachmentCount'] >= 0)) &&
+    (value['ranges'] === undefined ||
+      (Array.isArray(value['ranges']) &&
+        value['ranges'].every(range =>
+          isRecord(range) &&
+          typeof range['start'] === 'number' &&
+          Number.isSafeInteger(range['start']) &&
+          range['start'] >= 0 &&
+          typeof range['end'] === 'number' &&
+          Number.isSafeInteger(range['end']) &&
+          range['end'] > range['start']
+        )));
 }
 
 function isExtensionManifestEntry(
@@ -620,6 +680,7 @@ function validateGraphRecord(
         edgeOrigins.set(parsedEdge, edgePath);
       }
     }
+
   }
 
   validateNodeRoutes(nodeRecords, edges, nodeById, diagnostics);

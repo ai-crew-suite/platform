@@ -158,6 +158,60 @@ describe('W02 deterministic interpreter', () => {
     );
   });
 
+  it('forwards declared and run-attached prompt context to step Activities', async () => {
+    const manifest = createManifest(
+      [{
+        id: 'reason',
+        type: 'step',
+        handlerRef: 'reasoning:reason',
+        config: {
+          kind: 'reasoning',
+          promptContext: {
+            sources: [{
+              kind: 'catalog',
+              sourceId: '{{input.entityRef}}',
+              sourceRevision: 'latest',
+              required: true,
+              maxChars: 4_000,
+            }],
+            totalBudgetChars: 8_000,
+            requireCompleteEvidence: false,
+          },
+        },
+      }],
+      [],
+    );
+    activities.executeStepActivity.mockResolvedValue({ value: 1 });
+
+    await executeGraphWorkflow({
+      ...workflowInput(manifest),
+      turnId: 'turn-7',
+      contextSources: [{
+        kind: 'techdocs',
+        sourceId: 'component:default/payments-api',
+        sourceRevision: '3',
+      }],
+    });
+
+    expect(activities.executeStepActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodeId: 'reason',
+        turnId: 'turn-7',
+        promptContext: {
+          sources: [expect.objectContaining({
+            sourceId: '{{input.entityRef}}',
+          })],
+          totalBudgetChars: 8_000,
+          requireCompleteEvidence: false,
+        },
+        contextSources: [expect.objectContaining({
+          kind: 'techdocs',
+          sourceRevision: '3',
+        })],
+      }),
+    );
+  });
+
   it('[REQ-206] stops a bounded loop when its Activity predicate passes and rejects exhausted loops', async () => {
     const loop = createManifest(
       [

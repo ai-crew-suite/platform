@@ -66,6 +66,30 @@ export type StandardSchema<TInput = unknown, TOutput = TInput> = StandardSchemaV
   TOutput
 >;
 
+/** Half-open character range retained from one prompt-context source. */
+export interface PromptContextSourceRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Portable declaration of one Backstage prompt-context source. */
+export interface PromptContextSourceSpec {
+  readonly kind: 'catalog' | 'techdocs' | 'kubernetes';
+  readonly sourceId: string;
+  readonly sourceRevision?: string;
+  readonly required?: boolean;
+  readonly maxChars?: number;
+  readonly ranges?: readonly PromptContextSourceRange[];
+  readonly expectedAttachmentCount?: number;
+}
+
+/** Portable prompt-context requirements attached to one workflow step. */
+export interface StepPromptContextSpec {
+  readonly sources: readonly PromptContextSourceSpec[];
+  readonly totalBudgetChars?: number;
+  readonly requireCompleteEvidence?: boolean;
+}
+
 /** Current serialized Graph IR format. */
 export const GRAPH_IR_VERSION = 1 as const;
 
@@ -256,6 +280,7 @@ export interface DefinitionManifest {
   readonly optionalCapabilities?: readonly string[];
   readonly extensions: readonly ExtensionManifestEntry[];
   readonly ui: JsonObject;
+  readonly promptContextSources?: readonly PromptContextSourceSpec[];
   readonly promptPacks?: readonly JsonObject[];
   readonly promptProvenance?: {
     readonly promptHash: string;

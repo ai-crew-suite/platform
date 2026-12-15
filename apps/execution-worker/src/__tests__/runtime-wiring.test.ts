@@ -21,9 +21,14 @@ import type {
   RunEventEnvelope,
   RunIdentity,
   RunStore,
+  StepPromptContextSpec,
 } from '@ai-crew-suite/workflow-core';
+import type {
+  AssembledPromptContext,
+} from '@ai-crew-suite/plugin-prompt-context-common';
 import {
   createWorkerActivities,
+  resolvePromptContextSources,
   transformWorkerAuthorEvent,
 } from '../main.js';
 
@@ -43,6 +48,47 @@ const stateSchema: JsonSchema = {
 };
 
 describe('execution worker Track 4 runtime wiring', () => {
+  it('resolves only credential-free primitive prompt-context placeholders', () => {
+    const args = Object.freeze({
+      input: Object.freeze({
+        entityRef: 'component:default/payments-api',
+        missing: undefined,
+      }),
+    });
+
+    expect(resolvePromptContextSources([{
+      kind: 'catalog',
+      sourceId: '{{input.entityRef}}',
+    }], args)).toEqual([{
+      kind: 'catalog',
+      sourceId: 'component:default/payments-api',
+      sourceRevision: 'latest',
+      required: false,
+      maxChars: 16_000,
+    }]);
+    expect(resolvePromptContextSources([{
+      kind: 'techdocs',
+      sourceId: '{{input.optional}}',
+    }], args)).toEqual([]);
+    expect(() => resolvePromptContextSources([{
+      kind: 'catalog',
+      sourceId: '{{input.optional}}',
+      required: true,
+    }], args)).toThrow('PROMPT_CONTEXT_PLACEHOLDER_MISSING');
+    expect(() => resolvePromptContextSources([{
+      kind: 'catalog',
+      sourceId: '{{input}}',
+      required: true,
+    }], args)).toThrow('PROMPT_CONTEXT_PLACEHOLDER_NON_STRING');
+    expect(() => resolvePromptContextSources([{
+      kind: 'catalog',
+      sourceId: '{{access_token}}',
+      required: true,
+    }], { access_token: 'opaque-value' })).toThrow(
+      'PROMPT_CONTEXT_PLACEHOLDER_UNSAFE',
+    );
+  });
+
   it('persists canonical step lifecycle events with execution scope', async () => {
     const appended: Array<Omit<RunEventEnvelope, 'seq'>> = [];
     const appendNextEvent = vi.fn(async (
@@ -354,6 +400,185 @@ describe('execution worker Track 4 runtime wiring', () => {
         runId: 'run-capability',
       },
     }));
+  });
+
+  it('assembles declared and attached context for rendered reasoning invocation', async () => {
+    interface ReasoningState {
+      readonly count: number;
+      readonly input: { readonly entityRef: string };
+    }
+    const reasoningSchema: JsonSchema = {
+      type: 'object',
+      properties: {
+        count: { type: 'number' },
+        input: {
+          type: 'object',
+          properties: { entityRef: { type: 'string' } },
+          required: ['entityRef'],
+        },
+      },
+      required: ['count', 'input'],
+    };
+    const fixture = createWorkflow<unknown, ReasoningState>({
+      definitionId: 'worker-reasoning-prompt-context',
+      inputSchema: { type: 'object' },
+      stateSchema: reasoningSchema,
+    }).addStep('reason', {
+      kind: 'reasoning',
+      reasoning: {
+        systemPrompt: 'Review the component.',
+        taskPrompt: 'Summarize the retrieved evidence.',
+      },
+      promptContext: {
+        sources: [{
+          kind: 'catalog',
+          sourceId: '{{input.entityRef}}',
+          required: true,
+          maxChars: 4_000,
+        }],
+        totalBudgetChars: 8_000,
+      },
+    }).compile();
+    const assembled: AssembledPromptContext = {
+      projectionVersion: 1,
+      tenantId: 'tenant-a',
+      runId: 'run-reasoning',
+      turnId: 'turn-1',
+      records: [{
+        sourceId: 'component:default/payments-api',
+        sourceRevision: 'latest',
+        kind: 'catalog',
+        text: 'payments owns invoices',
+        required: true,
+        omittedRanges: [],
+        attachmentCompleteness: {
+          expected: 0,
+          loaded: 0,
+          complete: true,
+        },
+      }],
+      provenance: [{
+        sourceId: 'component:default/payments-api',
+        sourceRevision: 'latest',
+        kind: 'catalog',
+      }],
+      degradation: 'none',
+      omissions: [],
+      attachmentCompleteness: {
+        expected: 0,
+        loaded: 0,
+        complete: true,
+      },
+    };
+    const assemble = vi.fn(async () => assembled);
+    const invoke = vi.fn(async () => ({ count: 2 }));
+    const execute = createWorkerActivities(fixture, {
+      promptContext: { assemble },
+      agentContext: {
+        model: { invoke },
+      },
+    })['executeStepActivity'] as (
+      input: Readonly<Record<string, unknown>>,
+    ) => Promise<unknown>;
+    const promptContext = fixture.manifest.graphIR.nodes[0]?.config?.[
+      'promptContext'
+    ] as unknown as StepPromptContextSpec;
+
+    await expect(execute({
+      definitionRef: {
+        definitionId: fixture.manifest.definitionId,
+        manifestDigest: fixture.manifest.manifestDigest,
+        handlersDigest: fixture.manifest.handlersDigest,
+      },
+      handlersDigest: fixture.manifest.handlersDigest,
+      runId: 'run-reasoning',
+      turnId: 'turn-1',
+      nodeId: 'reason',
+      handlerRef: 'reasoning:reason',
+      kind: 'reasoning',
+      reasoning: {
+        systemPrompt: 'Review the component.',
+        taskPrompt: 'Summarize the retrieved evidence.',
+      },
+      promptContext,
+      contextSources: [{
+        kind: 'catalog',
+        sourceId: 'component:default/payments-api',
+      }],
+      operationRef: 'run-reasoning:reason:0',
+      identity,
+      args: {
+        count: 1,
+        input: { entityRef: 'component:default/payments-api' },
+      },
+      stateSchema: reasoningSchema,
+      resultContract: 'delta',
+    })).resolves.toEqual({
+      count: 2,
+      input: { entityRef: 'component:default/payments-api' },
+    });
+
+    expect(assemble).toHaveBeenCalledWith({
+      tenantId: 'tenant-a',
+      runId: 'run-reasoning',
+      turnId: 'turn-1',
+      sources: [{
+        kind: 'catalog',
+        sourceId: 'component:default/payments-api',
+        sourceRevision: 'latest',
+        required: true,
+        maxChars: 4_000,
+      }],
+      totalBudgetChars: 8_000,
+      requireCompleteEvidence: false,
+    });
+    expect(invoke).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('Review the component.'),
+      volatileSuffix: expect.stringContaining('payments owns invoices'),
+    }));
+  });
+
+  it('fails closed when a required prompt-context source has no bound client', async () => {
+    const fixture = createWorkflow<unknown, { readonly count: number }>({
+      definitionId: 'worker-required-prompt-context',
+      inputSchema: { type: 'object' },
+      stateSchema,
+    }).addStep('reason', {
+      kind: 'reasoning',
+      promptContext: {
+        sources: [{
+          kind: 'catalog',
+          sourceId: 'component:default/payments-api',
+          required: true,
+        }],
+      },
+    }).compile();
+    const execute = createWorkerActivities(fixture, {
+      agentContext: {
+        model: { invoke: async () => ({ count: 2 }) },
+      },
+    })['executeStepActivity'] as (
+      input: Readonly<Record<string, unknown>>,
+    ) => Promise<unknown>;
+
+    await expect(execute({
+      definitionRef: {
+        definitionId: fixture.manifest.definitionId,
+        manifestDigest: fixture.manifest.manifestDigest,
+        handlersDigest: fixture.manifest.handlersDigest,
+      },
+      handlersDigest: fixture.manifest.handlersDigest,
+      runId: 'run-required-context',
+      nodeId: 'reason',
+      handlerRef: 'reasoning:reason',
+      kind: 'reasoning',
+      promptContext: fixture.manifest.graphIR.nodes[0]?.config?.['promptContext'],
+      operationRef: 'run-required-context:reason',
+      identity,
+      args: { count: 1 },
+      stateSchema,
+      resultContract: 'delta',
+    })).rejects.toMatchObject({ message: 'ACTIVITY_PORT_UNBOUND' });
   });
 
   it('deduplicates milestone writes and preserves author-only event transform ordering', async () => {

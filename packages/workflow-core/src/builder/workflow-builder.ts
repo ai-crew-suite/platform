@@ -62,8 +62,10 @@ import type {
   JsonObject,
   JsonSchema,
   JsonValue,
+  PromptContextSourceSpec,
   SerializedGraphIR,
   StandardSchema,
+  StepPromptContextSpec,
 } from '../ir/schema.js';
 
 /** Replaces updated fields without losing the shape of the current path. */
@@ -149,6 +151,7 @@ export interface StepSpec<
   readonly startToCloseTimeout?: number;
   readonly checkpoint?: { readonly name: string; readonly data?: JsonValue };
   readonly metadata?: JsonObject;
+  readonly promptContext?: StepPromptContextSpec;
   readonly [key: string]: unknown;
 }
 
@@ -432,6 +435,103 @@ function normalizeRetry(policy: RetryPolicy | undefined): RetryPolicy | undefine
   });
 }
 
+function normalizePromptContext(
+  spec: StepPromptContextSpec | undefined,
+): StepPromptContextSpec | undefined {
+  if (spec === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(spec.sources) || spec.sources.length === 0) {
+    throw new TypeError('promptContext.sources must contain at least one source.');
+  }
+  const totalBudgetChars = spec.totalBudgetChars ?? 32_000;
+  if (
+    !Number.isSafeInteger(totalBudgetChars) ||
+    totalBudgetChars <= 0
+  ) {
+    throw new RangeError('promptContext.totalBudgetChars must be a positive integer.');
+  }
+  if (
+    spec.requireCompleteEvidence !== undefined &&
+    typeof spec.requireCompleteEvidence !== 'boolean'
+  ) {
+    throw new TypeError('promptContext.requireCompleteEvidence must be boolean.');
+  }
+  const sources = spec.sources.map((source: PromptContextSourceSpec) => {
+    if (
+      source === null ||
+      typeof source !== 'object' ||
+      !['catalog', 'techdocs', 'kubernetes'].includes(source.kind)
+    ) {
+      throw new TypeError('promptContext source kind must be catalog, techdocs, or kubernetes.');
+    }
+    if (typeof source.sourceId !== 'string' || source.sourceId.trim().length === 0) {
+      throw new TypeError('promptContext sourceId must be a non-blank string.');
+    }
+    const maxChars = source.maxChars ?? 16_000;
+    if (!Number.isSafeInteger(maxChars) || maxChars <= 0) {
+      throw new RangeError('promptContext source maxChars must be a positive integer.');
+    }
+    if (maxChars > totalBudgetChars) {
+      throw new RangeError('promptContext source maxChars cannot exceed totalBudgetChars.');
+    }
+    const sourceRevision = source.sourceRevision ?? 'latest';
+    if (
+      typeof sourceRevision !== 'string' ||
+      sourceRevision.trim().length === 0
+    ) {
+      throw new TypeError('promptContext sourceRevision must be a non-blank string.');
+    }
+    if (source.required !== undefined && typeof source.required !== 'boolean') {
+      throw new TypeError('promptContext source required must be boolean.');
+    }
+    if (
+      source.expectedAttachmentCount !== undefined &&
+      (!Number.isSafeInteger(source.expectedAttachmentCount) ||
+        source.expectedAttachmentCount < 0)
+    ) {
+      throw new RangeError(
+        'promptContext expectedAttachmentCount must be a non-negative integer.',
+      );
+    }
+    if (
+      source.ranges !== undefined &&
+      (!Array.isArray(source.ranges) ||
+        source.ranges.some(range =>
+          range === null ||
+          typeof range !== 'object' ||
+          !Number.isSafeInteger(range.start) ||
+          range.start < 0 ||
+          !Number.isSafeInteger(range.end) ||
+          range.end <= range.start
+        ))
+    ) {
+      throw new RangeError('promptContext ranges must contain positive half-open bounds.');
+    }
+    const normalized: PromptContextSourceSpec = Object.freeze({
+      kind: source.kind,
+      sourceId: source.sourceId,
+      sourceRevision,
+      required: source.required ?? false,
+      maxChars,
+      ...(source.ranges === undefined
+        ? {}
+        : { ranges: Object.freeze(source.ranges.map(range =>
+            Object.freeze({ start: range.start, end: range.end }),
+          )) }),
+      ...(source.expectedAttachmentCount === undefined
+        ? {}
+        : { expectedAttachmentCount: source.expectedAttachmentCount }),
+    });
+    return normalized;
+  });
+  return Object.freeze({
+    sources: Object.freeze(sources),
+    totalBudgetChars,
+    requireCompleteEvidence: spec.requireCompleteEvidence ?? false,
+  });
+}
+
 function sha256Fallback(value: unknown): string {
   return sha256Hex(canonicalJsonStringify(value));
 }
@@ -658,6 +758,7 @@ export class WorkflowBuilder<
       this.state.stepHandlers[handlerRef] =
         normalizedSpec.handler as unknown as (...args: readonly never[]) => unknown;
     }
+    const promptContext = normalizePromptContext(normalizedSpec.promptContext);
 
     const nodeConfig: JsonObject = {
       kind: normalizedSpec.kind ?? 'author',
@@ -667,6 +768,9 @@ export class WorkflowBuilder<
       ...(capabilityName === undefined ? {} : { capability: capabilityName }),
       ...(normalizedSpec.reasoning === undefined ? {} : { reasoning: normalizedSpec.reasoning }),
       ...(normalizedSpec.checkpoint === undefined ? {} : { checkpoint: normalizedSpec.checkpoint as unknown as JsonValue }),
+      ...(promptContext === undefined ? {} : {
+        promptContext: promptContext as unknown as JsonValue,
+      }),
     };
     const node: GraphNode = {
       id,
@@ -1887,11 +1991,23 @@ export class WorkflowBuilder<
     const goalProjection = this.state.goalReconciliation === undefined
       ? undefined
       : compileGoalRevision(this.state.goalReconciliation);
+    const promptContextSources = this.state.nodes
+      .filter((node): node is Extract<GraphNode, { readonly type: 'step' }> =>
+        node.type === 'step',
+      )
+      .flatMap(node => {
+        const promptContext = node.config?.['promptContext'] as
+          StepPromptContextSpec | undefined;
+        return promptContext?.sources ?? [];
+      });
     const manifestContent = deepFreeze({
       graphIR,
       inputJsonSchema: this.inputSchema,
       outputJsonSchema: this.stateSchema,
       extensions: [...this.state.extensions],
+      ...(promptContextSources.length === 0 ? {} : {
+        promptContextSources,
+      }),
       promptPacks,
       ...(promptProvenanceProjection === undefined ? {} : {
         promptProvenance: promptProvenanceProjection,
@@ -1940,6 +2056,9 @@ export class WorkflowBuilder<
       optionalCapabilities: [...this.state.optionalCapabilities].sort(),
       extensions: [...this.state.extensions],
       ui: {},
+      ...(promptContextSources.length === 0 ? {} : {
+        promptContextSources,
+      }),
       promptPacks,
       ...(promptProvenanceProjection === undefined ? {} : {
         promptProvenance: promptProvenanceProjection,

@@ -204,4 +204,85 @@ describe('portable fluent workflow builder', () => {
 
     expect(result.manifest.graphIR.nodes).toHaveLength(2);
   });
+
+  it('serializes and projects validated step prompt-context declarations', () => {
+    const compiled = createWorkflow<unknown, State>({
+      definitionId: 'definition:prompt-context',
+      inputSchema,
+      stateSchema,
+    })
+      .addStep('reason', {
+        kind: 'reasoning',
+        promptContext: {
+          sources: [{
+            kind: 'catalog',
+            sourceId: '{{input.entityRef}}',
+            required: true,
+            maxChars: 8_000,
+          }, {
+            kind: 'techdocs',
+            sourceId: 'component:default/payments-api',
+            sourceRevision: '7',
+            maxChars: 4_000,
+          }],
+          totalBudgetChars: 12_000,
+          requireCompleteEvidence: true,
+        },
+      })
+      .compile();
+
+    expect(compiled.manifest.graphIR.nodes[0]?.config?.['promptContext'])
+      .toEqual({
+        sources: [{
+          kind: 'catalog',
+          sourceId: '{{input.entityRef}}',
+          sourceRevision: 'latest',
+          required: true,
+          maxChars: 8_000,
+        }, {
+          kind: 'techdocs',
+          sourceId: 'component:default/payments-api',
+          sourceRevision: '7',
+          required: false,
+          maxChars: 4_000,
+        }],
+        totalBudgetChars: 12_000,
+        requireCompleteEvidence: true,
+      });
+    expect(compiled.manifest.promptContextSources).toEqual(
+      compiled.manifest.graphIR.nodes
+        .flatMap(node => node.type === 'step'
+          ? (node.config?.['promptContext'] as {
+              readonly sources: readonly unknown[];
+            }).sources
+          : []),
+    );
+  });
+
+  it.each([
+    [{ sources: [] }, /at least one source/],
+    [{ sources: [{ kind: 'unknown', sourceId: 'catalog:a' }] }, /kind/],
+    [{ sources: [{ kind: 'catalog', sourceId: '   ' }] }, /sourceId/],
+    [{ sources: [{ kind: 'catalog', sourceId: 'catalog:a', maxChars: 0 }] }, /maxChars/],
+    [{ sources: [{ kind: 'catalog', sourceId: 'catalog:a' }], totalBudgetChars: 0 }, /totalBudgetChars/],
+    [{
+      sources: [{
+        kind: 'catalog',
+        sourceId: 'catalog:a',
+        maxChars: 20_000,
+      }],
+      totalBudgetChars: 10_000,
+    }, /cannot exceed/],
+  ])('rejects invalid prompt-context declarations %#', (promptContext, message) => {
+    expect(() =>
+      createWorkflow<unknown, State>({
+        definitionId: `definition:invalid-prompt-context`,
+        inputSchema,
+        stateSchema,
+      }).addStep('reason', {
+        kind: 'reasoning',
+        promptContext: promptContext as never,
+      }),
+    ).toThrow(message);
+  });
 });

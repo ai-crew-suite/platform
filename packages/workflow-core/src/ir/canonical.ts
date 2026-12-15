@@ -124,7 +124,7 @@ export function computeManifestDigest(
     DefinitionManifest,
     'graphIR' | 'inputJsonSchema' | 'outputJsonSchema' | 'extensions'
   > &
-  Partial<Pick<DefinitionManifest, 'promptPacks' | 'promptProvenance' | 'schedules' | 'agentDefinition' | 'goalReconciliation' | 'streaming' | 'migrations' | 'policies'>>,
+  Partial<Pick<DefinitionManifest, 'promptContextSources' | 'promptPacks' | 'promptProvenance' | 'schedules' | 'agentDefinition' | 'goalReconciliation' | 'streaming' | 'migrations' | 'policies'>>,
 ): string {
   const digestInput = {
     graphIR: manifest.graphIR,
@@ -133,6 +133,7 @@ export function computeManifestDigest(
       ? {}
       : { outputJsonSchema: manifest.outputJsonSchema }),
     extensions: manifest.extensions,
+    ...(manifest.promptContextSources === undefined ? {} : { promptContextSources: manifest.promptContextSources }),
     ...(manifest.promptPacks === undefined ? {} : { promptPacks: manifest.promptPacks }),
     ...(manifest.promptProvenance === undefined ? {} : { promptProvenance: manifest.promptProvenance }),
     ...(manifest.schedules === undefined ? {} : { schedules: manifest.schedules }),

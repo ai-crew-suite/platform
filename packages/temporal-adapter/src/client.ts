@@ -16,7 +16,12 @@
 import { createHash } from 'node:crypto';
 import { Client, Connection } from '@temporalio/client';
 import { VersioningBehavior } from '@temporalio/common';
-import type { DefinitionRef, RunIdentity, RunStore } from '@ai-crew-suite/workflow-core';
+import type {
+  DefinitionRef,
+  PromptContextSourceSpec,
+  RunIdentity,
+  RunStore,
+} from '@ai-crew-suite/workflow-core';
 import { toClientConnectionOptions, type ValidatedTemporalConnection } from './connection.js';
 
 /** Inputs for admission and pinned dispatch of one run. */
@@ -28,6 +33,8 @@ export interface StartRunInput {
   readonly definitionRef: DefinitionRef;
   readonly taskQueue: string;
   readonly args: readonly unknown[];
+  readonly turnId?: string;
+  readonly contextSources?: readonly PromptContextSourceSpec[];
 }
 
 /** Live, redacted Temporal queue metrics for operator health displays. */
@@ -143,7 +150,16 @@ export class TemporalRunGateway {
       await this.client.workflow.start('executeGraphWorkflow', {
         taskQueue: input.taskQueue,
         workflowId,
-        args: [{ definitionRef: input.definitionRef, identity: input.identity, runId: input.runId, args: input.args }],
+        args: [{
+          definitionRef: input.definitionRef,
+          identity: input.identity,
+          runId: input.runId,
+          args: input.args,
+          ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
+          ...(input.contextSources === undefined
+            ? {}
+            : { contextSources: input.contextSources }),
+        }],
         versioningBehavior: VersioningBehavior.PINNED,
       } as unknown as Parameters<typeof this.client.workflow.start>[1]);
       await this.runStore.transitionDispatch(
