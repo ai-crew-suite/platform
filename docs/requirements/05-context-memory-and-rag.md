@@ -8,9 +8,9 @@
 
 ## 1. Scope & Ownership
 
-- **Canonically Owns:** Session, run projection, artifact, memory, compaction, and vector retrieval persistence contracts; Mem0 and `@vectorstores` scope and lifecycle rules; claim-checked large-output recovery; pre-persistence memory/vector/artifact redaction; memory write-gates, feedback/suppression, erasure, retention, and upcaster registries.
+- **Canonically Owns:** Session, run projection, artifact, memory, compaction, and vector retrieval persistence contracts; PostgreSQL governed memory and `@vectorstores` scope and lifecycle rules; claim-checked large-output recovery; pre-persistence memory/vector/artifact redaction; memory write-gates, feedback/suppression, erasure, retention, and upcaster registries.
 - **Consumes From Others:** Verified tenant/principal/run identity and authorization (`01`, `02`, `04`, `06`, `07`); Temporal replay and worker scheduling (`02`); model, redaction, and data-class routing (`03`, `07`); canonical capability/error/audit contracts (`04`, `07`); Backstage Catalog and control-plane APIs (`06`).
-- **Out of Scope:** Standalone `CheckpointStore`; Mem0 Platform-only features (`OOS-02`); semantic/embedding tool clustering (`OOS-04`); Catalog/TechDocs semantic indexing and RAG (`DF-07`); repository/AST/code-graph indexing (`DF-08`); automated memory promotion/consolidation (`DF-23`); autonomous memory repair/consolidation (`DF-24`); learned clarification preferences (`DF-25`); live sandbox preview and live iframe artifacts (`DF-27`); global ambient UI scraping (`OOS-16`).
+- **Out of Scope:** Standalone `CheckpointStore`; PostgreSQL governed memory Platform-only features (`OOS-02`); semantic/embedding tool clustering (`OOS-04`); Catalog/TechDocs semantic indexing and RAG (`DF-07`); repository/AST/code-graph indexing (`DF-08`); automated memory promotion/consolidation (`DF-23`); autonomous memory repair/consolidation (`DF-24`); learned clarification preferences (`DF-25`); live sandbox preview and live iframe artifacts (`DF-27`); global ambient UI scraping (`OOS-16`).
 
 ## 2. Requirements
 
@@ -134,7 +134,7 @@
   - **Method:** Replay Test
 - **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Long-Session Context Compaction & Traceable Checkpoints (P15)
 - **Links:** ADR-006, RFC-501, RFC-005, 3.5.PL-12
-- **Notes:** Session compaction is distinct from Mem0 extraction and Temporal `continueAsNew`.
+- **Notes:** Session compaction is distinct from PostgreSQL governed memory extraction and Temporal `continueAsNew`.
 
 ### REQ-508: Monotonic Run and Compaction State
 
@@ -245,7 +245,7 @@
   - **Expected Result:** `Trace` is never prompt-injected; policy exact lookup is deterministic; other promoted types follow bounded prompt eligibility.
   - **Failure Behavior:** Unknown type, scope, or provenance shall be rejected or quarantined rather than defaulting to broad visibility.
   - **Method:** Contract Test
-- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Three-Tier Memory Hierarchy, Multi-Tenant Mem0 Scoping & Poisoning Write-Gates
+- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Three-Tier Memory Hierarchy, Multi-Tenant PostgreSQL governed memory Scoping & Poisoning Write-Gates
 - **Links:** ADR-006, RFC-501, 3.5.UR-03
 - **Notes:** Similarity and extractor confidence do not establish truth or authorization.
 
@@ -260,16 +260,16 @@
   - **Expected Result:** Only resources passing server-side scope and authorization predicates are eligible; a null user ID is never treated as public tenant scope.
   - **Failure Behavior:** Missing, empty, spoofed, or cross-boundary scope shall fail closed or return a non-enumerating denial.
   - **Method:** Integration Test
-- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Strict Mem0 Scoping & Non-Authoritative Context Guardrails
+- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Strict PostgreSQL governed memory Scoping & Non-Authoritative Context Guardrails
 - **Links:** ADR-001, ADR-006, ADR-021, RFC-501, RFC-201, 3.5.PL-07
 - **Notes:** Entity relevance metadata is not a substitute for Catalog RBAC.
 
-### REQ-516: Tiered Mem0 Provenance Write-Gates
+### REQ-516: Tiered PostgreSQL governed memory Provenance Write-Gates
 
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Every Mem0 candidate shall pass a pre-persistence write-gate in which:
+- **Statement:** Every PostgreSQL governed memory candidate shall pass a pre-persistence write-gate in which:
   - redaction and trusted provenance tagging complete before persistence; and
   - shared or untrusted-external candidates require policy approval or quarantine rather than auto-promotion.
 - **Verification:**
@@ -277,22 +277,22 @@
   - **Expected Result:** Redaction and provenance are enforced; principal `USER_EXPLICIT` may auto-admit after redaction; shared/external candidates are quarantined or await approval.
   - **Failure Behavior:** Redaction failure shall drop or quarantine the candidate; no role or user toggle shall disable the gate.
   - **Method:** Fault-Injection Test
-- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Three-Tier Memory Hierarchy, Multi-Tenant Mem0 Scoping & Poisoning Write-Gates
+- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Three-Tier Memory Hierarchy, Multi-Tenant PostgreSQL governed memory Scoping & Poisoning Write-Gates
 - **Links:** ADR-006, ADR-008, RFC-501, RFC-004, 3.5.PL-07
 - **Notes:** Truncated extraction windows fail closed and synthetic instructions/unverified assistant claims are not extraction sources.
 
-### REQ-517: Mem0 Backend Capability and Scope Adapter
+### REQ-517: PostgreSQL governed memory Backend Capability and Scope Adapter
 
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The MemoryStore adapter shall support only normalized shared operations across approved OSS and managed Mem0 modes, admitted for use only after scope filtering, deterministic CRUD, suppression, and reconciliation are verified.
+- **Statement:** The MemoryStore adapter shall support only normalized shared operations across approved OSS and managed PostgreSQL governed memory modes, admitted for use only after scope filtering, deterministic CRUD, suppression, and reconciliation are verified.
 - **Verification:**
   - **Scenario:** Configure each backend, execute add/search/update/delete and require an unsupported Platform-only operation.
   - **Expected Result:** Supported operations are normalized; backend-only capabilities return explicit unsupported preflight and no silent backend fallback occurs.
   - **Failure Behavior:** Unsupported scope, data-class, region, retention, or direct-internal-storage mutation shall fail closed.
   - **Method:** Contract Test
-- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Mem0 API Modes, Shared Contract & Platform-Only Capabilities
+- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §PostgreSQL governed memory API Modes, Shared Contract & Platform-Only Capabilities
 - **Links:** ADR-006, ADR-008, RFC-501, RFC-201, 3.5.UR-01, OOS-02
 - **Notes:** Graph Memory, Dream, Memory Decay, Temporal Reasoning, and dashboard/product surfaces are permanently out of scope.
 
@@ -356,7 +356,7 @@
   - **Method:** Integration Test
 - **Source:** `docs/discovery/05-context-memory-and-rag.md` - §User-Initiated Memory CRUD & Governance Reconciliation
 - **Links:** ADR-006, ADR-008, RFC-501, RFC-004, 3.5.PL-08
-- **Notes:** Managed and OSS Mem0 operations are reconciled per destination, not atomically with PostgreSQL.
+- **Notes:** Managed and OSS PostgreSQL governed memory operations are reconciled per destination, not atomically with PostgreSQL.
 
 ### REQ-522: Memory Forget and Cascading Erasure
 
@@ -365,7 +365,7 @@
 - **Scope Basis:** Confirmed
 - **Statement:** Memory erasure shall immediately mark the canonical PostgreSQL row `PENDING_DELETION`, launch paginated verified remote deletion, and propagate erasure across full memory versions, derived vector/lexical indexes, caches, artifacts, and secondary writes.
 - **Verification:**
-  - **Scenario:** Forget a memory with historical versions and derived indexes while remote Mem0 deletion fails once and then succeeds.
+  - **Scenario:** Forget a memory with historical versions and derived indexes while remote PostgreSQL governed memory deletion fails once and then succeeds.
   - **Expected Result:** Prompt retrieval excludes the memory immediately; retries verify read-back; all destinations converge or remain tracked; legal holds block purge and emit provenance.
   - **Failure Behavior:** Failed remote erasure remains `PENDING_DELETION`, is never reported complete, and emits operator alerting.
   - **Method:** Fault-Injection Test
@@ -411,14 +411,14 @@
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
 - **Statement:** Retrieval sources shall remain separated as follows:
-  - document RAG, author-defined vector operations, and large-output inspection use `@vectorstores` collections distinct from Mem0 collections; and
+  - document RAG, author-defined vector operations, and large-output inspection use `@vectorstores` collections distinct from PostgreSQL governed memory collections; and
   - exact entity and relationship truth comes from direct Catalog APIs.
 - **Verification:**
-  - **Scenario:** Index a document, mutate Mem0 memory, and perform exact and approximate Catalog lookups.
-  - **Expected Result:** Each subsystem reads/writes only its owned collection; no `@vectorstores` operation mutates or reindexes Mem0 data.
-  - **Failure Behavior:** A collection binding that aliases Mem0 or an exact-lookup route that relies on vector guesswork shall fail configuration or preflight.
+  - **Scenario:** Index a document, mutate PostgreSQL governed memory memory, and perform exact and approximate Catalog lookups.
+  - **Expected Result:** Each subsystem reads/writes only its owned collection; no `@vectorstores` operation mutates or reindexes PostgreSQL governed memory data.
+  - **Failure Behavior:** A collection binding that aliases PostgreSQL governed memory or an exact-lookup route that relies on vector guesswork shall fail configuration or preflight.
   - **Method:** Contract Test
-- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Vector Store Connection Sharing & Collection Isolation (Mem0 vs. RAG)
+- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Vector Store Connection Sharing & Collection Isolation (PostgreSQL governed memory vs. RAG)
 - **Links:** ADR-002, RFC-500, 3.5.PL-04
 - **Notes:** Semantic tool clustering is permanently excluded.
 
@@ -495,7 +495,7 @@
   - **Expected Result:** Mismatched profile/dimension input is rejected before vector I/O; rebuild preserves canonical text/provenance.
   - **Failure Behavior:** In-place embedding-profile/dimension mutation shall be rejected.
   - **Method:** Integration Test
-- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Vector Store Connection Sharing & Collection Isolation (Mem0 vs. RAG)
+- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Vector Store Connection Sharing & Collection Isolation (PostgreSQL governed memory vs. RAG)
 - **Links:** ADR-002, RFC-500, 3.5.UR-02
 - **Notes:** Canonical source truth and deletion lineage are never lost by derived-index rebuild.
 
@@ -549,7 +549,7 @@
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** The shared `RedactionEngine` shall run mandatory, irreversible redaction before text reaches `SessionStore`, Mem0, embeddings, or `ArtifactSink`, rejecting raw credentials.
+- **Statement:** The shared `RedactionEngine` shall run mandatory, irreversible redaction before text reaches `SessionStore`, PostgreSQL governed memory, embeddings, or `ArtifactSink`, rejecting raw credentials.
 - **Verification:**
   - **Scenario:** Persist a secret-bearing session, memory, vector, or snapshot payload.
   - **Expected Result:** Text is redacted or write-rejected consistently and any non-`STRICT_REDACT` mode fails closed.
@@ -693,7 +693,7 @@
 | 3 | §Typed Prompt Context, Single-Pass Rendering, Trust-Tier Separation & Provider Attribute Minimization | L21 | REQ | REQ-524, REQ-518 | — |
 | 4 | §Memory Tier Separation, Curation & Eviction Policies | L31 | REQ | REQ-514, REQ-516, REQ-518 | — |
 | 5 | §Mutable Preferences vs. Locked Agent Instructions | L38 | REQ | REQ-518, REQ-524 | — |
-| 6 | §Strict Mem0 Scoping & Non-Authoritative Context Guardrails | L43 | REQ | REQ-515, REQ-516 | — |
+| 6 | §Strict PostgreSQL governed memory Scoping & Non-Authoritative Context Guardrails | L43 | REQ | REQ-515, REQ-516 | — |
 | 7 | §Short-Term Checkpoint Store Schema & Composite Key Invariant | L52 | REQ | REQ-501, REQ-509 | — |
 | 8 | §Pluggable `StateSerializer` Seam on `CheckpointStore` | L59 | REQ | REQ-509 | Standalone contract retired; seam retained on milestone/ArtifactSink writes. |
 | 9 | §`CheckpointStore` Connectivity Probe Contract | L64 | Non-Normative Note | — | Replaced by canonical four-store boot connectivity contract in REQ-500. |
@@ -709,7 +709,7 @@
 | 19 | §Source/Skill Binding Roles, Zero Author-Privilege Inheritance & Preflight Bounds | L147 | Duplicate | REQ-523 | Governed by authoring/capability contracts and this context boundary. |
 | 20 | §`StateSerializer.serialize()` Cryptographic Guard on `CheckpointStore` | L161 | REQ | REQ-509 | Standalone checkpoint contract retired; crypto seam retained for snapshot artifacts. |
 | 21 | §Decoupled Runtime Persistence Contracts & Dedicated Redis Isolation | L166 | REQ | REQ-500, REQ-538 | — |
-| 22 | §Vector Store Connection Sharing & Collection Isolation (Mem0 vs. RAG) | L181 | REQ | REQ-525, REQ-530 | — |
+| 22 | §Vector Store Connection Sharing & Collection Isolation (PostgreSQL governed memory vs. RAG) | L181 | REQ | REQ-525, REQ-530 | — |
 | 23 | ↳ §Architectural Rules for Vector Storage | L189 | REQ | REQ-525, REQ-527 | — |
 | 24 | §Database-Agnostic RAG Abstraction Layer (`@vectorstores/*`) | L232 | REQ | REQ-526, REQ-528 | — |
 | 25 | ↳ §Driver Packages & Environment Policy | L238 | REQ | REQ-526 | — |
@@ -722,11 +722,11 @@
 | 32 | ↳ §Explicit `partial_degraded` Retrieval Outcome | L291 | REQ | REQ-532 | — |
 | 33 | §Unified Append-Only Session & ReAct Step Transcript Model | L296 | REQ | REQ-504 | — |
 | 34 | ↳ §Memory & Context Diff Snapshots | L306 | REQ | REQ-533 | — |
-| 35 | §Three-Tier Memory Hierarchy, Multi-Tenant Mem0 Scoping & Poisoning Write-Gates | L311 | REQ | REQ-514, REQ-515, REQ-516 | — |
+| 35 | §Three-Tier Memory Hierarchy, Multi-Tenant PostgreSQL governed memory Scoping & Poisoning Write-Gates | L311 | REQ | REQ-514, REQ-515, REQ-516 | — |
 | 36 | §Catalog-Driven Memory Invalidation, Source Authority & Temporal Decay | L333 | REQ | REQ-514, REQ-522 | — |
 | 37 | §Hybrid Lexical-Semantic Retrieval, Graph Metadata Filtering & Cross-Encoder Reranking | L349 | REQ | REQ-529, REQ-532 | — |
 | 38 | §Learning Recurring User Defaults from Clarification Replies | L365 | Explicitly Deferred | DF-25 | Clarification answers are active-run-only at launch. |
-| 39 | §Shared-Channel Mem0 Privacy Isolation (`visibilityScope === 'SHARED_CHANNEL'`) | L372 | REQ | REQ-515, REQ-520 | — |
+| 39 | §Shared-Channel PostgreSQL governed memory Privacy Isolation (`visibilityScope === 'SHARED_CHANNEL'`) | L372 | REQ | REQ-515, REQ-520 | — |
 | 40 | §Shared-Channel Context Snapshots, Audience Equivalence & No Silent Promotion | L380 | REQ | REQ-515, REQ-524 | — |
 | 41 | §Vendor-Neutral Storage Portability: Canonical SQL Tables & Rebuildable Vector Indexes | L388 | REQ | REQ-539 | — |
 | 42 | §Inference vs. Retrieval Storage Ownership | L403 | REQ | REQ-525 | — |
@@ -761,29 +761,29 @@
 | 71 | ↳ §2. Truth vs. Vector Acceleration Separation | L689 | REQ | REQ-539 | — |
 | 72 | ↳ §3. Type-Specific Promotion Gate Rules & Baseline Thresholds | L692 | REQ | REQ-516 | — |
 | 73 | §Architectural Boundary: Stateless RAG vs. Governed Stateful Memory | L701 | Duplicate | REQ-525 | Covered by vector/memory ownership split. |
-| 74 | §Mem0 Integration Architecture & Taxonomy Mapping | L711 | REQ | REQ-517 | — |
-| 75 | ↳ §1. Mapping Platform Memory Taxonomy to Mem0 Scopes & Metadata | L716 | REQ | REQ-514, REQ-517 | — |
-| 76 | ↳ §2. Mem0 Internal Extraction Pipeline & Hardened Constraints | L727 | REQ | REQ-516 | — |
+| 74 | §PostgreSQL governed memory Integration Architecture & Taxonomy Mapping | L711 | REQ | REQ-517 | — |
+| 75 | ↳ §1. Mapping Platform Memory Taxonomy to PostgreSQL governed memory Scopes & Metadata | L716 | REQ | REQ-514, REQ-517 | — |
+| 76 | ↳ §2. PostgreSQL governed memory Internal Extraction Pipeline & Hardened Constraints | L727 | REQ | REQ-516 | — |
 | 77 | ↳ §3. Hardened Adapter Configuration | L733 | REQ | REQ-517, REQ-534 | — |
-| 78 | §Mem0 Compiler Boundaries, Safety Gating & Categorical Configuration | L737 | REQ | REQ-517, REQ-534 | — |
-| 79 | ↳ §1. Mem0 as a Single-Stack Memory Compiler | L740 | REQ | REQ-517 | — |
+| 78 | §PostgreSQL governed memory Compiler Boundaries, Safety Gating & Categorical Configuration | L737 | REQ | REQ-517, REQ-534 | — |
+| 79 | ↳ §1. PostgreSQL governed memory as a Single-Stack Memory Compiler | L740 | REQ | REQ-517 | — |
 | 80 | ↳ §2. Mandatory Client-Side Safety Gating | L743 | REQ | REQ-516, REQ-534 | — |
-| 81 | ↳ §3. Reconciled Mem0 `customCategories` & Scope Configuration | L748 | REQ | REQ-517 | — |
+| 81 | ↳ §3. Reconciled PostgreSQL governed memory `customCategories` & Scope Configuration | L748 | REQ | REQ-517 | — |
 | 82 | §User-Initiated Memory CRUD & Governance Reconciliation | L752 | REQ | REQ-521, REQ-522 | — |
-| 83 | §Mem0 API Modes, Shared Contract & Platform-Only Capabilities | L761 | REQ | REQ-517 | — |
+| 83 | §PostgreSQL governed memory API Modes, Shared Contract & Platform-Only Capabilities | L761 | REQ | REQ-517 | — |
 | 84 | §Two-Stage Memory Feedback and Repair | L781 | REQ | REQ-520 | — |
 | 85 | ↳ §1. Stage 1 Immediate Platform-Enforced Suppression | L788 | REQ | REQ-520 | — |
 | 86 | ↳ §2. Stage 2 Asynchronous Transactional Repair | L793 | Explicitly Deferred | DF-24 | Autonomous repair and consolidation deferred. |
 | 87 | §Backstage Search Integration as Enterprise Document RAG Tier | L799 | Explicitly Deferred | DF-07 | Semantic Catalog/TechDocs RAG deferred; direct APIs remain launch scope. |
 | 88 | §Backstage CacheService Backing Store & Redis Isolation | L807 | REQ | REQ-538 | — |
 | 89 | ↳ §Reconciliations & Hardening Notes | L815 | ADR | ADR-006 | Redis and RAG/memory architecture reconciled by accepted ADRs. |
-| 90 | §Persistence Split: PostgreSQL State Logs & Mem0 + Vector Store | L820 | ADR | ADR-002, ADR-006 | — |
+| 90 | §Persistence Split: PostgreSQL State Logs & PostgreSQL governed memory + Vector Store | L820 | ADR | ADR-002, ADR-006 | — |
 | 91 | §`AgentContext.memory` & Ephemeral `cache` Interface Contract | L829 | REQ | REQ-515, REQ-538 | — |
 | 92 | §FinOps Ledger Persistence & PostgreSQL Governance | L835 | Duplicate | REQ-500 | Ledger ownership stays cross-cutting; co-location does not create state authority. |
 | 93 | §Hierarchical Session Keys as Isolation, Routing & Concurrency Primitives | L842 | REQ | REQ-503, REQ-505, REQ-538 | — |
 | 94 | §Prompt Assembly Precedence: Catalog Entity Grounding vs. Ephemeral Tool Outputs | L853 | REQ | REQ-524 | — |
 | 95 | §Lazy Catalog Runbook & Skill Hydration | L863 | REQ | REQ-523 | — |
-| 96 | §Two-Stage Compaction Persistence (Mem0 Flush + SessionStore Working Summary) | L868 | REQ | REQ-507, REQ-516 | — |
+| 96 | §Two-Stage Compaction Persistence (PostgreSQL governed memory Flush + SessionStore Working Summary) | L868 | REQ | REQ-507, REQ-516 | — |
 | 97 | §Live Entity State Slots vs. Append-Only Turn History | L879 | REQ | REQ-504, REQ-524 | — |
 | 98 | §Paired State & Artifact Baseline Snapshots in `CheckpointStore` | L886 | REQ | REQ-509 | Standalone checkpoint rewind superseded. |
 | 99 | §Transport-Agnostic `SessionStore` & `RunStore` Ownership | L895 | REQ | REQ-503 | — |

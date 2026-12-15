@@ -742,7 +742,7 @@ No open threshold questions remain for this subsystem; accepted values are recor
 | 43 | §Per-Session FIFO Serialization & Multi-Lane Concurrency | L387 | REQ | REQ-213, REQ-226 | FIFO signals and lane isolation. |
 | 44 | §Temporal Schedules, Isolated Trigger Sessions & Priority Task Queues | L396 | REQ | REQ-225, REQ-232 | Native schedules and queue lanes. |
 | 45 | §Two-Dimensional Concurrency: Temporal Session Serialization, Steering & Resource Leases | L408 | REQ | REQ-213, REQ-222 | Session serialization and excluded distributed leases. |
-| 46 | §Temporal `Continue-As-New` Compaction & Async Post-Turn Mem0 Extraction | L426 | REQ | REQ-204 | Compaction and activity-backed memory extraction. |
+| 46 | §Temporal `Continue-As-New` Compaction & Async Post-Turn PostgreSQL governed memory Extraction | L426 | REQ | REQ-204 | Compaction and activity-backed memory extraction. |
 | 47 | §Isolated Sandbox Worker Fleet & Split Untrusted/Trusted Execution | L435 | Out of Scope | OOS-10, OOS-11 | Platform-managed microVM/WASM sandboxes are excluded; delegated CI runners remain. |
 | 48 | §Temporal Payload Codec Encryption (`DataConverter`) & Opaque Secret Handles | L447 | REQ | REQ-210, REQ-211 | Payload codec and secret handles. |
 | 49 | §HITL `Approve / Reject / Modify` Signals & Unattended Background Fail-Closed Policy | L455 | REQ | REQ-215, REQ-217 | Approval and unattended revocation behavior. |
@@ -762,7 +762,7 @@ No open threshold questions remain for this subsystem; accepted values are recor
 | 63 | §Temporal Namespace Retention & Nightly Compliance Sweeper Workflow | L597 | ADR | ADR-006 | Retention sweep is owned by state lifecycle and accepted 7-30d/compliance posture constraints. |
 | 64 | §Graceful Run Interruption: `steerSignal`, `abortSignal`, `CancellationScope` & Transcript Repair | L603 | REQ | REQ-213, REQ-214, REQ-224 | Interruption lifecycle and transcript pairing. |
 | 65 | §Multi-Day Stateless Workflow Suspension, Escalation Timers & Wake-Up Drift Checks | L619 | REQ | REQ-218 | Multi-day suspension and revalidation. |
-| 66 | §Single-Writer Temporal State Machine & Serialized Mem0 Writer Workflows | L633 | ADR | ADR-006 | Temporal state and scope-serialized memory writes. |
+| 66 | §Single-Writer Temporal State Machine & Serialized PostgreSQL governed memory Writer Workflows | L633 | ADR | ADR-006 | Temporal state and scope-serialized memory writes. |
 | 67 | §Hybrid Cloud/Local Routing via User-Scoped Temporal Task Queues | L641 | Out of Scope | OOS-07 | User-scoped local queues permanently excluded. |
 | 68 | §Temporal Worker Memory & Concurrency Governance | L651 | REQ | REQ-232, REQ-233 | Worker resource and concurrency bounds. |
 | 69 | §Connectivity-Degraded Holds & Local-Node `15s` Heartbeat Failover | L656 | Out of Scope | OOS-07 | Local heartbeat failover excluded; server connectivity hold remains retry semantics. |

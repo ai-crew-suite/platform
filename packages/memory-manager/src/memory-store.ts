@@ -65,7 +65,7 @@ export interface GovernedMemoryRecord {
 }
 
 /** PostgreSQL-authoritative governed memory manager. */
-export class GovernedMem0Gateway {
+export class GovernedMemoryStore {
   constructor(
     private readonly pool: PgPool,
     private readonly redaction: RedactionEngine,
@@ -76,7 +76,7 @@ export class GovernedMem0Gateway {
   async stage(candidate: MemoryCandidate): Promise<GovernedMemoryRecord> {
     this.assertScope(candidate.scope);
     if (candidate.type === 'Trace') {
-      throw new TypeError('Trace memory is never eligible for prompt or remote persistence');
+      throw new TypeError('Trace memory is never eligible for prompts or durable memory persistence');
     }
     this.redaction.assertSafe(candidate);
     const redacted = this.redaction.redact(candidate.text);
@@ -99,9 +99,8 @@ export class GovernedMem0Gateway {
       const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO public.memory_candidates (
            tenant_id, candidate_id, scope_key, memory_type, provenance, status,
-           text_redacted, revision, policy_version, source_refs, reason_codes,
-           remote_status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9::jsonb, $10::jsonb, 'pending')
+           text_redacted, revision, policy_version, source_refs, reason_codes
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9::jsonb, $10::jsonb)
          ON CONFLICT (tenant_id, candidate_id) DO NOTHING
          RETURNING *`,
         [
@@ -209,7 +208,7 @@ export class GovernedMem0Gateway {
       const updated = await client.query(
         `UPDATE public.memory_candidates
          SET text_redacted = $4, revision = revision + 1,
-             remote_status = 'pending', updated_at_utc = clock_timestamp()
+             updated_at_utc = clock_timestamp()
          WHERE tenant_id = $1 AND scope_key = $2 AND candidate_id = $3
            AND revision = $5 AND status <> 'pending_deletion'
          RETURNING revision`,
@@ -305,7 +304,7 @@ export class GovernedMem0Gateway {
       await client.query(
         `UPDATE public.memory_candidates
          SET status = 'pending_deletion', revision = revision + 1,
-             remote_status = 'pending', updated_at_utc = clock_timestamp()
+             updated_at_utc = clock_timestamp()
          WHERE tenant_id = $1 AND scope_key = $2 AND candidate_id = $3`,
         [scope.tenantId, this.scopeKey(scope), memoryId],
       );
@@ -353,7 +352,7 @@ export class GovernedMem0Gateway {
     await client.query(
       `INSERT INTO public.audit_log (
          tenant_id, audit_id, event_type, occurred_at, actor_kind, actor_id, payload_json
-       ) VALUES ($1, $2, $3, clock_timestamp(), 'service', 'memory-adapter', $4::jsonb)
+       ) VALUES ($1, $2, $3, clock_timestamp(), 'service', 'memory-manager', $4::jsonb)
        ON CONFLICT (tenant_id, audit_id) DO NOTHING`,
       [
         tenantId,

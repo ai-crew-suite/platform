@@ -19,11 +19,11 @@ import type {
   DiscoveryService,
   HttpAuthService,
 } from '@backstage/backend-plugin-api';
-import { RedactionEngine } from '@ai-crew-suite/memory-adapter';
+import { RedactionEngine } from '@ai-crew-suite/memory-manager';
 import type {
   GroundingLoadedSource,
   GroundingSourceRequest,
-} from '@ai-crew-suite/memory-adapter';
+} from '@ai-crew-suite/memory-manager';
 
 const MAX_ENTITY_BYTES = 256 * 1024;
 const MAX_TECHDOCS_BYTES = 512 * 1024;

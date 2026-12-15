@@ -48,40 +48,6 @@ services:
           "http://127.0.0.1:3000",
         ]
 
-  mem0:
-    image: "${REGISTRY:-localhost:32443/ai-crew-suite}/mem0-container:${IMAGE_TAG:-latest}"
-    pull_policy: always
-    depends_on:
-      ollama:
-        condition: service_healthy
-      pgvector:
-        condition: service_healthy
-    environment:
-      <<: *postgres-env
-      MEM0_EMBEDDER_MODEL: "${MEM0_EMBEDDER_MODEL:-text-embedding-3-small}"
-      MEM0_EMBEDDER_PROVIDER: "${MEM0_EMBEDDER_PROVIDER:-openai}"
-      MEM0_EMBEDDING_DIMENSIONS: "${MEM0_EMBEDDING_DIMENSIONS:-}"
-      MEM0_LLM_MAX_TOKENS: "${MEM0_LLM_MAX_TOKENS:-}"
-      MEM0_LLM_MODEL: "${MEM0_LLM_MODEL:-gpt-4o-mini}"
-      MEM0_LLM_PROVIDER: "${MEM0_LLM_PROVIDER:-openai}"
-      MEM0_LLM_TEMPERATURE: "${MEM0_LLM_TEMPERATURE:-}"
-      MEM0_PROVIDER_API_KEY: "${MEM0_PROVIDER_API_KEY:-}"
-      MEM0_TELEMETRY: "${MEM0_TELEMETRY:-true}"
-      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://ollama:11434}"
-      POSTGRES_COLLECTION_NAME: "${POSTGRES_COLLECTION_NAME:-memories}"
-      JWT_SECRET: "${MEM0_JWT_SECRET:-}"
-      AUTH_DISABLED: "${MEM0_AUTH_DISABLED:-true}"
-    ports:
-      - "127.0.0.1:${MEM0_PORT:-8000}:8000"
-    networks:
-      default:
-        aliases:
-          - mem0-service
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    healthcheck:
-      <<: *healthcheck
-      test: ["CMD", "nc", "-z", "127.0.0.1", "8000"]
 
   ollama:
     image: "${OLLAMA_IMAGE_REPOSITORY:-${REGISTRY:-localhost:32443/ai-crew-suite}/ollama-container}:${IMAGE_TAG:-latest}"

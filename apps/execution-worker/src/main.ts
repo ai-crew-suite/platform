@@ -63,7 +63,7 @@ import type {
   PgVectorChunkInput,
   PgVectorScope,
   PgVectorStore,
-} from '@ai-crew-suite/memory-adapter';
+} from '@ai-crew-suite/memory-manager';
 import type {
   ArtifactInspectionChunk,
   ArtifactInspectionRequest,

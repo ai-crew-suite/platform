@@ -59,7 +59,7 @@ import {
   validateWorkerRuntimeConfig,
   verifyRequiredQueuePollers,
 } from '@ai-crew-suite/execution-worker';
-import { PgVectorStore, RedactionEngine } from '@ai-crew-suite/memory-adapter';
+import { PgVectorStore, RedactionEngine } from '@ai-crew-suite/memory-manager';
 
 const require = createRequire(import.meta.url);
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));

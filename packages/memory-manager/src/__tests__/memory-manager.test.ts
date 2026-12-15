@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PgPool } from '@ai-crew-suite/storage-postgres';
 import { migrate } from '@ai-crew-suite/storage-postgres';
 import {
-  GovernedMem0Gateway,
+  GovernedMemoryStore,
   PgVectorStore,
   RedactionEngine,
   RedisEphemeralCache,
@@ -287,7 +287,7 @@ describe.skipIf(!runPgTests)('PostgreSQL memory and pgvector integration', () =>
   });
 
   it('quarantines external memory and denies cross-scope reads', async () => {
-    const gateway = new GovernedMem0Gateway(pool, new RedactionEngine());
+    const gateway = new GovernedMemoryStore(pool, new RedactionEngine());
     const explicit = await gateway.stage({
       candidateId: `fact-${randomUUID()}`,
       scope: scopeA,
@@ -315,7 +315,7 @@ describe.skipIf(!runPgTests)('PostgreSQL memory and pgvector integration', () =>
   });
 
   it('uses revision CAS, immediate suppression, and legal-hold erasure protection', async () => {
-    const gateway = new GovernedMem0Gateway(pool, new RedactionEngine());
+    const gateway = new GovernedMemoryStore(pool, new RedactionEngine());
     const candidateId = `memory-${randomUUID()}`;
     const record = await gateway.stage({
       candidateId,

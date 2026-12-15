@@ -29,29 +29,16 @@ An `ADR-###` captures the final architectural choice, rationale, rejected altern
 | [ADR-019](./ADR-019-portable-core-and-controlled-middleware.md) | `portable-core-and-controlled-middleware` | 07 Cross-Cutting NFRs/Security/Observability | Accepted | RFC-001 | BD-08; BD-11; CF-04 (remaining middleware/extension portion of `3.1.UR-06`; tracing-hook portion resolved by ADR-003); `3.3.UR-07`; `3.6.PL-12` (zone placement constraint); `3.7.PL-17` (architecture lint gate rules) | 01, 02, 03, 06, 07 |
 | [ADR-020](./ADR-020-control-plane-and-worker-topology.md) | `control-plane-and-worker-topology` | 02 Durable Execution Engine | Accepted | RFC-200 | BD-04; CF-01 (with SD-02); RFC-002 Q15 (revision pinning per attempt); `3.1.PL-01` (`.compile()` split); `3.2.PL-01`; `3.2.PL-13`; `3.2.PL-16`; `3.2.UR-01` (worker-topology half); `3.6.PL-01`; `3.6.PL-09.1`; `3.7.PL-11` | 01, 02, 04, 05, 06, 07 |
 | [ADR-021](./ADR-021-tenant-principal-identity-and-delegation.md) | `tenant-principal-identity-and-delegation` | 02 Durable Execution Engine | Accepted | RFC-201 | BD-05; OWN-12; Q1–Q17; `3.2.PL-17`; `3.6.PL-20`; `3.4.PL-08`; `3.6.PL-07`; `3.6.PL-11`; `3.6.UR-07`; `3.7.PL-06`; `3.7.PL-12` | 01, 02, 03, 04, 05, 06, 07 |
+| [ADR-022](./ADR-022-direct-postgres-driver-over-backstage-database-manager.md) | `direct-postgres-driver-over-backstage-database-manager` | 05 Context, Memory & RAG | Accepted | None (direct decision) | SD-02 (persistence driver & role-isolation dimension) | 02, 04, 05, 06, 07 |
 
 ## What Belongs in an ADR
 
  If a decision satisfies **two or more** of the criteria below, it belongs in an `ADR-###`:
 
-- **High Cost of Reversal:** Changing your mind six months from now requires rewriting multiple subsystems, migrating persisted Temporal workflow histories/Mem0 schemas, or breaking Backstage plugin contracts.
+- **High Cost of Reversal:** Changing your mind six months from now requires rewriting multiple subsystems, migrating persisted Temporal workflow histories/PostgreSQL governed memory schemas, or breaking Backstage plugin contracts.
 - **Cross-Subsystem Coupling (`BD-##` / `OWN-##`):** Two or more of the 7 subsystems must agree on a runtime contract, data format, or source of truth.
 - **Non-Obvious Trade-offs Rejected:** There were multiple viable architectural options, and future engineers will otherwise ask *"Why didn't we just do X?"* and accidentally re-introduce a flaw.
-- **Security, Compliance, or Determinism Invariants:** The choice enforces a platform-wide guarantee (e.g., Temporal replay determinism, ZDR routing rules, or never persisting ephemeral tokens into Mem0).
-
-## Key ADRs for this Project
-
-- **Determinism Boundary:** How Vercel AI SDK calls and tool executions are wrapped inside Temporal Activities so workflow replay never breaks.
-- **State & Memory Lifecycle:** What lives in Temporal Workflow state (execution cursor, step outputs) versus Mem0 (long-term cross-run semantic memory) versus Backstage's database.
-- **Fluent API Type Inference:** How TypeScript generics flow across chained `.addStep()` and `.addChoice()` calls without collapsing into `any`.
-- **Auth & Tenant Context:** How Backstage user credentials (`BackstageCredentials`) are serialized, passed into Temporal, and injected into the tool layer safely.
-
-## How Passes Use `docs/adr/`
-
-1. **Check before proposing.** During `SUBSYSTEM` passes, search the **Registry** table below and [`docs/rfc/00-RFC-INDEX.md`](../rfc/00-RFC-INDEX.md) before opening an RFC on the same boundary (`BD-##`, `OWN-##`, `CF-##`).
-2. **Treat accepted ADRs as binding invariants.** When drafting `docs/requirements/01..07.md`, any requirement governed by an `Accepted` ADR must align with its constraints and cite `ADR-###` in its **Links** field.
-3. **Never mint `ADR-###` files in a `SUBSYSTEM` pass.** `ADR-###` files are created strictly during `ADR_BATCH` passes once an `RFC-###` reaches `Accepted` (or when a straightforward `BD-##` candidate is signed off directly).
-4. **Immutable once accepted.** Do not edit the decision of an `Accepted` ADR. If an architectural direction changes later, create a new `ADR-###` and update the older entry's status to `Superseded → ADR-###`.
+- **Security, Compliance, or Determinism Invariants:** The choice enforces a platform-wide guarantee (e.g., Temporal replay determinism, ZDR routing rules, or never persisting ephemeral tokens into PostgreSQL governed memory).
 
 ### ADR Lifecycle (`Status` field)
 

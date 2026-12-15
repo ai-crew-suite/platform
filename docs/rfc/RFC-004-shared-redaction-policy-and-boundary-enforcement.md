@@ -26,7 +26,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | CD-07, ADR-001, RFC-201 | `tenantId` is verified server-side; redaction and audit never trust caller-supplied scope; authorization failures fail closed. |
 | CD-04, RFC-002, RFC-200 | Redaction inside workflow runs executes in Temporal Activities on dedicated workers; deterministic workflow code performs no scanning I/O. |
 | ADR-003 | Span attributes are redacted before span serialization and OTLP export; telemetry export never blocks or fails Activities. |
-| ADR-006 / RFC-501 | The pre-persistence gate (mandatory, non-overridable) runs before any text reaches Mem0 or embeddings; `AuditLogSink`'s append-only interface and correlation boundary are consumed, with WORM/ack-mode/compliance details owned here. |
+| ADR-006 / RFC-501 | The pre-persistence gate (mandatory, non-overridable) runs before any text reaches PostgreSQL governed memory or embeddings; `AuditLogSink`'s append-only interface and correlation boundary are consumed, with WORM/ack-mode/compliance details owned here. |
 | ADR-007 / RFC-400 | `CapabilityGateway` hands outputs to the redaction gate before history/offload; governance audit event schemas are consumed; approval payloads carry digests, never sensitive echoes. |
 | Widen-never-weaken | Operator and driver rules may only add restrictions to the mandatory baseline; no configuration may remove or loosen baseline protections. |
 
@@ -123,7 +123,7 @@ export type RedactionDestination =
   | 'model-ingress'     // inbound model response parts
   | 'tool-output'       // CapabilityGateway results → history/ArtifactSink
   | 'tool-argument'     // outbound tool arguments
-  | 'persistence'       // SessionStore/Mem0/@vectorstores/ArtifactSink writes
+  | 'persistence'       // SessionStore/PostgreSQL governed memory/@vectorstores/ArtifactSink writes
   | 'stream'            // SSE wire
   | 'telemetry';        // OTel spans/logs
 ```
@@ -178,12 +178,12 @@ Evaluates the driver's `structuredPaths` + global rules on raw tool responses **
 
 Implemented as Vercel AI SDK `wrapLanguageModel` middleware:
 
-- **Egress (`transformParams`):** scans the assembled `CoreMessage[]` — including Mem0/RAG chunks and tool outputs — immediately before provider dispatch (`model-egress`). `BLOCK_EGRESS` findings abort the call as a non-retryable, sanitized error. On every L0 fallback candidate (`RFC-002 §2.2`), this gate MUST re-verify the run's `(tenantId, dataClass)` egress policy immediately prior to dispatch to that candidate; a candidate failing re-verification is skipped/blocked (`BLOCK_EGRESS`) and never dispatched to on the strength of an earlier candidate's checks.
+- **Egress (`transformParams`):** scans the assembled `CoreMessage[]` — including PostgreSQL governed memory/RAG chunks and tool outputs — immediately before provider dispatch (`model-egress`). `BLOCK_EGRESS` findings abort the call as a non-retryable, sanitized error. On every L0 fallback candidate (`RFC-002 §2.2`), this gate MUST re-verify the run's `(tenantId, dataClass)` egress policy immediately prior to dispatch to that candidate; a candidate failing re-verification is skipped/blocked (`BLOCK_EGRESS`) and never dispatched to on the strength of an earlier candidate's checks.
 - **Ingress (`wrapStream` / response wrap):** classifies and scrubs incoming model response parts — text, reasoning, tool calls, metadata — before routing downstream (`model-ingress`). Opaque or provider-signed parts that cannot be inspected are stripped or blocked per §2.2, never forwarded on assumption.
 
 #### 2.4.3 Pre-persistence & embedding gate (`3.5.PL-10`)
 
-Intercepts writes to `SessionStore`, Mem0 (`memory.add()`), `@vectorstores` embeddings, and `ArtifactSink` **before** persistence or embedding generation (`persistence`). This is the mandatory, non-overridable gate consumed by ADR-006's Mem0 write-gates. Raw credentials are strictly forbidden: `REJECT_WRITE` findings block the write and emit an audit event. Artifact payloads additionally pass `3.7.PL-13` field-level, `tenantId`-scoped envelope encryption on the write path — distinct from Temporal's payload codec and complementary to redaction (redaction shapes what may persist; encryption protects what does persist).
+Intercepts writes to `SessionStore`, PostgreSQL governed memory (`memory.add()`), `@vectorstores` embeddings, and `ArtifactSink` **before** persistence or embedding generation (`persistence`). This is the mandatory, non-overridable gate consumed by ADR-006's PostgreSQL governed memory write-gates. Raw credentials are strictly forbidden: `REJECT_WRITE` findings block the write and emit an audit event. Artifact payloads additionally pass `3.7.PL-13` field-level, `tenantId`-scoped envelope encryption on the write path — distinct from Temporal's payload codec and complementary to redaction (redaction shapes what may persist; encryption protects what does persist).
 
 #### 2.4.4 `EventBroker` SSE stream gate (`3.6.PL-02`)
 
@@ -370,7 +370,7 @@ Each deferral's rationale: DF-10 per §2.1 (retry/SSE/hallucination edge cases v
 ### 4.2 Security and data governance
 
 - No matched values, token values, or unredacted PII in findings, telemetry, logs, or audit payloads — identifiers, rule IDs, counts, and outcomes only (CD-08).
-- Redaction runs before persistence, embedding, Mem0, provider egress, SSE emission, and span serialization; encryption (`3.7.PL-13`) protects what redaction permits to persist.
+- Redaction runs before persistence, embedding, PostgreSQL governed memory, provider egress, SSE emission, and span serialization; encryption (`3.7.PL-13`) protects what redaction permits to persist.
 - External policy engines receive only sanitized `resourceContext` attributes (07 §External Policy Engine Schema Documentation).
 - Telemetry export never blocks Activities; a redaction failure in telemetry drops the event rather than emitting it raw.
 

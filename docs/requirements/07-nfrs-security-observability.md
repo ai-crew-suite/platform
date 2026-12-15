@@ -145,7 +145,7 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Workflow state, Temporal history, checkpoints, Mem0, vectors, logs, telemetry, and streams shall contain no raw credentials or live secret values.
+- **Statement:** Workflow state, Temporal history, checkpoints, PostgreSQL governed memory, vectors, logs, telemetry, and streams shall contain no raw credentials or live secret values.
 - **Verification:**
   - **Scenario:** Execute a workflow with canary secrets across model, tool, persistence, and telemetry seams.
   - **Expected Result:** Canary plaintext appears in none of the controlled stores, histories, SSE frames, or logger arguments.
@@ -915,7 +915,7 @@
 | 86 | §Dual Static + Semantic "Tool-Poisoning" CI Audit & DSSE Attestation | L883 | REQ | REQ-043 | Static/semantic gates launch; DSSE is explicit DF-11. |
 | 87 | §Two-Tier CI/CD Regression & Evaluation Pipeline | L893 | REQ | REQ-037, REQ-041 | Replay and golden datasets gate changes. |
 | 88 | ↳ §Offline CI Regression Gate, Manifest & Isolation Standards | L911 | REQ | REQ-040, REQ-041 | Pinned manifests and isolated live-model eval are normative. |
-| 89 | §Regulated Data Routing, Mem0 Backend Policy & Architecture Import Lint Gates | L921 | ADR | ADR-002, ADR-008 | Managed/self-hosted memory and import boundaries are accepted elsewhere. |
+| 89 | §Regulated Data Routing, PostgreSQL governed memory Backend Policy & Architecture Import Lint Gates | L921 | ADR | ADR-002, ADR-008 | Managed/self-hosted memory and import boundaries are accepted elsewhere. |
 | 90 | §Pre-Persistence DLP Scrubbing, Multi-Store Retention Matrix & Compliance Audit Separation | L928 | REQ | REQ-008, REQ-012, REQ-045 | Pre-persistence redaction, retention, and audit separation are required. |
 | 91 | §Out-of-Band Financial Spend Caps, FinOps Velocity Breakers & Cost Chargeback | L950 | REQ | REQ-028, REQ-029, REQ-031 | V1 per-run/post-reserve ledgers supersede Redis-only legacy caps. |
 | 92 | §ToS Compliance & Egress Proxy Domain Restrictions | L967 | REQ | REQ-008, REQ-016 | Domain allowlists and capability policy remain enforcement points. |
@@ -971,7 +971,7 @@
 | 142 | §Regulatory Data Governance, Cryptographic Tenant Isolation & Erasure Auditing | L1481 | REQ | REQ-014, REQ-020, REQ-045 | Tenant isolation and erasure audit satisfy posture without certification claims. |
 | 143 | §Turn-Level Memory & Promotion Telemetry Envelope | L1490 | REQ | REQ-022, REQ-045 | Memory telemetry remains attributable and retention bounded. |
 | 144 | §Compliance Controls for External Memory Compilers | L1525 | ADR | ADR-006, ADR-008 | External compilers remain governed memory/audit boundaries. |
-| 145 | §Mem0 Backend Resilience, OLTP vs. OLAP Telemetry & Offline Prompt Optimization | L1533 | ADR | ADR-002, ADR-006 | Memory backend behavior is owned by Subsystem 05 accepted architecture. |
+| 145 | §PostgreSQL governed memory Backend Resilience, OLTP vs. OLAP Telemetry & Offline Prompt Optimization | L1533 | ADR | ADR-002, ADR-006 | Memory backend behavior is owned by Subsystem 05 accepted architecture. |
 | 146 | §Auditability & Structured Logging for Self-Healing Mutations | L1541 | REQ | REQ-012, REQ-021 | Mutations are attributable and structurally logged. |
 | 147 | §Transport Header Redaction & Zero-Leakage Isolation in Stateless Tool Pools | L1549 | REQ | REQ-009, REQ-014 | Transport metadata remains secret-free and tenant isolated. |
 | 148 | §Governance Boundaries for Provider-Executed & Sandboxed Tools | L1557 | REQ | REQ-044 | Trusted-plugin and delegated-runner boundaries are enforced. |

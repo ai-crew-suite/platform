@@ -92,7 +92,7 @@ const buildStatus = run('yarn', [
   '--filter=@ai-crew-suite/model-adapter',
   '--filter=@ai-crew-suite/storage-postgres',
   '--filter=@ai-crew-suite/capability-adapter',
-  '--filter=@ai-crew-suite/memory-adapter',
+  '--filter=@ai-crew-suite/memory-manager',
 ], environment);
 
 let testStatus = buildStatus;

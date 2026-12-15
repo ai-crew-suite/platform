@@ -16,7 +16,7 @@
 import { createServer } from 'node:http';
 import express from 'express';
 import { describe, expect, it, vi } from 'vitest';
-import { GroundingService } from '@ai-crew-suite/memory-adapter';
+import { GroundingService } from '@ai-crew-suite/memory-manager';
 import { createTenantRef, encodeSessionKey } from '@ai-crew-suite/workflow-core';
 import type { RunRecord, SessionCompactionCheckpoint } from '@ai-crew-suite/workflow-core';
 import type { ControlPlaneVoiceSessionRecord } from '@ai-crew-suite/storage-postgres';

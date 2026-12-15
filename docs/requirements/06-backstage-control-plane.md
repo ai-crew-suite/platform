@@ -827,7 +827,7 @@ Disposition rationale: a source heading is mapped to the requirement(s) that pre
 | 108 | §"Manage My Memory" Backstage UI & Control Plane API | L987 | REQ | REQ-628 | Owner/scope-authorized memory management. |
 | 109 | ↳ §1. Backstage UI/UX Structure | L992 | REQ | REQ-628 | Category, ordering, edit/delete, add and provenance views. |
 | 110 | ↳ §2. Control Plane REST Endpoints & Security Enforcement | L998 | REQ | REQ-628 | Server API enforces ownership, redaction, CAS and deletion semantics. |
-| 111 | §Mem0 Governance UI Across Backend Modes | L1010 | REQ | REQ-628 | Backstage remains governed surface in OSS and hosted modes. |
+| 111 | §PostgreSQL governed memory Governance UI Across Backend Modes | L1010 | REQ | REQ-628 | Backstage remains governed surface in OSS and hosted modes. |
 | 112 | §Memory Feedback Endpoint (`POST /api/<plugin>/memories/:memoryId/feedback`) | L1018 | REQ | REQ-628 | Feedback remains advisory and principal-scoped. |
 | 113 | §Backstage Auth Provider Delegation for Downstream Capabilities | L1026 | REQ | REQ-608, ADR-015 | Rejected alternative superseded by ADR-015. Brokered opaque references are used; the B1 in-process TokenBroker option is retired and raw tokens never enter workflow history. |
 | 114 | §Backstage Trace Deep-Linking for Workflow Runs | L1033 | REQ | REQ-616, REQ-627 | In-Backstage inspector is core; external trace viewer is optional. |

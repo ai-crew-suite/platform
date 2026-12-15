@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { GroundingService } from '@ai-crew-suite/memory-adapter';
+import { GroundingService } from '@ai-crew-suite/memory-manager';
 import type {
   ArtifactInspectionChunk,
   ArtifactInspectionRequest,

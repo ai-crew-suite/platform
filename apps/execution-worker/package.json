@@ -10,7 +10,7 @@
     }
   },
   "dependencies": {
-    "@ai-crew-suite/memory-adapter": "workspace:*",
+    "@ai-crew-suite/memory-manager": "workspace:*",
     "@ai-crew-suite/storage-postgres": "workspace:*",
     "@ai-crew-suite/temporal-adapter": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*",

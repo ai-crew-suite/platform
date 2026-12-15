@@ -153,7 +153,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
   - **Method:** Contract Test
 - **Source:** `docs/discovery/03-agent-reasoning-runtime.md` — §Per-Turn Deterministic Prompt Reassembly (`MemoryManager`); §Turn Context Assembly & Token-Budgeted Slot Allocation; §Stateless Per-Turn Prompt Reassembly; §Pre-Inference Memory Context Injection & Guardrail Sequence; §Per-Turn Tool Result Deduplication & Superseded Reference Handles; §Multi-Entity & Cross-Repository Context Disambiguation (`entityRef` Tagging); §Per-Turn Prompt Rebuilding & Live State Slot Deduplication; §Multi-Turn Prompt Compression via Pinned Entity Working Set
 - **Links:** ADR-001, ADR-002, ADR-006, ADR-008, ADR-021, RFC-002, RFC-201, RFC-500, RFC-501, 3.3.PL-06, [CONTRACT-STUB: 05-context-memory-and-rag]
-- **Notes:** Mem0 scope, ranking, durable history, and artifact resolution are owned by subsystem 05; `Trace` memory is never directly injected as prompt context.
+- **Notes:** PostgreSQL governed memory scope, ranking, durable history, and artifact resolution are owned by subsystem 05; `Trace` memory is never directly injected as prompt context.
 
 ### REQ-309: Safe Compaction and Emergency Truncation
 
@@ -315,7 +315,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
 - **Statement:** The reasoning runtime shall report progress as redacted operational events rather than raw private reasoning or chain-of-thought.
 - **Verification:**
   - **Scenario:** Stream model reasoning and progress through Backstage and any enabled external surface, including a regulated workspace.
-  - **Expected Result:** Progress describes phases, tool actions, redacted results, verification verdicts, and clarification status; private reasoning is stripped or suppressed before client emission and is not promoted into Mem0 or `AuditLogSink`.
+  - **Expected Result:** Progress describes phases, tool actions, redacted results, verification verdicts, and clarification status; private reasoning is stripped or suppressed before client emission and is not promoted into PostgreSQL governed memory or `AuditLogSink`.
   - **Failure Behavior:** An uninspectable or unredacted reasoning part is blocked; no client or external channel receives raw private reasoning.
   - **Method:** Fault-Injection Test
 - **Source:** `docs/discovery/03-agent-reasoning-runtime.md` — §Operational Action Events Over Raw Chain-of-Thought Exposure (P8); §Reasoning Trace Governance & Progressive Step Streaming
@@ -365,7 +365,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
   - **Expected Result:** Each call is independently authorized, classified, redacted, metered, and recorded before dispatch; optional unavailable work degrades visibly with `omittedAuxiliaryTasks[]` and deterministic fallback; required unavailable work fails closed; utility/embedding work does not silently upgrade to a more expensive tier; optional tasks are independently configurable and bounded.
   - **Failure Behavior:** No arbitrary global default, lower-classification endpoint, or unapproved provider is used; required work fails with `NO_ELIGIBLE_MODEL` or a typed authorization denial; disabled work never dispatches.
   - **Method:** Contract Test
-- **Source:** `docs/discovery/03-agent-reasoning-runtime.md` — §Unified Governance Across All Auxiliary Inference Paths, Classification-Safe Fallback & Reopened-Context Isolation; §Model Tier Separation: Reasoning LLM vs. Mem0 Extraction LLM; §ModelExecutor Routing for Background Memory Repair
+- **Source:** `docs/discovery/03-agent-reasoning-runtime.md` — §Unified Governance Across All Auxiliary Inference Paths, Classification-Safe Fallback & Reopened-Context Isolation; §Model Tier Separation: Reasoning LLM vs. PostgreSQL governed memory Extraction LLM; §ModelExecutor Routing for Background Memory Repair
 - **Links:** ADR-008, ADR-009, ADR-013, ADR-021, RFC-004, RFC-005, RFC-201, RFC-501, 3.3.PL-02, 3.3.PL-03, 3.3.PL-05, [CONTRACT-STUB: 05-context-memory-and-rag], [CONTRACT-STUB: 06-backstage-control-plane]
 - **Notes:** Optional-task UI configuration is owned by subsystem 06; online judge evaluation remains deferred as DF-17.
 
@@ -617,7 +617,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
 | 57 | §Catalog-Annotation-Driven Sovereign & ZDR Model Routing | L498 | REQ | REQ-301, REQ-306 | — |
 | 58 | §Programmatic Three-Layer Prompt Builder & Cache-Boundary Architecture | L507 | REQ | REQ-305, REQ-308 | — |
 | 59 | §Vercel AI SDK Primitive Mapping & Capability Matrix | L527 | REQ | REQ-300, REQ-301, REQ-333 | — |
-| 60 | §Prompt-Cache-Safe Mem0 Injection, Turn Sanitization & Three-Stage Failover | L540 | REQ | REQ-301, REQ-305, REQ-308, REQ-318 | — |
+| 60 | §Prompt-Cache-Safe PostgreSQL governed memory Injection, Turn Sanitization & Three-Stage Failover | L540 | REQ | REQ-301, REQ-305, REQ-308, REQ-318 | — |
 | 61 | §Stateful Markdown-Aware Tag Stripping & Surface-Adaptive Delta Coalescing | L555 | Duplicate | REQ-318, REQ-319 | Canonical stream and private-reasoning rules govern; surface-specific chunking is not duplicated as a runtime contract. |
 | 62 | §Hierarchical Model Resolution, Cross-Provider Context Handoff & Cluster Cooldowns | L567 | Superseded by ADR-014 | ADR-014, RFC-002, REQ-301 | Cross-provider eligibility is retained; cluster-shared Redis cooldowns and specific cooldown schedules are superseded. |
 | 63 | §Progressive `<available_skills>` Disclosure & 70/20 Head/Tail Context Truncation | L586 | REQ | REQ-307, REQ-309 | — |
@@ -628,7 +628,7 @@ This subsystem delivers the launch model-execution, logical-tier routing, per-no
 | 68 | §Per-Turn Deterministic Prompt Reassembly (`MemoryManager`) | L626 | REQ | REQ-308 | — |
 | 69 | §Turn Context Assembly & Token-Budgeted Slot Allocation | L631 | REQ | REQ-308 | — |
 | 70 | §Stateless Per-Turn Prompt Reassembly | L641 | REQ | REQ-308 | — |
-| 71 | §Model Tier Separation: Reasoning LLM vs. Mem0 Extraction LLM | L649 | REQ | REQ-301, REQ-322 | — |
+| 71 | §Model Tier Separation: Reasoning LLM vs. PostgreSQL governed memory Extraction LLM | L649 | REQ | REQ-301, REQ-322 | — |
 | 72 | §Pre-Inference Memory Context Injection & Guardrail Sequence | L657 | REQ | REQ-306, REQ-308, REQ-320 | — |
 | 73 | §ModelExecutor Routing for Background Memory Repair | L667 | REQ | REQ-301, REQ-321, REQ-322 | — |
 | 74 | §Vercel AI SDK Telemetry Hook (`experimental_telemetry`) | L675 | Superseded by ADR-003 | ADR-003, ADR-013, REQ-323 | OTel is required; direct `@langfuse/vercel-ai` runtime integration is not. |

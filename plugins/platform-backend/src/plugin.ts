@@ -51,9 +51,9 @@ import {
   createDefaultUpcasterRegistry,
 } from '@ai-crew-suite/storage-postgres';
 import {
-  GovernedMem0Gateway,
+  GovernedMemoryStore,
   RedactionEngine as MemoryRedactionEngine,
-} from '@ai-crew-suite/memory-adapter';
+} from '@ai-crew-suite/memory-manager';
 import {
   TemporalRunGateway,
 } from '@ai-crew-suite/temporal-adapter/client';
@@ -198,7 +198,7 @@ export default createBackendPlugin({
         const controlPlaneStore = new PostgresControlPlaneStore(pool);
         const sourceProvenance = new PostgresRunSourceProvenanceStore(pool);
         const memoryRedaction = new MemoryRedactionEngine();
-        const memory = new GovernedMem0Gateway(
+        const memory = new GovernedMemoryStore(
           pool,
           memoryRedaction,
         );

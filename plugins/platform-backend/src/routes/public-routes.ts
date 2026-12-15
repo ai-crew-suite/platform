@@ -17,16 +17,16 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { LoggerService } from '@backstage/backend-plugin-api';
 import type {
-  GovernedMem0Gateway,
+  GovernedMemoryStore,
   GovernedMemoryScope,
   GroundingContextRequest,
   GroundingLoadedSource,
   GroundingSourceRequest,
-} from '@ai-crew-suite/memory-adapter';
+} from '@ai-crew-suite/memory-manager';
 import {
   GroundingService,
   RedactionEngine,
-} from '@ai-crew-suite/memory-adapter';
+} from '@ai-crew-suite/memory-manager';
 import type {
   ApprovalStore,
   ControlPlaneScheduleRecord,
@@ -208,7 +208,7 @@ export interface PublicRouteDependencies {
   readonly temporal: TemporalRunGateway;
   readonly controlPlaneStore: PostgresControlPlaneStore;
   readonly approvalStore: ApprovalStore;
-  readonly memory: GovernedMem0Gateway;
+  readonly memory: GovernedMemoryStore;
   readonly resolveIngress: (req: express.Request) => Promise<ResolvedIngress>;
   readonly authorize: (
     req: express.Request,

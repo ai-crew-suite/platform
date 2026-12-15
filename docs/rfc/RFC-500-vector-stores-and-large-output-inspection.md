@@ -13,7 +13,7 @@
 
 ### 1.1 Resolution
 
-CF-06 is resolved by ADR-002 and this RFC. The platform separates Mem0-backed governed long-term memory from a dedicated vector-store abstraction, makes `@vectorstores/postgres` (`pgvector`) the default launch driver, and preserves driver portability. This RFC is normative for the contracts it specifies; it does not reopen the Qdrant-versus-PostgreSQL default or Mem0's settled launch role.
+CF-06 is resolved by ADR-002 and this RFC. The platform separates PostgreSQL governed memory-backed governed long-term memory from a dedicated vector-store abstraction, makes `@vectorstores/postgres` (`pgvector`) the default launch driver, and preserves driver portability. This RFC is normative for the contracts it specifies; it does not reopen the Qdrant-versus-PostgreSQL default or PostgreSQL governed memory's settled launch role.
 
 The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document are normative. TypeScript and SQL blocks define contract shape; concrete source-file layout remains an implementation concern under CD-03.
 
@@ -25,7 +25,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | CD-05, RFC-200 | Fluent calls compile to serializable Graph IR plus pinned handlers. Live driver clients and author closures are not serialized into Graph IR or the workflow bundle. |
 | CD-08 | Raw credentials and unbounded sensitive payloads never enter workflow state or Temporal history. Only opaque references cross that boundary. |
 | ADR-001, RFC-201 | `tenantId` is required, non-empty, opaque, and resolved from the trusted run/caller binding. Every vector and artifact access enforces it fail-closed. |
-| SD-03 | Mem0 is a core launch dependency for governed cross-run user/agent memory. Choosing `@vectorstores` for other vector workloads does not remove or replace Mem0. |
+| SD-03 | PostgreSQL governed memory is a core launch dependency for governed cross-run user/agent memory. Choosing `@vectorstores` for other vector workloads does not remove or replace PostgreSQL governed memory. |
 | CD-13 | An in-memory `SimpleVectorStore` is development/test-only and is never a production fallback. |
 | DF-06 | Driver configuration and credential lookup remain behind the approved configuration/client-factory seam; this RFC does not adopt Backstage's experimental Connections framework. |
 
@@ -33,7 +33,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 
 | Capability | Canonical owner and launch disposition |
 | :-- | :-- |
-| Governed cross-run user/agent memory | **Mem0**, under SD-03 and the upcoming state/memory lifecycle RFC. Its managed collections are not general `@vectorstores` collections. |
+| Governed cross-run user/agent memory | **PostgreSQL governed memory**, under SD-03 and the upcoming state/memory lifecycle RFC. Its managed collections are not general `@vectorstores` collections. |
 | Document RAG and author-defined vector search/upsert | **`@vectorstores`**, with `@vectorstores/postgres` as the default launch driver. |
 | Large-output semantic inspection | **`@vectorstores`** inside a Temporal Activity, consuming bounded inline text or an `ArtifactRef`. |
 | Exact entity, ownership, and relationship lookup | **Direct Backstage Catalog APIs**. Vector similarity is not a substitute for structured truth. |
@@ -44,7 +44,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 
 ### 1.4 Scope limits
 
-This RFC does not choose SessionStore or CheckpointStore storage, decide checkpoint authority, reconcile memory taxonomies (CF-07), define Mem0's internal vector driver, design Catalog/TechDocs ingestion pipelines, or create a separate Blob/Artifact RFC. The upcoming Proposed RFC #5 owns `ArtifactStore` and blob claim-check persistence and consumes the minimal reference contract below.
+This RFC does not choose SessionStore or CheckpointStore storage, decide checkpoint authority, reconcile memory taxonomies (CF-07), define PostgreSQL governed memory's internal vector driver, design Catalog/TechDocs ingestion pipelines, or create a separate Blob/Artifact RFC. The upcoming Proposed RFC #5 owns `ArtifactStore` and blob claim-check persistence and consumes the minimal reference contract below.
 
 ## 2. Proposed Architecture & Shared Contracts
 
@@ -56,7 +56,7 @@ This RFC does not choose SessionStore or CheckpointStore storage, decide checkpo
 
 Workflow definitions MUST depend only on the fluent builder and serializable logical identifiers. They MUST NOT import `@vectorstores/postgres`, a Qdrant driver, a database client, an embedding provider client, or driver credentials. Server-side bindings map `storeRef` and `embeddingProfileRef` to validated driver, collection, embedding, authorization, and data-class configuration. Unknown or invalid bindings fail at boot for static registrations or fail closed before Activity dispatch for dynamically registered collections.
 
-Mem0 and `@vectorstores` MAY share a PostgreSQL cluster or connection infrastructure where the Mem0 adapter supports it, but MUST use distinct tables/collections and independent lifecycle operations. No `@vectorstores` method may mutate, wipe, or re-index Mem0-owned data.
+PostgreSQL governed memory and `@vectorstores` MAY share a PostgreSQL cluster or connection infrastructure where the PostgreSQL governed memory adapter supports it, but MUST use distinct tables/collections and independent lifecycle operations. No `@vectorstores` method may mutate, wipe, or re-index PostgreSQL governed memory-owned data.
 
 ### 2.2 Driver-neutral application port
 
@@ -353,9 +353,9 @@ sequenceDiagram
 
 Chunking, content reading, redaction, embedding, derived indexing, ranking, and result projection all run inside the Temporal Activity boundary. The workflow supplies only deterministic identity and the serialized request; it never opens an artifact stream or computes a similarity score.
 
-The Activity uses the configured `@vectorstores` driver through a derived collection scoped by `(tenantId, runId, operationKey)`. Chunk/document identities incorporate source digest, chunker version, embedding profile, and chunk ordinal so retries replace rather than duplicate work. Inspection collections are marked as derived, run-scoped, non-Mem0 data and receive an expiry under the vector-index retention configuration `[TBD: threshold]`. The Activity deletes its derived chunks after ranking where possible; a tenant-scoped sweeper deletes abandoned expired derivatives after worker failure. This vector-index cleanup is separate from, and does not extend or delete, the source artifact owned by Proposed RFC #5.
+The Activity uses the configured `@vectorstores` driver through a derived collection scoped by `(tenantId, runId, operationKey)`. Chunk/document identities incorporate source digest, chunker version, embedding profile, and chunk ordinal so retries replace rather than duplicate work. Inspection collections are marked as derived, run-scoped, non-PostgreSQL governed memory data and receive an expiry under the vector-index retention configuration `[TBD: threshold]`. The Activity deletes its derived chunks after ranking where possible; a tenant-scoped sweeper deletes abandoned expired derivatives after worker failure. This vector-index cleanup is separate from, and does not extend or delete, the source artifact owned by Proposed RFC #5.
 
-An inspection attempt returns only after its result passes top-k, per-chunk, and aggregate bounds. If no compliant bounded result can be produced, it returns a sanitized non-retryable bounds error rather than recording unbounded content in Temporal history. Inspection does not write Mem0 memory, create Catalog/TechDocs ingestion state, or make the source artifact durable beyond its existing ArtifactStore lifecycle.
+An inspection attempt returns only after its result passes top-k, per-chunk, and aggregate bounds. If no compliant bounded result can be produced, it returns a sanitized non-retryable bounds error rather than recording unbounded content in Temporal history. Inspection does not write PostgreSQL governed memory memory, create Catalog/TechDocs ingestion state, or make the source artifact durable beyond its existing ArtifactStore lifecycle.
 
 ### 2.8 Deferred architectural seams and permanent non-goal
 
@@ -378,7 +378,7 @@ The launch schema and driver SPI preserve the following ingestion hooks without 
 
 ### Option A: Dedicated abstraction with PostgreSQL/`pgvector` launch default (Recommended)
 
-- **Pros:** Preserves Mem0's governed-memory role; converges the default deployment on PostgreSQL; supports ACID tenant-scoped source/chunk updates, RLS, composite keys, familiar backup and migration tooling, and direct joins to relational provenance. Logical store and embedding references keep Qdrant and other drivers pluggable without changing Graph IR or workflows.
+- **Pros:** Preserves PostgreSQL governed memory's governed-memory role; converges the default deployment on PostgreSQL; supports ACID tenant-scoped source/chunk updates, RLS, composite keys, familiar backup and migration tooling, and direct joins to relational provenance. Logical store and embedding references keep Qdrant and other drivers pluggable without changing Graph IR or workflows.
 - **Cons / Risks:** Vector load shares the PostgreSQL operational boundary and requires dimension, index, query-plan, connection-pool, and RLS/partition tests. PostgreSQL consolidation is the default, not a claim that it is optimal for every scale. Operators choosing another driver must supply equivalent isolation, backup, and contract-test evidence.
 
 ### Option B: Qdrant as the primary launch backend
@@ -386,10 +386,10 @@ The launch schema and driver SPI preserve the following ingestion hooks without 
 - **Pros:** Purpose-built vector indexing and filtering, independent scaling from the relational database, and direct alignment with one branch of discovery.
 - **Cons / Risks:** Makes a second stateful service the default launch dependency and duplicates tenant isolation, retention, backup/restore, observability, and credential operations. Rejected as the default; retained as a valid driver alternative rather than excluded.
 
-### Option C: Mem0-owned vector backend for all memory, documents, and inspection
+### Option C: PostgreSQL governed memory-owned vector backend for all memory, documents, and inspection
 
-- **Pros:** One visible memory dependency and reuse of Mem0's configured vector driver and embedding pipeline.
-- **Cons / Risks:** Mem0 manages its own memory schemas and extraction/fact lifecycle and is not a general vector ORM. Author upserts, bulk document replacement, and ephemeral inspection indexes would conflict with that ownership and mix incompatible retention and governance policies. Rejected; Mem0 remains mandatory for its own launch capability.
+- **Pros:** One visible memory dependency and reuse of PostgreSQL governed memory's configured vector driver and embedding pipeline.
+- **Cons / Risks:** PostgreSQL governed memory manages its own memory schemas and extraction/fact lifecycle and is not a general vector ORM. Author upserts, bulk document replacement, and ephemeral inspection indexes would conflict with that ownership and mix incompatible retention and governance policies. Rejected; PostgreSQL governed memory remains mandatory for its own launch capability.
 
 ### Option D: Backstage Search and direct Catalog APIs only
 
@@ -424,7 +424,7 @@ The launch schema and driver SPI preserve the following ingestion hooks without 
 - Treat source documents, artifacts, retrieved chunks, and metadata as untrusted input. Provenance delimiters and prompt-injection handling occur when subsystem 03 assembles model context; vector ranking is not an authorization decision.
 - Resolve `tenantId` and principal from RFC-201's trusted binding. Resource checks precede reads, writes, administrative rebuilds, and returned artifact-window references. Cross-tenant IDs SHOULD use the platform's non-enumerating not-found response.
 - Logs, traces, metrics, failures, and audit records include logical IDs, counts, duration, driver, and outcome but no raw source text, chunk content, embedding vector, credential, signed URL, or sensitive metadata. Tenant labels follow platform cardinality policy.
-- Mem0 and `@vectorstores` deletion/rebuild jobs remain distinct. Vector indexes are derived; authoritative source content, provenance, and right-to-forget tombstones cannot exist only in an embedding.
+- PostgreSQL governed memory and `@vectorstores` deletion/rebuild jobs remain distinct. Vector indexes are derived; authoritative source content, provenance, and right-to-forget tombstones cannot exist only in an embedding.
 
 ### 4.3 Operational and verification impact
 
@@ -438,13 +438,13 @@ The launch verification suite MUST include:
 4. **Temporal replay tests:** vector search, upsert, and inspection never execute inline during replay; Activity results replay deterministically; history contains no full artifact, unselected chunks, raw embeddings, credentials, or oversized result.
 5. **Fault-injection tests:** embedding/driver retries do not duplicate logical upserts, uncertain outcomes reconcile, same-attempt handler/profile revisions stay pinned, and abandoned inspection derivatives are cleaned by expiry.
 6. **Inspection contract tests:** both inline and ArtifactRef variants, bounded top-k output, offset/provenance preservation, artifact authorization and digest checks, non-enumerating denial, and separate bounded-window reauthorization.
-7. **Migration/rebuild drills:** dropping and rebuilding the derived vector index preserves canonical chunks/provenance and never touches Mem0 collections.
+7. **Migration/rebuild drills:** dropping and rebuilding the derived vector index preserves canonical chunks/provenance and never touches PostgreSQL governed memory collections.
 
 ## 5. Open Questions & Resolution Checklist
 
 No architectural question remains open for CF-06. Numeric size, retention, capacity, and timeout values remain `[TBD: threshold]` for downstream requirements/configuration and do not reopen this decision.
 
-- [x] Separate Mem0 governed memory from document RAG, author vector operations, and large-output inspection.
+- [x] Separate PostgreSQL governed memory governed memory from document RAG, author vector operations, and large-output inspection.
 - [x] Select `@vectorstores/postgres` (`pgvector`) as the default launch driver while retaining Qdrant/other-driver pluggability.
 - [x] Require verified `tenantId` isolation for every operation and physical/logical collection.
 - [x] Place `.vectorSearch()`, `.vectorUpsert()`, embedding, artifact reads, chunking, and ranking inside Temporal Activities.
@@ -464,7 +464,7 @@ All REQ IDs are `TBD` until their SUBSYSTEM passes assign IDs from the blocks in
 | `02 durable-execution-engine` | Own interpreter Activity dispatch, stable `operationKey` derivation, RFC-002 retry/reconciliation behavior, replay protection, Activity heartbeats/timeouts, and serialized payload/result bounds. | `REQ-2xx` (TBD) |
 | `03 agent-reasoning-runtime` | Consume bounded chunks as untrusted provenance-delimited context and enforce prompt-assembly/data-class rules; own no vector-store persistence. | `REQ-3xx` (TBD) |
 | `04 tool-and-capability-registry` | Produce bounded tool outputs or pre-dispatch ArtifactRef handles through ArtifactSink/ArtifactStore seams; preserve deterministic capability policy and never use semantic tool clustering. | `REQ-4xx` (TBD) |
-| `05 context-memory-and-rag` | Own the `@vectorstores` application/driver contracts, PostgreSQL schema and RLS/partition profile, Mem0 separation, embedding lifecycle, inspection Activity service, derived-index cleanup, and deferred ingestion metadata seams. | `REQ-5xx` (TBD) |
+| `05 context-memory-and-rag` | Own the `@vectorstores` application/driver contracts, PostgreSQL schema and RLS/partition profile, PostgreSQL governed memory separation, embedding lifecycle, inspection Activity service, derived-index cleanup, and deferred ingestion metadata seams. | `REQ-5xx` (TBD) |
 | `06 backstage-control-plane` | Own validated store/driver registration, embedding-profile configuration, collection preflight, operator status, and deferred Catalog/TechDocs re-index surface; own no workflow-side vector execution. | `REQ-6xx` (TBD) |
 | `07 nfrs-security-observability` | Own platform tenant-isolation, secret-leak, replay, fault-injection, telemetry/redaction, driver-contract, migration, and rebuild verification standards. | `REQ-0xx` (TBD) |
 
@@ -472,7 +472,7 @@ All REQ IDs are `TBD` until their SUBSYSTEM passes assign IDs from the blocks in
 | :-- | :-- | :-- |
 | `3.5.UR-02` | **Owns and resolves** the vector backend, default driver, fluent execution, and inspection boundary | ADR-002 |
 | `3.5.PL-03` | **Constrains** large-output spillover inspection to bounded inline/ArtifactRef input and top-k output | ArtifactStore lifecycle: Proposed RFC #5 |
-| `3.5.PL-04` | **Owns** Mem0/`@vectorstores`/direct-Catalog separation | Memory taxonomy remains CF-07 |
+| `3.5.PL-04` | **Owns** PostgreSQL governed memory/`@vectorstores`/direct-Catalog separation | Memory taxonomy remains CF-07 |
 | `3.5.PL-05` | **Defers** semantic Catalog/TechDocs RAG to DF-07 | Post-launch ingestion pipeline |
 | `3.5.PL-06` | **Constrains** hydration: direct Catalog/explicit document reads are not vector indexing | 06 Backstage integration |
 | `3.5.UR-06` | **Defers** source-code/AST/code-graph indexing to DF-08 | Remaining SD-17 decisions |
@@ -488,7 +488,7 @@ All REQ IDs are `TBD` until their SUBSYSTEM passes assign IDs from the blocks in
 - RFC-001: portable port and composition-root zones.
 - RFC-002: Activity placement, retry ownership, dispositions, stable operation identity, and reconcile-before-retry.
 - RFC-200: dedicated out-of-process workers, pinned handlers, and payload-reference execution boundary.
-- SD-03: Mem0 as the governed cross-run memory launch dependency.
+- SD-03: PostgreSQL governed memory as the governed cross-run memory launch dependency.
 - Proposed RFC #5 (Execution state, resume, and memory lifecycle): ArtifactStore/blob claim-check persistence, offload thresholds, TTL/retention, and lifecycle cleanup.
 
 ## 7. Sources
@@ -500,7 +500,7 @@ All REQ IDs are `TBD` until their SUBSYSTEM passes assign IDs from the blocks in
 - `docs/discovery/01-workflow-authoring-sdk.md` — §Fluent API Vector Store & RAG Primitives; §Stale `ONBOARDING.md` API Reconciliation & Canonical Authoring Invariants
 - `docs/discovery/02-durable-execution-engine.md` — §Per-Provider Task Queues, `awaitOperation` Hybrid Wait & Claim-Check Payloads; §Temporal Payload Codec Encryption, Failure Converter & Codec Server Governance; §`GenericAgentOrchestrator` Temporal Workflow Execution Loop; §Temporal Replay Determinism & Payload Bounds for `ctx.search.query()`
 - `docs/discovery/04-tool-and-capability-registry.md` — §Tool Output Projection, `ArtifactSink` Offloading & RBAC-Scoped Caching; §Distillation Subagent Capabilities & Raw Artifact Offloading; §Embedding-Guided Virtual Tool Clustering (`CapabilityDescriptor` Scaling); §Pack-Scoped Virtual Tool Cluster Registration; §Token-Aware Chunked Reading & Line-Indexed Windows (`read_file` / `read_artifact_window`)
-- `docs/discovery/05-context-memory-and-rag.md` — §Vector Store Connection Sharing & Collection Isolation (Mem0 vs. RAG); §Database-Agnostic RAG Abstraction Layer (`@vectorstores/*`); §Converged Storage Substrate; §Mem0 Integration Architecture & Taxonomy Mapping; §Backstage Search Integration as Enterprise Document RAG Tier; §Oversized Tool Output Offloading (`ArtifactSink` + 70% Head / 20% Tail Excerpts); §Structured Catalog Graph Queries vs. Unstructured Vector RAG; §Content-Addressed RAG Indexing & Merkle/SHA Incremental Sync; §Windowed Slice Retrieval on Offloaded `ArtifactSink` Blobs
+- `docs/discovery/05-context-memory-and-rag.md` — §Vector Store Connection Sharing & Collection Isolation (PostgreSQL governed memory vs. RAG); §Database-Agnostic RAG Abstraction Layer (`@vectorstores/*`); §Converged Storage Substrate; §PostgreSQL governed memory Integration Architecture & Taxonomy Mapping; §Backstage Search Integration as Enterprise Document RAG Tier; §Oversized Tool Output Offloading (`ArtifactSink` + 70% Head / 20% Tail Excerpts); §Structured Catalog Graph Queries vs. Unstructured Vector RAG; §Content-Addressed RAG Indexing & Merkle/SHA Incremental Sync; §Windowed Slice Retrieval on Offloaded `ArtifactSink` Blobs
 - `docs/rfc/RFC-001-portable-core-and-middleware.md` — portable contracts, adapter boundaries, and composition roots
 - `docs/rfc/RFC-002-determinism-retries-and-resilience.md` — Activity boundary, retry ownership, operation identity, and `ArtifactRef` result convention
 - `docs/rfc/RFC-200-control-plane-worker-topology.md` — dedicated workers, pinned handlers, and inline-or-reference payloads

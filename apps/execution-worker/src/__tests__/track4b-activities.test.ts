@@ -17,7 +17,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   PgVectorChunk,
   PgVectorStore,
-} from '@ai-crew-suite/memory-adapter';
+} from '@ai-crew-suite/memory-manager';
 import {
   StreamingStepFailure,
   canonicalJsonStringify,

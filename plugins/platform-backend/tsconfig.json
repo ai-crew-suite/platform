@@ -8,7 +8,8 @@
   "references": [
     { "path": "../../packages/workflow-core" },
     { "path": "../../packages/storage-postgres" },
-    { "path": "../../packages/temporal-adapter" }
+    { "path": "../../packages/temporal-adapter" },
+    { "path": "../../packages/memory-manager" }
   ],
   "include": ["src/**/*.ts"]
 }

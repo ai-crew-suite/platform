@@ -189,7 +189,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/execution-worker@workspace:apps/execution-worker"
   dependencies:
-    "@ai-crew-suite/memory-adapter": "workspace:*"
+    "@ai-crew-suite/memory-manager": "workspace:*"
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
@@ -208,9 +208,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@ai-crew-suite/memory-adapter@workspace:*, @ai-crew-suite/memory-adapter@workspace:packages/memory-adapter":
+"@ai-crew-suite/memory-manager@workspace:*, @ai-crew-suite/memory-manager@workspace:packages/memory-manager":
   version: 0.0.0-use.local
-  resolution: "@ai-crew-suite/memory-adapter@workspace:packages/memory-adapter"
+  resolution: "@ai-crew-suite/memory-manager@workspace:packages/memory-manager"
   dependencies:
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
@@ -259,7 +259,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/plugin-platform-backend@workspace:plugins/platform-backend"
   dependencies:
-    "@ai-crew-suite/memory-adapter": "workspace:*"
+    "@ai-crew-suite/memory-manager": "workspace:*"
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"

@@ -12,7 +12,7 @@
     { "path": "./packages/reasoning-core" },
     { "path": "./packages/temporal-adapter" },
     { "path": "./packages/storage-postgres" },
-    { "path": "./packages/memory-adapter" },
+    { "path": "./packages/memory-manager" },
     { "path": "./packages/model-adapter" },
     { "path": "./packages/capability-adapter" },
     { "path": "./plugins/platform-backend" },

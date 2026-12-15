@@ -17,11 +17,11 @@ import { Pool } from 'pg';
 import type {
   GroundingLoadedSource,
   GroundingSourceRequest,
-} from '@ai-crew-suite/memory-adapter';
+} from '@ai-crew-suite/memory-manager';
 import {
   GroundingService,
   RedactionEngine,
-} from '@ai-crew-suite/memory-adapter';
+} from '@ai-crew-suite/memory-manager';
 import {
   ArtifactInspectionService,
   EnvironmentArtifactEncryptionKeyProvider,

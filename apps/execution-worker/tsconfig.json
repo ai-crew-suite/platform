@@ -11,7 +11,7 @@
     { "path": "../../packages/temporal-adapter" },
     { "path": "../../packages/model-adapter" },
     { "path": "../../packages/capability-adapter" },
-    { "path": "../../packages/memory-adapter" },
+    { "path": "../../packages/memory-manager" },
     { "path": "../../packages/storage-postgres" }
   ],
   "include": ["src/**/*.ts"]

@@ -429,7 +429,7 @@ This area delivers declarative budget, throttling, resilience, storage, and comp
   - **Method:** Contract Test
 - **Source:** `docs/discovery/01-workflow-authoring-sdk.md` — §Fluent API Vector Store & RAG Primitives
 - **Links:** ADR-001, ADR-002, RFC-002, RFC-200, RFC-201, RFC-500, RFC-501, 3.1.PL-09, 3.5.UR-02, [CONTRACT-STUB: 02-durable-execution-engine], [CONTRACT-STUB: 04-tool-and-capability-registry], [CONTRACT-STUB: 05-context-memory-and-rag]
-- **Notes:** Catalog relationship lookup remains distinct from vector similarity; Mem0 is not the author-facing general vector API.
+- **Notes:** Catalog relationship lookup remains distinct from vector similarity; PostgreSQL governed memory is not the author-facing general vector API.
 
 ### 2.4 Goal reconciliation authoring
 

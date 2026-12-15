@@ -30,7 +30,7 @@
  */
 
 export * from './redaction-engine.js';
-export * from './mem0-gateway.js';
+export * from './memory-store.js';
 export * from './pgvector-store.js';
 export * from './artifact-sink.js';
 export * from './context-projection.js';
@@ -43,6 +43,5 @@ export type {
 } from '@ai-crew-suite/storage-postgres';
 
 export { RedactionEngine as SharedRedactionEngine } from './redaction-engine.js';
-export { GovernedMem0Gateway as Mem0Gateway } from './mem0-gateway.js';
 export { PgVectorStore as PostgresPgVectorStore } from './pgvector-store.js';
 export { ArtifactSink as ContentAddressedArtifactSink } from './artifact-sink.js';
