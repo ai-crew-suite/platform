@@ -46,6 +46,7 @@ import type {
   JsonObject,
   JsonValue,
   PromptProvenance,
+  RunEventEnvelope,
   RunIdentity,
   RunStore,
   ReconcileGoalIterationInput,
@@ -262,7 +263,7 @@ export interface WorkerRuntimePorts {
   readonly capabilityRegistry?: readonly string[];
   readonly slashPromptRegistry?: readonly SlashPromptDeclaration[];
   readonly streaming?: {
-    emit(event: JsonObject): void | Promise<void>;
+    emit?(event: JsonObject): void | Promise<void>;
     readonly attempt?: number;
     readonly signal?: AbortSignal;
     readonly nowIso?: () => string;
@@ -697,6 +698,9 @@ export function createWorkerActivities(
           fixture.handlers.helpers,
         ),
         adapter: stepAdapter,
+        runStore: ports.runStore,
+        redaction,
+        eventTransform: event => transformWorkerAuthorEvent(fixture, event),
       },
     ),
     evaluateChoiceActivity: createChoiceActivity(
@@ -1101,23 +1105,61 @@ async function executeStreamingWorkerStep(
         );
         return merged;
       },
-      ...(ports.streaming === undefined
-        ? {}
-        : {
+      ...(ports.streaming?.emit !== undefined ||
+        (ports.runStore?.appendNextEvent !== undefined && input.runId !== undefined)
+        ? {
             emitter: {
               emit: async (stepId, chunk) => {
-                await ports.streaming!.emit(projectStreamingChunk(stepId, chunk, {
-                  tenantRef: input.identity.tenantRef,
-                  runId: input.runId ?? 'unknown',
-                  logicalRunId: input.runId ?? 'unknown',
-                  timestampIso: ports.streaming?.nowIso?.() ?? new Date().toISOString(),
-                }));
+                const event = projectWorkerStreamingEvent(
+                  fixture,
+                  ports,
+                  input,
+                  stepId,
+                  chunk,
+                );
+                if (event === null) return;
+                if (ports.streaming?.emit !== undefined) {
+                  await ports.streaming.emit(event);
+                  return;
+                }
+                await appendWorkerStreamingEvent(ports, input, event);
               },
             },
-          }),
+          }
+        : {}),
     },
   );
   return execution.final;
+}
+
+function projectWorkerStreamingEvent(
+  fixture: WorkflowCompileResult,
+  ports: WorkerRuntimePorts,
+  input: Parameters<ReturnType<typeof createStepActivity>>[0],
+  stepId: string,
+  chunk: Parameters<typeof projectStreamingChunk>[1],
+): JsonObject | null {
+  return transformWorkerAuthorEvent(
+    fixture,
+    projectStreamingChunk(stepId, chunk, {
+      tenantRef: input.identity.tenantRef,
+      runId: input.runId ?? 'unknown',
+      logicalRunId: input.runId ?? 'unknown',
+      timestampIso: ports.streaming?.nowIso?.() ?? new Date().toISOString(),
+    }),
+  );
+}
+
+async function appendWorkerStreamingEvent(
+  ports: WorkerRuntimePorts,
+  input: Parameters<ReturnType<typeof createStepActivity>>[0],
+  event: JsonObject,
+): Promise<void> {
+  if (input.runId === undefined) return;
+  const { seq: _seq, ...appendable } = event;
+  await ports.runStore!.appendNextEvent!(
+    appendable as unknown as Omit<RunEventEnvelope, 'seq'>,
+  );
 }
 
 async function executeVectorWorkerStep(

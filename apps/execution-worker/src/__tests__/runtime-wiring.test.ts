@@ -18,6 +18,7 @@ import { createWorkflow } from '@ai-crew-suite/workflow-core';
 import type {
   JsonObject,
   JsonSchema,
+  RunEventEnvelope,
   RunIdentity,
   RunStore,
 } from '@ai-crew-suite/workflow-core';
@@ -42,6 +43,140 @@ const stateSchema: JsonSchema = {
 };
 
 describe('execution worker Track 4 runtime wiring', () => {
+  it('persists canonical step lifecycle events with execution scope', async () => {
+    const appended: Array<Omit<RunEventEnvelope, 'seq'>> = [];
+    const appendNextEvent = vi.fn(async (
+      event: Omit<RunEventEnvelope, 'seq'>,
+    ): Promise<RunEventEnvelope> => {
+      appended.push(event);
+      return { ...event, seq: appended.length };
+    });
+    const fixture = createWorkflow<unknown, { readonly count: number }>({
+      definitionId: 'worker-events',
+      inputSchema: { type: 'object' },
+      stateSchema,
+    }).addStep('increment', state => ({ count: state.count + 1 })).compile();
+    const execute = createWorkerActivities(fixture, {
+      runStore: { appendNextEvent } as unknown as RunStore,
+    })['executeStepActivity'] as (
+      input: Readonly<Record<string, unknown>>,
+    ) => Promise<unknown>;
+
+    await expect(execute({
+      definitionRef: {
+        definitionId: fixture.manifest.definitionId,
+        manifestDigest: fixture.manifest.manifestDigest,
+        handlersDigest: fixture.manifest.handlersDigest,
+      },
+      handlersDigest: fixture.manifest.handlersDigest,
+      runId: 'run-events',
+      nodeId: 'increment',
+      handlerRef: 'author:increment',
+      operationRef: 'run-events:increment',
+      identity,
+      args: { count: 1 },
+      stateSchema,
+      resultContract: 'delta',
+    })).resolves.toEqual({ count: 2 });
+
+    expect(appended.map(event => event.type)).toEqual([
+      'step.started',
+      'step.completed',
+    ]);
+    expect(appended).toEqual([
+      expect.objectContaining({
+        eventVersion: 1,
+        tenantRef: 'tenant-a',
+        runId: 'run-events',
+        logicalRunId: 'run-events',
+        occurrenceId: 'run-events:increment',
+        stepId: 'increment',
+        category: 'step',
+      }),
+      expect.objectContaining({
+        tenantRef: 'tenant-a',
+        runId: 'run-events',
+        occurrenceId: 'run-events:increment',
+        stepId: 'increment',
+        category: 'step',
+      }),
+    ]);
+  });
+
+  it('persists redacted step failure classification and rethrows the failure', async () => {
+    const appendNextEvent = vi.fn(async (
+      event: Omit<RunEventEnvelope, 'seq'>,
+    ): Promise<RunEventEnvelope> => ({ ...event, seq: 1 }));
+    const fixture = createWorkflow<unknown, { readonly count: number }>({
+      definitionId: 'worker-event-failure',
+      inputSchema: { type: 'object' },
+      stateSchema,
+    }).addStep('fail', () => {
+      throw new Error('password=hunter2');
+    }).compile();
+    const execute = createWorkerActivities(fixture, {
+      runStore: { appendNextEvent } as unknown as RunStore,
+    })['executeStepActivity'] as (
+      input: Readonly<Record<string, unknown>>,
+    ) => Promise<unknown>;
+
+    await expect(execute({
+      definitionRef: {
+        definitionId: fixture.manifest.definitionId,
+        manifestDigest: fixture.manifest.manifestDigest,
+        handlersDigest: fixture.manifest.handlersDigest,
+      },
+      handlersDigest: fixture.manifest.handlersDigest,
+      runId: 'run-failure',
+      nodeId: 'fail',
+      handlerRef: 'author:fail',
+      operationRef: 'run-failure:fail',
+      identity,
+      args: { count: 1 },
+      stateSchema,
+      resultContract: 'delta',
+    })).rejects.toThrow('password=hunter2');
+
+    expect(appendNextEvent.mock.calls.map(([event]) => event.type)).toEqual([
+      'step.started',
+      'step.failed',
+    ]);
+    expect(appendNextEvent.mock.calls.at(-1)?.[0].payload).toEqual({
+      errorType: 'Error',
+    });
+    expect(JSON.stringify(appendNextEvent.mock.calls)).not.toContain('hunter2');
+  });
+
+  it('executes cleanly when a RunStore has no appendNextEvent implementation', async () => {
+    const fixture = createWorkflow<unknown, { readonly count: number }>({
+      definitionId: 'worker-events-unbound',
+      inputSchema: { type: 'object' },
+      stateSchema,
+    }).addStep('increment', state => ({ count: state.count + 1 })).compile();
+    const execute = createWorkerActivities(fixture, {
+      runStore: {} as RunStore,
+    })['executeStepActivity'] as (
+      input: Readonly<Record<string, unknown>>,
+    ) => Promise<unknown>;
+
+    await expect(execute({
+      definitionRef: {
+        definitionId: fixture.manifest.definitionId,
+        manifestDigest: fixture.manifest.manifestDigest,
+        handlersDigest: fixture.manifest.handlersDigest,
+      },
+      handlersDigest: fixture.manifest.handlersDigest,
+      runId: 'run-unbound',
+      nodeId: 'increment',
+      handlerRef: 'author:increment',
+      operationRef: 'run-unbound:increment',
+      identity,
+      args: { count: 1 },
+      stateSchema,
+      resultContract: 'delta',
+    })).resolves.toEqual({ count: 2 });
+  });
+
   it('executes frozen state and schema-validated deltas through ordered extension hooks', async () => {
     const order: string[] = [];
     const fixture = createWorkflow<unknown, { readonly count: number }>({

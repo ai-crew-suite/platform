@@ -31,7 +31,9 @@ import type {
   GoalContract,
   GoalObservationVector,
   JsonObject,
+  RunEventEnvelope,
   RunIdentity,
+  RunStore,
 } from '@ai-crew-suite/workflow-core';
 import { createWorkerActivities } from '../main.js';
 
@@ -81,6 +83,9 @@ describe('Track 4B execution Activities', () => {
 
   it('delivers monotonic attempt cursors and commits only the final streaming delta', async () => {
     const emitted: JsonObject[] = [];
+    const appendNextEvent = vi.fn(async (
+      event: Omit<RunEventEnvelope, 'seq'>,
+    ): Promise<RunEventEnvelope> => ({ ...event, seq: 1 }));
     const fixture = createWorkflow<unknown, { readonly count: number }>({
       definitionId: 'worker-streaming',
       inputSchema: { type: 'object' },
@@ -102,6 +107,7 @@ describe('Track 4B execution Activities', () => {
       },
     ).compile();
     const execute = createWorkerActivities(fixture, {
+      runStore: { appendNextEvent } as unknown as RunStore,
       streaming: {
         attempt: 4,
         signal: new AbortController().signal,
@@ -134,6 +140,82 @@ describe('Track 4B execution Activities', () => {
     }))).resolves.toEqual({ count: 2 });
     expect(emitted.map(event => event['occurrenceId'])).toEqual(['4:1', '4:2']);
     expect(emitted.every(event => event['stepId'] === 'stream')).toBe(true);
+    expect(appendNextEvent.mock.calls
+      .map(([event]) => event.type)
+      .filter(type => type === 'agent.text_delta')).toEqual([]);
+  });
+
+  it('persists projected streaming chunks when no emitter override is supplied', async () => {
+    const appendNextEvent = vi.fn(async (
+      event: Omit<RunEventEnvelope, 'seq'>,
+    ): Promise<RunEventEnvelope> => ({ ...event, seq: 1 }));
+    const fixture = createWorkflow<unknown, { readonly count: number }>({
+      definitionId: 'worker-streaming-persistence',
+      inputSchema: { type: 'object' },
+      stateSchema,
+    }).addStreamingStep(
+      'stream',
+      async (_state, _context, stream) => {
+        await stream.emit('one');
+        await stream.emit('two');
+        return { count: 2 };
+      },
+      {
+        delivery: 'hybrid',
+        partialOnFailure: 'discard',
+        finalResultSchema: stateSchema,
+      },
+    ).compile();
+    const execute = createWorkerActivities(fixture, {
+      runStore: { appendNextEvent } as unknown as RunStore,
+      streaming: {
+        attempt: 2,
+        signal: new AbortController().signal,
+        nowIso: () => '2026-01-01T00:00:00.000Z',
+      },
+    })['executeStepActivity'] as (
+      input: Readonly<Record<string, unknown>>,
+    ) => Promise<unknown>;
+
+    await expect(execute(stepInput(fixture.manifest.handlersDigest, {
+      nodeId: 'stream',
+      handlerRef: 'stream:stream',
+      kind: 'streaming',
+      args: { count: 1 },
+      stepConfig: {
+        streaming: {
+          delivery: 'hybrid',
+          partialOnFailure: 'discard',
+          finalResultSchema: stateSchema,
+          handlerRef: 'stream:stream',
+          attempt: 1,
+          seq: 1,
+        },
+      },
+      stateSchema,
+      resultContract: 'delta',
+    }))).resolves.toEqual({ count: 2 });
+
+    const persistedChunks = appendNextEvent.mock.calls
+      .map(([event]) => event)
+      .filter(event => event.type === 'agent.text_delta');
+    expect(persistedChunks).toEqual([
+      expect.objectContaining({
+        tenantRef: 'tenant-a',
+        runId: 'run-1',
+        occurrenceId: '2:1',
+        stepId: 'stream',
+        payload: { delta: 'one', incomplete: true },
+      }),
+      expect.objectContaining({
+        tenantRef: 'tenant-a',
+        runId: 'run-1',
+        occurrenceId: '2:2',
+        stepId: 'stream',
+        payload: { delta: 'two', incomplete: true },
+      }),
+    ]);
+    expect(persistedChunks.every(event => !('seq' in event))).toBe(true);
   });
 
   it('honors streaming cancellation and partial-output policy', async () => {

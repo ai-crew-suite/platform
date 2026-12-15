@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import type { RunIdentity } from '../identity/contracts.js';
+import type { RunEventEnvelope } from '../events/stream-contracts.js';
 
 /** The two mutually exclusive ownership groups in a persisted run record. */
 export interface RunRecord {
@@ -166,4 +167,9 @@ export interface RunStore {
     name: string,
     data?: unknown,
   ): Promise<RunMilestoneRecord>;
+
+  /** Atomically appends the next durable canonical run event. */
+  appendNextEvent?(
+    event: Omit<RunEventEnvelope, 'seq'>,
+  ): Promise<RunEventEnvelope>;
 }

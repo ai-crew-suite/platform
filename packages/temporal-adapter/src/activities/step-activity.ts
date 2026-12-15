@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 import { ApplicationFailure, activityInfo as getActivityInfo } from '@temporalio/activity';
+import { randomUUID } from 'node:crypto';
 import {
+  RedactionEngine,
   assertCredentialFreePayload,
   canonicalJsonStringify,
   createFrozenJsonSnapshot,
@@ -30,6 +32,7 @@ import type {
   JsonObject,
   JsonSchema,
   PrincipalRef,
+  RunEventEnvelope,
   RunStore,
   StepWrapper,
 } from '@ai-crew-suite/workflow-core';
@@ -91,6 +94,9 @@ export interface StepActivityOptions {
       context: AgentContext | undefined,
     ): unknown | Promise<unknown>;
   };
+  readonly runStore?: Pick<RunStore, 'appendNextEvent'>;
+  readonly redaction?: RedactionEngine;
+  readonly eventTransform?: (event: JsonObject) => JsonObject | null;
 }
 
 /** Serializable schedule tick request executed outside the workflow isolate. */
@@ -192,64 +198,127 @@ export function createStepActivity(
       }
       return context === undefined ? handler(args) : handler(args, context);
     };
-    const result = await executeWithExtensions(
-      hooks,
-      Object.freeze({
-        nodeId: input.nodeId,
-        operationRef: input.operationRef,
-        tenantRef: input.identity.tenantRef,
-        principal: input.identity.initiator,
-      }) as unknown as JsonObject,
-      invoke,
-    );
-    assertCredentialFreePayload(result, 'step result');
+    await publishStepEvent(options, input, 'step.started', {});
+    try {
+      const result = await executeWithExtensions(
+        hooks,
+        Object.freeze({
+          nodeId: input.nodeId,
+          operationRef: input.operationRef,
+          tenantRef: input.identity.tenantRef,
+          principal: input.identity.initiator,
+        }) as unknown as JsonObject,
+        invoke,
+      );
+      assertCredentialFreePayload(result, 'step result');
 
-    if (input.resultContract === 'void') {
-      if (result !== undefined) {
-        throw ApplicationFailure.nonRetryable(
-          'TERMINAL_OUTCOME_MUST_RETURN_VOID',
-          'TerminalOutcomeContractError',
-        );
+      let validated: unknown;
+      if (input.resultContract === 'void') {
+        if (result !== undefined) {
+          throw ApplicationFailure.nonRetryable(
+            'TERMINAL_OUTCOME_MUST_RETURN_VOID',
+            'TerminalOutcomeContractError',
+          );
+        }
+        validated = undefined;
+      } else if (input.resultSchema !== undefined) {
+        try {
+          validateJsonSchemaValue(result, input.resultSchema);
+        } catch (error) {
+          throw ApplicationFailure.nonRetryable(
+            'PARALLEL_RESULT_SCHEMA_VIOLATION',
+            'StateContractValidationError',
+            error instanceof Error ? error.message : 'Invalid branch result',
+          );
+        }
       }
-      return undefined;
+      if (input.resultContract === 'delta') {
+        if (!input.stateSchema) {
+          throw ApplicationFailure.nonRetryable(
+            'STATE_SCHEMA_REQUIRED',
+            'StateContractValidationError',
+          );
+        }
+        try {
+          validated = validateAndMergeStateDelta(
+            input.stateForMerge === undefined
+              ? args
+              : createFrozenJsonSnapshot(input.stateForMerge),
+            result,
+            input.stateSchema,
+          );
+        } catch (error) {
+          throw ApplicationFailure.nonRetryable(
+            'STATE_CONTRACT_VIOLATION',
+            'StateContractValidationError',
+            error instanceof Error ? error.message : 'Invalid state delta',
+          );
+        }
+      } else if (validated === undefined && result !== undefined) {
+        validated = createFrozenJsonSnapshot(result);
+      }
+      await publishStepEvent(options, input, 'step.completed', {});
+      return validated;
+    } catch (error) {
+      await publishStepEvent(
+        options,
+        input,
+        'step.failed',
+        stepFailurePayload(options.redaction, error),
+      );
+      throw error;
     }
-    if (input.resultSchema !== undefined) {
-      try {
-        validateJsonSchemaValue(result, input.resultSchema);
-      } catch (error) {
-        throw ApplicationFailure.nonRetryable(
-          'PARALLEL_RESULT_SCHEMA_VIOLATION',
-          'StateContractValidationError',
-          error instanceof Error ? error.message : 'Invalid branch result',
-        );
-      }
-    }
-    if (input.resultContract === 'delta') {
-      if (!input.stateSchema) {
-        throw ApplicationFailure.nonRetryable(
-          'STATE_SCHEMA_REQUIRED',
-          'StateContractValidationError',
-        );
-      }
-      try {
-        return validateAndMergeStateDelta(
-          input.stateForMerge === undefined
-            ? args
-            : createFrozenJsonSnapshot(input.stateForMerge),
-          result,
-          input.stateSchema,
-        );
-      } catch (error) {
-        throw ApplicationFailure.nonRetryable(
-          'STATE_CONTRACT_VIOLATION',
-          'StateContractValidationError',
-          error instanceof Error ? error.message : 'Invalid state delta',
-        );
-      }
-    }
-    if (result === undefined) return undefined;
-    return createFrozenJsonSnapshot(result);
   };
+}
+
+async function publishStepEvent(
+  options: StepActivityOptions,
+  input: ExecuteStepActivityInput,
+  type: 'step.started' | 'step.completed' | 'step.failed',
+  payload: JsonObject,
+): Promise<void> {
+  const append = options.runStore?.appendNextEvent;
+  if (append === undefined || input.runId === undefined) return;
+  const event: Omit<RunEventEnvelope, 'seq'> = {
+    eventVersion: 1,
+    tenantRef: input.identity.tenantRef,
+    runId: input.runId,
+    logicalRunId: input.runId,
+    eventId: randomUUID(),
+    timestampIso: new Date().toISOString(),
+    category: 'step',
+    type,
+    occurrenceId: input.operationRef,
+    stepId: input.nodeId,
+    payload,
+  };
+  const transformed = options.eventTransform === undefined
+    ? event as unknown as JsonObject
+    : options.eventTransform(event as unknown as JsonObject);
+  if (transformed === null) return;
+  await append.call(
+    options.runStore,
+    transformed as unknown as Omit<RunEventEnvelope, 'seq'>,
+  );
+}
+
+function stepFailurePayload(
+  redaction: RedactionEngine | undefined,
+  error: unknown,
+): JsonObject {
+  const errorRecord =
+    error !== null && typeof error === 'object'
+      ? error as Record<string, unknown>
+      : {};
+  const classification = {
+    errorType:
+      typeof errorRecord['type'] === 'string'
+        ? errorRecord['type']
+        : error instanceof Error
+          ? error.name
+          : typeof error,
+  };
+  return (redaction ?? new RedactionEngine()).redact(classification).value as JsonObject;
 }
 
 /** Evaluates one choice predicate as a recorded Activity result. */
