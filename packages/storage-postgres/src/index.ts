@@ -80,7 +80,6 @@ export * from './w04.js';
 export * from './boot.js';
 export * from './security.js';
 export * from './control-plane.js';
-export * from './redis-cache.js';
 export * from './inspection.js';
 export * from './source-provenance.js';
 

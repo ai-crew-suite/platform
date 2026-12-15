@@ -17,10 +17,5 @@ export * from './memory-store.js';
 export * from './pgvector-store.js';
 export * from './context-projection.js';
 export * from './rebuild.js';
-export { RedisEphemeralCache } from '@ai-crew-suite/storage-postgres';
-export type {
-  RedisEphemeralCommands,
-  RedisProjectionKind,
-} from '@ai-crew-suite/storage-postgres';
 
 export { PgVectorStore as PostgresPgVectorStore } from './pgvector-store.js';

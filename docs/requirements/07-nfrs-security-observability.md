@@ -958,7 +958,7 @@
 | 129 | §Five-Plane Unified Reference Architecture | L1380 | ADR | ADR-019, ADR-020 | Zone/topology architecture is accepted. |
 | 130 | §Prompt Snapshot CI Drift Gates & Composition Telemetry | L1391 | REQ | REQ-051 | Prompt/skill revisions and composition telemetry are pinned. |
 | 131 | §Credential IAM Boundaries, Key Compromise Runbook & Secret-Leakage Tests | L1397 | REQ | REQ-018, REQ-039 | Credential custody and leak tests are launch controls. |
-| 132 | §Token Broker Concurrency & Rotation-Crash Test Suite | L1408 | REQ | REQ-017, REQ-018 | Refresh locking and revoked grant behavior are verified. |
+| 132 | §Token Broker Concurrency & Rotation-Crash Test Suite | L1408 | REQ | REQ-017, REQ-018 | PostgreSQL refresh-fence and revoked grant behavior are verified. |
 | 133 | §Secret-Free Credential Usage Audit Events | L1413 | REQ | REQ-012, REQ-018 | Credential usage audit is secret-free. |
 | 134 | §Long-Running Auth Lifecycle & Re-Consent Test Matrix | L1418 | REQ | REQ-017 | Reauth TTL and verified resume are enforced. |
 | 135 | §Token Broker Audit Taxonomy, Operational Alerts & Security Assurance Gates | L1423 | REQ | REQ-012, REQ-027 | Broker audit and alerts are canonical. |

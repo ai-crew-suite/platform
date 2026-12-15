@@ -26,7 +26,6 @@ import {
   PostgresArtifactSink,
   PostgresRunSourceProvenanceStore,
   PostgresSessionStore,
-  RedisEphemeralCache,
   SchemaUpcasterRegistry,
 } from '../../index.js';
 import type { ArtifactEncryptionKeyProvider, PgPool } from '../../index.js';
@@ -388,56 +387,6 @@ describe('Track 5 artifact and inspection contracts', () => {
       runId: 'run-1',
       sha256: 'b'.repeat(64),
     }]);
-  });
-});
-
-describe('Track 5 ephemeral Redis cache', () => {
-  it('falls back to PostgreSQL-authoritative loading on outage', async () => {
-    const cache = new RedisEphemeralCache({
-      async get() {
-        throw new Error('redis unavailable');
-      },
-      async set() {
-        throw new Error('redis unavailable');
-      },
-    }, 30);
-    let loads = 0;
-    await expect(cache.getOrLoadJson(
-      'tenant-a',
-      'read-projection',
-      'run-summary:run-1',
-      async () => {
-        loads += 1;
-        return { source: 'postgres' };
-      },
-    )).resolves.toEqual({ source: 'postgres' });
-    expect(loads).toBe(1);
-  });
-
-  it('uses tenant-specific keys, a mandatory TTL, and rejects auth data', async () => {
-    const writes: Array<{ key: string; ttl: number }> = [];
-    const cache = new RedisEphemeralCache({
-      async get() {
-        return null;
-      },
-      async set(key, _value, options) {
-        writes.push({ key, ttl: options.EX });
-        return 'OK';
-      },
-    }, 15);
-    await cache.getOrLoad('tenant-a', 'read-projection', 'run-1', async () => 'a');
-    await cache.getOrLoad('tenant-b', 'read-projection', 'run-1', async () => 'b');
-    expect(writes.map(write => write.key)).not.toEqual([
-      writes[0]?.key,
-      writes[0]?.key,
-    ]);
-    expect(writes.every(write => write.ttl === 15)).toBe(true);
-    await expect(cache.getOrLoad(
-      'tenant-a',
-      'read-projection',
-      'authorization-decision:run-1',
-      async () => 'forbidden',
-    )).rejects.toThrow('authorization');
   });
 });
 

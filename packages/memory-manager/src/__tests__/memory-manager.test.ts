@@ -22,7 +22,6 @@ import { RedactionEngine } from '@ai-crew-suite/workflow-core';
 import {
   GovernedMemoryStore,
   PgVectorStore,
-  RedisEphemeralCache,
   RetrievalOutputInspector,
   CanonicalMemoryRebuildOrchestrator,
   isCanonicalMemoryRebuildEligible,
@@ -66,51 +65,7 @@ describe('W05 redaction boundaries', () => {
   });
 });
 
-describe('Track 5 ephemeral cache', () => {
-  it('falls back to the authoritative loader during Redis outages', async () => {
-    const cache = new RedisEphemeralCache({
-      async get() {
-        throw new Error('redis unavailable');
-      },
-      async set() {
-        throw new Error('redis unavailable');
-      },
-    }, 30);
-    let loads = 0;
-    await expect(cache.getOrLoadJson(
-      'tenant-a',
-      'read-projection',
-      'source-1',
-      async () => {
-        loads += 1;
-        return { authoritative: true };
-      },
-    )).resolves.toEqual({ authoritative: true });
-    expect(loads).toBe(1);
-  });
-
-  it('namespaces tenants and always supplies a mandatory TTL', async () => {
-    const writes: Array<{ key: string; options: { EX: number } }> = [];
-    const cache = new RedisEphemeralCache({
-      async get() {
-        return null;
-      },
-      async set(key, _value, options) {
-        writes.push({ key, options });
-        return 'OK';
-      },
-    }, 17);
-    await cache.getOrLoad('tenant-a', 'read-projection', 'key', async () => 'value');
-    await cache.getOrLoad('tenant-b', 'read-projection', 'key', async () => 'value');
-    expect(writes).toHaveLength(2);
-    expect(writes[0]?.key).not.toBe(writes[1]?.key);
-    expect(writes.every(write => write.options.EX === 17)).toBe(true);
-    expect(() => new RedisEphemeralCache({
-      async get() { return null; },
-      async set() { return 'OK'; },
-    }, 0)).toThrow('requires');
-  });
-
+describe('Track 5 canonical memory rebuild', () => {
   it('rejects invalid profiles and incompatible rebuild profiles before embedding', async () => {
     expect(() => validateMemoryEmbeddingProfile({ name: '', dimensions: 3 }))
       .toThrow('Invalid canonical memory embedding profile');

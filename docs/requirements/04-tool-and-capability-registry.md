@@ -292,18 +292,18 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Type:** FR
 - **Scope:** Launch
 - **Scope Basis:** Proposed
-- **Statement:** Rotating refresh credentials shall follow a linearizable refresh contract:
-  - refreshes serialize through PostgreSQL-linearizable generation/CAS fencing;
+- **Statement:** Rotating refresh credentials for the built-in `apps/token-broker` shall follow a linearizable refresh contract on a single broker instance:
+  - refreshes serialize through PostgreSQL `generation` compare-and-swap (CAS) fencing;
   - current connection state is rechecked after waiting; and
-  - reconnection to a different provider account or instance is rejected.
+  - reconnection to a different provider account or instance is rejected with `ACCOUNT_MATCH_ON_RECONNECT`.
 - **Verification:**
-  - **Scenario:** Refresh concurrently across replicas, crash after provider rotation before local commit, encounter `invalid_grant`, revoke upstream authorization, and reconnect under a different account.
-  - **Expected Result:** Only the current generation rotates, concurrent replicas converge on persisted state, and reconnect remains pinned to the original `providerAccountId` and `providerInstanceId`.
-  - **Failure Behavior:** A lost/uncertain rotation enters reconnect-required or a bounded terminal access-loss outcome rather than retrying a consumed refresh token; stale fence replicas refuse minting.
+  - **Scenario:** Refresh concurrently within the built-in broker, crash after provider rotation before local commit, encounter `invalid_grant`, revoke upstream authorization, and reconnect under a different account.
+  - **Expected Result:** Only the current generation rotates, persisted state remains authoritative, and reconnect remains pinned to the original `providerAccountId` and `providerInstanceId`.
+  - **Failure Behavior:** A lost/uncertain rotation enters reconnect-required or a bounded terminal access-loss outcome rather than retrying a consumed refresh token; stale-generation requests refuse minting.
   - **Method:** Fault-Injection Test
-- **Source:** `docs/discovery/04-tool-and-capability-registry.md` — §Distributed Token Refresh Coordination & Non-Atomic Rotation Recovery
+- **Source:** `docs/discovery/04-tool-and-capability-registry.md` — §Token Refresh Coordination & Non-Atomic Rotation Recovery
 - **Links:** ADR-014, ADR-015, ADR-021, RFC-201, 3.4.PL-07, 3.4.PL-08
-- **Notes:** Redis/single-flight locks are optional optimizations and never replace PostgreSQL linearizable authority.
+- **Notes:** The built-in Token Broker is a convenience default for local development and lightweight single-instance deployments, with `LocalNodeCryptoKeyProvider` and PostgreSQL `generation` CAS as its no-external-dependency path. Deployments requiring horizontal scaling, high availability, or enterprise KMS/vault replication shall configure `external-broker` mode with an external token broker / KMS provider.
 
 ### 2.3 Security, Skills, and Execution Boundaries
 
@@ -574,7 +574,7 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 | 70 | §Server-Side Token Broker: Provider Adapter Contract & Supported-Auth Matrix | L711 | REQ | REQ-415 | — |
 | 71 | §Account-Pinned Reconnection Guard on Paused Runs | L735 | REQ | REQ-414, REQ-417 | — |
 | 72 | §`CredentialStore` Interface & KMS Envelope-Encrypted Secret Isolation | L740 | REQ | REQ-416 | — |
-| 73 | §Distributed Token Refresh Coordination & Non-Atomic Rotation Recovery | L756 | REQ | REQ-417 | — |
+| 73 | §Token Refresh Coordination & Non-Atomic Rotation Recovery | L756 | REQ | REQ-417 | — |
 | 74 | §Narrow Capability-Scoped Broker Contract & Service-to-Service Boundary | L774 | REQ | REQ-413 | — |
 | 75 | §Per-Invocation Standing Verification & Orthogonal Write Idempotency | L790 | REQ | REQ-413, REQ-417 | — |
 | 76 | §Token Broker Provider Onboarding & Runbook Gate | L796 | REQ | REQ-415 | — |
