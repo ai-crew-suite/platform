@@ -21,6 +21,7 @@ import type {
   PermissionsService,
 } from '@backstage/backend-plugin-api';
 import {
+  CONTEXT_SOURCE_KINDS,
   PROMPT_CONTEXT_PERMISSIONS,
   type AssembledPromptContext,
   type ContextSourceKind,
@@ -325,7 +326,7 @@ export function createPromptContextRouter(
     }
     const separator = reference.indexOf(':');
     const kind = separator < 0 ? '' : reference.slice(0, separator);
-    if (kind !== 'catalog' && kind !== 'techdocs') {
+    if (!CONTEXT_SOURCE_KINDS.includes(kind as ContextSourceKind)) {
       throw new PlatformError('NOT_FOUND');
     }
     const resolved = await deps.sourceLoader.resolveMention(

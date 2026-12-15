@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS public.run_source_provenance (
   run_id TEXT NOT NULL CHECK (btrim(run_id) <> ''),
   source_id TEXT NOT NULL CHECK (btrim(source_id) <> ''),
   source_revision TEXT NOT NULL CHECK (btrim(source_revision) <> ''),
-  source_kind TEXT NOT NULL CHECK (source_kind IN ('catalog', 'techdocs', 'artifact', 'attachment', 'external')),
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('catalog', 'techdocs', 'kubernetes', 'artifact', 'attachment', 'external')),
   stage TEXT NOT NULL DEFAULT 'available'
     CHECK (stage IN ('available', 'selected', 'retrieved', 'included', 'cited')),
   excluded BOOLEAN NOT NULL DEFAULT FALSE,

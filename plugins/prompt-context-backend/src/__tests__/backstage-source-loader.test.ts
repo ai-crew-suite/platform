@@ -15,12 +15,14 @@
  */
 import type { Request } from 'express';
 import type { CacheService } from '@backstage/backend-plugin-api';
+import type { ContextSourceKind } from '@ai-crew-suite/plugin-prompt-context-common';
 import { RedactionEngine } from '@ai-crew-suite/workflow-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PromptContextAssembler } from '../assembler.js';
 import { BackstageSourceLoader } from '../backstage-source-loader.js';
 
 function createLoader(options: {
-  readonly enabledSources?: readonly ('catalog' | 'techdocs')[];
+  readonly enabledSources?: readonly ContextSourceKind[];
   readonly cache?: Pick<CacheService, 'get' | 'set'>;
   readonly cacheTtlSeconds?: number;
   readonly credentials?: () => Promise<unknown>;
@@ -65,6 +67,196 @@ function sourceRequest(sourceRevision = '7') {
     kind: 'catalog' as const,
     required: true,
     maxChars: 1_024,
+  };
+}
+
+function catalogEntity() {
+  return {
+    apiVersion: 'backstage.io/v1alpha1',
+    kind: 'Component',
+    metadata: {
+      name: 'api',
+      namespace: 'default',
+      title: 'Payments API',
+      description: 'Payments service',
+    },
+    spec: { owner: 'team-a' },
+  };
+}
+
+function kubernetesResponse() {
+  return {
+    items: [{
+      cluster: { name: 'prod-us' },
+      resources: [
+        {
+          type: 'deployments',
+          resources: [{
+            metadata: {
+              name: 'payments',
+              namespace: 'production',
+              annotations: { secret: 'annotation-secret' },
+              managedFields: [{ manager: 'kubectl' }],
+            },
+            spec: {
+              replicas: 3,
+              template: {
+                spec: {
+                  containers: [{
+                    name: 'api',
+                    env: [{ name: 'DB_PASSWORD', value: 'raw-env-secret' }],
+                  }],
+                },
+              },
+            },
+            status: {
+              readyReplicas: 2,
+              conditions: [{
+                type: 'Available',
+                status: 'False',
+                reason: 'MinimumReplicasUnavailable',
+                message: 'Waiting for replicas',
+              }],
+            },
+          }],
+        },
+        {
+          type: 'statefulsets',
+          resources: [{
+            metadata: { name: 'database', namespace: 'production' },
+            spec: { replicas: 2 },
+            status: { readyReplicas: 2, conditions: [] },
+          }],
+        },
+        {
+          type: 'daemonsets',
+          resources: [{
+            metadata: { name: 'agent', namespace: 'production' },
+            spec: {},
+            status: {
+              desiredNumberScheduled: 4,
+              numberReady: 3,
+              conditions: [],
+            },
+          }],
+        },
+        {
+          type: 'pods',
+          resources: [{
+            metadata: {
+              name: 'payments-abc',
+              namespace: 'production',
+              managedFields: [{ manager: 'kube-controller-manager' }],
+            },
+            status: {
+              phase: 'Running',
+              conditions: [{ type: 'Ready', status: 'True' }],
+              containerStatuses: [{
+                name: 'api',
+                restartCount: 5,
+                state: { waiting: { reason: 'CrashLoopBackOff' } },
+              }],
+            },
+          }],
+        },
+        {
+          type: 'services',
+          resources: [{
+            metadata: { name: 'payments', namespace: 'production' },
+            spec: {
+              type: 'ClusterIP',
+              ports: [{ name: 'http', port: 80, targetPort: 8_080 }],
+            },
+          }],
+        },
+        {
+          type: 'ingresses',
+          resources: [{
+            metadata: { name: 'payments', namespace: 'production' },
+            spec: {
+              tls: [{ secretName: 'payments-tls' }],
+              rules: [{ host: 'payments.example.com' }],
+            },
+          }],
+        },
+        {
+          type: 'events',
+          resources: [
+            {
+              metadata: {
+                name: 'backoff',
+                namespace: 'production',
+                annotations: { secret: 'event-secret' },
+              },
+              type: 'Warning',
+              reason: 'BackOff',
+              message: 'Restarting container',
+              count: 7,
+              lastTimestamp: '2026-12-15T12:00:00Z',
+            },
+            {
+              metadata: { name: 'scheduled', namespace: 'production' },
+              type: 'Normal',
+              reason: 'Scheduled',
+              message: 'Successfully assigned',
+              count: 1,
+              lastTimestamp: '2026-12-15T12:30:00Z',
+            },
+          ],
+        },
+        {
+          type: 'secrets',
+          resources: [{
+            metadata: { name: 'database', namespace: 'production' },
+            data: { password: 'raw-secret-payload' },
+          }],
+        },
+        {
+          type: 'configmaps',
+          resources: [{
+            metadata: { name: 'settings', namespace: 'production' },
+            data: { credentials: 'raw-configmap-secret' },
+          }],
+        },
+      ],
+      errors: [],
+      podMetrics: [],
+    }],
+  };
+}
+
+function stubKubernetesFetch(kubernetesStatus = 200) {
+  const fetch = vi.fn(async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('http://catalog.test/')) {
+      return new Response(JSON.stringify(catalogEntity()), { status: 200 });
+    }
+    if (url.startsWith('http://kubernetes.test/')) {
+      expect(init).toMatchObject({
+        method: 'POST',
+        headers: expect.objectContaining({
+          authorization: 'Bearer plugin-token',
+          'content-type': 'application/json',
+        }),
+      });
+      return new Response(
+        kubernetesStatus === 200 ? JSON.stringify(kubernetesResponse()) : null,
+        { status: kubernetesStatus },
+      );
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+function kubernetesSource(required = true, sourceRevision = '7') {
+  return {
+    sourceId: 'component:default/api',
+    sourceRevision,
+    kind: 'kubernetes' as const,
+    required,
+    maxChars: 16_384,
   };
 }
 
@@ -303,5 +495,216 @@ describe('BackstageSourceLoader', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(cache.get).not.toHaveBeenCalled();
     expect(cache.set).not.toHaveBeenCalled();
+  });
+
+  it('loads and safely projects Kubernetes operational context', async () => {
+    const fetch = stubKubernetesFetch();
+    const loader = createLoader();
+
+    const loaded = await loader.load(
+      {} as Request,
+      'tenant-a',
+      'run-a',
+      kubernetesSource(),
+    );
+
+    expect(loaded.available).toBe(true);
+    const projection = JSON.parse(loaded.text ?? '{}');
+    expect(projection.clusters[0]).toMatchObject({
+      name: 'prod-us',
+      deployments: [{
+        name: 'payments',
+        desired: 3,
+        ready: 2,
+      }],
+      statefulsets: [{
+        name: 'database',
+        desired: 2,
+        ready: 2,
+      }],
+      daemonsets: [{
+        name: 'agent',
+        desired: 4,
+        ready: 3,
+      }],
+      pods: [{
+        name: 'payments-abc',
+        phase: 'Running',
+        ready: true,
+        containers: [{
+          name: 'api',
+          restartCount: 5,
+          waitingReason: 'CrashLoopBackOff',
+        }],
+      }],
+      services: [{
+        type: 'ClusterIP',
+        ports: [{ name: 'http', port: 80, targetPort: 8_080 }],
+      }],
+      ingresses: [{
+        hosts: ['payments.example.com'],
+        ports: [443],
+      }],
+      events: [{
+        reason: 'BackOff',
+        message: 'Restarting container',
+        count: 7,
+        timestamp: '2026-12-15T12:00:00Z',
+      }],
+    });
+    expect(loaded.text).not.toMatch(
+      /raw-secret-payload|raw-configmap-secret|raw-env-secret|managedFields|annotation-secret|event-secret/,
+    );
+    expect(fetch).toHaveBeenLastCalledWith(
+      'http://kubernetes.test/services/api',
+      expect.objectContaining({
+        body: JSON.stringify({ entity: catalogEntity() }),
+      }),
+    );
+  });
+
+  it('redacts secret-shaped Kubernetes messages while dropping annotations', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      if (String(input).startsWith('http://catalog.test/')) {
+        return new Response(JSON.stringify(catalogEntity()), { status: 200 });
+      }
+      const response = kubernetesResponse();
+      response.items[0]!.resources[6]!.resources[0] = {
+        ...response.items[0]!.resources[6]!.resources[0],
+        message: 'Database failed with password=hunter-2',
+      } as never;
+      return new Response(JSON.stringify(response), { status: 200 });
+    }));
+    const loaded = await createLoader().load(
+      {} as Request,
+      'tenant-a',
+      'run-a',
+      kubernetesSource(),
+    );
+
+    expect(loaded.available).toBe(true);
+    expect(loaded.text).toContain('[REDACTED:SECRET]');
+    expect(loaded.text).not.toMatch(/hunter-2|event-secret|annotation-secret/);
+  });
+
+  it.each([404, 405])(
+    'degrades an unavailable Kubernetes plugin with status %s',
+    async status => {
+      stubKubernetesFetch(status);
+      const loader = createLoader();
+      const assembler = new PromptContextAssembler(
+        async (tenantId, runId, source) =>
+          loader.load({} as Request, tenantId, runId, source),
+      );
+      const request = {
+        tenantId: 'tenant-a',
+        runId: 'run-a',
+        turnId: 'turn-a',
+        totalBudgetChars: 16_384,
+        sources: [kubernetesSource(false)],
+      };
+
+      await expect(assembler.build(request)).resolves.toMatchObject({
+        degradation: 'partial_degraded',
+        omissions: [{ reason: 'plugin_not_installed' }],
+      });
+      await expect(assembler.build({
+        ...request,
+        sources: [kubernetesSource(true)],
+      })).rejects.toThrow(/Required prompt-context source.*plugin_not_installed/);
+    },
+  );
+
+  it('treats a disabled Kubernetes source as an unavailable optional plugin', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const loader = createLoader({ enabledSources: ['catalog', 'techdocs'] });
+
+    await expect(loader.load(
+      {} as Request,
+      'tenant-a',
+      'run-a',
+      kubernetesSource(false),
+    )).resolves.toEqual({
+      available: false,
+      unavailableReason: 'plugin_not_installed',
+    });
+    const assembler = new PromptContextAssembler(
+      async (tenantId, runId, source) =>
+        loader.load({} as Request, tenantId, runId, source),
+    );
+    await expect(assembler.build({
+      tenantId: 'tenant-a',
+      runId: 'run-a',
+      turnId: 'turn-a',
+      totalBudgetChars: 16_384,
+      sources: [kubernetesSource(true)],
+    })).rejects.toThrow(/Required prompt-context source.*plugin_not_installed/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('resolves Kubernetes mentions only after Kubernetes availability', async () => {
+    const fetch = stubKubernetesFetch();
+    const loader = createLoader();
+
+    await expect(loader.resolveMention(
+      {} as Request,
+      'kubernetes',
+      'component:default/api',
+    )).resolves.toEqual({
+      id: 'component:default/api',
+      title: 'Payments API',
+      summary: 'Payments service',
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    stubKubernetesFetch(404);
+    await expect(loader.resolveMention(
+      {} as Request,
+      'kubernetes',
+      'component:default/api',
+    )).resolves.toBeUndefined();
+  });
+
+  it('caches Kubernetes projections by source kind and revision', async () => {
+    const fetch = stubKubernetesFetch();
+    const cache = createCache();
+    const loader = createLoader({ cache });
+
+    const first = await loader.load(
+      {} as Request,
+      'tenant-a',
+      'run-a',
+      kubernetesSource(true, '7'),
+    );
+    const cached = await loader.load(
+      {} as Request,
+      'tenant-a',
+      'run-b',
+      kubernetesSource(true, '7'),
+    );
+    await loader.load(
+      {} as Request,
+      'tenant-a',
+      'run-c',
+      kubernetesSource(true, '8'),
+    );
+
+    expect(cached).toEqual(first);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(cache.values.size).toBe(2);
+  });
+
+  it('does not query Kubernetes when the Catalog entity is absent', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(createLoader().load(
+      {} as Request,
+      'tenant-a',
+      'run-a',
+      kubernetesSource(),
+    )).resolves.toEqual({ available: false });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

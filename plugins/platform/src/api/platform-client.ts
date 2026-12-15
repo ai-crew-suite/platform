@@ -111,7 +111,13 @@ export interface CapabilityPreflightResult {
 export interface RunSourceClientRecord {
   readonly sourceId: string;
   readonly sourceRevision: string;
-  readonly sourceKind: 'catalog' | 'techdocs' | 'artifact' | 'attachment' | 'external';
+  readonly sourceKind:
+    | 'catalog'
+    | 'techdocs'
+    | 'kubernetes'
+    | 'artifact'
+    | 'attachment'
+    | 'external';
   readonly stage: 'available' | 'selected' | 'retrieved' | 'included' | 'cited';
   readonly state: 'excluded' | 'included';
   readonly exclusionReason: string | null;

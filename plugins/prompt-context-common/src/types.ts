@@ -15,7 +15,11 @@
  */
 
 /** Registered Backstage source kinds that can provide prompt context. */
-export const CONTEXT_SOURCE_KINDS = ['catalog', 'techdocs'] as const;
+export const CONTEXT_SOURCE_KINDS = [
+  'catalog',
+  'techdocs',
+  'kubernetes',
+] as const;
 
 /** Backstage source kind accepted by the prompt-context API. */
 export type ContextSourceKind = (typeof CONTEXT_SOURCE_KINDS)[number];

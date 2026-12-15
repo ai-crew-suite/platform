@@ -6,9 +6,9 @@ Isomorphic TypeScript contracts, wire DTOs, and Backstage permission definitions
 
 - **Context Assembly DTOs:**
   - `PromptContextRequest` & `AssembledPromptContext` — Request and response envelopes for `POST /api/prompt-context/runs/:runId/context/assemble`, including `degradation` (`'none' | 'partial_degraded'`), `omissions` (`'unavailable' | 'plugin_not_installed' | 'optional_over_budget' | 'attachment_incomplete'`), and `attachmentCompleteness`.
-  - `ContextSourceKind` (`'catalog' | 'techdocs'`), `ContextSourceRange`, `ContextSourceRequest`, `LoadedContextSource`, `ContextSourceRecord`, and `ContextSourceLoader`.
+  - `ContextSourceKind` (`'catalog' | 'techdocs' | 'kubernetes'`), `ContextSourceRange`, `ContextSourceRequest`, `LoadedContextSource`, `ContextSourceRecord`, and `ContextSourceLoader`.
 - **Mention Resolution Contracts:**
-  - `MentionResult` — Safe, secret-free representation of resolved Backstage Catalog or TechDocs references returned by `GET /api/prompt-context/mentions/resolve`.
+  - `MentionResult` — Safe, secret-free representation of resolved Backstage Catalog, TechDocs, or Kubernetes references returned by `GET /api/prompt-context/mentions/resolve`.
 - **Backstage Permission Definitions:**
   - Shared `@backstage/plugin-permission-common` permission definitions used by backend route guards and frontend UI permission checks.
 

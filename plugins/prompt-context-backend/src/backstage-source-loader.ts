@@ -32,6 +32,9 @@ import {
 
 const MAX_ENTITY_BYTES = 256 * 1024;
 const MAX_TECHDOCS_BYTES = 512 * 1024;
+const MAX_KUBERNETES_BYTES = 512 * 1024;
+const MAX_KUBERNETES_RESOURCES_PER_TYPE = 100;
+const MAX_KUBERNETES_EVENTS = 50;
 
 interface EntityRef {
   readonly kind: string;
@@ -60,7 +63,7 @@ type SourceTextResult =
   | { readonly available: true; readonly text: string }
   | {
     readonly available: false;
-    readonly unavailableReason: 'plugin_not_installed' | 'unavailable';
+    readonly unavailableReason?: 'plugin_not_installed' | 'unavailable';
   };
 
 type EntityResult =
@@ -70,7 +73,7 @@ type EntityResult =
   }
   | {
     readonly available: false;
-    readonly unavailableReason: 'plugin_not_installed' | 'unavailable';
+    readonly unavailableReason?: 'plugin_not_installed' | 'unavailable';
   };
 
 /** Backstage services used by the prompt-context source loader. */
@@ -83,9 +86,9 @@ export interface BackstageSourceLoaderDependencies {
   readonly cacheTtlSeconds?: number;
 }
 
-/** Loads bounded, redacted Catalog and TechDocs projections on behalf of a caller. */
+/** Loads bounded, redacted Backstage source projections on behalf of a caller. */
 export class BackstageSourceLoader {
-  private readonly redaction = new RedactionEngine();
+  private readonly redaction = new RedactionEngine('STRICT_REDACT');
   private readonly enabledSources: ReadonlySet<ContextSourceKind>;
   private readonly handlers: Record<ContextSourceKind, SourceHandler> = {
     catalog: {
@@ -110,6 +113,24 @@ export class BackstageSourceLoader {
             attachmentsLoaded: 1,
           }
           : docs;
+      },
+    },
+    kubernetes: {
+      load: async (entity, credentials) => {
+        const catalogEntity = await this.readEntity(entity, credentials);
+        if (!catalogEntity.available) return catalogEntity;
+        const kubernetes = await this.readKubernetes(
+          entity,
+          catalogEntity.entity,
+          credentials,
+        );
+        return kubernetes.available
+          ? {
+            available: true,
+            text: kubernetes.text,
+            attachmentsLoaded: 0,
+          }
+          : kubernetes;
       },
     },
   };
@@ -169,6 +190,14 @@ export class BackstageSourceLoader {
       const docs = await this.readTechDocs(entityRef, credentials);
       if (!docs.available) return undefined;
     }
+    if (kind === 'kubernetes') {
+      const kubernetes = await this.readKubernetes(
+        entityRef,
+        entity.entity,
+        credentials,
+      );
+      if (!kubernetes.available) return undefined;
+    }
     const projection = this.catalogProjection(entity.entity);
     return {
       id: `${entityRef.kind}:${entityRef.namespace}/${entityRef.name}`,
@@ -195,6 +224,10 @@ export class BackstageSourceLoader {
       path,
       MAX_ENTITY_BYTES,
       credentials,
+      {
+        inaccessibleResponse: 'unavailable',
+        missingResponse: 'unavailable',
+      },
     );
     if (!response.available) return response;
     const parsed = JSON.parse(response.text) as unknown;
@@ -232,11 +265,42 @@ export class BackstageSourceLoader {
     };
   }
 
+  private async readKubernetes(
+    entity: EntityRef,
+    catalogEntity: Record<string, unknown>,
+    credentials: VerifiedCredentials,
+  ): Promise<SourceTextResult> {
+    const response = await this.fetchText(
+      'kubernetes',
+      `/services/${encodeURIComponent(entity.name)}`,
+      MAX_KUBERNETES_BYTES,
+      credentials,
+      {
+        method: 'POST',
+        body: JSON.stringify({ entity: catalogEntity }),
+      },
+    );
+    if (!response.available) return response;
+    const parsed = JSON.parse(response.text) as unknown;
+    const projection = this.kubernetesProjection(parsed);
+    const sanitized = sanitizeCredentialAssignments(projection);
+    return {
+      available: true,
+      text: String(this.redaction.redact(JSON.stringify(sanitized)).value),
+    };
+  }
+
   private async fetchText(
     pluginId: ContextSourceKind,
     path: string,
     maxBytes: number,
     credentials: VerifiedCredentials,
+    options: {
+      readonly method?: 'GET' | 'POST';
+      readonly body?: string;
+      readonly inaccessibleResponse?: 'unavailable';
+      readonly missingResponse?: 'plugin_not_installed' | 'unavailable';
+    } = {},
   ): Promise<SourceTextResult> {
     const { token } = await this.deps.auth.getPluginRequestToken({
       onBehalfOf: credentials,
@@ -244,17 +308,34 @@ export class BackstageSourceLoader {
     });
     const baseUrl = await this.deps.discovery.getBaseUrl(pluginId);
     const response = await fetch(`${baseUrl}${path}`, {
-      headers: { authorization: `Bearer ${token}` },
+      method: options.method ?? 'GET',
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(options.body === undefined ? {} : {
+          'content-type': 'application/json',
+        }),
+      },
+      ...(options.body === undefined ? {} : { body: options.body }),
       signal: AbortSignal.timeout(5_000),
     });
-    if (response.status === 404 || response.status === 405) {
+    if (response.status === 404) {
+      return options.missingResponse === 'unavailable'
+        ? { available: false }
+        : {
+          available: false,
+          unavailableReason: 'plugin_not_installed',
+        };
+    }
+    if (response.status === 405) {
       return {
         available: false,
         unavailableReason: 'plugin_not_installed',
       };
     }
     if (response.status === 403) {
-      return { available: false, unavailableReason: 'unavailable' };
+      return options.inaccessibleResponse === 'unavailable'
+        ? { available: false }
+        : { available: false, unavailableReason: 'unavailable' };
     }
     if (!response.ok) {
       throw new Error(`Backstage ${pluginId} prompt-context dependency failed`);
@@ -366,6 +447,32 @@ export class BackstageSourceLoader {
       links: metadata['links'],
     };
   }
+
+  private kubernetesProjection(value: unknown): Readonly<Record<string, unknown>> {
+    const response = asRecord(value);
+    const items = asArray(response?.['items']).slice(0, 20);
+    return {
+      clusters: items.flatMap(itemValue => {
+        const item = asRecord(itemValue);
+        if (item === undefined) return [];
+        const cluster = asRecord(item['cluster']);
+        const clusterName = typeof cluster?.['name'] === 'string'
+          ? cluster['name']
+          : 'unknown';
+        const resources = asArray(item['resources']);
+        return [{
+          name: clusterName,
+          deployments: workloadProjections(resources, 'deployments', false),
+          statefulsets: workloadProjections(resources, 'statefulsets', false),
+          daemonsets: workloadProjections(resources, 'daemonsets', true),
+          pods: podProjections(resources),
+          services: serviceProjections(resources),
+          ingresses: ingressProjections(resources),
+          events: eventProjections(resources),
+        }];
+      }),
+    };
+  }
 }
 
 function verifiedPrincipalRef(credentials: VerifiedCredentials): string {
@@ -424,9 +531,245 @@ function parseEntityRef(value: string): EntityRef | undefined {
   if (
     !/^[a-z][a-z0-9_.-]*$/.test(kind) ||
     !/^[a-z0-9][a-z0-9_.-]*$/.test(namespace) ||
-    !/^[a-z0-9][a-z0-9_.-]*$/.test(name)
+    !/^[a-z0-9][a-z0-9_.-]*$/.test(name) ||
+    kind.length > 63 ||
+    namespace.length > 63 ||
+    name.length > 63
   ) {
     return undefined;
   }
   return { kind, namespace, name };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function asArray(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function resourceObjects(
+  groups: readonly unknown[],
+  type: string,
+): readonly Record<string, unknown>[] {
+  return groups.flatMap(groupValue => {
+    const group = asRecord(groupValue);
+    if (group?.['type'] !== type) return [];
+    return asArray(group['resources'])
+      .map(asRecord)
+      .filter((resource): resource is Record<string, unknown> =>
+        resource !== undefined
+      )
+  }).slice(0, MAX_KUBERNETES_RESOURCES_PER_TYPE);
+}
+
+function objectIdentity(
+  resource: Record<string, unknown>,
+): {
+  readonly name: string;
+  readonly namespace: string;
+} {
+  const metadata = asRecord(resource['metadata']);
+  return {
+    name: typeof metadata?.['name'] === 'string' ? metadata['name'] : 'unknown',
+    namespace: typeof metadata?.['namespace'] === 'string'
+      ? metadata['namespace']
+      : 'default',
+  };
+}
+
+function integer(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value)
+    ? value
+    : undefined;
+}
+
+function conditionProjections(
+  resource: Record<string, unknown>,
+): readonly Readonly<Record<string, unknown>>[] {
+  const status = asRecord(resource['status']);
+  return asArray(status?.['conditions'])
+    .map(asRecord)
+    .filter((condition): condition is Record<string, unknown> =>
+      condition !== undefined
+    )
+    .map(condition => ({
+      ...(typeof condition['type'] === 'string' ? { type: condition['type'] } : {}),
+      ...(typeof condition['status'] === 'string'
+        ? { status: condition['status'] }
+        : {}),
+      ...(typeof condition['reason'] === 'string'
+        ? { reason: condition['reason'] }
+        : {}),
+      ...(typeof condition['message'] === 'string'
+        ? { message: condition['message'] }
+        : {}),
+    }));
+}
+
+function workloadProjections(
+  groups: readonly unknown[],
+  type: 'deployments' | 'statefulsets' | 'daemonsets',
+  daemonset: boolean,
+): readonly Readonly<Record<string, unknown>>[] {
+  return resourceObjects(groups, type).map(resource => {
+    const identity = objectIdentity(resource);
+    const spec = asRecord(resource['spec']);
+    const status = asRecord(resource['status']);
+    return {
+      ...identity,
+      desired: integer(daemonset
+        ? status?.['desiredNumberScheduled']
+        : spec?.['replicas']) ?? 0,
+      ready: integer(daemonset
+        ? status?.['numberReady']
+        : status?.['readyReplicas']) ?? 0,
+      conditions: conditionProjections(resource),
+    };
+  });
+}
+
+function podProjections(
+  groups: readonly unknown[],
+): readonly Readonly<Record<string, unknown>>[] {
+  return resourceObjects(groups, 'pods').map(resource => {
+    const identity = objectIdentity(resource);
+    const status = asRecord(resource['status']);
+    const readyCondition = asArray(status?.['conditions'])
+      .map(asRecord)
+      .find(condition => condition?.['type'] === 'Ready');
+    const containers = [
+      ...asArray(status?.['initContainerStatuses']),
+      ...asArray(status?.['containerStatuses']),
+    ]
+      .map(asRecord)
+      .filter((container): container is Record<string, unknown> =>
+        container !== undefined
+      )
+      .map(container => {
+        const state = asRecord(container['state']);
+        const waiting = asRecord(state?.['waiting']);
+        const terminated = asRecord(state?.['terminated']);
+        return {
+          ...(typeof container['name'] === 'string'
+            ? { name: container['name'] }
+            : {}),
+          restartCount: integer(container['restartCount']) ?? 0,
+          ...(typeof waiting?.['reason'] === 'string'
+            ? { waitingReason: waiting['reason'] }
+            : {}),
+          ...(typeof terminated?.['reason'] === 'string'
+            ? { terminatedReason: terminated['reason'] }
+            : {}),
+        };
+      });
+    return {
+      ...identity,
+      phase: typeof status?.['phase'] === 'string' ? status['phase'] : 'Unknown',
+      ready: readyCondition?.['status'] === 'True',
+      containers,
+    };
+  });
+}
+
+function serviceProjections(
+  groups: readonly unknown[],
+): readonly Readonly<Record<string, unknown>>[] {
+  return resourceObjects(groups, 'services').map(resource => {
+    const spec = asRecord(resource['spec']);
+    return {
+      ...objectIdentity(resource),
+      type: typeof spec?.['type'] === 'string' ? spec['type'] : 'ClusterIP',
+      ports: asArray(spec?.['ports'])
+        .map(asRecord)
+        .filter((port): port is Record<string, unknown> => port !== undefined)
+        .map(port => ({
+          ...(typeof port['name'] === 'string' ? { name: port['name'] } : {}),
+          ...(integer(port['port']) === undefined ? {} : { port: port['port'] }),
+          ...(typeof port['protocol'] === 'string'
+            ? { protocol: port['protocol'] }
+            : {}),
+          ...(typeof port['targetPort'] === 'string' ||
+              integer(port['targetPort']) !== undefined
+            ? { targetPort: port['targetPort'] }
+            : {}),
+        })),
+    };
+  });
+}
+
+function ingressProjections(
+  groups: readonly unknown[],
+): readonly Readonly<Record<string, unknown>>[] {
+  return resourceObjects(groups, 'ingresses').map(resource => {
+    const spec = asRecord(resource['spec']);
+    const hosts = asArray(spec?.['rules'])
+      .map(asRecord)
+      .flatMap(rule => typeof rule?.['host'] === 'string' ? [rule['host']] : []);
+    return {
+      ...objectIdentity(resource),
+      hosts,
+      ports: asArray(spec?.['tls']).length > 0 ? [443] : [80],
+    };
+  });
+}
+
+function eventProjections(
+  groups: readonly unknown[],
+): readonly Readonly<Record<string, unknown>>[] {
+  const events = resourceObjects(groups, 'events').filter(resource => {
+    const type = resource['type'];
+    return typeof type === 'string' && /^(warning|error)$/i.test(type);
+  });
+  return events
+    .map(resource => {
+      const metadata = asRecord(resource['metadata']);
+      const timestamp = [
+        resource['eventTime'],
+        resource['lastTimestamp'],
+        resource['firstTimestamp'],
+        metadata?.['creationTimestamp'],
+      ].find(value => typeof value === 'string');
+      return {
+        ...objectIdentity(resource),
+        ...(typeof resource['type'] === 'string'
+          ? { type: resource['type'] }
+          : {}),
+        ...(typeof resource['reason'] === 'string'
+          ? { reason: resource['reason'] }
+          : {}),
+        ...(typeof resource['message'] === 'string'
+          ? { message: resource['message'] }
+          : {}),
+        ...(integer(resource['count']) === undefined
+          ? {}
+          : { count: resource['count'] }),
+        ...(typeof timestamp === 'string' ? { timestamp } : {}),
+      };
+    })
+    .sort((left, right) =>
+      String(right['timestamp'] ?? '').localeCompare(String(left['timestamp'] ?? ''))
+    )
+    .slice(0, MAX_KUBERNETES_EVENTS);
+}
+
+function sanitizeCredentialAssignments(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.replace(
+      /\b(?:password|passwd|secret|client_secret|api_key|access_token|refresh_token)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;})]+)/gi,
+      '[REDACTED:SECRET]',
+    );
+  }
+  if (Array.isArray(value)) return value.map(sanitizeCredentialAssignments);
+  const record = asRecord(value);
+  if (record === undefined) return value;
+  return Object.fromEntries(
+    Object.entries(record).map(([key, item]) => [
+      key,
+      sanitizeCredentialAssignments(item),
+    ]),
+  );
 }

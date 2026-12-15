@@ -21,7 +21,11 @@ import {
 
 describe('prompt-context shared contracts', () => {
   it('publishes extensible source kinds and stable permission names', () => {
-    expect(CONTEXT_SOURCE_KINDS).toEqual(['catalog', 'techdocs']);
+    expect(CONTEXT_SOURCE_KINDS).toEqual([
+      'catalog',
+      'techdocs',
+      'kubernetes',
+    ]);
     expect(PROMPT_CONTEXT_PERMISSIONS.assemble.name).toBe(
       'ai-crew-suite.prompt-context.assemble',
     );

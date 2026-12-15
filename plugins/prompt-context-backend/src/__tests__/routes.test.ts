@@ -127,6 +127,21 @@ describe('prompt-context routes', () => {
         reference: 'catalog:component:default/api',
         title: 'API',
       });
+
+      const kubernetesMention = await fetch(
+        `${origin}/mentions/resolve?reference=kubernetes%3Acomponent%3Adefault%2Fapi`,
+      );
+      expect(kubernetesMention.status).toBe(200);
+      expect(await kubernetesMention.json()).toMatchObject({
+        kind: 'kubernetes',
+        reference: 'kubernetes:component:default/api',
+        title: 'API',
+      });
+      expect(sourceLoader.resolveMention).toHaveBeenCalledWith(
+        expect.anything(),
+        'kubernetes',
+        'component:default/api',
+      );
     } finally {
       await new Promise<void>((resolve, reject) => server.close(error =>
         error ? reject(error) : resolve(),
