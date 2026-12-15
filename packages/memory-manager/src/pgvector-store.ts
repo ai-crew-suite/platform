@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import type { PgPool } from '@ai-crew-suite/storage-postgres';
 import { inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
-import type { RedactionEngine } from './redaction-engine.js';
+import type { RedactionEngine } from '@ai-crew-suite/workflow-core';
 
 /** Verified tenant/principal/ACL scope bound before pgvector ranking. */
 export interface PgVectorScope {

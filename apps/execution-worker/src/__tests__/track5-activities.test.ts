@@ -14,17 +14,18 @@
  * limitations under the License.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { GroundingService } from '@ai-crew-suite/memory-manager';
+import type {
+  AssembledPromptContext,
+  PromptContextRequest,
+} from '@ai-crew-suite/plugin-prompt-context-common';
 import type {
   ArtifactInspectionChunk,
   ArtifactInspectionRequest,
-  AvailableRunSource,
-  RunSourceProvenanceRecord,
 } from '@ai-crew-suite/storage-postgres';
 import {
-  hydrateGroundingContext,
+  hydratePromptContext,
   inspectLargeOutput,
-  recordGroundedCitations,
+  recordPromptContextCitations,
 } from '../main.js';
 
 describe('Track 5 execution Activities', () => {
@@ -150,12 +151,8 @@ describe('Track 5 execution Activities', () => {
     })).rejects.toThrow('outside the requested range');
   });
 
-  it('returns explicit partial degradation for optional grounding faults', async () => {
-    const grounding = new GroundingService(async () => ({
-      available: false,
-    }));
-
-    const result = await hydrateGroundingContext({
+  it('delegates prompt-context assembly and preserves explicit degradation', async () => {
+    const input: PromptContextRequest = {
       tenantId: 'tenant-a',
       runId: 'run-a',
       turnId: 'turn-a',
@@ -167,14 +164,35 @@ describe('Track 5 execution Activities', () => {
         required: false,
         maxChars: 64,
       }],
-    }, { grounding });
+    };
+    const assembled: AssembledPromptContext = {
+      projectionVersion: 1,
+      tenantId: input.tenantId,
+      runId: input.runId,
+      turnId: input.turnId,
+      records: [],
+      provenance: [],
+      degradation: 'partial_degraded',
+      omissions: [{
+        sourceId: 'catalog:a',
+        reason: 'plugin_not_installed',
+        omittedRanges: [],
+      }],
+      attachmentCompleteness: { complete: true, expected: 0, loaded: 0 },
+    };
+    const assemble = vi.fn(async () => assembled);
 
+    const result = await hydratePromptContext(input, {
+      promptContext: { assemble },
+    });
+
+    expect(assemble).toHaveBeenCalledWith(input);
     expect(result.context).toMatchObject({
       degradation: 'partial_degraded',
       records: [],
       omissions: [{
         sourceId: 'catalog:a',
-        reason: 'unavailable',
+        reason: 'plugin_not_installed',
       }],
     });
     expect(result.contextDiff).toMatchObject({
@@ -183,188 +201,31 @@ describe('Track 5 execution Activities', () => {
     });
   });
 
-  it.each([
-    {
-      name: 'required sources',
-      required: true,
-      requireCompleteEvidence: false,
-    },
-    {
-      name: 'complete evidence',
-      required: false,
-      requireCompleteEvidence: true,
-    },
-  ])('fails closed when grounding requires $name', async ({
-    required,
-    requireCompleteEvidence,
-  }) => {
-    const grounding = new GroundingService(async () => ({
-      available: false,
-    }));
-
-    await expect(hydrateGroundingContext({
+  it('propagates authoritative prompt-context failures', async () => {
+    await expect(hydratePromptContext({
       tenantId: 'tenant-a',
       runId: 'run-a',
       turnId: 'turn-a',
       totalBudgetChars: 128,
-      requireCompleteEvidence,
       sources: [{
         sourceId: 'techdocs:a',
         sourceRevision: '2',
         kind: 'techdocs',
-        required,
+        required: true,
         maxChars: 64,
       }],
-    }, { grounding })).rejects.toThrow(/Required grounding|Complete grounding/);
-  });
-
-  it('persists monotonic grounding stages and explicit exclusions', async () => {
-    const grounding = new GroundingService(async (_tenant, _run, source) => ({
-      available: source.required,
-      ...(source.required ? { text: 'available evidence' } : {}),
-    }));
-    const transition = vi.fn(async (_input: {
-      readonly stage: 'available' | 'selected' | 'retrieved' | 'included' | 'cited';
-    }) => 'advanced' as const);
-    const exclude = vi.fn(async () => true);
-    const recordAvailable = vi.fn(async (
-      input: AvailableRunSource,
-    ): Promise<RunSourceProvenanceRecord> => ({
-      ...input,
-      stage: 'available',
-      excluded: false,
-      revoked: false,
-      metadata: {},
-      stageRevision: 0,
-      createdAt: new Date(0).toISOString(),
-      updatedAt: new Date(0).toISOString(),
-    }));
-
-    await hydrateGroundingContext({
-      tenantId: 'tenant-a',
-      runId: 'run-a',
-      turnId: 'turn-a',
-      totalBudgetChars: 128,
-      authorizationFilterMarker: 'user:user:default/alice',
-      sources: [
-        {
-          sourceId: 'catalog:required',
-          sourceRevision: '1',
-          kind: 'catalog',
-          required: true,
-          maxChars: 64,
+    }, {
+      promptContext: {
+        assemble: async () => {
+          throw new Error('backend assembly rejected required source');
         },
-        {
-          sourceId: 'techdocs:optional',
-          sourceRevision: '1',
-          kind: 'techdocs',
-          required: false,
-          maxChars: 64,
-        },
-      ],
-    }, {
-      grounding,
-      sourceProvenance: { recordAvailable, transition, exclude },
-    });
-
-    expect(transition.mock.calls.map(([input]) => input.stage)).toEqual([
-      'selected',
-      'retrieved',
-      'included',
-    ]);
-    expect(exclude).toHaveBeenCalledWith(
-      'tenant-a',
-      'run-a',
-      'techdocs:optional',
-      '1',
-      'grounding_unavailable',
-    );
-  });
-
-  it('removes revoked sources from the hydrated projection', async () => {
-    const grounding = new GroundingService(async () => ({
-      available: true,
-      text: 'evidence',
-    }));
-    const result = await hydrateGroundingContext({
-      tenantId: 'tenant-a',
-      runId: 'run-a',
-      turnId: 'turn-a',
-      totalBudgetChars: 64,
-      authorizationFilterMarker: 'principal-a',
-      sources: [{
-        sourceId: 'catalog:revoked',
-        sourceRevision: '2',
-        kind: 'catalog',
-        required: false,
-        maxChars: 32,
-      }],
-    }, {
-      grounding,
-      sourceProvenance: {
-        recordAvailable: async input => ({
-          ...input,
-          stage: 'included',
-          excluded: false,
-          revoked: true,
-          metadata: {},
-          stageRevision: 3,
-          createdAt: new Date(0).toISOString(),
-          updatedAt: new Date(0).toISOString(),
-        }),
-        transition: vi.fn(async () => 'conflict' as const),
-        exclude: vi.fn(async () => true),
       },
-    });
-
-    expect(result.context.records).toEqual([]);
-    expect(result.context.provenance).toEqual([]);
-    expect(result.contextDiff.omitted).toContainEqual({
-      sourceId: 'catalog:revoked',
-      reason: 'revoked',
-      ranges: [],
-    });
-  });
-
-  it('fails closed when a required grounded source is revoked after hydration', async () => {
-    await expect(hydrateGroundingContext({
-      tenantId: 'tenant-a',
-      runId: 'run-a',
-      turnId: 'turn-a',
-      totalBudgetChars: 64,
-      authorizationFilterMarker: 'principal-a',
-      sources: [{
-        sourceId: 'catalog:revoked-required',
-        sourceRevision: '2',
-        kind: 'catalog',
-        required: true,
-        maxChars: 32,
-      }],
-    }, {
-      grounding: new GroundingService(async () => ({
-        available: true,
-        text: 'evidence',
-      })),
-      sourceProvenance: {
-        recordAvailable: async input => ({
-          ...input,
-          stage: 'included',
-          excluded: false,
-          revoked: true,
-          metadata: {},
-          stageRevision: 3,
-          createdAt: new Date(0).toISOString(),
-          updatedAt: new Date(0).toISOString(),
-        }),
-        transition: vi.fn(async () => 'conflict' as const),
-        exclude: vi.fn(async () => true),
-      },
-    })).rejects.toThrow('revoked');
+    })).rejects.toThrow('backend assembly rejected');
   });
 
   it('advances only authorized included sources to cited', async () => {
     const transition = vi.fn(async () => 'advanced' as const);
-    const result = await recordGroundedCitations({
+    const result = await recordPromptContextCitations({
       tenantId: 'tenant-a',
       runId: 'run-a',
       authorizationFilterMarker: 'principal-a',

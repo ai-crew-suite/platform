@@ -12,6 +12,10 @@ Start the Backstage backend and Token Broker first, then run
 The worker requires `AI_CREW_SUITE_INTERNAL_SERVICE_TOKEN` to match the backend
 and `TOKEN_BROKER_INTERNAL_SERVICE_TOKEN` to match the broker. These values must
 be shared with their respective processes, not regenerated per terminal.
+Prompt assembly is delegated to the Backstage prompt-context plugin through
+`AI_CREW_SUITE_PROMPT_CONTEXT_URL` and authenticated with
+`AI_CREW_SUITE_BACKSTAGE_SERVICE_TOKEN`; the worker does not load Catalog or
+TechDocs directly.
 `AI_CREW_SUITE_TENANT_ID` must match the backend (default `local`).
 `TEMPORAL_ADDRESS` defaults to `127.0.0.1:7233` and must be loopback;
 `TEMPORAL_NAMESPACE` defaults to `default`. The broker defaults to port `7010`
@@ -48,6 +52,7 @@ Per `SD-02`, `ADR-019`, `ADR-020`, `ADR-021`, and `3.7.PL-17`:
 - **Zero Backstage Server Coupling (`SD-02`):** Must **never** import `@backstage/backend-defaults`, `@backstage/backend-plugin-api` `coreServices`, or `@ai-crew-suite/plugin-platform-backend`.
 - **No Custody Store or KEK Decrypt Rights (`ADR-021` Q5):** Must **never** import `@ai-crew-suite/storage-postgres/broker`, `@ai-crew-suite/capability-adapter/broker`, or hold OAuth client secrets, user refresh tokens, or KEK decrypt permissions.
 - **No Zone D-to-D Imports (`3.7.PL-17`):** Must **never** import directly from `apps/token-broker` (communicates strictly over the authenticated internal HTTP/mTLS API).
+- **One Prompt-Context Authority:** Catalog and TechDocs loading, redaction, range/budget enforcement, and provenance persistence are performed only by `@ai-crew-suite/plugin-prompt-context-backend`.
 - **Explicit Reauth Endpoints:** `WorkerRuntimeConfig` must provide absolute HTTP(S) `tokenBrokerVerificationUrl` and `authorizationEvaluateUrl` endpoints, plus the internal service token; the worker does not infer either service URL.
 
 ## Related Specifications

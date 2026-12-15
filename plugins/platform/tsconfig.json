@@ -7,6 +7,9 @@
     "rootDir": "src",
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
-  "references": [{ "path": "../../packages/workflow-core" }],
+  "references": [
+    { "path": "../../packages/workflow-core" },
+    { "path": "../prompt-context-common" }
+  ],
   "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

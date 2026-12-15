@@ -14,14 +14,6 @@
  * limitations under the License.
  */
 import { Pool } from 'pg';
-import type {
-  GroundingLoadedSource,
-  GroundingSourceRequest,
-} from '@ai-crew-suite/memory-manager';
-import {
-  GroundingService,
-  RedactionEngine,
-} from '@ai-crew-suite/memory-manager';
 import {
   ArtifactInspectionService,
   EnvironmentArtifactEncryptionKeyProvider,
@@ -30,6 +22,7 @@ import {
   PostgresRunStore,
 } from '@ai-crew-suite/storage-postgres';
 import { startExecutionWorker } from './main.js';
+import { PromptContextClient } from './prompt-context-client.js';
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -57,75 +50,10 @@ const pool = new Pool({
 const artifactEncryption = new EnvironmentArtifactEncryptionKeyProvider();
 const runStore = new PostgresRunStore(pool, artifactEncryption);
 const artifactSink = new PostgresArtifactSink(pool, artifactEncryption);
-const redaction = new RedactionEngine();
-
-async function loadGroundingSource(
-  source: GroundingSourceRequest,
-): Promise<GroundingLoadedSource> {
-  const baseUrl = source.kind === 'catalog'
-    ? process.env['AI_CREW_SUITE_CATALOG_BASE_URL']
-    : process.env['AI_CREW_SUITE_TECHDOCS_BASE_URL'];
-  const token = process.env['AI_CREW_SUITE_BACKSTAGE_SERVICE_TOKEN'];
-  if (!baseUrl || !token) return { available: false };
-  const entityRef = parseEntityRef(source.sourceId);
-  if (entityRef === undefined) return { available: false };
-  const path = source.kind === 'catalog'
-    ? `/entities/by-name/${encodeURIComponent(entityRef.kind)}/${
-        encodeURIComponent(entityRef.namespace)
-      }/${encodeURIComponent(entityRef.name)}`
-    : `/static/docs/${encodeURIComponent(entityRef.namespace)}/${
-        encodeURIComponent(entityRef.kind)
-      }/${encodeURIComponent(entityRef.name)}/index.html`;
-  const response = await fetch(`${baseUrl}${path}`, {
-    headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(5_000),
-  });
-  if (response.status === 403 || response.status === 404) {
-    return { available: false };
-  }
-  if (!response.ok) {
-    throw new Error(`Backstage ${source.kind} grounding dependency failed`);
-  }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > 512 * 1024) {
-    throw new RangeError('Backstage grounding source is oversized');
-  }
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  const projected = source.kind === 'catalog'
-    ? text
-    : text
-        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-  return {
-    available: true,
-    text: String(redaction.redact(projected).value),
-    attachmentsLoaded: source.kind === 'techdocs' ? 1 : 0,
-  };
-}
-
-function parseEntityRef(
-  reference: string,
-): {
-  readonly kind: string;
-  readonly namespace: string;
-  readonly name: string;
-} | undefined {
-  const separator = reference.indexOf(':');
-  if (separator < 1) return undefined;
-  const kind = reference.slice(0, separator);
-  const remainder = reference.slice(separator + 1);
-  const slash = remainder.lastIndexOf('/');
-  const namespace = slash < 0 ? 'default' : remainder.slice(0, slash);
-  const name = slash < 0 ? remainder : remainder.slice(slash + 1);
-  return kind && namespace && name ? { kind, namespace, name } : undefined;
-}
-
-const grounding = new GroundingService(
-  async (_tenantId, _runId, source) => loadGroundingSource(source),
-);
+const promptContext = new PromptContextClient({
+  baseUrl: required('AI_CREW_SUITE_PROMPT_CONTEXT_URL'),
+  serviceToken: required('AI_CREW_SUITE_BACKSTAGE_SERVICE_TOKEN'),
+});
 
 await startExecutionWorker({
   temporal: { address: temporalAddress, tls: false, allowInsecurePlaintext: true },
@@ -150,7 +78,7 @@ await startExecutionWorker({
       await runStore.getRun(request.tenantRef, request.runId)
     ) !== undefined,
   ),
-  grounding,
+  promptContext,
   sourceProvenance: new PostgresRunSourceProvenanceStore(pool),
 });
 console.info('Local execution worker started; only the walking-skeleton fixture is registered');

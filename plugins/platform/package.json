@@ -10,6 +10,7 @@
     }
   },
   "dependencies": {
+    "@ai-crew-suite/plugin-prompt-context-common": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*",
     "@backstage/core-components": "backstage:^",
     "@backstage/frontend-plugin-api": "backstage:^",

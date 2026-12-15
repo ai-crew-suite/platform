@@ -24,7 +24,7 @@ import {
   INLINE_PAYLOAD_WARNING_BYTES,
   type ArtifactRef,
 } from '@ai-crew-suite/workflow-core';
-import type { RedactionEngine } from './redaction-engine.js';
+import type { RedactionEngine } from '@ai-crew-suite/workflow-core';
 
 export const ARTIFACT_WARNING_BYTES = INLINE_PAYLOAD_WARNING_BYTES;
 export const ARTIFACT_HARD_LIMIT_BYTES = 2 * 1024 * 1024;

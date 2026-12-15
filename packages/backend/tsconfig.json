@@ -6,7 +6,9 @@
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
   "references": [
-    { "path": "../../plugins/platform-backend" }
+    { "path": "../../plugins/platform-backend" },
+    { "path": "../../plugins/prompt-context-common" },
+    { "path": "../../plugins/prompt-context-backend" }
   ],
   "include": ["src/**/*.ts"]
 }

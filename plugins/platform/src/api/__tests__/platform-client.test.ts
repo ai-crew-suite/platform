@@ -348,6 +348,10 @@ describe('PlatformClient', () => {
     const readiness = await client.getReadiness();
 
     expect(String(fetch.mock.calls[0]?.[0])).toContain('/runs/run%2F1/sources');
+    expect(String(fetch.mock.calls[2]?.[0])).toContain(
+      '/mentions/resolve?reference=run%3Arun-1',
+    );
+    expect(fetch.mock.calls[2]?.[1]).toBeUndefined();
     expect(fetch.mock.calls[4]?.[1]?.body).toBe(JSON.stringify({
       runId: 'run-1',
       metadata: { locale: 'ar-EG' },

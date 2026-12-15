@@ -16,7 +16,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PgClient, PgPool } from '@ai-crew-suite/storage-postgres';
 import { inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
-import type { RedactionEngine } from './redaction-engine.js';
+import type { RedactionEngine } from '@ai-crew-suite/workflow-core';
 
 /** Verified hierarchical scope used for every governed memory operation. */
 export interface GovernedMemoryScope {

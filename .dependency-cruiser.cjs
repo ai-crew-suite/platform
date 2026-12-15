@@ -66,6 +66,16 @@ module.exports = {
       },
     },
     {
+      name: 'prompt-context-common-isomorphic',
+      severity: 'error',
+      comment:
+        'Prompt-context common is shared with browsers and cannot import Node or Backstage backend implementation packages.',
+      from: { path: '^plugins/prompt-context-common/src' },
+      to: {
+        path: '(^|/)node:|(^|/)@backstage/backend-|^express$|^pg$',
+      },
+    },
+    {
       name: 'no-composition-root-to-composition-root-imports',
       severity: 'error',
       comment:

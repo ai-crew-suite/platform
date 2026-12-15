@@ -16,7 +16,6 @@
 import { createServer } from 'node:http';
 import express from 'express';
 import { describe, expect, it, vi } from 'vitest';
-import { GroundingService } from '@ai-crew-suite/memory-manager';
 import { createTenantRef, encodeSessionKey } from '@ai-crew-suite/workflow-core';
 import type { RunRecord, SessionCompactionCheckpoint } from '@ai-crew-suite/workflow-core';
 import type { ControlPlaneVoiceSessionRecord } from '@ai-crew-suite/storage-postgres';
@@ -77,10 +76,6 @@ async function withTrack5Server(
     createdAt: new Date(0).toISOString(),
     updatedAt: new Date(0).toISOString(),
   }] as const;
-  const grounding = new GroundingService(async (_tenant, _run, source) => ({
-    available: source.required,
-    text: source.required ? 'authorized context' : undefined,
-  }));
   const sessionStore = {
     get: async (key: { readonly sessionId: string }) => ({
       tenantRef,
@@ -185,24 +180,6 @@ async function withTrack5Server(
     memory: {} as never,
     sourceProvenance: {
       list: async () => sourceRecords,
-      recordAvailable: async input => ({
-        ...input,
-        stage: 'available',
-        excluded: false,
-        revoked: false,
-        stageRevision: 0,
-        createdAt: new Date(0).toISOString(),
-        updatedAt: new Date(0).toISOString(),
-        metadata: {},
-      }),
-      transition: async () => 'advanced',
-      exclude: async () => true,
-    },
-    grounding,
-    mentionResolver: {
-      resolve: async ({ reference }) => reference === 'component:default/a'
-        ? { id: 'component:default/a', title: 'Component A' }
-        : undefined,
     },
     suggestionProvider: {
       budgetAvailable: async () => true,
@@ -281,7 +258,7 @@ function jsonRequest(
 }
 
 describe('Track 5 public routes', () => {
-  it('returns durable source stages and server-authorized grounding only', async () => {
+  it('returns durable source stages', async () => {
     await withTrack5Server(async ({ origin }) => {
       const sources = await fetch(`${origin}/runs/run-a/sources`, {
         headers: { authorization: 'Bearer alice' },
@@ -295,39 +272,11 @@ describe('Track 5 public routes', () => {
         citedSources: [],
       });
 
-      const grounded = await jsonRequest(
-        origin,
-        '/runs/run-a/context/ground',
-        'POST',
-        {
-          turnId: 'turn-a',
-          totalBudgetChars: 128,
-          sources: [{
-            sourceId: 'catalog:component-a',
-            sourceRevision: '7',
-            kind: 'catalog',
-            required: true,
-            maxChars: 64,
-          }],
-        },
-      );
-      expect(grounded.status).toBe(200);
-      expect(await grounded.json()).toMatchObject({
-        records: [{ sourceId: 'catalog:component-a' }],
-        degradation: 'none',
-      });
     });
   });
 
-  it('anti-probes restricted mentions and redacts suggestion projections', async () => {
+  it('redacts suggestion projections', async () => {
     await withTrack5Server(async ({ origin }) => {
-      const hidden = await jsonRequest(
-        origin,
-        '/mentions/resolve',
-        'POST',
-        { reference: 'run:missing' },
-      );
-      expect(hidden.status).toBe(404);
       const suggestions = await fetch(
         `${origin}/runs/run-a/follow-up-suggestions`,
         { headers: { authorization: 'Bearer alice' } },

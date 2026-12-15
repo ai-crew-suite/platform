@@ -24,6 +24,7 @@ import {
   createAuditLogEntry,
   createTenantRef,
   PlatformError,
+  RedactionEngine,
 } from '@ai-crew-suite/workflow-core';
 import type {
   AuditLogSink,
@@ -50,10 +51,7 @@ import {
   PersistenceBootRegistry,
   createDefaultUpcasterRegistry,
 } from '@ai-crew-suite/storage-postgres';
-import {
-  GovernedMemoryStore,
-  RedactionEngine as MemoryRedactionEngine,
-} from '@ai-crew-suite/memory-manager';
+import { GovernedMemoryStore } from '@ai-crew-suite/memory-manager';
 import {
   TemporalRunGateway,
 } from '@ai-crew-suite/temporal-adapter/client';
@@ -70,7 +68,6 @@ import { createPublicRouter } from './routes/public-routes.js';
 import { createInternalRouter } from './routes/internal-routes.js';
 import type { ControlPlanePermission } from './permissions.js';
 import { verifyHmacWebhook } from './auth/webhook.js';
-import { BackstageGroundingAdapter } from './backstage-grounding.js';
 
 /** Runtime store registrations exposed by the fixed Backstage store extension point. */
 export interface RuntimeStoreExtensionPoint {
@@ -112,8 +109,6 @@ export default createBackendPlugin({
       deps: {
         httpRouter: coreServices.httpRouter,
         httpAuth: coreServices.httpAuth,
-        auth: coreServices.auth,
-        discovery: coreServices.discovery,
         permissions: coreServices.permissions,
         config: coreServices.rootConfig,
         logger: coreServices.logger,
@@ -122,8 +117,6 @@ export default createBackendPlugin({
       async init({
         httpRouter,
         httpAuth,
-        auth,
-        discovery,
         permissions,
         config,
         logger,
@@ -197,16 +190,11 @@ export default createBackendPlugin({
         const approvalStore = new PostgresApprovalStore(pool);
         const controlPlaneStore = new PostgresControlPlaneStore(pool);
         const sourceProvenance = new PostgresRunSourceProvenanceStore(pool);
-        const memoryRedaction = new MemoryRedactionEngine();
+        const memoryRedaction = new RedactionEngine();
         const memory = new GovernedMemoryStore(
           pool,
           memoryRedaction,
         );
-        const backstageGrounding = new BackstageGroundingAdapter({
-          auth,
-          discovery,
-          httpAuth,
-        });
         const persistenceBoot = new PersistenceBootRegistry(
           pool,
           createDefaultUpcasterRegistry(),
@@ -411,21 +399,6 @@ export default createBackendPlugin({
               actor,
               payload,
             }));
-          },
-          groundingLoader: (request, groundingTenantId, runId, source) =>
-            backstageGrounding.load(
-              request,
-              groundingTenantId,
-              runId,
-              source,
-            ),
-          mentionResolver: {
-            resolve: async (input, request) =>
-              backstageGrounding.resolveMention(
-                request,
-                input.kind,
-                input.reference,
-              ),
           },
           sessionSummarizer: {
             summarize: async input => {

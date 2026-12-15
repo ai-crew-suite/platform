@@ -15,5 +15,6 @@
  */
 export * from './health.js';
 export * from './main.js';
+export * from './prompt-context-client.js';
 export * from './observability/metric-attributes.js';
 export * from './observability/optional-span-processor.js';

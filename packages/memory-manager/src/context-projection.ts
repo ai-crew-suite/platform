@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { RedactionEngine } from './redaction-engine.js';
+import type { RedactionEngine } from '@ai-crew-suite/workflow-core';
 
 /** Lower-trust provenance envelope applied after retrieval. */
 export interface ProvenanceProjection {

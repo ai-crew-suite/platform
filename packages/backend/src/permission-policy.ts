@@ -21,8 +21,14 @@ import { policyExtensionPoint } from '@backstage/plugin-permission-node/alpha';
 import { AuthorizeResult } from '@backstage/plugin-permission-common';
 import {
   BASELINE_USER_PERMISSIONS,
-  type ControlPlanePermission,
 } from '@ai-crew-suite/plugin-platform-backend';
+import { PROMPT_CONTEXT_PERMISSIONS } from '@ai-crew-suite/plugin-prompt-context-common';
+
+const BASELINE_PERMISSION_NAMES: ReadonlySet<string> = new Set([
+  ...BASELINE_USER_PERMISSIONS,
+  PROMPT_CONTEXT_PERMISSIONS.assemble.name,
+  PROMPT_CONTEXT_PERMISSIONS.mentionRead.name,
+]);
 
 /** Allows verified baseline user actions while retaining deny-by-default administration. */
 export const denyByDefaultPermissionPolicy = createBackendModule({
@@ -39,9 +45,7 @@ export const denyByDefaultPermissionPolicy = createBackendModule({
           async handle(request, user) {
             if (
               user?.credentials &&
-              BASELINE_USER_PERMISSIONS.has(
-                request.permission.name as ControlPlanePermission,
-              )
+              BASELINE_PERMISSION_NAMES.has(request.permission.name)
             ) {
               return { result: AuthorizeResult.ALLOW };
             }

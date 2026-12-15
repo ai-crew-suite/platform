@@ -19,6 +19,10 @@ import {
   type DefinitionManifest,
   type RunRecord,
 } from '@ai-crew-suite/workflow-core';
+import type {
+  ContextSourceKind,
+  MentionResult,
+} from '@ai-crew-suite/plugin-prompt-context-common';
 
 /** Canonical secret-free error payload returned by the platform backend. */
 export interface PlatformErrorEnvelope {
@@ -155,16 +159,18 @@ export interface FollowUpSuggestionsResponse {
   readonly status: 'available' | 'budget_exhausted' | 'unavailable';
 }
 
-/** Metadata-only resolution for an authorized mention. */
-export interface ResolvedMention {
-  readonly kind: 'run' | 'catalog' | 'techdocs';
-  readonly reference: string;
-  readonly id?: string;
-  readonly runId?: string;
-  readonly title?: string;
-  readonly summary?: string;
-  readonly status?: RunRecord['temporalProjection']['status'];
-}
+/** Metadata-only resolution for an authorized run or Backstage mention. */
+export type ResolvedMention =
+  | {
+    readonly kind: 'run';
+    readonly reference: string;
+    readonly runId: string;
+    readonly status: RunRecord['temporalProjection']['status'];
+  }
+  | (MentionResult & {
+    readonly kind: ContextSourceKind;
+    readonly reference: string;
+  });
 
 /** Voice capability posture without an audio delivery contract. */
 export interface VoiceStatusResponse {
@@ -518,7 +524,13 @@ export class PlatformClient {
 
   /** Resolves a caller-authorized mention while preserving 404 anti-probing errors. */
   public async resolveMention(reference: string): Promise<ResolvedMention> {
-    return await this.postJson<ResolvedMention>('/mentions/resolve', { reference });
+    const baseUrl = await this.deps.discoveryApi.getBaseUrl('prompt-context');
+    const params = new URLSearchParams({ reference });
+    const response = await this.deps.fetchApi.fetch(
+      `${baseUrl}/mentions/resolve?${params.toString()}`,
+    );
+    if (!response.ok) throw await this.parseError(response);
+    return await response.json() as ResolvedMention;
   }
 
   /** Reads whether metadata-only voice control is currently available. */

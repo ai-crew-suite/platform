@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@ai-crew-suite/plugin-platform-backend": "workspace:*",
+    "@ai-crew-suite/plugin-prompt-context-backend": "workspace:*",
+    "@ai-crew-suite/plugin-prompt-context-common": "workspace:*",
     "@backstage/backend-defaults": "backstage:^",
     "@backstage/backend-plugin-api": "backstage:^",
     "@backstage/plugin-auth-backend": "backstage:^",

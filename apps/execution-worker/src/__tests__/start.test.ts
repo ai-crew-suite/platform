@@ -30,6 +30,8 @@ describe('local execution worker bootstrap', () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('TEMPORAL_ADDRESS', '127.0.0.1:7233');
     vi.stubEnv('AI_CREW_SUITE_INTERNAL_SERVICE_TOKEN', 'control-token');
+    vi.stubEnv('AI_CREW_SUITE_PROMPT_CONTEXT_URL', 'http://127.0.0.1:7007/api/prompt-context');
+    vi.stubEnv('AI_CREW_SUITE_BACKSTAGE_SERVICE_TOKEN', 'backstage-token');
     vi.stubEnv('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN', 'broker-token');
     vi.spyOn(console, 'info').mockImplementation(() => undefined);
     start.mockResolvedValue(undefined);
@@ -46,7 +48,7 @@ describe('local execution worker bootstrap', () => {
     }), expect.objectContaining({
       runStore: expect.anything(),
       artifactInspection: expect.anything(),
-      grounding: expect.anything(),
+      promptContext: expect.anything(),
       sourceProvenance: expect.anything(),
     }));
   });

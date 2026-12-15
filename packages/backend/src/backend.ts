@@ -15,12 +15,14 @@
  */
 import { createBackend } from '@backstage/backend-defaults';
 import platformBackend from '@ai-crew-suite/plugin-platform-backend';
+import promptContextBackend from '@ai-crew-suite/plugin-prompt-context-backend';
 import { denyByDefaultPermissionPolicy } from './permission-policy.js';
 
 /** Creates the Zone D Backstage backend and registers its approved plugins. */
 export function createPlatformBackend() {
   const backend = createBackend();
   backend.add(platformBackend);
+  backend.add(promptContextBackend);
   backend.add(
     import('@backstage/plugin-auth-backend').then(module => module.default),
   );

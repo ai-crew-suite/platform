@@ -57,18 +57,18 @@ import type {
 } from '@ai-crew-suite/workflow-core';
 import type {
   ArtifactSink as MemoryArtifactSink,
-  GroundingContextRequest,
-  GroundingService,
-  TurnGroundingContext,
   PgVectorChunkInput,
   PgVectorScope,
   PgVectorStore,
 } from '@ai-crew-suite/memory-manager';
 import type {
+  AssembledPromptContext,
+  PromptContextRequest,
+} from '@ai-crew-suite/plugin-prompt-context-common';
+import type {
   ArtifactInspectionChunk,
   ArtifactInspectionRequest,
   ArtifactInspectionService,
-  AvailableRunSource,
   RunSourceProvenanceRecord,
   RunSourceStage,
 } from '@ai-crew-suite/storage-postgres';
@@ -97,13 +97,6 @@ import { OptionalSpanProcessor } from './observability/optional-span-processor.j
 import type { OptionalSpanProcessorOptions } from './observability/optional-span-processor.js';
 
 const MAX_INLINE_INSPECTION_BYTES = 64 * 1024;
-const SOURCE_STAGE_ORDER = [
-  'available',
-  'selected',
-  'retrieved',
-  'included',
-  'cited',
-] as const satisfies readonly RunSourceStage[];
 
 /** Bounded UTF-8 output inspection performed without publishing the source. */
 export interface InlineLargeOutputInspection {
@@ -154,14 +147,13 @@ export interface InspectLargeOutputResult {
   };
 }
 
-/** Durable provenance port used only after a grounding projection succeeds. */
+/** Durable provenance port used for citation transitions and source lineage reads. */
 export interface RunSourceProvenancePort {
   list?(
     tenantId: string,
     runId: string,
     limit?: number,
   ): Promise<readonly RunSourceProvenanceRecord[]>;
-  recordAvailable(input: AvailableRunSource): Promise<RunSourceProvenanceRecord>;
   transition(input: {
     readonly tenantId: string;
     readonly runId: string;
@@ -170,48 +162,41 @@ export interface RunSourceProvenancePort {
     readonly expectedStageRevision: number;
     readonly stage: RunSourceStage;
   }): Promise<'advanced' | 'conflict' | 'not_found'>;
-  exclude(
-    tenantId: string,
-    runId: string,
-    sourceId: string,
-    sourceRevision: string,
-    reason: string,
-  ): Promise<boolean>;
 }
 
-/** Grounding request plus the server-owned authorization marker for provenance. */
-export interface HydrateGroundingContextInput extends GroundingContextRequest {
+/** Prompt-context request plus an optional marker used by downstream provenance. */
+export interface HydratePromptContextInput extends PromptContextRequest {
   readonly authorizationFilterMarker?: string;
 }
 
-/** Metadata-only diff safe to emit alongside the hydrated grounding context. */
-export interface GroundingContextDiff {
-  readonly projectionVersion: TurnGroundingContext['projectionVersion'];
+/** Metadata-only diff safe to emit alongside assembled prompt context. */
+export interface PromptContextDiff {
+  readonly projectionVersion: AssembledPromptContext['projectionVersion'];
   readonly selected: readonly {
     readonly sourceId: string;
     readonly sourceRevision: string;
-    readonly kind: TurnGroundingContext['provenance'][number]['kind'];
+    readonly kind: AssembledPromptContext['provenance'][number]['kind'];
   }[];
   readonly omitted: readonly {
     readonly sourceId: string;
-    readonly reason: TurnGroundingContext['omissions'][number]['reason'] | 'revoked';
+    readonly reason: AssembledPromptContext['omissions'][number]['reason'];
     readonly ranges: readonly {
       readonly start: number;
       readonly end: number;
     }[];
   }[];
-  readonly attachmentCompleteness: TurnGroundingContext['attachmentCompleteness'];
-  readonly retrievalDegradation: TurnGroundingContext['degradation'];
+  readonly attachmentCompleteness: AssembledPromptContext['attachmentCompleteness'];
+  readonly retrievalDegradation: AssembledPromptContext['degradation'];
 }
 
-/** Hydrated context and a metadata-only explanation of its projection. */
-export interface HydrateGroundingContextResult {
-  readonly context: TurnGroundingContext;
-  readonly contextDiff: GroundingContextDiff;
+/** Assembled context and a metadata-only explanation of its projection. */
+export interface HydratePromptContextResult {
+  readonly context: AssembledPromptContext;
+  readonly contextDiff: PromptContextDiff;
 }
 
 /** Exact source references cited by an authoritative model output activity. */
-export interface RecordGroundedCitationsInput {
+export interface RecordPromptContextCitationsInput {
   readonly tenantId: string;
   readonly runId: string;
   readonly authorizationFilterMarker: string;
@@ -222,7 +207,7 @@ export interface RecordGroundedCitationsInput {
 }
 
 /** Durable citation transition receipt with no inferred prompt-text authority. */
-export interface RecordGroundedCitationsResult {
+export interface RecordPromptContextCitationsResult {
   readonly cited: readonly {
     readonly sourceId: string;
     readonly sourceRevision: string;
@@ -270,7 +255,9 @@ export interface WorkerRuntimePorts {
     attributes: Readonly<Record<string, string>>,
   ) => void;
   readonly artifactInspection?: Pick<ArtifactInspectionService, 'inspect'>;
-  readonly grounding?: Pick<GroundingService, 'build'>;
+  readonly promptContext?: {
+    assemble(request: PromptContextRequest): Promise<AssembledPromptContext>;
+  };
   readonly sourceProvenance?: RunSourceProvenancePort;
   readonly capabilityRegistry?: readonly string[];
   readonly slashPromptRegistry?: readonly SlashPromptDeclaration[];
@@ -730,10 +717,10 @@ export function createWorkerActivities(
     checkpointMilestoneActivity: createCheckpointMilestoneActivity(ports.runStore),
     inspectLargeOutput: (input: InspectLargeOutputInput) =>
       inspectLargeOutput(input, ports.artifactInspection),
-    hydrateGroundingContext: (input: HydrateGroundingContextInput) =>
-      hydrateGroundingContext(input, ports),
-    recordGroundedCitations: (input: RecordGroundedCitationsInput) =>
-      recordGroundedCitations(input, ports.sourceProvenance),
+    hydratePromptContext: (input: HydratePromptContextInput) =>
+      hydratePromptContext(input, ports),
+    recordPromptContextCitations: (input: RecordPromptContextCitationsInput) =>
+      recordPromptContextCitations(input, ports.sourceProvenance),
     activityInfo,
   });
 }
@@ -906,111 +893,30 @@ function assertArtifactInspectionRequest(request: ArtifactInspectionRequest): vo
   }
 }
 
-/** Builds server-authorized grounding and persists monotonic source lineage. */
-export async function hydrateGroundingContext(
-  input: HydrateGroundingContextInput,
-  ports: Pick<WorkerRuntimePorts, 'grounding' | 'sourceProvenance'>,
-): Promise<HydrateGroundingContextResult> {
-  if (ports.grounding === undefined) {
+/** Assembles prompt context through the authoritative backend service. */
+export async function hydratePromptContext(
+  input: HydratePromptContextInput,
+  ports: Pick<WorkerRuntimePorts, 'promptContext'>,
+): Promise<HydratePromptContextResult> {
+  if (ports.promptContext === undefined) {
     throw ApplicationFailure.nonRetryable(
-      'GROUNDING_SERVICE_UNBOUND',
+      'PROMPT_CONTEXT_SERVICE_UNBOUND',
       'ActivityPortUnbound',
     );
   }
 
-  const built = await ports.grounding.build(input);
-  const revoked = new Set<string>();
-
-  if (ports.sourceProvenance !== undefined) {
-    const marker = input.authorizationFilterMarker?.trim();
-    if (!marker) {
-      throw invalidActivityInput(
-        'Grounding provenance requires an authorization filter marker',
-        'TypeError',
-      );
-    }
-    for (const source of input.sources) {
-      const available = await ports.sourceProvenance.recordAvailable({
-        tenantId: input.tenantId,
-        runId: input.runId,
-        sourceId: source.sourceId,
-        sourceRevision: source.sourceRevision,
-        sourceKind: source.kind,
-        authorizationFilterMarker: marker,
-      });
-      if (available.revoked) {
-        revoked.add(source.sourceId);
-        continue;
-      }
-      const included = built.provenance.some(
-        provenance => provenance.sourceId === source.sourceId &&
-          provenance.sourceRevision === source.sourceRevision,
-      );
-      if (included) {
-        await advanceGroundingProvenance(ports.sourceProvenance, available);
-      } else {
-        const omission = built.omissions.find(
-          item => item.sourceId === source.sourceId,
-        );
-        const excluded = await ports.sourceProvenance.exclude(
-          input.tenantId,
-          input.runId,
-          source.sourceId,
-          source.sourceRevision,
-          `grounding_${omission?.reason ?? 'unavailable'}`,
-        );
-        if (!excluded) {
-          throw new TypeError('Grounding source exclusion could not be persisted');
-        }
-      }
-    }
-  }
-
-  const records = built.records.filter(record => !revoked.has(record.sourceId));
-  const provenance = built.provenance.filter(record => !revoked.has(record.sourceId));
-  const revokedRequired = input.sources.some(source =>
-    revoked.has(source.sourceId) && source.required
-  );
-  if (
-    revokedRequired ||
-    (
-      input.requireCompleteEvidence === true &&
-      revoked.size > 0
-    )
-  ) {
-    throw invalidActivityInput(
-      'Required or complete-evidence grounding was revoked',
-      'TypeError',
-    );
-  }
-  const context: TurnGroundingContext = records.length === built.records.length
-    ? built
-    : Object.freeze({
-      ...built,
-      records: Object.freeze(records),
-      provenance: Object.freeze(provenance),
-      degradation: 'partial_degraded',
-    });
-  const selected = provenance.map(source => Object.freeze({
+  const context = await ports.promptContext.assemble(input);
+  const selected = context.provenance.map(source => Object.freeze({
     sourceId: source.sourceId,
     sourceRevision: source.sourceRevision,
     kind: source.kind,
   }));
-  const omitted: Array<GroundingContextDiff['omitted'][number]> =
-    built.omissions.map(omission => Object.freeze({
+  const omitted: Array<PromptContextDiff['omitted'][number]> =
+    context.omissions.map(omission => Object.freeze({
     sourceId: omission.sourceId,
     reason: omission.reason,
     ranges: omission.omittedRanges,
   }));
-  for (const source of input.sources) {
-    if (revoked.has(source.sourceId)) {
-      omitted.push(Object.freeze({
-        sourceId: source.sourceId,
-        reason: 'revoked',
-        ranges: source.ranges ?? [],
-      }));
-    }
-  }
   return Object.freeze({
     context,
     contextDiff: Object.freeze({
@@ -1024,10 +930,10 @@ export async function hydrateGroundingContext(
 }
 
 /** Advances only authorized, included, non-revoked source records to cited. */
-export async function recordGroundedCitations(
-  input: RecordGroundedCitationsInput,
+export async function recordPromptContextCitations(
+  input: RecordPromptContextCitationsInput,
   provenance?: Pick<RunSourceProvenancePort, 'list' | 'transition'>,
-): Promise<RecordGroundedCitationsResult> {
+): Promise<RecordPromptContextCitationsResult> {
   if (
     input.tenantId.trim().length === 0 ||
     input.runId.trim().length === 0 ||
@@ -1050,7 +956,7 @@ export async function recordGroundedCitations(
     );
   }
   const records = await provenance.list(input.tenantId, input.runId, 500);
-  const cited: RecordGroundedCitationsResult['cited'][number][] = [];
+  const cited: RecordPromptContextCitationsResult['cited'][number][] = [];
   for (const citation of input.citations) {
     const record = records.find(candidate =>
       candidate.sourceId === citation.sourceId &&
@@ -1089,42 +995,6 @@ export async function recordGroundedCitations(
     });
   }
   return { cited: Object.freeze(cited) };
-}
-
-async function advanceGroundingProvenance(
-  port: RunSourceProvenancePort,
-  initial: RunSourceProvenanceRecord,
-): Promise<void> {
-  const targetStages: readonly RunSourceStage[] = [
-    'selected',
-    'retrieved',
-    'included',
-  ];
-  let current = initial;
-  for (const stage of targetStages) {
-    if (
-      SOURCE_STAGE_ORDER.indexOf(current.stage) >=
-      SOURCE_STAGE_ORDER.indexOf(stage)
-    ) {
-      continue;
-    }
-    const result = await port.transition({
-      tenantId: current.tenantId,
-      runId: current.runId,
-      sourceId: current.sourceId,
-      sourceRevision: current.sourceRevision,
-      expectedStageRevision: current.stageRevision,
-      stage,
-    });
-    if (result !== 'advanced') {
-      throw new TypeError('Grounding provenance transition conflicted');
-    }
-    current = Object.freeze({
-      ...current,
-      stage,
-      stageRevision: current.stageRevision + 1,
-    });
-  }
 }
 
 function invalidActivityInput(

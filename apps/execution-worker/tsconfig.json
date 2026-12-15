@@ -12,6 +12,7 @@
     { "path": "../../packages/model-adapter" },
     { "path": "../../packages/capability-adapter" },
     { "path": "../../packages/memory-manager" },
+    { "path": "../../plugins/prompt-context-common" },
     { "path": "../../packages/storage-postgres" }
   ],
   "include": ["src/**/*.ts"]

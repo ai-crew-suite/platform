@@ -80,6 +80,8 @@ const zoneRules = {
       { type: 'workflow-core', pattern: 'packages/workflow-core/src/**' },
       { type: 'reasoning-core', pattern: 'packages/reasoning-core/src/**' },
       { type: 'adapter', pattern: 'packages/*-adapter/src/**' },
+      { type: 'prompt-context-common', pattern: 'plugins/prompt-context-common/src/**' },
+      { type: 'prompt-context-backend', pattern: 'plugins/prompt-context-backend/src/**' },
       { type: 'platform-backend', pattern: 'plugins/platform-backend/src/**' },
       { type: 'platform-frontend', pattern: 'plugins/platform/src/**' },
       { type: 'worker-root', pattern: 'apps/execution-worker/src/**' },
@@ -105,12 +107,43 @@ const zoneRules = {
             allow: { to: { element: { types: ['workflow-core', 'reasoning-core', 'adapter'] } } },
           },
           {
+            from: { element: { type: 'prompt-context-backend' } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'adapter',
+                    'prompt-context-common',
+                  ],
+                },
+              },
+            },
+          },
+          {
             from: { element: { type: 'platform-frontend' } },
-            allow: { to: { element: { type: 'workflow-core' } } },
+            allow: {
+              to: {
+                element: {
+                  types: ['workflow-core', 'prompt-context-common'],
+                },
+              },
+            },
           },
           {
             from: { element: { type: 'worker-root' } },
-            allow: { to: { element: { types: ['workflow-core', 'reasoning-core', 'adapter'] } } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'reasoning-core',
+                    'adapter',
+                    'prompt-context-common',
+                  ],
+                },
+              },
+            },
           },
           {
             from: { element: { type: 'broker-root' } },
@@ -172,9 +205,37 @@ const zoneB = {
   },
 };
 
+const promptContextCommon = {
+  files: ['plugins/prompt-context-common/src/**/*.{ts,tsx}'],
+  ignores: ['**/src/**/__tests__/**'],
+  rules: {
+    'no-restricted-globals': [
+      'error',
+      { name: 'process', message: 'Prompt-context common must be isomorphic.' },
+      { name: 'Buffer', message: 'Prompt-context common must be isomorphic.' },
+    ],
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          {
+            regex: '^(node:)?(assert|async_hooks|buffer|child_process|cluster|crypto|dgram|dns|fs|http|https|module|net|os|path|perf_hooks|process|readline|stream|tls|tty|url|util|v8|vm|worker_threads|zlib)(/.*)?$',
+            message: 'Prompt-context common cannot import Node.js builtins.',
+          },
+          {
+            group: ['@backstage/backend-*'],
+            message: 'Prompt-context common cannot import Backstage backend packages.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
 export default [
   ...createFlatConfigForWorkspace(),
   zoneRules,
   zoneA,
   zoneB,
+  promptContextCommon,
 ];

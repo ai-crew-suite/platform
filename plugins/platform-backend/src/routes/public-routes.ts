@@ -19,13 +19,6 @@ import type { LoggerService } from '@backstage/backend-plugin-api';
 import type {
   GovernedMemoryStore,
   GovernedMemoryScope,
-  GroundingContextRequest,
-  GroundingLoadedSource,
-  GroundingSourceRequest,
-} from '@ai-crew-suite/memory-manager';
-import {
-  GroundingService,
-  RedactionEngine,
 } from '@ai-crew-suite/memory-manager';
 import type {
   ApprovalStore,
@@ -56,6 +49,7 @@ import {
   encodeRunEventCursor,
   encodeSessionKey,
   PlatformError,
+  RedactionEngine,
   validateGraphIR,
   verifyDefinitionManifestDigest,
 } from '@ai-crew-suite/workflow-core';
@@ -97,17 +91,6 @@ export interface FollowUpSuggestion {
 export interface FollowUpSuggestionsResponse {
   readonly items: readonly FollowUpSuggestion[];
   readonly status: 'available' | 'budget_exhausted' | 'unavailable';
-}
-
-/** Metadata-only mention resolution safe for the verified principal. */
-export interface ResolvedMention {
-  readonly kind: 'run' | 'catalog' | 'techdocs';
-  readonly reference: string;
-  readonly id?: string;
-  readonly runId?: string;
-  readonly title?: string;
-  readonly summary?: string;
-  readonly status?: RunRecord['temporalProjection']['status'];
 }
 
 /** Voice control capability posture without unsupported feature advertising. */
@@ -254,27 +237,8 @@ export interface PublicRouteDependencies {
   ) => Promise<void>;
   readonly sourceProvenance?: Pick<
     PostgresRunSourceProvenanceStore,
-    'list' | 'recordAvailable' | 'transition' | 'exclude'
+    'list'
   >;
-  readonly grounding?: Pick<GroundingService, 'build'>;
-  readonly groundingLoader?: (
-    request: express.Request,
-    tenantId: string,
-    runId: string,
-    source: GroundingSourceRequest,
-  ) => Promise<GroundingLoadedSource>;
-  readonly mentionResolver?: {
-    resolve(input: {
-      readonly tenantId: string;
-      readonly principalId: string;
-      readonly reference: string;
-      readonly kind: 'catalog' | 'techdocs';
-    }, request: express.Request): Promise<Readonly<{
-      readonly id: string;
-      readonly title: string;
-      readonly summary?: string;
-    }> | undefined>;
-  };
   readonly suggestionProvider?: {
     budgetAvailable(input: {
       readonly tenantId: string;
@@ -654,75 +618,6 @@ function publicSourceRecord(record: RunSourceProvenanceRecord): RunSourceClientR
     omissionReason: record.exclusionReason ?? null,
     stageRevision: record.stageRevision,
   });
-}
-
-function groundingFailure(error: unknown): PlatformError {
-  if (error instanceof PlatformError) return error;
-  if (error instanceof TypeError || error instanceof RangeError) {
-    return new PlatformError('VALIDATION_FAILED');
-  }
-  if (
-    error instanceof Error &&
-    /Required grounding source|Complete grounding evidence is required/.test(error.message)
-  ) {
-    return new PlatformError('DEPENDENCY_UNAVAILABLE');
-  }
-  throw error;
-}
-
-async function persistGroundingProvenance(
-  store: NonNullable<PublicRouteDependencies['sourceProvenance']>,
-  ingress: ResolvedIngress,
-  request: GroundingContextRequest,
-  context: Awaited<ReturnType<GroundingService['build']>>,
-): Promise<void> {
-  const stages = ['available', 'selected', 'retrieved', 'included', 'cited'] as const;
-  for (const source of request.sources) {
-    const record = await store.recordAvailable({
-      tenantId: request.tenantId,
-      runId: request.runId,
-      sourceId: source.sourceId,
-      sourceRevision: source.sourceRevision,
-      sourceKind: source.kind,
-      authorizationFilterMarker: principalIdOf(ingress),
-    });
-    if (record.revoked) continue;
-    const included = context.provenance.some(candidate =>
-      candidate.sourceId === source.sourceId &&
-      candidate.sourceRevision === source.sourceRevision
-    );
-    if (!included) {
-      const omission = context.omissions.find(
-        candidate => candidate.sourceId === source.sourceId,
-      );
-      const excluded = await store.exclude(
-        request.tenantId,
-        request.runId,
-        source.sourceId,
-        source.sourceRevision,
-        `grounding_${omission?.reason ?? 'unavailable'}`,
-      );
-      if (!excluded) throw new PlatformError('CONFLICT');
-      continue;
-    }
-    let currentStage = record.stage;
-    let expectedStageRevision = record.stageRevision;
-    for (const stage of ['selected', 'retrieved', 'included'] as const) {
-      if (stages.indexOf(currentStage) >= stages.indexOf(stage)) continue;
-      const transitioned = await store.transition({
-        tenantId: request.tenantId,
-        runId: request.runId,
-        sourceId: source.sourceId,
-        sourceRevision: source.sourceRevision,
-        expectedStageRevision,
-        stage,
-      });
-      if (transitioned === 'not_found') throw new PlatformError('NOT_FOUND');
-      if (transitioned !== 'advanced') throw new PlatformError('CONFLICT');
-      currentStage = stage;
-      expectedStageRevision += 1;
-    }
-  }
 }
 
 function sessionKeyFrom(
@@ -1469,61 +1364,6 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     res.json(response);
   });
 
-  router.post('/runs/:runId/context/ground', async (req, res) => {
-    const ingress = await resolveAuthenticatedIngress(deps, req);
-    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.contextGround);
-    await requireOwnedRun(deps, ingress, req.params.runId);
-    res.locals['runId'] = req.params.runId;
-    assertBoundedJsonBody(req.body, 64 * 1024);
-    if (
-      containsCallerIdentity(req.body) ||
-      ['tenantId', 'tenantRef', 'runId', 'principalId'].some(key =>
-        Object.hasOwn(req.body, key)
-      )
-    ) {
-      throw new PlatformError('VALIDATION_FAILED');
-    }
-    try {
-      assertCredentialFreePayload(req.body, 'grounding request');
-    } catch {
-      throw new PlatformError('VALIDATION_FAILED');
-    }
-    const grounding = deps.grounding ?? (
-      deps.groundingLoader
-        ? new GroundingService((tenantId, runId, source) =>
-            deps.groundingLoader!(req, tenantId, runId, source)
-          )
-        : undefined
-    );
-    if (!grounding) throw new PlatformError('DEPENDENCY_UNAVAILABLE');
-    const request = {
-      ...req.body,
-      tenantId: ingress.tenantRef,
-      runId: req.params.runId,
-    } as unknown as GroundingContextRequest;
-    let context;
-    try {
-      context = await grounding.build(request);
-    } catch (error) {
-      throw groundingFailure(error);
-    }
-    if (deps.sourceProvenance) {
-      await persistGroundingProvenance(
-        deps.sourceProvenance,
-        ingress,
-        request,
-        context,
-      );
-      deps.logger?.info('run grounding provenance persisted', {
-        tenantId: ingress.tenantRef,
-        principalId: principalIdOf(ingress),
-        runId: request.runId,
-        sourceCount: request.sources.length,
-      });
-    }
-    res.json(context);
-  });
-
   router.get('/runs/:runId/effective-config', async (req, res) => {
     const ingress = await resolveAuthenticatedIngress(deps, req);
     await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
@@ -1932,53 +1772,6 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
         ...(suggestion.kind === undefined ? {} : { kind: suggestion.kind }),
         prompt: responseRedaction.redact(suggestion.prompt).value,
       })),
-    });
-  });
-
-  router.post('/mentions/resolve', async (req, res) => {
-    const ingress = await resolveAuthenticatedIngress(deps, req);
-    await authorize(deps, req, CONTROL_PLANE_PERMISSIONS.runRead);
-    assertBoundedJsonBody(req.body, 16 * 1024);
-    try {
-      assertCredentialFreePayload(req.body, 'mention resolution request');
-    } catch {
-      throw new PlatformError('VALIDATION_FAILED');
-    }
-    const reference = safeString(req.body['reference'], 'reference');
-    if (reference.length > 512) throw new PlatformError('VALIDATION_FAILED');
-    if (reference.startsWith('run:')) {
-      const runId = reference.slice(4).trim();
-      if (!runId) throw new PlatformError('NOT_FOUND');
-      const run = await requireAntiProbingOwnedRun(deps, ingress, runId);
-      res.json({
-        kind: 'run',
-        reference,
-        runId: run.applicationOwned.runId,
-        status: run.temporalProjection.status,
-      });
-      return;
-    }
-    const separator = reference.indexOf(':');
-    const kind = separator < 0 ? '' : reference.slice(0, separator);
-    if (kind !== 'catalog' && kind !== 'techdocs') {
-      throw new PlatformError('NOT_FOUND');
-    }
-    if (!deps.mentionResolver) throw new PlatformError('NOT_FOUND');
-    const resolved = await deps.mentionResolver.resolve({
-      tenantId: ingress.tenantRef,
-      principalId: principalIdOf(ingress),
-      kind,
-      reference: reference.slice(separator + 1),
-    }, req);
-    if (!resolved) throw new PlatformError('NOT_FOUND');
-    res.json({
-      kind,
-      reference,
-      id: resolved.id,
-      title: resolved.title,
-      ...(resolved.summary === undefined
-        ? {}
-        : { summary: responseRedaction.redact(resolved.summary).value }),
     });
   });
 

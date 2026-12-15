@@ -13,10 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-/** Re-exported canonical shared redaction implementation. */
+export { default } from './plugin.js';
+export { PromptContextAssembler } from './assembler.js';
+export { BackstageSourceLoader } from './backstage-source-loader.js';
+export type { BackstageSourceLoaderDependencies } from './backstage-source-loader.js';
 export {
-  RedactionEngine,
-  type RedactionMode,
-  type RedactionResult,
-} from '@ai-crew-suite/workflow-core';
+  createPromptContextRouter,
+  persistPromptContextProvenance,
+} from './routes.js';
+export type { PromptContextRouteDependencies } from './routes.js';

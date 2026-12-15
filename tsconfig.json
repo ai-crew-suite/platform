@@ -16,6 +16,8 @@
     { "path": "./packages/model-adapter" },
     { "path": "./packages/capability-adapter" },
     { "path": "./plugins/platform-backend" },
+    { "path": "./plugins/prompt-context-common" },
+    { "path": "./plugins/prompt-context-backend" },
     { "path": "./plugins/platform" },
     { "path": "./apps/execution-worker" },
     { "path": "./apps/token-broker" }

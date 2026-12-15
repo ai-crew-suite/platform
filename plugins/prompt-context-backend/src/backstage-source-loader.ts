@@ -19,11 +19,14 @@ import type {
   DiscoveryService,
   HttpAuthService,
 } from '@backstage/backend-plugin-api';
-import { RedactionEngine } from '@ai-crew-suite/memory-manager';
-import type {
-  GroundingLoadedSource,
-  GroundingSourceRequest,
-} from '@ai-crew-suite/memory-manager';
+import { RedactionEngine } from '@ai-crew-suite/workflow-core';
+import {
+  CONTEXT_SOURCE_KINDS,
+  type ContextSourceKind,
+  type ContextSourceRequest,
+  type LoadedContextSource,
+  type MentionResult,
+} from '@ai-crew-suite/plugin-prompt-context-common';
 
 const MAX_ENTITY_BYTES = 256 * 1024;
 const MAX_TECHDOCS_BYTES = 512 * 1024;
@@ -34,65 +37,110 @@ interface EntityRef {
   readonly name: string;
 }
 
-/** Result returned by the server-authorized Backstage mention resolver. */
-export interface BackstageMentionResult {
-  readonly id: string;
-  readonly title: string;
-  readonly summary?: string;
+interface SourceHandler {
+  load(
+    request: Request,
+    entity: EntityRef,
+  ): Promise<LoadedContextSource>;
 }
 
-/** Dependencies for on-behalf-of Catalog and TechDocs grounding. */
-export interface BackstageGroundingDependencies {
+type SourceTextResult =
+  | { readonly available: true; readonly text: string }
+  | {
+    readonly available: false;
+    readonly unavailableReason: 'plugin_not_installed' | 'unavailable';
+  };
+
+type EntityResult =
+  | {
+    readonly available: true;
+    readonly entity: Record<string, unknown>;
+  }
+  | {
+    readonly available: false;
+    readonly unavailableReason: 'plugin_not_installed' | 'unavailable';
+  };
+
+/** Backstage services used by the prompt-context source loader. */
+export interface BackstageSourceLoaderDependencies {
   readonly auth: Pick<AuthService, 'getPluginRequestToken'>;
   readonly discovery: Pick<DiscoveryService, 'getBaseUrl'>;
   readonly httpAuth: Pick<HttpAuthService, 'credentials'>;
+  readonly enabledSources?: readonly ContextSourceKind[];
 }
 
-/** Server-authorized Catalog/TechDocs adapter with bounded redacted projections. */
-export class BackstageGroundingAdapter {
+/** Loads bounded, redacted Catalog and TechDocs projections on behalf of a caller. */
+export class BackstageSourceLoader {
   private readonly redaction = new RedactionEngine();
+  private readonly enabledSources: ReadonlySet<ContextSourceKind>;
+  private readonly handlers: Record<ContextSourceKind, SourceHandler> = {
+    catalog: {
+      load: async (request, entity) => {
+        const loaded = await this.readEntity(request, entity);
+        if (!loaded.available) return loaded;
+        const text = String(this.redaction.redact(
+          JSON.stringify(this.catalogProjection(loaded.entity)),
+        ).value);
+        return { available: true, text, attachmentsLoaded: 0 };
+      },
+    },
+    techdocs: {
+      load: async (request, entity) => {
+        const loaded = await this.readEntity(request, entity);
+        if (!loaded.available) return loaded;
+        const docs = await this.readTechDocs(request, entity);
+        return docs.available
+          ? {
+            available: true,
+            text: docs.text,
+            attachmentsLoaded: 1,
+          }
+          : docs;
+      },
+    },
+  };
 
-  public constructor(private readonly deps: BackstageGroundingDependencies) {}
+  /** Creates a loader with optional source-kind activation. */
+  public constructor(private readonly deps: BackstageSourceLoaderDependencies) {
+    this.enabledSources = new Set(
+      deps.enabledSources ?? [...CONTEXT_SOURCE_KINDS],
+    );
+  }
 
   /** Loads one exact source on behalf of the verified incoming request identity. */
   public async load(
     request: Request,
     _tenantId: string,
     _runId: string,
-    source: GroundingSourceRequest,
-  ): Promise<GroundingLoadedSource> {
+    source: ContextSourceRequest,
+  ): Promise<LoadedContextSource> {
+    if (!this.enabledSources.has(source.kind)) {
+      return {
+        available: false,
+        unavailableReason: 'plugin_not_installed',
+      };
+    }
     const entityRef = parseEntityRef(source.sourceId);
     if (entityRef === undefined) return { available: false };
-    const entity = await this.readEntity(request, entityRef);
-    if (entity === undefined) return { available: false };
-    if (source.kind === 'catalog') {
-      const text = String(this.redaction.redact(
-        JSON.stringify(this.catalogProjection(entity)),
-      ).value);
-      return { available: true, text, attachmentsLoaded: 0 };
-    }
-    const docs = await this.readTechDocs(request, entityRef);
-    if (docs === undefined) return { available: false };
-    return { available: true, text: docs, attachmentsLoaded: 1 };
+    return await this.handlers[source.kind].load(request, entityRef);
   }
 
   /** Resolves a Backstage reference without exposing inaccessible existence. */
   public async resolveMention(
     request: Request,
-    kind: 'catalog' | 'techdocs',
+    kind: ContextSourceKind,
     reference: string,
-  ): Promise<BackstageMentionResult | undefined> {
+  ): Promise<MentionResult | undefined> {
+    if (!this.enabledSources.has(kind)) return undefined;
     const entityRef = parseEntityRef(reference);
     if (entityRef === undefined) return undefined;
     const entity = await this.readEntity(request, entityRef);
-    if (
-      entity === undefined ||
-      kind === 'techdocs' &&
-      await this.readTechDocs(request, entityRef) === undefined
-    ) {
-      return undefined;
+    if (!entity.available) return undefined;
+    if (kind === 'techdocs') {
+      const docs = await this.readTechDocs(request, entityRef);
+      if (!docs.available) return undefined;
     }
-    const projection = this.catalogProjection(entity);
+    const projection = this.catalogProjection(entity.entity);
     return {
       id: `${entityRef.kind}:${entityRef.namespace}/${entityRef.name}`,
       title: projection.title,
@@ -109,52 +157,58 @@ export class BackstageGroundingAdapter {
   private async readEntity(
     request: Request,
     entity: EntityRef,
-  ): Promise<Record<string, unknown> | undefined> {
+  ): Promise<EntityResult> {
     const path = `/entities/by-name/${encodeURIComponent(entity.kind)}/${
       encodeURIComponent(entity.namespace)
     }/${encodeURIComponent(entity.name)}`;
-    const response = await this.fetch(
+    const response = await this.fetchText(
       request,
       'catalog',
       path,
       MAX_ENTITY_BYTES,
     );
-    if (response === undefined) return undefined;
-    const parsed = JSON.parse(response) as unknown;
+    if (!response.available) return response;
+    const parsed = JSON.parse(response.text) as unknown;
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : undefined;
+      ? {
+        available: true,
+        entity: parsed as Record<string, unknown>,
+      }
+      : { available: false, unavailableReason: 'unavailable' };
   }
 
   private async readTechDocs(
     request: Request,
     entity: EntityRef,
-  ): Promise<string | undefined> {
+  ): Promise<SourceTextResult> {
     const path = `/static/docs/${encodeURIComponent(entity.namespace)}/${
       encodeURIComponent(entity.kind)
     }/${encodeURIComponent(entity.name)}/index.html`;
-    const html = await this.fetch(
+    const html = await this.fetchText(
       request,
       'techdocs',
       path,
       MAX_TECHDOCS_BYTES,
     );
-    if (html === undefined) return undefined;
-    const text = html
+    if (!html.available) return html;
+    const text = html.text
       .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    return String(this.redaction.redact(text).value);
+    return {
+      available: true,
+      text: String(this.redaction.redact(text).value),
+    };
   }
 
-  private async fetch(
+  private async fetchText(
     request: Request,
-    pluginId: 'catalog' | 'techdocs',
+    pluginId: ContextSourceKind,
     path: string,
     maxBytes: number,
-  ): Promise<string | undefined> {
+  ): Promise<SourceTextResult> {
     const credentials = await this.deps.httpAuth.credentials(request, {
       allow: ['user', 'service'],
     } as never);
@@ -167,26 +221,36 @@ export class BackstageGroundingAdapter {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(5_000),
     });
-    if (response.status === 403 || response.status === 404) {
-      return undefined;
+    if (response.status === 404 || response.status === 405) {
+      return {
+        available: false,
+        unavailableReason: 'plugin_not_installed',
+      };
+    }
+    if (response.status === 403) {
+      return { available: false, unavailableReason: 'unavailable' };
     }
     if (!response.ok) {
-      throw new Error(`Backstage ${pluginId} grounding dependency failed`);
+      throw new Error(`Backstage ${pluginId} prompt-context dependency failed`);
     }
     const declared = Number(response.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > maxBytes) {
-      throw new RangeError(`Backstage ${pluginId} grounding source is oversized`);
+      throw new RangeError(`Backstage ${pluginId} prompt-context source is oversized`);
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength > maxBytes) {
-      throw new RangeError(`Backstage ${pluginId} grounding source is oversized`);
+      throw new RangeError(`Backstage ${pluginId} prompt-context source is oversized`);
     }
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return {
+      available: true,
+      text: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+    };
   }
 
   private catalogProjection(
     entity: Record<string, unknown>,
-  ): { readonly title: string; readonly description?: string } & Readonly<Record<string, unknown>> {
+  ): { readonly title: string; readonly description?: string } &
+    Readonly<Record<string, unknown>> {
     const metadata = typeof entity['metadata'] === 'object' &&
         entity['metadata'] !== null &&
         !Array.isArray(entity['metadata'])

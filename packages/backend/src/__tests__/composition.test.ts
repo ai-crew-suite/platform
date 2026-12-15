@@ -15,6 +15,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import platformBackend from '@ai-crew-suite/plugin-platform-backend';
+import promptContextBackend from '@ai-crew-suite/plugin-prompt-context-backend';
 
 const { addMock } = vi.hoisted(() => ({
   addMock: vi.fn(),
@@ -36,8 +37,9 @@ describe('backend composition', () => {
     const { createPlatformBackend } = await import('../backend.js');
     createPlatformBackend();
 
-    expect(addMock).toHaveBeenCalledTimes(5);
+    expect(addMock).toHaveBeenCalledTimes(6);
     expect(addMock).toHaveBeenNthCalledWith(1, platformBackend);
+    expect(addMock).toHaveBeenNthCalledWith(2, promptContextBackend);
   });
 
   it('does not enable the guest provider unless local development explicitly opts in', async () => {
@@ -46,7 +48,7 @@ describe('backend composition', () => {
     const { createPlatformBackend } = await import('../backend.js');
     createPlatformBackend();
 
-    expect(addMock).toHaveBeenCalledTimes(6);
+    expect(addMock).toHaveBeenCalledTimes(7);
   });
 
   it('refuses guest authentication outside development', async () => {

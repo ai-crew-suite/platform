@@ -18,13 +18,12 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PgPool } from '@ai-crew-suite/storage-postgres';
 import { migrate } from '@ai-crew-suite/storage-postgres';
+import { RedactionEngine } from '@ai-crew-suite/workflow-core';
 import {
   GovernedMemoryStore,
   PgVectorStore,
-  RedactionEngine,
   RedisEphemeralCache,
   RetrievalOutputInspector,
-  GroundingService,
   CanonicalMemoryRebuildOrchestrator,
   isCanonicalMemoryRebuildEligible,
   validateMemoryEmbeddingProfile,
@@ -67,7 +66,7 @@ describe('W05 redaction boundaries', () => {
   });
 });
 
-describe('Track 5 ephemeral cache and grounding', () => {
+describe('Track 5 ephemeral cache', () => {
   it('falls back to the authoritative loader during Redis outages', async () => {
     const cache = new RedisEphemeralCache({
       async get() {
@@ -110,54 +109,6 @@ describe('Track 5 ephemeral cache and grounding', () => {
       async get() { return null; },
       async set() { return 'OK'; },
     }, 0)).toThrow('requires');
-  });
-
-  it('fails required grounding and discloses optional degradation', async () => {
-    const grounding = new GroundingService(async (_tenant, _run, source) =>
-      source.kind === 'catalog'
-        ? { available: true, text: 'catalog grounded text', attachmentsLoaded: 1 }
-        : { available: false });
-    await expect(grounding.build({
-      tenantId: 'tenant-a',
-      runId: 'run-1',
-      turnId: 'turn-1',
-      totalBudgetChars: 50,
-      sources: [{
-        sourceId: 'catalog-1',
-        sourceRevision: 'v1',
-        kind: 'catalog',
-        required: false,
-        maxChars: 50,
-        expectedAttachmentCount: 1,
-      }, {
-        sourceId: 'docs-1',
-        sourceRevision: 'v1',
-        kind: 'techdocs',
-        required: false,
-        maxChars: 10,
-      }],
-    })).resolves.toEqual(expect.objectContaining({
-      degradation: 'partial_degraded',
-      omissions: [expect.objectContaining({
-        sourceId: 'docs-1',
-        reason: 'unavailable',
-      })],
-      attachmentCompleteness: { complete: true, expected: 1, loaded: 1 },
-    }));
-
-    await expect(grounding.build({
-      tenantId: 'tenant-a',
-      runId: 'run-1',
-      turnId: 'turn-1',
-      totalBudgetChars: 5,
-      sources: [{
-        sourceId: 'docs-1',
-        sourceRevision: 'v1',
-        kind: 'techdocs',
-        required: true,
-        maxChars: 5,
-      }],
-    })).rejects.toThrow('unavailable');
   });
 
   it('rejects invalid profiles and incompatible rebuild profiles before embedding', async () => {

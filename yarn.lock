@@ -44,6 +44,8 @@ __metadata:
   resolution: "@ai-crew-suite/backend@workspace:packages/backend"
   dependencies:
     "@ai-crew-suite/plugin-platform-backend": "workspace:*"
+    "@ai-crew-suite/plugin-prompt-context-backend": "workspace:*"
+    "@ai-crew-suite/plugin-prompt-context-common": "workspace:*"
     "@backstage/backend-defaults": "backstage:^"
     "@backstage/backend-plugin-api": "backstage:^"
     "@backstage/cli": "backstage:^"
@@ -190,6 +192,7 @@ __metadata:
   resolution: "@ai-crew-suite/execution-worker@workspace:apps/execution-worker"
   dependencies:
     "@ai-crew-suite/memory-manager": "workspace:*"
+    "@ai-crew-suite/plugin-prompt-context-common": "workspace:*"
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
@@ -276,6 +279,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/plugin-platform@workspace:plugins/platform"
   dependencies:
+    "@ai-crew-suite/plugin-prompt-context-common": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
     "@backstage/core-components": "backstage:^"
     "@backstage/frontend-plugin-api": "backstage:^"
@@ -283,6 +287,28 @@ __metadata:
     "@types/react": "npm:18.3.33"
     axe-core: "npm:^4.10.0"
     react: "catalog:prod"
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/plugin-prompt-context-backend@workspace:*, @ai-crew-suite/plugin-prompt-context-backend@workspace:plugins/prompt-context-backend":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/plugin-prompt-context-backend@workspace:plugins/prompt-context-backend"
+  dependencies:
+    "@ai-crew-suite/plugin-prompt-context-common": "workspace:*"
+    "@ai-crew-suite/storage-postgres": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*"
+    "@backstage/backend-plugin-api": "backstage:^"
+    "@types/express": "catalog:dev"
+    express: "catalog:prod"
+    pg: "catalog:prod"
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/plugin-prompt-context-common@workspace:*, @ai-crew-suite/plugin-prompt-context-common@workspace:plugins/prompt-context-common":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/plugin-prompt-context-common@workspace:plugins/prompt-context-common"
+  dependencies:
+    "@backstage/plugin-permission-common": "backstage:^"
   languageName: unknown
   linkType: soft
 
