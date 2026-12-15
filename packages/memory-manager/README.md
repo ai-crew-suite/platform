@@ -3,7 +3,7 @@
 > **Architectural Zone:** Zone C (Adapters) — `ADR-019`
 > **Workstream Owner:** W05 (`docs/implementation/05-persistence-memory-rag.md`)
 
-`@ai-crew-suite/memory-manager` implements the self-contained PostgreSQL-backed governed memory manager for **AI Crew Suite**. It combines canonical candidate persistence, `pgvector` retrieval, content-addressed artifact offload, and provenance-wrapped context projection.
+`@ai-crew-suite/memory-manager` implements the self-contained PostgreSQL-backed governed memory manager for **AI Crew Suite**. It combines canonical candidate persistence, `pgvector` retrieval, and provenance-wrapped context projection.
 
 It bridges the portable Zone A storage/memory ports (`@ai-crew-suite/workflow-core`) to PostgreSQL/`pgvector` while enforcing strict tenant/principal isolation, RLS transactions, pre-ingestion redaction, anti-poisoning promotion gates, optimistic revision CAS, and audit/tombstone erasure.
 
@@ -21,12 +21,6 @@ It bridges the portable Zone A storage/memory ports (`@ai-crew-suite/workflow-co
     verified tenant and principal/ACL predicates, immutable embedding profiles,
     bounded top-k, and atomic stale-chunk replacement.
   - Wraps all retrieved passages and external context snippets in versioned provenance envelopes (`projectionVersion`, `sourceId`, `sourceRevision`) with inbound delimiter escaping (`OC5`).
-- **Content-Addressed `ArtifactSink` Offload (`src/artifact-sink.ts` — `ADR-006` / `RFC-501`):**
-  - Offloads oversized tool outputs and large workflow payloads (`512 KiB`
-    warning / `2 MiB` hard boundary) through the encrypted, digest-verified
-    PostgreSQL artifact adapter and publishes an opaque `ArtifactRef`.
-  - Supports `.checkpoint(name, data?)` business milestone evidence payloads without creating a standalone `CheckpointStore` (`ADR-006` / `REQ-500`).
-
 ## Boundary Rules
 
 Per `ADR-002`, `ADR-006`, and `ADR-019`:

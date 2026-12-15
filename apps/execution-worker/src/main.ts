@@ -56,7 +56,6 @@ import type {
   WorkflowCompileResult,
 } from '@ai-crew-suite/workflow-core';
 import type {
-  ArtifactSink as MemoryArtifactSink,
   PgVectorChunkInput,
   PgVectorScope,
   PgVectorStore,
@@ -69,6 +68,7 @@ import type {
   ArtifactInspectionChunk,
   ArtifactInspectionRequest,
   ArtifactInspectionService,
+  PostgresArtifactSink,
   RunSourceProvenanceRecord,
   RunSourceStage,
 } from '@ai-crew-suite/storage-postgres';
@@ -283,7 +283,7 @@ export interface WorkerRuntimePorts {
       runId: string,
       store: string,
     ) => PgVectorScope;
-    readonly artifactSink?: Pick<MemoryArtifactSink, 'put' | 'publish'>;
+    readonly artifactSink?: Pick<PostgresArtifactSink, 'put' | 'publish'>;
   };
 }
 

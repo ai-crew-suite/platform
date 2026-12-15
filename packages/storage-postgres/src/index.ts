@@ -15,7 +15,10 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  checkInlinePayloadSize,
   encodeSessionKey,
+  INLINE_PAYLOAD_HARD_LIMIT_BYTES,
+  INLINE_PAYLOAD_WARNING_BYTES,
   PlatformError,
   parseDecimalAmount,
   RedactionEngine,
@@ -24,6 +27,7 @@ import type {
   ApplicationOwnedRunFields,
   ArtifactInput,
   ArtifactMetadata,
+  ArtifactRef,
   ArtifactSink,
   AuditAppendReceipt,
   AuditLogSink,
@@ -1246,6 +1250,9 @@ export class PostgresSessionStore implements SessionStore {
 
 /** PostgreSQL-backed encrypted, digest-bound artifact lifecycle. */
 export class PostgresArtifactSink implements ArtifactSink {
+  static readonly ARTIFACT_WARNING_BYTES = INLINE_PAYLOAD_WARNING_BYTES;
+  static readonly ARTIFACT_HARD_LIMIT_BYTES = INLINE_PAYLOAD_HARD_LIMIT_BYTES;
+
   constructor(
     private readonly pool: PgPool,
     private readonly encryption: ArtifactEncryptionKeyProvider =
@@ -1266,6 +1273,37 @@ export class PostgresArtifactSink implements ArtifactSink {
     return published;
   }
 
+  /** Returns small payloads inline and persists oversized payloads by digest. */
+  async claimCheckPayload(input: {
+    readonly tenantRef: string;
+    readonly runId: string;
+    readonly bytes: Uint8Array;
+    readonly contentType?: string;
+  }): Promise<ClaimCheckResult> {
+    checkInlinePayloadSize(input.bytes.byteLength);
+    if (input.bytes.byteLength < PostgresArtifactSink.ARTIFACT_WARNING_BYTES) {
+      return { kind: 'inline', bytes: new Uint8Array(input.bytes) };
+    }
+    const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+    const metadata = await this.put({
+      tenantRef: input.tenantRef,
+      runId: input.runId,
+      sha256,
+      byteLength: input.bytes.byteLength,
+      contentType: input.contentType ?? 'application/octet-stream',
+      bytes: input.bytes,
+    });
+    const published = await this.publish(
+      input.tenantRef,
+      input.runId,
+      metadata.sha256,
+    );
+    if (published === undefined) {
+      throw new Error('Artifact claim-check publication failed');
+    }
+    return { kind: 'artifact', artifact: published };
+  }
+
   /** Stores a sandbox artifact that is invisible until capture and publication. */
   async putSandbox(input: ArtifactInput): Promise<ArtifactMetadata> {
     return this.store(input, 'sandbox');
@@ -1275,7 +1313,10 @@ export class PostgresArtifactSink implements ArtifactSink {
     input: ArtifactInput,
     lifecycleState: 'sandbox' | 'captured',
   ): Promise<ArtifactMetadata> {
-    if (input.bytes.byteLength > 2 * 1024 * 1024) {
+    if (
+      input.bytes.byteLength >
+      PostgresArtifactSink.ARTIFACT_HARD_LIMIT_BYTES
+    ) {
       throw new RangeError('Artifact exceeds the 2 MiB hard boundary');
     }
     if (input.byteLength !== input.bytes.byteLength) {
@@ -1428,7 +1469,7 @@ export class PostgresArtifactSink implements ArtifactSink {
       !Number.isSafeInteger(length) ||
       offset < 0 ||
       length < 0 ||
-      length > 2 * 1024 * 1024
+      length > PostgresArtifactSink.ARTIFACT_HARD_LIMIT_BYTES
     ) {
       throw new RangeError('Artifact read range is invalid');
     }
@@ -1528,6 +1569,11 @@ export class PostgresArtifactSink implements ArtifactSink {
     });
   }
 }
+
+/** Result of projecting a payload across the inline artifact boundary. */
+export type ClaimCheckResult =
+  | { readonly kind: 'inline'; readonly bytes: Uint8Array }
+  | { readonly kind: 'artifact'; readonly artifact: ArtifactRef };
 
 /** PostgreSQL implementation of append-only FinOps reservation accounting. */
 export class PostgresFinOpsLedgerStore implements FinOpsLedgerStore {

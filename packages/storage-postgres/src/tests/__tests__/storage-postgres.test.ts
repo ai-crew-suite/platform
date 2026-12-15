@@ -13,10 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { encodeSessionKey } from '@ai-crew-suite/workflow-core';
+import {
+  encodeSessionKey,
+  RedactionEngine,
+} from '@ai-crew-suite/workflow-core';
 import {
   ArtifactInspectionService,
   PostgresArtifactSink,
@@ -146,7 +150,7 @@ function artifactPool(): PgPool {
       values: unknown[] = [],
     ): Promise<{ rows: Row[]; rowCount: number }> {
       if (text.includes('INSERT INTO public.artifacts')) {
-        lifecycle = 'sandbox';
+        lifecycle = String(values[9]);
         encryptionRows = {
           run_id: values[2],
           sha256: values[3],
@@ -214,10 +218,72 @@ describe('Track 5 artifact and inspection contracts', () => {
     },
   };
 
+  it('claim-checks inline and oversized payloads at the 512 KiB boundary', async () => {
+    const sink = new PostgresArtifactSink(artifactPool(), keyProvider);
+    const inlineBytes = new Uint8Array(512 * 1024 - 1).fill(65);
+    const inline = await sink.claimCheckPayload({
+      tenantRef: 'tenant-1',
+      runId: 'run-inline',
+      bytes: inlineBytes,
+    });
+    expect(inline).toEqual({ kind: 'inline', bytes: inlineBytes });
+    if (inline.kind === 'inline') {
+      expect(inline.bytes).not.toBe(inlineBytes);
+    }
+
+    const artifactBytes = new Uint8Array(512 * 1024).fill(66);
+    const artifact = await sink.claimCheckPayload({
+      tenantRef: 'tenant-1',
+      runId: 'run-artifact',
+      bytes: artifactBytes,
+      contentType: 'application/octet-stream',
+    });
+    expect(artifact).toMatchObject({
+      kind: 'artifact',
+      artifact: {
+        tenantRef: 'tenant-1',
+        runId: 'run-artifact',
+        byteLength: 512 * 1024,
+        contentType: 'application/octet-stream',
+      },
+    });
+  });
+
+  it('rejects oversized, digest-mismatched, and unredacted artifacts', async () => {
+    const sink = new PostgresArtifactSink(
+      artifactPool(),
+      keyProvider,
+      new RedactionEngine(),
+    );
+    await expect(sink.claimCheckPayload({
+      tenantRef: 'tenant-1',
+      runId: 'run-too-large',
+      bytes: new Uint8Array(2 * 1024 * 1024 + 1),
+    })).rejects.toMatchObject({ code: 'INLINE_PAYLOAD_TOO_LARGE' });
+
+    await expect(sink.put({
+      tenantRef: 'tenant-1',
+      runId: 'run-bad-digest',
+      sha256: 'a'.repeat(64),
+      byteLength: 4,
+      contentType: 'text/plain',
+      bytes: new TextEncoder().encode('safe'),
+    })).rejects.toThrow('Artifact sha256 does not match the supplied bytes');
+
+    const unredacted = new TextEncoder().encode('email test@example.com');
+    await expect(sink.put({
+      tenantRef: 'tenant-1',
+      runId: 'run-unredacted',
+      sha256: createHash('sha256').update(unredacted).digest('hex'),
+      byteLength: unredacted.byteLength,
+      contentType: 'text/plain',
+      bytes: unredacted,
+    })).rejects.toThrow('Artifact content must be redacted before persistence');
+  });
+
   it('separates sandbox, captured, and published read exposure', async () => {
     const sink = new PostgresArtifactSink(artifactPool(), keyProvider);
     const bytes = new TextEncoder().encode('captured evidence');
-    const { createHash } = await import('node:crypto');
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     await sink.putSandbox({
       tenantRef: 'tenant-1',
