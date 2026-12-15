@@ -38,7 +38,16 @@ aiCrewSuite:
     enabledSources:
       - catalog
       - techdocs
+    # Optional read-through projection cache TTL in seconds.
+    # Defaults to 120 seconds; set to 0 to disable caching.
+    cacheTtlSeconds: 120
 ```
+
+Positive, redacted Catalog and TechDocs projections are cached using Backstage's
+configured `backend.cache` store. Cached entries are isolated by tenant,
+verified principal, source kind, source ID, and source revision. Unavailable
+sources and cache failures are never persisted; cache failures fall back to
+loading the source directly.
 
 ## Handling Optional Backstage Plugins
 

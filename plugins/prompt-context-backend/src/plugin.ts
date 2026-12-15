@@ -43,6 +43,16 @@ function enabledSources(
   return [...unique];
 }
 
+function cacheTtlSeconds(configured: number | undefined): number {
+  const value = configured ?? 120;
+  if (!Number.isInteger(value) || value < 0 || value > 86_400) {
+    throw new Error(
+      'aiCrewSuite.promptContext.cacheTtlSeconds must be an integer between 0 and 86400 seconds',
+    );
+  }
+  return value;
+}
+
 /** Backstage prompt-context backend plugin. */
 export default createBackendPlugin({
   pluginId: 'prompt-context',
@@ -54,6 +64,7 @@ export default createBackendPlugin({
         auth: coreServices.auth,
         discovery: coreServices.discovery,
         permissions: coreServices.permissions,
+        cache: coreServices.cache,
         config: coreServices.rootConfig,
         logger: coreServices.logger,
         lifecycle: coreServices.lifecycle,
@@ -64,6 +75,7 @@ export default createBackendPlugin({
         auth,
         discovery,
         permissions,
+        cache,
         config,
         logger,
         lifecycle,
@@ -82,12 +94,19 @@ export default createBackendPlugin({
             'aiCrewSuite.postgres.connectionString is required for prompt-context provenance',
           );
         }
+        const projectionCacheTtlSeconds = cacheTtlSeconds(
+          config.getOptionalNumber(
+            'aiCrewSuite.promptContext.cacheTtlSeconds',
+          ),
+        );
         const pool = new Pool({ connectionString });
         lifecycle.addShutdownHook(async () => pool.end());
         const sourceLoader = new BackstageSourceLoader({
           auth,
           discovery,
           httpAuth,
+          cache,
+          cacheTtlSeconds: projectionCacheTtlSeconds,
           enabledSources: enabledSources(
             config.getOptionalStringArray(
               'aiCrewSuite.promptContext.enabledSources',
