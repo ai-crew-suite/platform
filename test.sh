@@ -27,7 +27,7 @@ export TOKEN_BROKER_PORT=7010
 export TOKEN_BROKER_BREAK_GLASS_TOKEN="tFHPhaz+fB9wTqGyScqPsHWAqSvdy1LsRORfuJJ1P0pbUVzAPTJiZUjUR3sKbzoH"
 NODE_ENV=development yarn workspace @ai-crew-suite/token-broker start
 
-# B2 Token Broker: NODE_ENV=development yarn workspace @ai-crew-suite/token-broker start
+# Token Broker: NODE_ENV=development yarn workspace @ai-crew-suite/token-broker start
 # Dedicated Execution Worker: NODE_ENV=development yarn workspace @ai-crew-suite/execution-worker start
 # Backstage Backend Host: NODE_ENV=development yarn dev:backend
 # Backstage Frontend App (http://localhost:3000/ai-crew-suite): NODE_ENV=development yarn dev:app

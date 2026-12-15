@@ -19,7 +19,7 @@ import type {
   TokenBroker,
 } from '@ai-crew-suite/workflow-core';
 
-/** HTTP configuration for the isolated B2 token broker. */
+/** HTTP configuration for the isolated Token Broker. */
 export interface TokenBrokerClientConfig {
   readonly baseUrl: string;
   readonly internalServiceToken: string;

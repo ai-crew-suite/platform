@@ -17,7 +17,7 @@ It ensures that every external tool, API call, or side-effecting action invoked 
 - **Built-In Safe Execution Drivers:**
   - **Governed HTTP Connector:** Enforces SSRF/private-IP egress allowlists, destination origin pinning, and post-response `RedactionEngine` scrubbing (`ADR-008`).
   - **Non-Interactive Subprocess Runner (`CDF1`):** Executes sandboxed local commands with closed `stdin`, non-interactive environment guards (`CI=true`, `GIT_EDITOR=true`, `DEBIAN_FRONTEND=noninteractive`), middle-out stdout/stderr truncation (`ArtifactSink` offload), and OS process-group termination (`SIGTERM` → `SIGKILL` after `5s`) on timeout.
-- **B2 Token Broker Client & Broker-Only Custody Subpath (`ADR-015` / `ADR-021`):**
+- **Token Broker Client & Broker-Only Custody Subpath (`ADR-015` / `ADR-021`):**
   - **Worker-facing client (`src/broker-client.ts`):** Calls the isolated `B2` Token Broker (`POST /internal/v1/tokens/exchange`) with a destination-bound `CredentialIntent` and unwraps short-lived, in-memory `SecretEnvelope`s strictly at egress—never exposing raw tokens to workflow state, logs, or LLM context.
   - **Broker-only entrypoint (`src/broker/`):** Implements `TokenBroker`, `CredentialExchangeAdapter` (GitHub and Atlassian `user`-standing adapters at launch), and `KeyProtectionProvider` (built-in zero-dependency `LocalNodeCryptoKeyProvider` plus optional cloud KMS / Vault Transit adapters).
 

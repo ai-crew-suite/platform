@@ -1,9 +1,9 @@
 # `@ai-crew-suite/token-broker`
 
-> **Architectural Zone:** Zone D (Composition Root — Isolated B2 Token Broker Workload) — `ADR-015` / `ADR-019` / `ADR-021`
+> **Architectural Zone:** Zone D (Composition Root — Isolated Token Broker Workload) — `ADR-015` / `ADR-019` / `ADR-021`
 > **Workstream Owner:** W04 (`docs/implementation/04-capability-and-broker.md`)
 
-`@ai-crew-suite/token-broker` is the isolated **B2 Token Broker** service executable for **AI Crew Suite** (`ADR-015` / `ADR-021` Q5). It serves as the sole workload authorized to hold OAuth client secrets, Key Encryption Key (KEK) unwrap privileges, and optional encrypted user refresh-token custody—ensuring long-lived credentials and decryption rights never enter general capability-execution worker pods or the Backstage control plane.
+`@ai-crew-suite/token-broker` is the isolated **Token Broker** service executable for **AI Crew Suite** (`ADR-015` / `ADR-021` Q5). It serves as the sole workload authorized to hold OAuth client secrets, Key Encryption Key (KEK) unwrap privileges, and optional encrypted user refresh-token custody—ensuring long-lived credentials and decryption rights never enter general capability-execution worker pods or the Backstage control plane.
 
 ## Local bootstrap
 
