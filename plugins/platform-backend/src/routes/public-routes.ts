@@ -68,6 +68,10 @@ import {
   type ResolvedIngress,
 } from '../auth/ingress.js';
 import {
+  createRateLimitMiddleware,
+  type RateLimiter,
+} from '../auth/rate-limit.js';
+import {
   CONTROL_PLANE_PERMISSIONS,
   type ControlPlanePermission,
 } from '../permissions.js';
@@ -203,6 +207,7 @@ export interface PublicRouteDependencies {
   readonly getServableVersions?: () => Promise<readonly string[]>;
   readonly cursorSecret?: string;
   readonly trustedProxyIps?: readonly string[];
+  readonly rateLimiter?: RateLimiter;
   readonly fleetTaskQueues?: readonly string[];
   readonly sseSubscriberCap?: number;
   readonly ssePollIntervalMs?: number;
@@ -286,6 +291,8 @@ interface RunAdmissionOutcome {
   readonly status: 'accepted_locally' | 'dispatch_confirmed' | 'dispatch_outcome_unknown';
 }
 
+const resolvedIngress = Symbol('resolvedIngress');
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -349,26 +356,35 @@ async function resolveAuthenticatedIngress(
   deps: PublicRouteDependencies,
   req: express.Request,
 ): Promise<ResolvedIngress> {
-  try {
-    const ingress = await deps.resolveIngress(req);
-    if (req.res?.locals) {
-      req.res.locals['tenantId'] = ingress.tenantRef;
-    }
-    return ingress;
-  } catch (error) {
-    if (error instanceof PlatformError) throw error;
-    const classified =
-      typeof error === 'object' && error !== null && 'status' in error
-        ? error
-        : classifyHttpAuthFailure(error);
-    if (Number((classified as { status?: unknown }).status) === 503) {
-      throw new PlatformError('UPSTREAM_UNAVAILABLE');
-    }
-    if (Number((classified as { status?: unknown }).status) === 403) {
-      throw new PlatformError('FORBIDDEN');
-    }
-    throw new PlatformError('UNAUTHORIZED');
+  const request = req as express.Request & {
+    [resolvedIngress]?: Promise<ResolvedIngress>;
+  };
+  if (request[resolvedIngress]) {
+    return await request[resolvedIngress];
   }
+  request[resolvedIngress] = (async () => {
+    try {
+      const ingress = await deps.resolveIngress(req);
+      if (req.res?.locals) {
+        req.res.locals['tenantId'] = ingress.tenantRef;
+      }
+      return ingress;
+    } catch (error) {
+      if (error instanceof PlatformError) throw error;
+      const classified =
+        typeof error === 'object' && error !== null && 'status' in error
+          ? error
+          : classifyHttpAuthFailure(error);
+      if (Number((classified as { status?: unknown }).status) === 503) {
+        throw new PlatformError('UPSTREAM_UNAVAILABLE');
+      }
+      if (Number((classified as { status?: unknown }).status) === 403) {
+        throw new PlatformError('FORBIDDEN');
+      }
+      throw new PlatformError('UNAUTHORIZED');
+    }
+  })();
+  return await request[resolvedIngress];
 }
 
 async function requireOwnedRun(
@@ -769,6 +785,12 @@ export function createPublicRouter(deps: PublicRouteDependencies): express.Route
     });
     next();
   });
+  if (deps.rateLimiter) {
+    router.use(createRateLimitMiddleware({
+      limiter: deps.rateLimiter,
+      resolveIngress: request => resolveAuthenticatedIngress(deps, request),
+    }));
+  }
   const jsonParser = express.json({
     limit: '1mb',
     verify: (req, _res, buffer) => {

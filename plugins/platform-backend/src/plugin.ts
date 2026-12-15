@@ -68,6 +68,10 @@ import { createPublicRouter } from './routes/public-routes.js';
 import { createInternalRouter } from './routes/internal-routes.js';
 import type { ControlPlanePermission } from './permissions.js';
 import { verifyHmacWebhook } from './auth/webhook.js';
+import {
+  RateLimiter,
+  readRateLimitConfig,
+} from './auth/rate-limit.js';
 
 /** Runtime store registrations exposed by the fixed Backstage store extension point. */
 export interface RuntimeStoreExtensionPoint {
@@ -141,6 +145,7 @@ export default createBackendPlugin({
         const internalServiceToken = validateInternalServiceToken(
           config.getOptionalString('aiCrewSuite.internalServiceToken'),
         );
+        const rateLimitConfig = readRateLimitConfig(config);
 
         const temporalAddress = config.getOptionalString(
           'aiCrewSuite.temporal.address',
@@ -326,6 +331,14 @@ export default createBackendPlugin({
           }
         };
 
+        const rateLimiter = rateLimitConfig.enabled
+          ? new RateLimiter(rateLimitConfig)
+          : undefined;
+        if (rateLimiter) {
+          lifecycle.addShutdownHook(() => {
+            rateLimiter.dispose();
+          });
+        }
         const publicRouter = createPublicRouter({
           runStore,
           sessionStore,
@@ -343,6 +356,7 @@ export default createBackendPlugin({
             await controlPlaneStore.probe();
           },
           trustedProxyIps,
+          rateLimiter,
           listRuns: async (tenantRef, principalRef, limit) =>
             runStore.listRuns(tenantRef, principalRef, limit),
           connectionLookup,

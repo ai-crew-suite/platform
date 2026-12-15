@@ -62,4 +62,22 @@ describe('platform plugin startup', () => {
     await expect(init({ ...services, config: config('tenant-a', 'replace-me-with-a-random-secret-for-production-123') })).rejects.toThrow('internal service token');
     await expect(init({ ...services, config: config('tenant-a', token) })).rejects.toThrow('temporal.address');
   });
+
+  it('validates rate-limit values before opening external connections', async () => {
+    const config = new ConfigReader({
+      aiCrewSuite: {
+        tenantId: 'tenant-a',
+        internalServiceToken: token,
+        rateLimit: {
+          windowSeconds: 0,
+          maxRequests: 10,
+        },
+      },
+      permission: { enabled: true },
+    });
+
+    await expect(init({ ...services, config })).rejects.toThrow(
+      'aiCrewSuite.rateLimit.windowSeconds must be a positive integer',
+    );
+  });
 });

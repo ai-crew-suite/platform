@@ -71,6 +71,11 @@ auth:
 aiCrewSuite:
   tenantId: ${AI_CREW_SUITE_TENANT_ID:-local}
   internalServiceToken: ${AI_CREW_SUITE_INTERNAL_SERVICE_TOKEN}
+  rateLimit:
+    enabled: false
+    windowSeconds: 60
+    maxRequests: 300
+    maxBuckets: 10000
   postgres:
     connectionString: 'postgres://${POSTGRES_USER:-workbench}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-127.0.0.1}:${POSTGRES_PORT:-15432}/${POSTGRES_DB:-postgres_workbench}'
   temporal:

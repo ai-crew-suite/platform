@@ -22,5 +22,6 @@ export {
   type ControlPlanePermission,
 } from './permissions.js';
 export * from './auth/connection-bindings.js';
+export * from './auth/rate-limit.js';
 export * from './routes/public-routes.js';
 export * from './routes/internal-routes.js';

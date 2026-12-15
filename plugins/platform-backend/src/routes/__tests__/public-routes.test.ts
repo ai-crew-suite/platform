@@ -20,6 +20,7 @@ import {
 } from '@ai-crew-suite/workflow-core';
 import type { TemporalRunGateway } from '@ai-crew-suite/temporal-adapter/client';
 import { createPublicRouter, rejectPrototypeKeys } from '../public-routes.js';
+import { RateLimiter } from '../../auth/rate-limit.js';
 
 function createManifest(): DefinitionManifest {
   const content = {
@@ -53,6 +54,7 @@ async function withAdmissionServer(
     readonly admitted: Array<Record<string, unknown>>;
     readonly starts: Array<Record<string, unknown>>;
   }) => Promise<void>,
+  options: { readonly rateLimiter?: RateLimiter } = {},
 ): Promise<void> {
   const manifest = createManifest();
   const tenantA = createTenantRef('tenant-a');
@@ -164,6 +166,7 @@ async function withAdmissionServer(
       update: async () => 'ok',
       erase: async () => 'pending',
     } as never,
+    rateLimiter: options.rateLimiter,
     authorize: async () => undefined,
     probeDatabase: async () => undefined,
     resolveIngress: async request => {
@@ -232,6 +235,44 @@ describe('rejectPrototypeKeys', () => {
     expect(() => rejectPrototypeKeys({
       input: JSON.parse('{"safe":true,"__proto__":{"polluted":true}}'),
     })).toThrow('Prototype key rejected');
+  });
+
+  describe('public rate limiting', () => {
+    it('returns a canonical 429 response after the principal limit is reached', async () => {
+      const rateLimiter = new RateLimiter({
+        enabled: true,
+        windowSeconds: 60,
+        maxRequests: 2,
+        maxBuckets: 10,
+        now: () => 0,
+      });
+      try {
+        await withAdmissionServer(async ({ origin }) => {
+          const request = () => fetch(`${origin}/voice/status`, {
+            headers: { authorization: 'Bearer alice' },
+          });
+          expect((await request()).status).toBe(200);
+          expect((await request()).status).toBe(200);
+
+          const response = await request();
+          expect(response.status).toBe(429);
+          const retryAfter = response.headers.get('Retry-After');
+          expect(retryAfter).toMatch(/^\d+$/);
+          expect(Number(retryAfter)).toBeGreaterThanOrEqual(1);
+          expect(await response.json()).toMatchObject({
+            code: 'RATE_LIMITED',
+            message: 'The request was rate limited.',
+            retryable: true,
+            retryAfterSeconds: expect.any(Number),
+            correlationId: expect.any(String),
+          });
+
+          expect((await fetch(`${origin}/readyz`)).status).toBe(200);
+        }, { rateLimiter });
+      } finally {
+        rateLimiter.dispose();
+      }
+    });
   });
 
   describe('server-side run connection binding', () => {

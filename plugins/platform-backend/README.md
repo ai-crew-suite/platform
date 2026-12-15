@@ -44,6 +44,34 @@ adapter through `aiCrewSuite.webhooks.adapters` entries containing `adapter`,
 requires `AI_CREW_SUITE_ARTIFACT_ACTIVE_KEY` and
 `AI_CREW_SUITE_ARTIFACT_ACTIVE_KEY_VERSION` during boot.
 
+### Per-replica rate limiting
+
+An optional in-memory token-bucket guard can be enabled through
+`aiCrewSuite.rateLimit`:
+
+```yaml
+aiCrewSuite:
+  rateLimit:
+    enabled: true
+    windowSeconds: 60
+    maxRequests: 300
+    # maxTenantRequests: 10000
+    maxBuckets: 10000
+```
+
+`enabled` defaults to `false`, but is enabled automatically when both
+`maxRequests` and `windowSeconds` are configured. The defaults are 60 seconds,
+300 requests per verified principal, and 10,000 retained buckets.
+`maxTenantRequests` optionally adds a tenant-wide admission ceiling. Invalid,
+non-positive, fractional, or out-of-range values fail plugin startup.
+
+Buckets are keyed exclusively by server-verified tenant and caller identity;
+caller-supplied forwarding and identity headers never become rate-limit keys.
+The `/readyz` probe and closed worker endpoints are not counted. This is a
+lightweight, bounded LRU/swept per-replica guard with zero PostgreSQL or Redis
+overhead. Operators running multiple replicas can additionally enforce
+cluster-wide limits at their Ingress or API Gateway.
+
 The shared credential authenticates internal HTTP requests only. It is not a
 Backstage service principal and cannot by itself authorize a re-consent operation
 that requires verified Backstage service credentials. Configure an appropriate
