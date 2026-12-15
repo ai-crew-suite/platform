@@ -143,7 +143,8 @@ describe('Retrieval provenance projections', () => {
       score: 0.91,
     });
     const store = new PgVectorStore(vectorPool, new RedactionEngine(), {
-      name: 'test-model',
+      profileId: 'test-model',
+      modelId: 'test-model',
       dimensions: 2,
     });
 
@@ -186,7 +187,11 @@ describe('Retrieval provenance projections', () => {
       metadata_json: '{}',
       ordinality: 0,
       score: 1,
-    }), new RedactionEngine(), { name: 'test-model', dimensions: 2 });
+    }), new RedactionEngine(), {
+      profileId: 'test-model',
+      modelId: 'test-model',
+      dimensions: 2,
+    });
 
     const memoryHits = await memory.search(scope, '');
     const vectorHits = await vector.search(
@@ -279,7 +284,11 @@ function createVectorSearchPool(row: Record<string, unknown>): PgPool {
 
 describe('Track 5 canonical memory rebuild', () => {
   it('rejects invalid profiles and incompatible rebuild profiles before embedding', async () => {
-    expect(() => validateMemoryEmbeddingProfile({ name: '', dimensions: 3 }))
+    expect(() => validateMemoryEmbeddingProfile({
+      profileId: '',
+      modelId: '',
+      dimensions: 3,
+    }))
       .toThrow('Invalid canonical memory embedding profile');
     const incompatiblePool = {
       async connect() {
@@ -305,8 +314,20 @@ describe('Track 5 canonical memory rebuild', () => {
     } satisfies PgPool;
     const orchestrator = new CanonicalMemoryRebuildOrchestrator(
       incompatiblePool,
-      { name: 'expected-model', dimensions: 3 },
-      { async embed() { throw new Error('must not embed'); } },
+      {
+        profileId: 'expected-model',
+        modelId: 'expected-model',
+        dimensions: 3,
+      },
+      {
+        profile: {
+          profileId: 'expected-model',
+          modelId: 'expected-model',
+          dimensions: 3,
+        },
+        validateProfile() {},
+        async embed() { throw new Error('must not embed'); },
+      },
     );
     await expect(orchestrator.rebuild('tenant-a', 'memory')).rejects.toThrow(
       'incompatible',
@@ -367,8 +388,20 @@ describe('Track 5 canonical memory rebuild', () => {
     } satisfies PgPool;
     const orchestrator = new CanonicalMemoryRebuildOrchestrator(
       migrationPool,
-      { name: 'new-model', dimensions: 3 },
-      { async embed() { throw new Error('no candidates'); } },
+      {
+        profileId: 'new-model',
+        modelId: 'new-model',
+        dimensions: 3,
+      },
+      {
+        profile: {
+          profileId: 'new-model',
+          modelId: 'new-model',
+          dimensions: 3,
+        },
+        validateProfile() {},
+        async embed() { throw new Error('no candidates'); },
+      },
       100,
       true,
     );
@@ -469,7 +502,8 @@ describe.skipIf(!runPgTests)('PostgreSQL memory and pgvector integration', () =>
 
   it('rejects dimension mismatch and replaces vector chunks idempotently', async () => {
     const store = new PgVectorStore(pool, new RedactionEngine(), {
-      name: 'test-model',
+      profileId: 'test-model',
+      modelId: 'test-model',
       dimensions: 3,
     });
     const scope = {

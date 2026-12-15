@@ -32,6 +32,7 @@ export * from './packs/capability-packs.js';
 export * from './policies/guardrails.js';
 export * from './ports/audit-and-catalog.js';
 export * from './ports/determinism.js';
+export * from './ports/embedding.js';
 export * from './ports/finops-ledger.js';
 export * from './ports/run-store.js';
 export * from './ports/session-and-artifact.js';

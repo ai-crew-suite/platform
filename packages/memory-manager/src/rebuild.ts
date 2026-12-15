@@ -16,17 +16,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PgPool } from '@ai-crew-suite/storage-postgres';
 import { fromJson, inTenantTransaction, toJson } from '@ai-crew-suite/storage-postgres';
+import type { EmbeddingProvider } from '@ai-crew-suite/workflow-core';
 import type { PgVectorProfile } from './pgvector-store.js';
-
-/** Embedding port injected into canonical-memory rebuild coordination. */
-export interface CanonicalMemoryEmbeddingPort {
-  embed(input: {
-    readonly tenantId: string;
-    readonly candidateId: string;
-    readonly text: string;
-    readonly sourceRevision: number;
-  }): Promise<readonly number[]>;
-}
 
 /** Durable outcome of a PostgreSQL-coordinated vector rebuild. */
 export interface MemoryRebuildOutcome {
@@ -54,7 +45,8 @@ interface EligibleCanonicalMemory {
 /** Pure validation helper for immutable vector embedding profiles. */
 export function validateMemoryEmbeddingProfile(profile: PgVectorProfile): void {
   if (
-    profile.name.trim().length === 0 ||
+    profile.profileId.trim().length === 0 ||
+    profile.modelId.trim().length === 0 ||
     !Number.isSafeInteger(profile.dimensions) ||
     profile.dimensions < 1
   ) {
@@ -77,11 +69,12 @@ export class CanonicalMemoryRebuildOrchestrator {
   public constructor(
     private readonly pool: PgPool,
     private readonly profile: PgVectorProfile,
-    private readonly embedding: CanonicalMemoryEmbeddingPort,
+    private readonly embedding: EmbeddingProvider,
     private readonly maxItems = 10_000,
     private readonly allowProfileMigration = false,
   ) {
     validateMemoryEmbeddingProfile(profile);
+    this.embedding.validateProfile(profile);
     if (!Number.isSafeInteger(maxItems) || maxItems < 1 || maxItems > 100_000) {
       throw new TypeError('Rebuild item bound is invalid');
     }
@@ -132,7 +125,7 @@ export class CanonicalMemoryRebuildOrchestrator {
       if (
         !this.allowProfileMigration &&
         (
-          profile['profile_name'] !== this.profile.name ||
+          profile['profile_name'] !== this.profile.profileId ||
           Number(profile['dimensions']) !== this.profile.dimensions
         )
       ) {
@@ -182,7 +175,7 @@ export class CanonicalMemoryRebuildOrchestrator {
           tenantId,
           rebuildId,
           collectionName,
-          this.profile.name,
+          this.profile.profileId,
           this.profile.dimensions,
           snapshotRevision,
           eligible.length,
@@ -197,20 +190,25 @@ export class CanonicalMemoryRebuildOrchestrator {
           tenantId,
           collectionName,
           rebuildId,
-          this.profile.name,
+          this.profile.profileId,
           this.profile.dimensions,
         ],
       );
     });
 
     try {
-      for (const candidate of eligible) {
-        const embedding = await this.embedding.embed({
-          tenantId,
-          candidateId: candidate.candidateId,
-          text: candidate.text,
-          sourceRevision: candidate.revision,
-        });
+      const embeddings = await this.embedding.embed(
+        eligible.map(candidate => candidate.text),
+        { tenantRef: tenantId, operationRef: rebuildId },
+      );
+      if (embeddings.length !== eligible.length) {
+        throw new TypeError('Embedding provider returned an unexpected vector count');
+      }
+      for (const [index, candidate] of eligible.entries()) {
+        const embedding = embeddings[index];
+        if (embedding === undefined) {
+          throw new TypeError('Injected embedding is required');
+        }
         if (
           embedding.length !== this.profile.dimensions ||
           embedding.some(value => !Number.isFinite(value))
@@ -322,7 +320,7 @@ export class CanonicalMemoryRebuildOrchestrator {
         run.rows[0] === undefined ||
         activeCollection === undefined ||
         activeCollection['active_rebuild_id'] !== rebuildId ||
-        activeCollection['profile_name'] !== this.profile.name ||
+        activeCollection['profile_name'] !== this.profile.profileId ||
         Number(activeCollection['dimensions']) !== this.profile.dimensions ||
         Number(run.rows[0]['completed_item_count']) !== Number(
           run.rows[0]['expected_item_count'],

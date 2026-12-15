@@ -20,7 +20,11 @@ import {
   inTenantTransaction,
   toJson,
 } from '@ai-crew-suite/storage-postgres';
-import type { JsonObject, RedactionEngine } from '@ai-crew-suite/workflow-core';
+import type {
+  EmbeddingProfile,
+  JsonObject,
+  RedactionEngine,
+} from '@ai-crew-suite/workflow-core';
 import {
   RetrievalOutputInspector,
   type ProvenanceProjection,
@@ -53,9 +57,7 @@ export interface PgVectorChunkInput {
 }
 
 /** Immutable pgvector collection embedding profile. */
-export interface PgVectorProfile {
-  readonly name: string;
-  readonly dimensions: number;
+export interface PgVectorProfile extends EmbeddingProfile {
   readonly maxChunksPerUpsert?: number;
 }
 
@@ -90,7 +92,8 @@ export class PgVectorStore {
     this.maxChunksPerUpsert = profile.maxChunksPerUpsert ?? 1_000;
     this.outputInspector = new RetrievalOutputInspector(redaction);
     if (
-      profile.name.trim().length === 0 ||
+      profile.profileId.trim().length === 0 ||
+      profile.modelId.trim().length === 0 ||
       !Number.isSafeInteger(profile.dimensions) ||
       profile.dimensions < 1 ||
       !Number.isSafeInteger(this.maxChunksPerUpsert) ||
@@ -278,7 +281,7 @@ export class PgVectorStore {
          tenant_id, collection_name, profile_name, dimensions
        ) VALUES ($1, $2, $3, $4)
        ON CONFLICT (tenant_id, collection_name) DO NOTHING`,
-      [tenantId, collection, this.profile.name, this.profile.dimensions],
+      [tenantId, collection, this.profile.profileId, this.profile.dimensions],
     );
     if (!await this.collectionIsCompatible(client, tenantId, collection)) {
       throw new TypeError('Vector embedding profile or dimension is incompatible');
@@ -301,7 +304,7 @@ export class PgVectorStore {
     if (row === undefined) {
       return false;
     }
-    return row['profile_name'] === this.profile.name &&
+    return row['profile_name'] === this.profile.profileId &&
       Number(row['dimensions']) === this.profile.dimensions;
   }
 

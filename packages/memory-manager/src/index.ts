@@ -16,6 +16,11 @@
 export * from './memory-store.js';
 export * from './pgvector-store.js';
 export * from './rebuild.js';
+export type {
+  EmbeddingContext,
+  EmbeddingProfile,
+  EmbeddingProvider,
+} from '@ai-crew-suite/workflow-core';
 
 export { RetrievalOutputInspector } from './context-projection.js';
 export type {

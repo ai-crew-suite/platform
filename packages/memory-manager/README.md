@@ -21,11 +21,24 @@ It bridges the portable Zone A storage/memory ports (`@ai-crew-suite/workflow-co
     verified tenant and principal/ACL predicates, immutable embedding profiles,
     bounded top-k, and atomic stale-chunk replacement.
   - Wraps all retrieved passages and external context snippets in versioned provenance envelopes (`projectionVersion`, `sourceId`, `sourceRevision`) with inbound delimiter escaping (`OC5`).
+- **Canonical rebuild and embedding ports (`src/rebuild.ts`, `@ai-crew-suite/workflow-core`):**
+  - `CanonicalMemoryRebuildOrchestrator` rebuilds derived indexes from canonical PostgreSQL memory rows; it never imports an embedding SDK or model provider.
+  - `EmbeddingProvider` is the provider-neutral batch embedding port. Implementations supply `profileId`, `modelId`, and `dimensions`, validate profile compatibility, and receive optional tenant/run/operation governance context.
+  - `PgVectorStore` validates every vector against the collection's immutable profile before upsert or retrieval.
+
+## Architecture
+
+- `GovernedMemoryStore` owns canonical memory staging, promotion, revision, erasure, and exact-scope retrieval.
+- `PgVectorStore` owns only PostgreSQL/`pgvector` derived-index storage and authorized vector retrieval.
+- `RetrievalOutputInspector` is the shared provenance and redaction envelope applied to governed memory and vector retrieval results.
+- `CanonicalMemoryRebuildOrchestrator` coordinates rebuilds of derived `pgvector` indexes and rejects incompatible or malformed embedding profiles.
+- The provider adapter package is the only layer that binds an SDK/model implementation to `EmbeddingProvider`; `memory-manager` consumes only the workflow-core port.
 ## Boundary Rules
 
 Per `ADR-002`, `ADR-006`, and `ADR-019`:
 
 - **Zone C Adapter:** Implements Zone A port contracts from `@ai-crew-suite/workflow-core` and consumes database primitives from `@ai-crew-suite/storage-postgres`.
+- **Embedding Boundary:** `memory-manager` imports `EmbeddingProvider` types only from `@ai-crew-suite/workflow-core`; provider SDK/model packages and adapter implementations remain outside this package.
 - **No Core Storage Coupling:** PostgreSQL and `pgvector` clients remain inside `@ai-crew-suite/memory-manager` and `@ai-crew-suite/storage-postgres`—never imported into Zone A (`workflow-core`) or Zone B (`reasoning-core`).
 - **Launch Scope Discipline:** Ships `pgvector` as the launch-default vector backend (`ADR-002`); AST/code-graph indexing (`DF-08`) and alternative external vector database drivers remain out of V1 launch scope.
 - **Prohibited Dependencies:** Must **not** import `@backstage/*` server DI (`coreServices`), `@temporalio/workflow` sandbox internals, or upward Zone D composition roots (`apps/*`).

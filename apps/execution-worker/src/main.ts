@@ -43,6 +43,7 @@ import type {
   AgentContext,
   AgentContextPorts,
   DefinitionManifest,
+  EmbeddingProvider,
   JsonObject,
   JsonValue,
   PromptProvenance,
@@ -270,15 +271,7 @@ export interface WorkerRuntimePorts {
   };
   readonly vector?: {
     resolve(store: string, embeddingProfile: string): PgVectorStore;
-    embed(
-      embeddingProfile: string,
-      values: readonly string[],
-      input: {
-        readonly identity: RunIdentity;
-        readonly runId: string;
-        readonly operationRef: string;
-      },
-    ): Promise<readonly (readonly number[])[]>;
+    embed: EmbeddingProvider['embed'];
     readonly scope?: (
       identity: RunIdentity,
       runId: string,
@@ -1188,11 +1181,11 @@ async function executeVectorWorkerStep(
     if (!Number.isSafeInteger(topK) || Number(topK) < 1 || Number(topK) > 100) {
       throw new RangeError('VECTOR_TOP_K_OUT_OF_RANGE');
     }
-    const [embedding] = await ports.vector.embed(
-      embeddingProfile,
-      [query],
-      { identity: input.identity, runId: input.runId, operationRef: input.operationRef },
-    );
+    const [embedding] = await ports.vector.embed([query], {
+      tenantRef: input.identity.tenantRef,
+      runId: input.runId,
+      operationRef: input.operationRef,
+    });
     if (!embedding) throw new TypeError('VECTOR_EMBEDDING_REQUIRED');
     const results = await vectorStore.search(
       scope,
@@ -1233,9 +1226,12 @@ async function executeVectorWorkerStep(
     const candidates = values.map((value, index) =>
       parseVectorChunkValue(value, store, embeddingProfile, input.operationRef, index));
     const embeddings = await ports.vector!.embed(
-      embeddingProfile,
       candidates.map(value => value.text),
-      { identity: input.identity, runId: input.runId!, operationRef: input.operationRef },
+      {
+        tenantRef: input.identity.tenantRef,
+        runId: input.runId!,
+        operationRef: input.operationRef,
+      },
     );
     if (embeddings.length !== candidates.length) {
       throw new TypeError('VECTOR_EMBEDDING_COUNT_MISMATCH');

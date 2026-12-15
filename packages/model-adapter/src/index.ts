@@ -30,14 +30,18 @@ import {
 } from 'ai';
 import type {
   BudgetLimits,
+  EmbeddingProfile,
+  EmbeddingProvider,
+  EmbeddingContext,
   FinOpsLedgerStore,
   FinOpsSettlement,
   Money,
   ReservationRequest,
   SettledUsage,
   TenantRef,
+  RunIdentity,
 } from '@ai-crew-suite/workflow-core';
-import { PlatformError } from '@ai-crew-suite/workflow-core';
+import { createTenantRef, PlatformError } from '@ai-crew-suite/workflow-core';
 import type {
   ModelExecutor,
   ModelRequest,
@@ -61,6 +65,58 @@ export interface ResolvedModelTarget extends ModelCandidate {
 /** Resolves aliases and per-tenant credentials before any provider dispatch. */
 export interface ModelTargetResolver {
   resolveCandidates(request: ModelRequest): Promise<readonly ResolvedModelTarget[]>;
+}
+
+/** Options for binding a governed model executor to the canonical embedding port. */
+export interface EmbeddingProviderOptions {
+  readonly executor: Pick<ModelExecutor, 'embed'>;
+  readonly profile: EmbeddingProfile;
+  readonly identity: RunIdentity;
+}
+
+/** Creates a provider-neutral embedding adapter over the governed model executor. */
+export function createEmbeddingProvider(
+  options: EmbeddingProviderOptions,
+): EmbeddingProvider {
+  const profile = Object.freeze({ ...options.profile });
+  return Object.freeze({
+    profile,
+    validateProfile(expected: EmbeddingProfile): void {
+      if (
+        expected.profileId !== profile.profileId ||
+        expected.modelId !== profile.modelId ||
+        expected.dimensions !== profile.dimensions
+      ) {
+        throw new TypeError('Embedding provider profile is incompatible');
+      }
+    },
+    async embed(
+      texts: readonly string[],
+      context?: EmbeddingContext,
+    ): Promise<readonly (readonly number[])[]> {
+      if (texts.length === 0) {
+        return Object.freeze([]);
+      }
+      const tenantRef = createTenantRef(context?.tenantRef ?? options.identity.tenantRef);
+      const runId = context?.runId ?? 'embedding';
+      const identity = Object.freeze({
+        ...options.identity,
+        tenantRef,
+      });
+      return options.executor.embed({
+        runId,
+        stepId: context?.operationRef,
+        tenantRef,
+        identity,
+        logicalModel: {
+          profileId: profile.profileId,
+          model: profile.modelId,
+        },
+        messages: [],
+        values: texts,
+      });
+    },
+  });
 }
 
 /** Strict pre-egress and pre-ingress redaction boundary for each candidate. */
