@@ -30,6 +30,7 @@ An `ADR-###` captures the final architectural choice, rationale, rejected altern
 | [ADR-020](./ADR-020-control-plane-and-worker-topology.md) | `control-plane-and-worker-topology` | 02 Durable Execution Engine | Accepted | RFC-200 | BD-04; CF-01 (with SD-02); RFC-002 Q15 (revision pinning per attempt); `3.1.PL-01` (`.compile()` split); `3.2.PL-01`; `3.2.PL-13`; `3.2.PL-16`; `3.2.UR-01` (worker-topology half); `3.6.PL-01`; `3.6.PL-09.1`; `3.7.PL-11` | 01, 02, 04, 05, 06, 07 |
 | [ADR-021](./ADR-021-tenant-principal-identity-and-delegation.md) | `tenant-principal-identity-and-delegation` | 02 Durable Execution Engine | Accepted | RFC-201 | BD-05; OWN-12; Q1–Q17; `3.2.PL-17`; `3.6.PL-20`; `3.4.PL-08`; `3.6.PL-07`; `3.6.PL-11`; `3.6.UR-07`; `3.7.PL-06`; `3.7.PL-12` | 01, 02, 03, 04, 05, 06, 07 |
 | [ADR-022](./ADR-022-direct-postgres-driver-over-backstage-database-manager.md) | `direct-postgres-driver-over-backstage-database-manager` | 05 Context, Memory & RAG | Accepted | None (direct decision) | SD-02 (persistence driver & role-isolation dimension) | 02, 04, 05, 06, 07 |
+| [ADR-023](./ADR-023-backstage-prompt-context-plugin-vs-capability-tools.md) | `backstage-prompt-context-plugin-vs-capability-tools` | 06 Backstage Control Plane | Accepted | None (direct decision) | ADR-007; ADR-015; ADR-020 | 02, 03, 04, 05, 06 |
 
 ## What Belongs in an ADR
 
