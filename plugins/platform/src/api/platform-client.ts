@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import {
-  OWN10_ERROR_CODES,
+  PLATFORM_ERROR_CODES,
   type AgentStreamPart,
   type DefinitionManifest,
   type PromptContextSourceSpec,
@@ -302,7 +302,7 @@ export interface PlatformRunEvidenceReader {
   ): AsyncGenerator<PlatformRunStreamPart>;
 }
 
-const ERROR_CODES = new Set<string>(OWN10_ERROR_CODES);
+const ERROR_CODES = new Set<string>(PLATFORM_ERROR_CODES);
 const SAFE_ERROR_MESSAGE = 'The request could not be completed. Please try again.';
 
 function isRecord(value: unknown): value is Record<string, unknown> {

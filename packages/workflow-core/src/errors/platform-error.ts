@@ -19,7 +19,10 @@ import type {
   PlatformErrorCode,
   PlatformErrorTaxonomyEntry,
 } from './taxonomy.js';
-import { isOwn10ErrorCode, OWN10_TAXONOMY } from './taxonomy.js';
+import {
+  isPlatformErrorCode,
+  PLATFORM_ERROR_TAXONOMY,
+} from './taxonomy.js';
 
 export const MAX_CAUSE_DEPTH = 5;
 
@@ -148,7 +151,7 @@ export class PlatformError extends Error {
     let message: string | undefined;
 
     if (typeof codeOrInput === 'string') {
-      code = isOwn10ErrorCode(codeOrInput) ? codeOrInput : 'INTERNAL_ERROR';
+      code = isPlatformErrorCode(codeOrInput) ? codeOrInput : 'INTERNAL_ERROR';
       if (typeof messageOrOptions === 'string') {
         message = messageOrOptions;
         normalizedOptions = options ?? {};
@@ -156,14 +159,14 @@ export class PlatformError extends Error {
         normalizedOptions = messageOrOptions ?? {};
       }
     } else {
-      code = isOwn10ErrorCode(codeOrInput.code)
+      code = isPlatformErrorCode(codeOrInput.code)
         ? codeOrInput.code
         : 'INTERNAL_ERROR';
       normalizedOptions = codeOrInput;
     }
 
     const taxonomy: PlatformErrorTaxonomyEntry =
-      OWN10_TAXONOMY[code];
+      PLATFORM_ERROR_TAXONOMY[code];
     const rawText = message ?? taxonomy.messageKey;
     super(sanitizeErrorText(rawText));
     this.name = 'PlatformError';

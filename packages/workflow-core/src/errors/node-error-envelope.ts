@@ -20,7 +20,10 @@ import type {
   FailureDisposition,
   PlatformErrorCode,
 } from './taxonomy.js';
-import { isOwn10ErrorCode, OWN10_TAXONOMY } from './taxonomy.js';
+import {
+  isPlatformErrorCode,
+  PLATFORM_ERROR_TAXONOMY,
+} from './taxonomy.js';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const DISPOSITIONS = new Set<FailureDisposition>([
@@ -183,7 +186,7 @@ export function toNodeErrorEnvelope(
   } else if (
     err !== null &&
     typeof err === 'object' &&
-    isOwn10ErrorCode((err as { readonly code?: unknown }).code)
+    isPlatformErrorCode((err as { readonly code?: unknown }).code)
   ) {
     const candidate = err as {
       readonly code: PlatformErrorCode;
@@ -263,7 +266,7 @@ export function isNodeErrorEnvelope(value: unknown): value is NodeErrorEnvelope 
   if (candidate['envelopeVersion'] !== 1) {
     return false;
   }
-  if (!isOwn10ErrorCode(candidate['code'])) {
+  if (!isPlatformErrorCode(candidate['code'])) {
     return false;
   }
   if (
@@ -317,7 +320,7 @@ export function isNodeErrorEnvelope(value: unknown): value is NodeErrorEnvelope 
   }
 
   const code = candidate['code'] as PlatformErrorCode;
-  const taxonomy = OWN10_TAXONOMY[code];
+  const taxonomy = PLATFORM_ERROR_TAXONOMY[code];
   if (
     candidate['disposition'] !== taxonomy.disposition ||
     candidate['httpStatus'] !== taxonomy.httpStatus

@@ -18,13 +18,13 @@ import {
   fromNodeErrorEnvelope,
   isNodeErrorEnvelope,
   MAX_CAUSE_DEPTH,
-  OWN10_TAXONOMY,
+  PLATFORM_ERROR_TAXONOMY,
   PlatformError,
   toNodeErrorEnvelope,
 } from '../index.js';
 import type { NodeErrorEnvelope } from '../index.js';
 
-describe('OWN-10 PlatformError taxonomy', () => {
+describe('Canonical PlatformError taxonomy', () => {
   it('preserves canonical rate-limit retry timing', () => {
     const error = new PlatformError('RATE_LIMITED', {
       retryAfterMs: 2500,
@@ -181,6 +181,6 @@ describe('NodeErrorEnvelope', () => {
     const roundTrip: NodeErrorEnvelope = JSON.parse(
       JSON.stringify(valid),
     ) as NodeErrorEnvelope;
-    expect(OWN10_TAXONOMY[roundTrip.code].disposition).toBe('terminal');
+    expect(PLATFORM_ERROR_TAXONOMY[roundTrip.code].disposition).toBe('terminal');
   });
 });

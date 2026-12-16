@@ -37,7 +37,7 @@ export type ErrorHttpStatus =
   | 503
   | 504;
 
-/** Registered canonical OWN-10 error codes. */
+/** Registered canonical platform error codes. */
 export type PlatformErrorCode =
   | 'INTERNAL_ERROR'
   | 'VALIDATION_FAILED'
@@ -73,10 +73,8 @@ export type PlatformErrorCode =
 
 /** Backward-compatible descriptive alias for the canonical code union. */
 export type ErrorCode = PlatformErrorCode;
-/** Alternate descriptive alias for the canonical OWN-10 code union. */
-export type Own10ErrorCode = PlatformErrorCode;
 
-/** Metadata registered for each canonical OWN-10 code. */
+/** Metadata registered for each canonical platform error code. */
 export interface PlatformErrorTaxonomyEntry {
   readonly disposition: FailureDisposition;
   readonly httpStatus: ErrorHttpStatus;
@@ -95,8 +93,8 @@ function entry(
   };
 }
 
-/** Canonical static OWN-10 disposition and HTTP status registry. */
-export const OWN10_TAXONOMY: Readonly<
+/** Canonical static platform error disposition and HTTP status registry. */
+export const PLATFORM_ERROR_TAXONOMY: Readonly<
   Record<PlatformErrorCode, PlatformErrorTaxonomyEntry>
 > = Object.freeze({
   INTERNAL_ERROR: entry('terminal', 500, 'INTERNAL_ERROR'),
@@ -132,18 +130,13 @@ export const OWN10_TAXONOMY: Readonly<
   CANCELLED: entry('terminal', 409, 'CANCELLED'),
 });
 
-/** Alias suitable for consumers that prefer the taxonomy name. */
-export const OWN10_ERROR_TAXONOMY = OWN10_TAXONOMY;
-/** Public alias for the canonical code registry. */
-export const PLATFORM_ERROR_TAXONOMY = OWN10_TAXONOMY;
-
 /** Registered canonical code names, exposed for iteration and validation. */
-export const OWN10_ERROR_CODES = Object.freeze(
-  Object.keys(OWN10_TAXONOMY) as readonly PlatformErrorCode[],
+export const PLATFORM_ERROR_CODES = Object.freeze(
+  Object.keys(PLATFORM_ERROR_TAXONOMY) as readonly PlatformErrorCode[],
 );
 
-/** Type guard for registered OWN-10 codes. */
-export function isOwn10ErrorCode(value: unknown): value is PlatformErrorCode {
+/** Type guard for registered canonical platform error codes. */
+export function isPlatformErrorCode(value: unknown): value is PlatformErrorCode {
   return typeof value === 'string' &&
-    Object.hasOwn(OWN10_TAXONOMY, value);
+    Object.hasOwn(PLATFORM_ERROR_TAXONOMY, value);
 }
