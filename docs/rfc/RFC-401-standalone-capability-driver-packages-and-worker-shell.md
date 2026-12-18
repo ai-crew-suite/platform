@@ -67,7 +67,7 @@ The declarative authentication section contains only provider metadata:
 export type DeclarativeAuthRequirement =
   | {
       readonly providerType: 'oauth2';
-      readonly oauth2Dialect: 'github' | 'atlassian' | 'custom';
+      readonly oauth2Dialect?: 'rfc6749-standard' | 'json-basic-auth' | 'rotating-refresh-discovery' | 'nested-user-token';
       readonly dialectOverrides?: Readonly<Record<string, unknown>>;
       readonly requiredScopes: readonly string[];
       readonly allowedApiOrigins: readonly string[];
@@ -81,7 +81,7 @@ export type DeclarativeAuthRequirement =
     };
 ```
 
-The package manifest MUST NOT contain `clientSecret`, private keys, live tokens, or token-exchange logic. Secret acquisition and exchange remain under the Token Broker and the controls in [ADR-024](../adr/ADR-024-secret-handling-and-token-broker.md) and [ADR-025](../adr/ADR-025-credential-provenance-and-revocation.md).
+The package manifest MUST NOT contain `clientSecret`, private keys, live tokens, or token-exchange logic. Secret acquisition and exchange remain under the Token Broker and the controls in [ADR-024](../adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md) and [ADR-025](../adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md).
 
 Every handler has an isolated kind:
 
@@ -196,18 +196,20 @@ worker.addWorkflow(orderProcessingWorkflow);
 await worker.start();
 ```
 
-The generated `Dockerfile` follows [ADR-024](../adr/ADR-024-secret-handling-and-token-broker.md): set `PR_SET_DUMPABLE=0`, drop `CAP_SYS_PTRACE`, and run as an unprivileged UID. The shell may add organization-specific workflows, drivers, telemetry configuration, and deployment assets, but it is not a fork of the platform runtime package.
+The generated `Dockerfile` follows [ADR-024](../adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md): set `PR_SET_DUMPABLE=0`, drop `CAP_SYS_PTRACE`, and run as an unprivileged UID. The shell may add organization-specific workflows, drivers, telemetry configuration, and deployment assets, but it is not a fork of the platform runtime package.
 
 The CLI template is versioned alongside the runtime. Its upgrade path MUST preserve the package API, regenerate or compare template diffs, and verify that upgrading the platform package does not require copying or merging platform source. Template maintenance can be release-tested against a generated enterprise fixture.
 
 ### 4. Optional Companion Backstage UI Plugins
 
-A companion integration UI is packaged separately and can be delivered as an ordinary Backstage frontend plugin or frontend module. Examples include:
+A companion integration UI is packaged separately and can be delivered as an ordinary Backstage frontend plugin or frontend module. Companion widgets are limited to non-secret presentation, onboarding, and workflow triggering; raw API keys, `clientSecret` values, and vault bindings MUST NOT enter Backstage UI state. The canonical six use cases from [Pairing Tool Drivers with Frontend Plugins](../guides/pairing_tool_drivers_with_frontend_plugins.md) are:
 
-- a custom `stage` to `commit` approval preview card in the Run Inspector;
-- an entity-page trigger card that starts an approved workflow;
-- a large artifact or staged diff viewer using `ArtifactRef`;
-- organization-specific connection onboarding or entitlement status cards.
+- **Rich Staged-Approval Previews (`stage` to `commit`):** a Terraform or Kubernetes integration may replace raw approval JSON in the Run Inspector with a React preview card that renders a readable resource, Terraform plan, or manifest diff before approval.
+- **Custom Connection / Workspace Onboarding:** Slack or Atlassian integrations may add a connection settings card that guides users through multi-tenant workspace or Jira-site OAuth selection without exposing `clientSecret` or vault bindings.
+- **Entity-Page Trigger Widgets:** PagerDuty or Sentry integrations may add an alert card to a Catalog Entity Page with a trigger button that starts a workflow pre-populated with the incident ID.
+- **Specialized Artifact / Output Viewers:** A Snyk or Trivy integration may provide a Backstage viewer for a large report in `ArtifactSink`, such as a filterable CVE table, instead of rendering raw JSON.
+- **Interactive Parameter & Resource Pickers (Workflow Launch Forms):** an integration may register custom schema form widgets that dynamically populate Jira projects, GitHub repositories or branches, AWS regions, or Kubernetes namespaces using the user's Backstage session.
+- **Domain-Specific Clarification & Human-in-the-Loop Input Cards:** when an agent suspends with `CLARIFICATION_REQUIRED`, a companion component may render domain-specific selectors with matching resource status or diff details rather than a generic text prompt.
 
 The companion plugin reads manifest schemas and run state through typed Backstage APIs, but it never imports the worker driver package or executes capability handlers. It MUST NOT carry credentials or receive raw secret-envelope state.
 
