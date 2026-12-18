@@ -2,6 +2,36 @@
 
 This directory (`docs/rfc/`) holds **Request for Comments (`RFC-###-<slug>.md`)** documents for architectural boundaries, cross-subsystem contracts, or conflicting discovery notes. An `RFC-###` is a **working design sandbox** used to compare architectures, draft TypeScript contracts / schemas, and align subsystem boundaries before graduating into one or more immutable `ADR-###` files during an `ADR_BATCH` pass.
 
+## How Subsystem Passes Use `docs/rfc/`
+
+1. **Check first.** Search `docs/adr/ADR-*.md`, the **Registry** table below, and [00-ADR-INDEX.md](../adr/00-ADR-INDEX.md) before creating a new RFC.
+2. **Confirm it belongs here.** Use an RFC for a material architectural boundary, cross-subsystem contract, or technical trade-off. Product scope calls belong in `SD-##`; simple, low-risk local choices can be resolved during the relevant SUBSYSTEM pass.
+3. **Allocate from your subsystem block.** Claim the next free `RFC-###` ID from the block table below and register it in the **Registry** table in the same pass.
+4. **Link back.** Reference `RFC-###` in affected `REQ-###` **Links** fields (marking them `Scope: Undecided` while `Draft` or `In-Review`) and in [RELEASE-SCOPE.md](../requirements/RELEASE-SCOPE.md).
+5. **Never** assign `ADR-###` numbers inside an RFC; `ADR-###` files are minted strictly during `ADR_BATCH` passes once an RFC reaches `Accepted`.
+
+## RFC ID Blocks
+
+| Block                 | Owner                         |
+| :-------------------- | :---------------------------- |
+| `RFC-001` - `RFC-099` | Cross-Cutting (`07`)          |
+| `RFC-100` - `RFC-199` | 01 Workflow Authoring SDK     |
+| `RFC-200` - `RFC-299` | 02 Durable Execution Engine   |
+| `RFC-300` - `RFC-399` | 03 Agent Reasoning Runtime    |
+| `RFC-400` - `RFC-499` | 04 Tool & Capability Registry |
+| `RFC-500` - `RFC-599` | 05 Context, Memory & RAG      |
+| `RFC-600` - `RFC-699` | 06 Backstage Control Plane    |
+
+## RFC Lifecycle (`Status` field)
+
+| Status                 | Meaning                                                      |
+| :--------------------- | :----------------------------------------------------------- |
+| `Draft`                | Authoring in progress; open questions or trade-offs still being explored |
+| `In-Review`            | Complete technical pitch ready for cross-subsystem or PO sign-off |
+| `Accepted → ADR-###`   | Approved; distilled into `docs/adr/ADR-###-<slug>.md` during `ADR_BATCH` |
+| `Rejected / Shelved`   | Not pursued; retained for historical context on why the approach failed |
+| `Superseded → RFC-###` | Replaced by a newer RFC before an ADR was finalized          |
+
 ## Registry
 
 | RFC ID | Slug | Owner | Status | Resolves (`BD`/`OWN`/`CF`/`SD`) | Target ADR |
@@ -17,6 +47,7 @@ This directory (`docs/rfc/`) holds **Request for Comments (`RFC-###-<slug>.md`)*
 | [RFC-200](./RFC-200-control-plane-worker-topology.md) | `control-plane-worker-topology` | 02 Durable Execution Engine | Accepted → ADR-020 | BD-04 and CF-01 (with SD-02) fully resolved; RFC-002 Q15 (revision pinning per attempt), `3.1.PL-01` (`.compile()` split), `3.2.PL-01`, `3.2.PL-13`, `3.2.PL-16`, `3.2.UR-01` (worker-topology half), `3.6.PL-01`, `3.6.PL-09.1`, `3.7.PL-11`; all Q1–Q14 signed off. Coordinates BD-02, BD-05, BD-06 (resolved by [ADR-010](../adr/ADR-010-canonical-run-event-and-sse-stream-protocol.md) / RFC-006) | [ADR-020](../adr/ADR-020-control-plane-and-worker-topology.md) |
 | [RFC-201](./RFC-201-identity-and-tenant-context.md) | `identity-and-tenant-context` | 02 Durable Execution Engine | Accepted → ADR-021 | BD-05 and OWN-12 fully resolved; all Q1–Q17 signed off; CF-05 and SD-08 resolved by [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md) (`CredentialExchangeAdapter`, `KeyProtectionProvider`, three custody modes; day-one `user`-standing adapters for GitHub and Atlassian). Implements SD-01 through ADR-001; consumes resolved SD-03 for PostgreSQL governed memory tenant/principal scope isolation and resolved SD-09 for the native-only launch tooling boundary. Fills RFC-200 `RunEnvelope` identity slot and answers RFC-200 Q13. Excludes SD-13 policy authority | [ADR-001](../adr/ADR-001-single-organization-tenancy.md) (tenancy only); [ADR-015](../adr/ADR-015-token-broker-custody-and-pluggable-credential-exchange.md) (Token Broker custody); [ADR-021](../adr/ADR-021-tenant-principal-identity-and-delegation.md) (identity, standing, delegation, unattended authority) |
 | [RFC-400](./RFC-400-capability-governance-effects-and-delegated-authority.md) | `capability-governance-effects-and-delegated-authority` | 04 Tool & Capability Registry | Accepted → ADR-007 | BD-07; CF-09; CF-13; SD-13; OWN-04; OWN-06 (authority/security portion only; budget roll-up resolved by [ADR-009](../adr/ADR-009-finops-accounting-currency-and-budget-invariants.md) / RFC-005); `3.4.UR-01`. Registers planning Proposed RFC #6; adds DF-09 (multi-approver quorum chains); consumes ADR-001, RFC-200, RFC-201, RFC-002, ADR-006 / RFC-501 | [ADR-007](../adr/ADR-007-capability-governance-and-approval-authority.md) |
+| [RFC-401](./RFC-401-standalone-capability-driver-packages-and-worker-shell.md) | `standalone-capability-driver-packages-and-worker-shell` | 04 Tool & Capability Registry | Draft | Standalone capability driver package contract, publishable worker runtime builder, CLI-scaffolded thin worker shells, and optional companion Backstage UI plugin separation | ADR-007; ADR-011; ADR-015; ADR-020; ADR-021; ADR-024; ADR-025 |
 | [RFC-500](./RFC-500-vector-stores-and-large-output-inspection.md) | `vector-stores-and-large-output-inspection` | 05 Context, Memory & RAG | Accepted → ADR-002 | CF-06 / `3.5.UR-02`; BD-02 (vector-backend dimension only); SD-17 (AST/code-graph indexing only → DF-08); SD-22 (semantic tool clustering only → OOS-04). Consumes resolved SD-03; adds DF-07; leaves BD-02, CF-07, and all other SD-17/SD-22 dimensions open | [ADR-002](../adr/ADR-002-vector-storage-and-rag-architecture.md) |
 | [RFC-501](./RFC-501-execution-state-resume-and-memory-lifecycle.md) | `execution-state-resume-and-memory-lifecycle` | 05 Context, Memory & RAG | Accepted → ADR-006 | BD-02 (remaining state/memory lifecycle); CF-11; CF-07; OWN-01; `3.5.UR-03`; `3.5.UR-04`; `3.2.UR-01` (checkpoint-authority half; worker-topology half resolved by SD-02 / RFC-200). Registers planning Proposed RFC #5; consumes resolved SD-03, ADR-001, ADR-002 / RFC-500, RFC-200, RFC-201; defers SD-14 (WORM archival, acknowledgement modes, compliance posture) to Proposed RFC #7 | [ADR-006](../adr/ADR-006-state-resume-and-memory-lifecycle.md) |
 
@@ -45,36 +76,6 @@ This directory (`docs/rfc/`) holds **Request for Comments (`RFC-###-<slug>.md`)*
 **Governing resilience / retry invariant:** [RFC-002](./RFC-002-determinism-retries-and-resilience.md) (*Determinism boundary, retry ownership, and dependency resilience*; formerly planning "Proposed RFC #2", a grouping number never used as an RFC ID) is accepted into [ADR-014](../adr/ADR-014-resilience-retry-ownership-and-local-cooldowns.md) and resolves **BD-10**, **CF-03**, and `3.3.UR-02` (consuming BD-01 as resolved). All current and upcoming RFCs must honor its failure contract: no author closure executes in the workflow isolate — code nodes, routers, predicates, and upcasters run as Activities (Local Activities default up to a `5s` configurable ceiling, Q1; declarative IR expressions deferred as DF-18); Temporal's L1 Activity retry policy owns all same-target retries while the in-call layer (L0) may only redirect across compliance-eligible candidates (`hardening.*` reinterpreted as operator defaults, in-process sleep-retry banned, upstream `Retry-After` honored via `nextRetryDelay`); every failure is classified once at the Activity boundary into a disposition (`retry | retry_after | tool_error | suspend | reconcile | terminal | cancel`) with a cooling-down dependency mapping to `retry_after` — never `terminal` (`CircuitBreakerOpenError` retired from platform contracts); dependency health is per-worker local cooldowns behind the `CooldownRegistry` port, keyed by provider endpoint and credential profile (never per-tenant), with the advisory shared health hint deferred as DF-18; write effects follow the `operationKey` + `IdempotencyMode` + outcome-ledger pre-retry reconciliation protocol (PostgreSQL, `7d` default retention per ADR-006 / RFC-501), uncertain writes always suspend in `AWAITING_RECONCILIATION`, suspension is signaled by typed envelopes, and settlement emits one record per dispatched upstream call keyed `(operationKey, attempt, subAttemptOrdinal)`.
 
 **Governing goal-reconciliation invariant:** Resolved [SD-06](../requirements/RELEASE-SCOPE.md#5-scope-decisions-sd-xx), [RFC-007](./RFC-007-goal-reconciliation-architecture.md) (*Goal-reconciliation architecture*; formerly planning "Proposed RFC #10", a grouping number never used as an RFC ID), and [ADR-012](../adr/ADR-012-opt-in-goal-reconciliation-architecture.md) make goal reconciliation a **launch capability as a narrow, opt-in first slice**. All current and upcoming RFCs must honor its boundaries: reconciliation activates only through the `.withGoalReconciliation({ contract, repairEntry })` wrapper over ordinary fluent workflows (never a separate engine or rules DSL); every run requires an immutable, canonicalized, SHA-256-digested `GoalRevision` approved through the Backstage control plane, verified by the Temporal admission gate at start and on resume (prompts, PostgreSQL governed memory memories, and workflow compilation never constitute approval); predicate providers are approved typed adapters over existing capabilities — no third extension point in V1 — returning `pass | fail | error | unknown` with `ArtifactSink`-bound evidence, and convergence requires a non-empty full vector against the same `candidateDigest` and `EnvironmentProfile` (`error`/`unknown` never pass); the Temporal outer loop is the sole loop owner (inner stop-hook repair loops disabled); hard budget caps are separate from deterministic no-progress stuck detection, with terminal outcomes strictly `converged` (*"declared checks passed"*, never accepted/landed work), `stuck`, `over_budget`, `error`, or `cancelled`; guard/held-out verification runs in ADR-011 delegated hardened runners with an immutable `EnvironmentProfile`; and passing verification produces only a verified candidate plus bound evidence — publication is a separate, explicitly authorized capability invocation. Parallel repairs / distributed leases and fencing tokens are deferred as `DF-15`, policy auto-approved revisions and recurring autonomous goals as `DF-16`, scaling or automated publication requires the preregistered pre-scale comparative evaluation, and SD-20 (online production evaluations) remains a separate, open scope decision.
-
-## How Subsystem Passes Use `docs/rfc/`
-
-1. **Check first.** Search `docs/adr/ADR-*.md`, the **Registry** table below, and [00-ADR-INDEX.md](../adr/00-ADR-INDEX.md) before creating a new RFC.
-2. **Confirm it belongs here.** Use an RFC for a material architectural boundary, cross-subsystem contract, or technical trade-off. Product scope calls belong in `SD-##`; simple, low-risk local choices can be resolved during the relevant SUBSYSTEM pass.
-3. **Allocate from your subsystem block.** Claim the next free `RFC-###` ID from the block table below and register it in the **Registry** table in the same pass.
-4. **Link back.** Reference `RFC-###` in affected `REQ-###` **Links** fields (marking them `Scope: Undecided` while `Draft` or `In-Review`) and in [RELEASE-SCOPE.md](../requirements/RELEASE-SCOPE.md).
-5. **Never** assign `ADR-###` numbers inside an RFC; `ADR-###` files are minted strictly during `ADR_BATCH` passes once an RFC reaches `Accepted`.
-
-### RFC ID Blocks
-
-| Block                 | Owner                         |
-| :-------------------- | :---------------------------- |
-| `RFC-001` - `RFC-099` | Cross-Cutting (`07`)          |
-| `RFC-100` - `RFC-199` | 01 Workflow Authoring SDK     |
-| `RFC-200` - `RFC-299` | 02 Durable Execution Engine   |
-| `RFC-300` - `RFC-399` | 03 Agent Reasoning Runtime    |
-| `RFC-400` - `RFC-499` | 04 Tool & Capability Registry |
-| `RFC-500` - `RFC-599` | 05 Context, Memory & RAG      |
-| `RFC-600` - `RFC-699` | 06 Backstage Control Plane    |
-
-### RFC Lifecycle (`Status` field)
-
-| Status | Meaning |
-| :--- | :--- |
-| `Draft` | Authoring in progress; open questions or trade-offs still being explored |
-| `In-Review` | Complete technical pitch ready for cross-subsystem or PO sign-off |
-| `Accepted → ADR-###` | Approved; distilled into `docs/adr/ADR-###-<slug>.md` during `ADR_BATCH` |
-| `Rejected / Shelved` | Not pursued; retained for historical context on why the approach failed |
-| `Superseded → RFC-###` | Replaced by a newer RFC before an ADR was finalized |
 
 ## Individual RFC File Template (`docs/rfc/RFC-###-<slug>.md`)
 

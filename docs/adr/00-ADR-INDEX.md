@@ -31,6 +31,9 @@ An `ADR-###` captures the final architectural choice, rationale, rejected altern
 | [ADR-021](./ADR-021-tenant-principal-identity-and-delegation.md) | `tenant-principal-identity-and-delegation` | 02 Durable Execution Engine | Accepted | RFC-201 | BD-05; OWN-12; Q1–Q17; `3.2.PL-17`; `3.6.PL-20`; `3.4.PL-08`; `3.6.PL-07`; `3.6.PL-11`; `3.6.UR-07`; `3.7.PL-06`; `3.7.PL-12` | 01, 02, 03, 04, 05, 06, 07 |
 | [ADR-022](./ADR-022-direct-postgres-driver-over-backstage-database-manager.md) | `direct-postgres-driver-over-backstage-database-manager` | 05 Context, Memory & RAG | Accepted | None (direct decision) | SD-02 (persistence driver & role-isolation dimension) | 02, 04, 05, 06, 07 |
 | [ADR-023](./ADR-023-backstage-prompt-context-plugin-vs-capability-tools.md) | `backstage-prompt-context-plugin-vs-capability-tools` | 06 Backstage Control Plane | Accepted | None (direct decision) | ADR-007; ADR-015; ADR-020 | 02, 03, 04, 05, 06 |
+| [ADR-024](./ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md) | `token-broker-wire-grant-semantics-and-secret-envelope-isolation` | 04 Tool & Capability Registry | Accepted | None (direct decision) | ADR-015; ADR-021 | 02, 04, 07 |
+| [ADR-025](./ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md) | `protocol-generic-provider-instance-registry-and-oauth2-dialects` | 04 Tool & Capability Registry | Accepted | None (direct decision) | ADR-015; ADR-021; ADR-024 | 02, 04, 06, 07 |
+| [ADR-026](./ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md) | `pluggable-enterprise-token-brokers-v1-roster-and-service-seeding` | 04 Tool & Capability Registry | Accepted | None (direct decision) | ADR-015; ADR-021; ADR-025 | 02, 04, 05, 06, 07 |
 
 ## What Belongs in an ADR
 

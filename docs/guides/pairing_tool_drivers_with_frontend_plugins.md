@@ -1,0 +1,14 @@
+## Use Cases for a Tool Integration Adding Backstage UI Widgets
+
+Most tool integrations only need a headless, framework-agnostic worker driver package (`@ai-crew-suite/driver-*`) running inside `execution-worker`.
+
+However, a tool vendor or internal platform team can optionally pair their worker driver with a **companion Backstage frontend plugin** when they want to enrich the developer UI in Backstage. Companion UI widgets are strictly limited to **non-secret presentation, onboarding, and workflow triggering**—raw API keys, `clientSecret`s, and vault path bindings never enter the Backstage UI (`ADR-015`, `ADR-021`, `ADR-026`).
+
+**Use cases for adding companion Backstage UI widgets:**
+
+- **Rich Staged-Approval Previews (`stage` → `commit`):** Instead of rendering raw JSON in the Run Inspector when a workflow pauses for human approval (`ADR-007`), a **Terraform** or **Kubernetes** integration can register a custom React preview card that renders a readable `terraform plan` resource diff or manifest diff before the user clicks Approve.
+- **Custom Connection / Workspace Onboarding:** A **Slack** or **Atlassian** integration can add a custom "Connect Workspace / Select Jira Site" card in Backstage's developer connection settings page to guide users through multi-tenant OAuth selection (without exposing `clientSecret` or vault bindings).
+- **Entity-Page Trigger Widgets:** A **PagerDuty** or **Sentry** Backstage plugin can render an alert card on a service's Catalog Entity Page with a *"Triage with AI Crew"* button that launches a workflow pre-populated with that incident ID.
+- **Specialized Artifact / Output Viewers:** A **Snyk** or **Trivy** security driver that offloads a large scan report to `ArtifactSink` can provide a custom Backstage viewer component to render filterable CVE tables instead of raw JSON blobs.
+- **Interactive Parameter & Resource Pickers (Workflow Launch Forms):** Instead of forcing developers to type raw IDs into plain text boxes when launching a workflow (like a Jira project key, GitHub repository/branch, AWS region, or Kubernetes namespace), a companion Backstage plugin can register custom schema form widgets that populate dropdowns dynamically using the user's Backstage session.
+- **Domain-Specific Clarification & Human-in-the-Loop Input Cards:** When an agent suspends mid-run with `CLARIFICATION_REQUIRED` (for example, *"Multiple matching Pull Requests or database snapshots were found—select which one to target"*), a companion UI component can render a visual selector card (showing PR status, author, and diff stats) rather than a generic text prompt.
