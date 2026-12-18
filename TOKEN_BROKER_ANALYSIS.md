@@ -749,7 +749,7 @@ Replace the legacy `CredentialExchangeAdapter` interface—and delete the always
 1. **Centralized Custody & Crypto in `TokenBrokerEngine` (`token-broker-runtime`):** `TokenBrokerEngine` owns all persistence, refresh-lease coordination, and envelope cryptography. During credential acquisition, the engine reads the encrypted record from `CredentialStore`, unwraps the DEK via `KeyProtectionProvider` (constructing the complete AAD context from connection metadata), passes the plaintext refresh token into `provider.refreshCredential(...)`, re-encrypts and persists any rotated refresh token via `compareAndSwapSecret` (incrementing `generation`), and returns a short-lived `SecretEnvelope` lease (`ADR-024`).
 2. **Stateless HTTP Providers (`token-broker-providers`):** `GitHubBrokerProvider` and `AtlassianBrokerProvider` remain pure, stateless OAuth HTTP adapters with zero database or KMS/DEK dependencies. Every provider enforces requested-vs.-granted scopes, binds `AbortSignal` timeouts on upstream `fetch()` calls, and strips secrets from all error paths.
 
-Resolved Decision for §4.3 #3: Protocol-Generic `ProviderInstanceRegistry`, v1 Enterprise Roster, and Service Seeding (`ADR-025`, `ADR-026`, `RFC-401`)
+### Resolved Decision for §4.3 #3: Protocol-Generic `ProviderInstanceRegistry`, v1 Enterprise Roster, and Service Seeding (`ADR-025`, `ADR-026`, `RFC-401`)
 
 This section consolidates all architectural decisions governing provider routing, enterprise vault/IdP extensibility, and service-credential seeding for the Token Broker refactor:
 
@@ -782,6 +782,19 @@ This section consolidates all architectural decisions governing provider routing
    - *(Deferred to post-v1 in `RELEASE-SCOPE.md`: `@ai-crew-suite/cli` `broker set-service-token --instance <id> --token-file <path>`.)*
 7. **Out-of-Scope Boundary — Temporal `PayloadCodec` (`REQ-210` / `W02-03`):**
    - Keep Temporal workflow/activity payload encryption (`DataConverter` combining a KMS-backed `PayloadCodec` with `DefaultFailureConverter({ encodeCommonAttributes: true })`) strictly inside `@ai-crew-suite/temporal-adapter`. Never overload `apps/token-broker` to act as a Temporal Codec Server or hold Temporal history keys.
+
+### Resolved Decision for §4.3 #4: Backstage-Hosted OAuth Consent Front Door & Broker Callback Exchange (`ADR-027`)
+
+Adopt the **4-Step Backstage-Hosted Front Door** (`Option A`) when running `apps/token-broker` (`kms-envelope-custody` mode), paired with **External IdP / Broker Consent** (`Option C`) in `external-broker` mode, keeping `apps/token-broker` strictly off public/corporate browser ingress:
+
+1. **Start (`GET /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` in `platform-backend`):**
+   - Authenticates caller `(tenantId, principalId)`, generates a cryptographically random single-use `state` nonce and PKCE `code_verifier` / `code_challenge`, persists a short-lived pending `oauth_consents` row via `PostgresOAuthConsentFlowStore` (binding `tenantId`, `principalId`, `providerInstanceId`, `requestedScopes`, `connectorRevision`, `expiresAt`, and optional validated `postConnectRedirectUri`), and returns the pinned HTTPS `authorizationUrl` (built by `OAuth2AuthorizationBuilder` in `token-broker-client`) as JSON so future CLI and ChatOps flows can reuse the same endpoint.
+2. **Callback (`GET /api/ai-crew-suite/connections/oauth/callback` in `platform-backend`):**
+   - Atomically consumes the single-use `state` nonce in `oauth_consents`, verifies expiration and `(tenantId, principalId)` binding (asserting session cookie match when present while remaining resilient to `SameSite=Strict` cross-site redirect cookie drops), scrubs `code` and `state` query parameters from all HTTP logs (`ADR-008`), and forwards `{ tenantId, principalId, providerInstanceId, consentId, authorizationCode, codeVerifier, redirectUri, expectedProviderAccountId? }` over workload-authenticated transport to `POST /internal/v1/oauth/exchange-callback`.
+3. **Broker Custody Exchange (`POST /internal/v1/oauth/exchange-callback` in `apps/token-broker`):**
+   - Independently queries `oauth_consents` (via `token_broker`'s `SELECT` grant) to verify `tenantId`, `principalId`, `providerInstanceId`, and unexpired status; exchanges `authorizationCode` using its broker-only `clientSecret`; enforces requested-vs.-granted scopes; resolves `providerAccountId` and enforces `ACCOUNT_MATCH_ON_RECONNECT` (`REQ-417`); encrypts and upserts `connections` and `credential_payloads` (incrementing `generation` in place on reconnect per `ADR-021`); and returns **only non-secret connection metadata** (`connectionId`, `status`, `providerAccountId`, `generation`, `grantedScopes`).
+4. **`external-broker` Mode (`Option C`):**
+   - When `external-broker` mode is active, `apps/token-broker` is not deployed. `platform-backend`'s `/oauth/start` directs the user to an operator-configured external consent URL or returns an explicit `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE` response, while `/connections/lookup` and `/connections/verify-reauth` operate identically via `@ai-crew-suite/token-broker-client`.
 
 ### 4.4 `eslint-plugin-boundaries` plan
 
