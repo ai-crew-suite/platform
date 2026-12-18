@@ -155,7 +155,7 @@ It then calls exactly one injected `CredentialExchangeAdapter.exchange()`.
 
 Critical gaps:
 
-- There is no adapter registry. The engine receives one adapter and never verifies `exchangeAdapter.providerId` against the intent's provider instance.
+- There is no provider-instance registry. The engine receives one adapter and has no catalog mapping for `providerInstanceId`, `providerType`, or the frozen OAuth2 dialect.
 - The legacy GitHub and Atlassian adapter classes implement this `exchange()` method by always denying with `standing_not_permitted`; the target architecture replaces them with provider-instance configuration on the protocol-generic OAuth2 provider.
 - The engine does not use `readSecret`, `compareAndSwapSecret`, `KeyProtectionProvider`, a plaintext provider access token, or a refresh-token rotation result.
 - `LocalNodeCryptoKeyProvider` is never injected into the engine.
@@ -393,6 +393,8 @@ Allowed:
 - concurrency fencing and refresh rotation.
 
 Only `apps/token-broker` should compose these packages for built-in custody.
+The runtime package must not import `express` or `pg`; HTTP transport and
+PostgreSQL wiring stay exclusively in `apps/token-broker`.
 
 #### `apps/token-broker`
 
@@ -518,22 +520,23 @@ The current repository does not yet enforce this. `external-broker` is only a `C
 - refresh-token rotation requirements;
 - revocation support.
 
-Keeping them in `adapters.ts` obscures these differences, makes test coverage provider-agnostic, and places OAuth grant handling beside a local pin store.
+Keeping the implementations in `adapters.ts` obscures these differences, makes test coverage provider-agnostic, and places OAuth grant handling beside a local pin store. Under ADR-025, the target represents these differences as declarative dialect configuration and dedicated conformance suites; it does not create GitHub or Atlassian `BrokerCredentialProvider` classes or vendor `providerType` values.
 
 ### 3.2 Recommended contract shape
 
-Avoid one interface that mixes public browser flow helpers and secret-bearing custody operations. Use two explicit interfaces.
+Keep public browser-flow helpers separate from secret-bearing broker operations,
+and keep provider dispatch protocol-generic. GitHub and Atlassian do not implement
+`BrokerCredentialProvider` subclasses.
 
 ```ts
-interface OAuthAuthorizationProvider {
-  readonly providerId: string;
+interface OAuth2AuthorizationBuilder {
   buildAuthorizationUrl(input: OAuthAuthorizationRequest): URL;
   parseCallback(input: OAuthCallbackRequest): OAuthCallback;
   validateRequestedScopes(scopes: readonly string[]): void;
 }
 
 interface BrokerCredentialProvider {
-  readonly providerId: string;
+  readonly providerType: 'oauth2' | 'client-credentials' | 'custom';
 
   resolveServiceCredential?(
     input: ServiceCredentialRequest,
@@ -565,28 +568,36 @@ interface BrokerCredentialProvider {
 
 `ProviderGrant` contains access token, optional refresh token, account ID, expiry, and granted scopes and is restricted to broker-only imports. It must not be exported from `token-broker-client`.
 
+`OAuth2BrokerProvider` implements `BrokerCredentialProvider` with
+`providerType: 'oauth2'` and selects the effective dialect from the frozen
+provider-instance catalog. Vendor directories supply dialect presets and
+conformance fixtures; they do not define provider instances or vendor protocol
+classes.
+
 The existing `CredentialExchangeAdapter` should either:
 
 - be replaced with `BrokerCredentialProvider`, or
 - become a broker-only interface with the methods above.
 
-Do not keep an `exchange()` implementation whose only purpose is TypeScript compatibility while the real OAuth methods remain outside the interface. That is the primary reason the current GitHub / Atlassian classes are “implemented” but not usable by `TokenBrokerEngine`.
+Do not keep an `exchange()` implementation whose only purpose is TypeScript compatibility while the real OAuth methods remain outside the interface.
 
 ### 3.3 Provider registry
 
-Use a keyed registry rather than a switch:
+Use a keyed provider-instance registry and one protocol-generic OAuth2 provider rather than a switch or vendor-specific provider classes:
 
 ```ts
-const providers = new ProviderRegistry<BrokerCredentialProvider>()
-  .register(new GitHubBrokerProvider(config.github))
-  .register(new AtlassianBrokerProvider(config.atlassian));
+const providers = new ProviderRegistry<BrokerCredentialProvider>();
+providers.register(new OAuth2BrokerProvider(config.oauth2));
+
+const instance = providerInstances.resolve('github-cloud');
+providers.resolve(instance.providerType); // 'oauth2'
 ```
 
 The engine should:
 
 1. extract the provider instance mapping from a trusted deployment catalog;
-2. resolve an adapter by that mapping;
-3. assert adapter `providerId`/instance identity;
+2. resolve the protocol `providerType` from that mapping;
+3. pass the frozen `OAuth2DialectConfig` and instance endpoints to `OAuth2BrokerProvider`;
 4. pass custody services and abort signal;
 5. reject unknown / disabled providers.
 
@@ -604,6 +615,12 @@ packages/token-broker-client/
     protocol.ts
     oauth/
       authorization-builder.ts
+    external/
+      oidc-rfc8693-client.ts
+      vault-kv-resolver.ts
+      aws-secrets-manager-resolver.ts
+      gcp-secret-manager-resolver.ts
+      azure-key-vault-secrets-resolver.ts
     __tests__/
       http-token-broker-client.test.ts
       connection-lookup-client.test.ts
@@ -611,6 +628,12 @@ packages/token-broker-client/
       oauth-callback-exchange-client.test.ts
       oauth/
         authorization-builder.test.ts
+      external/
+        oidc-rfc8693-client.test.ts
+        vault-kv-resolver.test.ts
+        aws-secrets-manager-resolver.test.ts
+        gcp-secret-manager-resolver.test.ts
+        azure-key-vault-secrets-resolver.test.ts
 
 packages/token-broker-runtime/
   src/
@@ -622,12 +645,20 @@ packages/token-broker-runtime/
     key-protection/
       contracts.ts
       local-node-crypto-key-provider.ts
+      vault-transit-key-provider.ts
+      aws-kms-key-provider.ts
+      gcp-kms-key-provider.ts
+      azure-key-vault-key-provider.ts
     __tests__/
       engine.test.ts
       provider-registry.test.ts
       refresh-coordinator.test.ts
       key-protection/
         local-node-crypto-key-provider.test.ts
+        vault-transit-key-provider.test.ts
+        aws-kms-key-provider.test.ts
+        gcp-kms-key-provider.test.ts
+        azure-key-vault-key-provider.test.ts
 
 packages/token-broker-providers/
   src/
@@ -636,10 +667,12 @@ packages/token-broker-providers/
       broker-provider.ts
     github/
       index.ts
-      broker-provider.ts
+      dialect-preset.ts
+      conformance-fixtures.ts
     atlassian/
       index.ts
-      broker-provider.ts
+      dialect-preset.ts
+      conformance-fixtures.ts
     __tests__/
       oauth2/
       github/
@@ -651,15 +684,21 @@ apps/token-broker/
   migrations/
 ```
 
-The single `@ai-crew-suite/token-broker-providers` package owns protocol-generic
-OAuth2 behavior plus the GitHub and Atlassian protocol adaptations. Browser-safe
-authorization construction remains in `token-broker-client`; secret-bearing
-exchange behavior remains broker-only. Custody-specific PostgreSQL storage and
-DDL belong to `apps/token-broker`, not `storage-postgres`.
+The single `@ai-crew-suite/token-broker-providers` package owns the configurable
+`OAuth2BrokerProvider` and protocol-generic OAuth2 behavior. `github/` is a
+declarative preset module for `'json-basic-auth'` plus dedicated endpoint and
+response conformance tests. `atlassian/` is a declarative preset module for
+`'rotating-refresh-discovery'` plus dedicated endpoint and response conformance
+tests. Neither directory defines a separate provider class or vendor
+`providerType`; both are layered onto `OAuth2BrokerProvider`
+(`providerType: 'oauth2'`). Browser-safe authorization construction remains in
+`token-broker-client`; secret-bearing exchange behavior remains broker-only.
+Custody-specific PostgreSQL storage and DDL belong to `apps/token-broker`, not
+`storage-postgres`.
 
 ### 3.5 Dedicated provider test suites
 
-Per provider, cover:
+For each dialect preset and vendor conformance module, cover:
 
 - exact authorize URL, redirect URI, PKCE, and scope encoding;
 - authorization-code request body and headers;
@@ -686,22 +725,33 @@ workflow-core
   |
   +-- token-broker-client
   |     public RPC, SecretEnvelope rehydration, OAuth authorization helpers
-  |     extension interfaces; no custody, provider, pg, or node:crypto dependency
+  |     external-broker ports and Tier 1 v1 external client adapters
+  |     (OIDC/RFC 8693, Vault/OpenBao, AWS, GCP, Azure);
+  |     src/external/ owns oidc-rfc8693, vault-kv, aws-secrets-manager,
+  |     gcp-secret-manager, and azure-keyvault-secrets
+  |     extension interfaces; no custody, pg, runtime, or node:crypto dependency
   |
   +-- token-broker-runtime
-  |     BrokerCredentialProvider contracts, TokenBrokerEngine, refresh/crypto ports
+  |     framework-agnostic composition factory, BrokerCredentialProvider contracts,
+  |     TokenBrokerEngine, refresh/crypto ports, and KeyProtectionProvider
+  |     adapters (local-node, Vault/OpenBao Transit, AWS KMS, GCP KMS,
+  |     Azure Key Vault); src/key-protection/ owns the five v1 implementations
   |
   +-- token-broker-providers
-        oauth2/, github/, atlassian/
-        stateless protocol adapters; used only by apps/token-broker
+        oauth2/ (single configurable OAuth2BrokerProvider)
+        github/ (json-basic-auth preset + conformance suite)
+        atlassian/ (rotating-refresh-discovery preset + conformance suite)
+        used only by apps/token-broker
 
 platform-backend --tokenBrokerClientExtensionPoint--> token-broker-client
 execution-worker --createExecutionWorker({ tokenBroker })--> token-broker-client
 
 apps/token-broker
-  |--createTokenBrokerApp({ keyProvider })--> token-broker-runtime
+  |--createTokenBrokerApp({ store, keyProvider, providers, instanceRegistry,
+  |   custodyMode, auditSink })--> token-broker-runtime
   |--composes-------------------------------> token-broker-providers
-  |--owns credential-store.ts + custody-only migrations
+  |--owns Express HTTP transport, workload/admin auth, credential-store.ts,
+  |   PostgreSQL persistence, and custody-only migrations
   `--uses public inTenantTransaction from storage-postgres
 
 capability-adapter -> token-broker-client + workflow-core
@@ -715,6 +765,15 @@ seams. `apps/token-broker` is the composition root for
 `PostgresCredentialStore` and custody-only SQL rather than exposing a
 `@ai-crew-suite/storage-postgres/broker` subpath. It may use the public
 `inTenantTransaction` helper from `@ai-crew-suite/storage-postgres`.
+
+`createTokenBrokerApp({ store, keyProvider, providers, instanceRegistry,
+custodyMode, auditSink })` is a framework-agnostic runtime composition factory
+exported from `@ai-crew-suite/token-broker-runtime`. It accepts injected
+domain-facing ports and returns the runtime composition; it imports neither
+`express` nor `pg`. `apps/token-broker` is the only application/deployment
+layer: it wraps that runtime factory with Express HTTP routes and transport,
+workload and administrative authentication, PostgreSQL-backed `store`
+wiring, and custody-only migrations.
 
 `capability-adapter` owns capability registry, gateway, policy, egress, and
 safe driver concerns. It consumes the client-side `TokenBroker` surface but
@@ -735,9 +794,9 @@ for `kind: 'http'` drivers.
 | `packages/capability-adapter/src/broker/local-node-crypto-key-provider.ts` | Move to `packages/token-broker-runtime/src/key-protection/local-node-crypto-key-provider.ts`. |
 | `packages/capability-adapter/src/broker/adapters.ts` common types/pin logic | Split shared grant/flow contracts into broker runtime or `workflow-core` only where portable. Delete `OAuthRevisionPinStore` as a production option or harden it and confine it to tests/local-only composition. |
 | Protocol-generic OAuth provider logic | Implement `OAuth2BrokerProvider` and dialect handling in `packages/token-broker-providers/src/oauth2/`. |
-| `packages/capability-adapter/src/broker/adapters.ts` GitHub behavior | Move secret-bearing methods to `packages/token-broker-providers/src/github/`; move only authorization construction into the protocol-generic `OAuth2AuthorizationBuilder` under `packages/token-broker-client/src/oauth/`. |
-| `packages/capability-adapter/src/broker/adapters.ts` Atlassian behavior | Move secret-bearing methods to `packages/token-broker-providers/src/atlassian/`; keep authorization construction in the same client-side builder. |
-| `packages/capability-adapter/src/broker/__tests__/oauth-adapters.test.ts` | Split into dedicated `oauth2/`, `github/`, and `atlassian/` provider suites plus a runtime flow-pin suite. |
+| `packages/capability-adapter/src/broker/adapters.ts` GitHub behavior | Remove legacy vendor methods. Add `packages/token-broker-providers/src/github/dialect-preset.ts` as the `'json-basic-auth'` configuration module and `src/github/__tests__/` as its dedicated endpoint/response conformance suite, consumed by the single `OAuth2BrokerProvider`. |
+| `packages/capability-adapter/src/broker/adapters.ts` Atlassian behavior | Remove legacy vendor methods. Add `packages/token-broker-providers/src/atlassian/dialect-preset.ts` as the `'rotating-refresh-discovery'` configuration module and `src/atlassian/__tests__/` as its dedicated endpoint/response conformance suite, consumed by the single `OAuth2BrokerProvider`. |
+| `packages/capability-adapter/src/broker/__tests__/oauth-adapters.test.ts` | Replace legacy vendor classes with shared OAuth2 contract tests plus dedicated `github/` and `atlassian/` conformance suites and a runtime flow-pin suite. |
 | `apps/token-broker/src/main.ts` | Keep as HTTP server composition, but split into `http/app.ts`, `routes/*.ts`, `auth/workload.ts`, and `composition.ts` if route growth continues. Do not move provider secret code into the generic route layer. |
 | `apps/token-broker/src/start.ts` | Rename/decompose to `local-start.ts` after production composition supports selected custody/provider adapters. Local start should remain explicitly development-only. |
 | `packages/storage-postgres/src/broker.ts` | Move `PostgresCredentialStore` into `apps/token-broker/src/credential-store.ts`, using `@ai-crew-suite/storage-postgres`'s public `inTenantTransaction` helper. Remove the `./broker` subpath export from `packages/storage-postgres/package.json`. |
@@ -782,11 +841,22 @@ linked decisions rather than reopen them during package extraction.
    `authProtocol: 'custom'` plus a broker-side `dialectId`. V1's Tier 1 roster
    is standard OIDC/RFC 8693 token exchange; Vault/OpenBao; AWS, GCP, and Azure
    KMS/Secret Managers; and built-in local development/single-instance
-   custody. It keeps the open extension seams:
+   custody. The complete v1 roster is:
+   (a) `oidc-rfc8693` for Keycloak, Microsoft Entra ID, Okta, Ping Identity,
+   and Authentik; (b) `vault-kv` plus `vault-transit` for HashiCorp Vault and
+   OpenBao KV v2, dynamic secrets, and Transit; (c) `aws-secrets-manager` and
+   `aws-kms`; (d) `gcp-secret-manager` and `gcp-kms`; (e)
+   `azure-keyvault-secrets` and `azure-keyvault`; and (f) `local-node` custody.
+   It keeps the open extension seams:
    `tokenBrokerClientExtensionPoint`,
    `createExecutionWorker({ tokenBroker })`, and
-   `createTokenBrokerApp({ keyProvider })`. Service credentials use one
-   `upsertServiceCredential()` path behind `TOKEN_BROKER_SEED_FILE` and
+   `createTokenBrokerApp({ store, keyProvider, providers, instanceRegistry,
+   custodyMode, auditSink })`. The runtime factory is framework-agnostic:
+   it composes the injected `store`, `keyProvider`, `providers`,
+   `instanceRegistry`, `custodyMode`, and `auditSink` without importing
+   `express` or `pg`. `apps/token-broker` wraps this runtime with Express HTTP
+   transport, workload/admin authentication, and PostgreSQL persistence.
+   Service credentials use one `upsertServiceCredential()` path behind `TOKEN_BROKER_SEED_FILE` and
    `POST /internal/v1/admin/credentials/service`; the CLI convenience command
    remains deferred by
    [DF-32](docs/requirements/RELEASE-SCOPE.md).
@@ -842,6 +912,12 @@ Allowed edges:
 - `token-broker-provider` -> `token-broker-runtime` public contracts +
   `workflow-core`;
 - `token-broker-runtime` -> `workflow-core`;
+- `token-broker-client/src/external/**` may implement only the external
+  client ports and may use optional cloud SDK peer dependencies or lightweight
+  `fetch`;
+- `token-broker-runtime/src/key-protection/**` may implement only
+  `KeyProtectionProvider` custody adapters and may use optional cloud KMS SDK
+  peer dependencies;
 - `broker-root` -> `token-broker-client` only for shared public types if
   necessary, `token-broker-runtime`, `token-broker-provider`, and the public
   `storage-postgres` entrypoint.
@@ -854,6 +930,15 @@ Explicitly disallow:
   `token-broker-provider`;
 - `token-broker-client` -> `pg`, KEK primitives from `node:crypto`,
   `token-broker-runtime`, `token-broker-provider`, or `apps/token-broker`;
+- `token-broker-client` external adapters -> broker runtime/provider packages,
+  database custody, or `node:crypto` KEK primitives;
+- `token-broker-runtime` KMS adapters -> Express transport, PostgreSQL, or
+  `apps/token-broker` route modules;
+- `token-broker-runtime` -> `express`, `pg`, or any HTTP-server/database
+  implementation package. `store`, `keyProvider`, `providers`,
+  `instanceRegistry`, `custodyMode`, and `auditSink` are injected ports/values;
+  PostgreSQL and Express wiring belongs exclusively to `broker-root`
+  (`apps/token-broker`);
 - any package outside `broker-root` -> `apps/token-broker/**`, including
   `credential-store.ts`, `migrations/`, composition, and route modules;
 - `apps/token-broker` custody code -> any legacy
@@ -872,8 +957,18 @@ Add corresponding forbidden rules:
 3. `token-broker-client` cannot import `pg`, `node:crypto` KEK primitives,
    `token-broker-runtime`, `token-broker-providers`, or any path below
    `apps/token-broker`.
-4. `token-broker-runtime` cannot import `capability-adapter`,
-   `platform-backend`, `execution-worker`, or `apps/token-broker`.
+   Its `src/external/**` directory is limited to `ExternalSecretResolver`,
+   `TokenBroker`, and transport implementations; it cannot import custody
+   stores or runtime KMS adapters.
+4. `token-broker-runtime` cannot import `express`, `pg`,
+   `capability-adapter`, `platform-backend`, `execution-worker`, or
+   `apps/token-broker`. The runtime factory may compose only injected
+   `store`, `keyProvider`, `providers`, `instanceRegistry`, `custodyMode`,
+   and `auditSink` dependencies. HTTP server wiring and database wiring are
+   exclusively implemented by `apps/token-broker`. Its
+   `src/key-protection/**` directory may contain only `local-node`,
+   `vault-transit`, `aws-kms`, `gcp-kms`, and `azure-keyvault` adapters
+   behind the `KeyProtectionProvider` port.
 5. Nothing outside `apps/token-broker` may import `apps/token-broker/**`;
    specifically protect `credential-store.ts`, `migrations/`, composition,
    and route-private modules.
@@ -924,8 +1019,11 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `POST /internal/v1/oauth/exchange-callback`
   ([ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md)).
 - [ ] Expose external-broker/extension interfaces: `TokenBroker`,
-  `ExternalSecretResolver`, `tokenBrokerClientExtensionPoint`, and the
-  `createExecutionWorker({ tokenBroker })` contract.
+  `ExternalSecretResolver`, and the `aiCrewSuite.tokenBroker.externalProvider`
+  configuration parser. Expose `tokenBrokerClientExtensionPoint` on
+  `platform-backend` and the `createExecutionWorker({ tokenBroker })`
+  contract on `execution-worker`; these seams must allow external adapters to
+  plug in without changing caller code.
 - [ ] Validate URLs and response DTOs, disable redirects, merge timeout/
   caller abort signals, and preserve structured denial/access-loss results.
 - [ ] Enforce in `capability-adapter`: `SecretEnvelope` only for
@@ -941,21 +1039,40 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md).
 - [ ] Move `TokenBrokerEngine` into `token-broker-runtime`.
 - [ ] Add a two-layer, validated, startup-frozen `ProviderInstanceRegistry`.
-- [ ] Expose the `createTokenBrokerApp({ keyProvider, ... })` KMS composition
-  seam from [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md).
+- [ ] Expose `createTokenBrokerApp({ store, keyProvider, providers,
+  instanceRegistry, custodyMode, auditSink })` as the framework-agnostic
+  runtime composition factory in `@ai-crew-suite/token-broker-runtime`,
+  with no `express` or `pg` imports, from
+  [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md).
+- [ ] Keep `apps/token-broker` as the composition wrapper for the runtime
+  factory: it owns Express HTTP transport and routes, workload/admin
+  authentication, PostgreSQL-backed `store` wiring, and custody-only
+  migrations. Do not move those concerns into the runtime package.
 - [ ] Fix the `held` refresh-lease result so work cannot continue concurrently
   while another holder owns the current generation.
 - [ ] Complete `readSecret` -> decrypt -> provider refresh -> encrypt ->
   `compareAndSwapSecret` -> audit -> short-lived lease end to end, with account
   mismatch, access-loss, generation fencing, and complete failure mapping.
+- [ ] Implement all five v1 `KeyProtectionProvider` adapters under
+  `packages/token-broker-runtime/src/key-protection/`:
+  `local-node-crypto-key-provider.ts` (`local-node`),
+  `vault-transit-key-provider.ts` (`vault-transit`; HashiCorp Vault and
+  OpenBao Transit REST), `aws-kms-key-provider.ts` (`aws-kms`),
+  `gcp-kms-key-provider.ts` (`gcp-kms`), and
+  `azure-key-vault-key-provider.ts` (`azure-keyvault`). Cloud KMS SDKs remain
+  optional peer dependencies, with dedicated unit tests for every adapter.
 
 #### Phase 3: Consolidate `token-broker-providers`
 
 - [ ] Create the single `@ai-crew-suite/token-broker-providers` package with
-  `src/oauth2/`, `src/github/`, and `src/atlassian/`.
+  `src/oauth2/`; add `src/github/` and `src/atlassian/` only as declarative
+  dialect preset modules and dedicated conformance suites.
 - [ ] Implement `OAuth2BrokerProvider` with the four named presets and explicit
   dialect overrides, including `authProtocol: 'custom'` + `dialectId`.
-- [ ] Keep each provider stateless and free of database/KMS custody.
+- [ ] Configure GitHub instances with `'json-basic-auth'` and Atlassian instances
+  with `'rotating-refresh-discovery'`; all instances dispatch with
+  `providerType: 'oauth2'`, never vendor-specific provider types.
+- [ ] Keep the OAuth2 provider stateless and free of database/KMS custody.
 - [ ] Add dedicated `oauth2/`, `github/`, and `atlassian/` tests for request
   shapes, scope enforcement, refresh rotation, account discovery, error
   redaction, revocation, timeout/abort, and injected clocks.
@@ -980,6 +1097,14 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Add explicit `CustodyMode` startup validation across all three
   runtimes; fail closed for broker boot under `external-broker` and for
   `ephemeral` in production.
+- [ ] Wire `TOKEN_BROKER_KEY_PROVIDER`
+  (`local-node | vault-transit | aws-kms | gcp-kms | azure-keyvault`) and the
+  provider key IDs in `apps/token-broker` startup configuration. Keep this
+  configuration strictly isolated from `platform-backend` and
+  `execution-worker`; fail closed if `local-node` is selected while
+  `regulatedMode: true`.
+- [ ] Document and test the automated KEK rotation/rewrap runbook:
+  authenticated `POST /internal/v1/admin/credentials/rewrap`.
 - [ ] Add real local-development composition and SQL/RLS integration tests
   for encrypted read/refresh/rotation/rewrap and revoke semantics.
 
@@ -1002,8 +1127,10 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 
 #### Phase 6: Verify external-broker compatibility
 
-- [ ] Prove `external-broker` mode omits `apps/token-broker`, its custody
-  migrations, local KMS provider, and `PostgresCredentialStore`.
+- [ ] Build the fake external-broker conformance harness and prove
+  `external-broker` mode omits `apps/token-broker`, its custody migrations,
+  local KMS provider, `KeyProtectionProvider` initialization, and
+  `PostgresCredentialStore`.
 - [ ] Run the client conformance suite through the same public seam against
   built-in and external implementations.
 - [ ] Verify standard OIDC/RFC 8693 token exchange, Vault/OpenBao KV v2 and
@@ -1025,10 +1152,40 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Run focused package tests, repository typecheck, lint,
   dependency-cruiser, route integration tests, and `git diff --check`.
 
+#### Phase 8: Implement Tier 1 external-broker client adapters
+
+- [ ] Implement the five v1 `external-broker` client adapters under
+  `packages/token-broker-client/src/external/`, used when
+  `aiCrewSuite.tokenBroker.mode: 'external-broker'` and `apps/token-broker`
+  is omitted:
+  - `oidc-rfc8693-client.ts` (`oidc-rfc8693`) for standard OAuth 2.0 / RFC
+    8693 Token Exchange and Client Credentials covering Keycloak,
+    Microsoft Entra ID, Okta, Ping Identity, and Authentik;
+  - `vault-kv-resolver.ts` (`vault-kv`) for HashiCorp Vault and OpenBao KV v2
+    and dynamic secrets;
+  - `aws-secrets-manager-resolver.ts` (`aws-secrets-manager`) for AWS Secrets
+    Manager resolution via AWS workload identity;
+  - `gcp-secret-manager-resolver.ts` (`gcp-secret-manager`) for Google Cloud
+    Secret Manager resolution via GCP workload identity;
+  - `azure-key-vault-secrets-resolver.ts` (`azure-keyvault-secrets`) for Azure
+    Key Vault Secrets resolution via Azure Managed Identity.
+- [ ] Keep cloud vendor SDKs as optional peer dependencies on
+  `@ai-crew-suite/token-broker-client`; use lightweight `fetch` for
+  OIDC/RFC 8693 and Vault/OpenBao REST adapters.
+- [ ] Wire `aiCrewSuite.tokenBroker.externalProvider` selection in
+  `platform-backend` and `execution-worker`, while allowing operator overrides
+  through `tokenBrokerClientExtensionPoint` and
+  `createExecutionWorker({ tokenBroker })`.
+- [ ] Run the Phase 6 client conformance suite and provider-specific unit/mock
+  tests against all five external client adapters.
+- [ ] Update `packages/token-broker-client/README.md` with supported modes,
+  provider IDs, configuration, workload identity assumptions, and extension
+  seam examples.
+
 ## 5. Highest-Priority Refactoring and Security Findings
 
 1. **The token-exchange path is dead in production.** No caller uses the HTTP client and the local app's adapter always fails.
-2. **GitHub/Atlassian “adapters” do not implement the engine's actual operation.** They exchange secrets in separate, uncalled methods and deny the method the engine invokes.
+2. **Legacy GitHub/Atlassian classes do not implement the engine's actual operation.** They exchange secrets in separate, uncalled methods and deny the method the engine invokes. ADR-025 removes these classes and routes both targets through `OAuth2BrokerProvider(providerType: 'oauth2')`.
 3. **No code decrypts or refreshes a persisted credential.** Storage and crypto primitives exist, but orchestration is absent.
 4. **The refresh lease does not currently prevent work while a lease is held.**
 5. **The client cannot reconstruct a usable `SecretEnvelope` from broker JSON.** Resolve the transport model before extraction.
@@ -1048,17 +1205,22 @@ Proceed with both hypotheses, but do not perform a mechanical “move all OAuth 
 - client-safe authorize / protocol / state-reference logic belongs in a new `token-broker-client`;
 - broker-only lifecycle execution and `TokenBrokerEngine` belong in
   `token-broker-runtime`;
-- stateless OAuth2 and provider protocol adapters belong in the single
-  `@ai-crew-suite/token-broker-providers` package, organized under `oauth2/`,
-  `github/`, and `atlassian/`;
+- the single configurable `OAuth2BrokerProvider` belongs in
+  `@ai-crew-suite/token-broker-providers/src/oauth2/`; `github/` and
+  `atlassian/` belong as declarative dialect preset modules plus dedicated
+  conformance suites, not as separate protocol provider classes;
 - custody-specific PostgreSQL storage and migrations belong directly in
   `apps/token-broker`, which composes runtime/providers through
-  `createTokenBrokerApp({ keyProvider })`;
+  `createTokenBrokerApp({ store, keyProvider, providers, instanceRegistry,
+  custodyMode, auditSink })`; the runtime factory is framework-agnostic and
+  imports neither Express nor PostgreSQL, while the app owns HTTP transport,
+  workload/admin authentication, and database wiring;
 - external broker mode uses the same client contracts and replaces the remote implementation;
 - `platform-backend` owns authenticated consent UI / routes but never owns provider grants;
 - `execution-worker` owns neither OAuth secrets nor persistence and acquires only the short-lived, destination-bound capability needed for an attempt;
-- GitHub and Atlassian are protocol subdirectories behind one uniform broker
-  interface and package, while public authorization construction remains in
-  `OAuth2AuthorizationBuilder` on the client side.
+- GitHub and Atlassian are declarative preset modules behind one uniform
+  `OAuth2BrokerProvider`; GitHub uses `'json-basic-auth'`, Atlassian uses
+  `'rotating-refresh-discovery'`, and public authorization construction remains
+  in `OAuth2AuthorizationBuilder` on the client side.
 
 This preserves the ADR custody model and the useful current run / consent verification path while correcting the current package-boundary and implementation gaps.
