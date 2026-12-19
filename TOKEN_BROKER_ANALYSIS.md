@@ -1433,6 +1433,31 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 
 - [ ] Wire `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` to
   return JSON `{ authorizationUrl }` from the frozen catalog.
+- [ ] In `plugins/platform`, add a typed `PlatformClient.startOAuthConsent`
+  method for `providerInstanceId` and optional
+  `{ postConnectRedirectUri?: string }` options. The method shall call
+  `GET /api/ai-crew-suite/connections/:providerInstanceId/oauth/start`,
+  receive `{ authorizationUrl }` JSON, and navigate the browser to
+  `authorizationUrl`; it shall handle
+  `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE` gracefully when external-broker mode
+  provides no portal redirect instead of attempting an invalid navigation,
+  consistently with
+  [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md)
+  and
+  [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md).
+- [ ] Wire "Connect / Reconnect Account" actions from Backstage
+  `plugins/platform` in both the Connected Accounts view and
+  `AWAITING_REAUTH` run banners. The actions shall initiate or resume the
+  corresponding provider-instance OAuth connection through
+  `PlatformClient.startOAuthConsent`, preserve an optional validated
+  `postConnectRedirectUri` for the originating UI route, and provide a clear
+  external-broker-mode fallback for deployments that do not expose a
+  browser-consent portal.
+- [ ] Add frontend client and React component tests in `plugins/platform` for
+  `startOAuthConsent` request/response handling, browser navigation,
+  external-broker unsupported mode, Connected Accounts connect/reconnect
+  actions, and `AWAITING_REAUTH` run-banner reconnection; cover success,
+  invalid or absent authorization URLs, and the external-broker fallback.
 - [ ] Set `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on every
   response from both
   `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` and
