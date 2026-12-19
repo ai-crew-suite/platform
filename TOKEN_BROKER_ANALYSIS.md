@@ -1355,6 +1355,13 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 
 - [ ] Wire `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` to
   return JSON `{ authorizationUrl }` from the frozen catalog.
+- [ ] Set `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on every
+  response from both
+  `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` and
+  `/api/ai-crew-suite/connections/oauth/callback` to prevent browser history
+  and `Referer` header leakage of OAuth callback `code` and `state` query
+  parameters per
+  [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md).
 - [ ] For both
   `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` and
   `/api/ai-crew-suite/connections/oauth/callback`, permit
@@ -1376,6 +1383,11 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `SameSite=Strict` browser behavior, scrub `code` and `state` query
   parameters from all request logs, and forward bounded data to
   `OAuthCallbackExchangeClient`.
+- [ ] Conclude `/api/ai-crew-suite/connections/oauth/callback` with a `302` or
+  `303` redirect to a clean, parameter-free UI route, or to a validated
+  `postConnectRedirectUri` that does not forward `code` or `state`. Strip
+  sensitive callback parameters immediately from the browser URL bar and never
+  include them in the redirect `Location` URL.
 - [ ] Harden `/api/ai-crew-suite/connections/oauth/callback` against OAuth
   Mix-Up attacks per
   [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md)
@@ -1414,6 +1426,9 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   metadata.
 - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
   reconnect, and log-scrubbing tests.
+- [ ] Add route tests for both OAuth routes that assert
+  `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and (for callback
+  redirects) absence of `code` and `state` in the redirect `Location` URL.
 - [ ] Add negative callback route tests that prove cross-provider code replay
   is rejected: replay a `github-cloud` authorization code in a consent callback
   for `github-enterprise-prod` (and vice versa) and verify the callback fails
