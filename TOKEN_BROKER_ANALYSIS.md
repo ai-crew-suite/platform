@@ -800,7 +800,7 @@ for `kind: 'http'` drivers.
 | `apps/token-broker/src/main.ts` | Keep as HTTP server composition, but split into `http/app.ts`, `routes/*.ts`, `auth/workload.ts`, and `composition.ts` if route growth continues. Do not move provider secret code into the generic route layer. |
 | `apps/token-broker/src/start.ts` | Rename/decompose to `local-start.ts` after production composition supports selected custody/provider adapters. Local start should remain explicitly development-only. |
 | `packages/storage-postgres/src/broker.ts` | Move `PostgresCredentialStore` into `apps/token-broker/src/credential-store.ts`, using `@ai-crew-suite/storage-postgres`'s public `inTenantTransaction` helper. Remove the `./broker` subpath export from `packages/storage-postgres/package.json`. |
-| Broker-only custody SQL in `packages/storage-postgres/migrations/` | Move `credential_payloads`, `connector_generation_fences`, `credential_refresh_lease`, and `token_broker` role grants into `apps/token-broker/migrations/`; apply them only in `kms-envelope-custody` mode. |
+| Broker/custody migration split in `005_broker_custody.sql`, `007_w04_effects_and_approvals.sql`, and `008_broker_runtime_grants.sql` | Under [ADR-022](docs/adr/ADR-022-direct-postgres-driver-over-backstage-database-manager.md) and [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md), keep `connections`, `oauth_consents`, and all core `app_runtime` table privileges (`GRANT SELECT, INSERT, UPDATE ON public.runs, public.sessions, ... TO app_runtime`) in `packages/storage-postgres/migrations/` so a fresh `storage-postgres` database is complete for `external-broker` mode. Split `005_broker_custody.sql`, `007_w04_effects_and_approvals.sql`, and `008_broker_runtime_grants.sql` so only broker-custody DDL—`credential_payloads`, `connector_generation_fences`, `credential_refresh_lease`, and every `GRANT ... TO token_broker` custody statement—moves to `apps/token-broker/migrations/` and is applied exclusively in `kms-envelope-custody` mode. Verify both modes with a fresh-database migration test: external-broker migrations must succeed with core connections/consents and app-runtime grants present and no broker-custody tables or token-broker role grants; custody migrations must then add the custody tables and grants. |
 | `PostgresOAuthConsentFlowStore` in `src/w04.ts` | Keep in application persistence or move to a dedicated consent store file. Broker gets read-only methods or a separate read projection. |
 
 ### 4.3 Interface decisions that precede code moves
@@ -1271,10 +1271,25 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   the exact tenant, connection, and expected-generation scope; replay,
   stale-generation, or concurrent rewrites must not decrement, skip, or
   overwrite the fenced generation.
-- [ ] Move custody-only DDL for `credential_payloads`,
-  `connector_generation_fences`, `credential_refresh_lease`, and
-  `token_broker` grants into `apps/token-broker/migrations/`; remove the
-  `storage-postgres/broker` export.
+- [ ] Split `packages/storage-postgres/migrations/005_broker_custody.sql`,
+  `007_w04_effects_and_approvals.sql`, and
+  `008_broker_runtime_grants.sql` under
+  [ADR-022](docs/adr/ADR-022-direct-postgres-driver-over-backstage-database-manager.md)
+  and
+  [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md):
+  keep `connections`, `oauth_consents`, and all core `app_runtime` table
+  privileges (`GRANT SELECT, INSERT, UPDATE ON public.runs, public.sessions,
+  ... TO app_runtime`) in `packages/storage-postgres/migrations/`, so a fresh
+  `storage-postgres` database works cleanly in `external-broker` mode without
+  running broker migrations. Move only broker-custody DDL—
+  `credential_payloads`, `connector_generation_fences`,
+  `credential_refresh_lease`, and all `GRANT ... TO token_broker` custody
+  statements—into `apps/token-broker/migrations/`, applied exclusively in
+  `kms-envelope-custody` mode. Remove the `storage-postgres/broker` export.
+  Add a fresh-database migration test for both modes that proves external-broker
+  migration succeeds with core tables and app-runtime grants and no
+  broker-custody tables or token-broker role grants, while the custody migration
+  then adds exactly the custody tables and grants required by the broker.
 - [ ] Update the core `storage-postgres` OAuth consent persistence migration
   for ADR-027: replace any plaintext `oauth_consents.state`/callback nonce
   column with a 64-character lowercase SHA-256 `state_hash` column, add a
