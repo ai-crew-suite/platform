@@ -1336,6 +1336,21 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `SameSite=Strict` browser behavior, scrub `code` and `state` query
   parameters from all request logs, and forward bounded data to
   `OAuthCallbackExchangeClient`.
+- [ ] Harden `/api/ai-crew-suite/connections/oauth/callback` against OAuth
+  Mix-Up attacks per
+  [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md)
+  and
+  [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md):
+  bind the callback to the server-side `oauth_consents` row claimed by
+  `(tenantId, principalId, state)` and read `providerInstanceId` exclusively
+  from that claimed row's `providerInstanceId`; ignore or reject any
+  `providerInstanceId` callback query parameter rather than trusting it.
+  If the authorization server includes an RFC 9207 `iss` query parameter,
+  validate it against the exact pinned `issuer` configured on that consent's
+  `ProviderInstanceConfig`, or the exact origin of its `authorizationUrl`
+  when no `issuer` is configured; fail closed with `400 Bad Request` on an
+  issuer mismatch or malformed issuer value before
+  `OAuthCallbackExchangeClient` is called.
 - [ ] Consume `oauth_consents` single-use state with
   `UPDATE oauth_consents SET status = 'exchanging', consumed_at_utc = now()
   WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now()
@@ -1359,6 +1374,13 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   metadata.
 - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
   reconnect, and log-scrubbing tests.
+- [ ] Add negative callback route tests that prove cross-provider code replay
+  is rejected: replay a `github-cloud` authorization code in a consent callback
+  for `github-enterprise-prod` (and vice versa) and verify the callback fails
+  before `OAuthCallbackExchangeClient` is called. Also add negative route tests
+  for mismatched RFC 9207 `iss` callback parameters (including mismatches
+  against both a pinned `issuer` and an `authorizationUrl` origin) and prove
+  they return `400 Bad Request` before `OAuthCallbackExchangeClient` is called.
 - [ ] Add concurrent duplicate-callback integration tests that submit the same
   OAuth callback state twice (and include a prefetch/double-click race) and
   prove that only one authorization-code exchange is attempted, a concurrent
