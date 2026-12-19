@@ -1209,7 +1209,29 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Implement the shared `upsertServiceCredential()` path backing
   `TOKEN_BROKER_SEED_FILE` and
   `POST /internal/v1/admin/credentials/service`, including service-standing
-  validation, fresh DEK wrapping, atomic CAS, and audit.
+  validation, fresh DEK wrapping, atomic CAS, and audit. Under
+  [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md),
+  harden startup loading so both the seed manifest and every referenced
+  `secretFile` are checked with `fs.stat()` before use: each must satisfy
+  `stats.isFile()` and reject directories, FIFOs, sockets, and device nodes,
+  and the manifest must be at most 64 KiB while each `secretFile` must be at
+  most 16 KiB. Reject every inline plaintext secret field in JSON or YAML
+  seed entries; seed entries may supply secret material only through
+  `secretFile` or `envVar`. `envVar` resolution must fail closed when the
+  named variable is missing or undefined, and the implementation must catch
+  every manifest/file read, `stat`, JSON/YAML parse, and referenced-secret
+  exception and wrap it in a sanitized startup error containing only the
+  `providerInstanceId` and a stable error code—never raw file contents,
+  parser snippets or context, environment variable values, or other secret
+  material in startup logs.
+- [ ] Add `apps/token-broker` unit tests for
+  `TOKEN_BROKER_SEED_FILE` boot loading that prove malformed seed manifests,
+  oversized `secretFile` values, directories and other non-regular file
+  types, missing `envVar`s, and inline plaintext secret fields fail closed
+  before traffic is accepted. Assert that every failure message and startup
+  error is secret-free, including canary strings present in malformed JSON or
+  YAML, oversized or non-regular `secretFile` fixtures, and missing or
+  unset environment values.
 - [ ] Implement principal offboarding and right-to-erasure at
   `POST /internal/v1/admin/principals/:principalId/offboard` with break-glass
   admin authentication. The request is authenticated with an extracted
