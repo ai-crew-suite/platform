@@ -1013,6 +1013,11 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   real, non-serializing `SecretEnvelope` with `expiresAt: Date`
   ([ADR-024](docs/adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md)).
 - [ ] Move the backend connection-lookup and worker re-auth HTTP clients.
+- [ ] Add `ConnectionLookupClient.listConnections(request)` to
+  `packages/token-broker-client/src/connection-lookup-client.ts`, calling
+  `POST /internal/v1/connections/list` and validating the non-secret connection
+  summary DTO array (`connectionId`, `providerInstanceId`, `standing`,
+  `status`, `providerAccountId`, `grantedScopes`, `lastUsedAtUtc`) end to end.
 - [ ] Add the protocol-generic `OAuth2AuthorizationBuilder`
   ([ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md)).
 - [ ] Add `OAuthCallbackExchangeClient` for private
@@ -1211,6 +1216,13 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Move `PostgresCredentialStore` into
   `apps/token-broker/src/credential-store.ts`; consume only the public
   `inTenantTransaction` helper from `storage-postgres`.
+- [ ] Expose `POST /internal/v1/connections/list` on `apps/token-broker`,
+  backed by `PostgresCredentialStore.listBindingMetadata()` inside
+  `inTenantTransaction(tenantId, ...)`. Scope every lookup strictly to the
+  caller's `(tenantId, principalId)` and return only the non-secret connection
+  summaries (`connectionId`, `providerInstanceId`, `standing`, `status`,
+  `providerAccountId`, `grantedScopes`, `lastUsedAtUtc`), with zero secret
+  fields on the wire.
 - [ ] Implement the four `apps/token-broker` custody routes
   `/internal/v1/tokens/exchange`, `/internal/v1/connections/lookup`,
   `/internal/v1/connections/verify-reauth`, and
@@ -1431,6 +1443,17 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 
 #### Phase 5: Implement the OAuth consent front door
 
+- [ ] Expose `GET /api/ai-crew-suite/connections` on `plugins/platform-backend`,
+  authenticate the Backstage user session, and delegate to
+  `ConnectionLookupClient.listConnections()`; add `PlatformClient.listConnections()`
+  in `plugins/platform` and render the Connected Accounts view with standard
+  `@backstage/core-components` (`<Table />` and status indicators) rather than
+  third-party UI libraries. Add route and UI tests for the authenticated
+  end-to-end Connected Accounts list surface, aligned with
+  [ADR-021](docs/adr/ADR-021-operator-identity-and-workload-authentication.md),
+  [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md),
+  and
+  [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md).
 - [ ] Wire `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` to
   return JSON `{ authorizationUrl }` from the frozen catalog.
 - [ ] In `plugins/platform`, add a typed `PlatformClient.startOAuthConsent`
