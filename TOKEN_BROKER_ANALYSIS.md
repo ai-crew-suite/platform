@@ -1009,6 +1009,13 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 #### Phase 1: Extract and harden `token-broker-client`
 
 - [ ] Create `@ai-crew-suite/token-broker-client`.
+- [ ] Register `packages/token-broker-client` in the root `tsconfig.json`
+  `references` array and in downstream consumer `tsconfig.json` `references`
+  where applicable in `packages/capability-adapter`,
+  `plugins/platform-backend`, `apps/execution-worker`, and
+  `apps/token-broker`. Verify with `tsc -b` and Yarn/Turborepo that
+  `workflow-core -> token-broker-client` builds in deterministic dependency
+  order before the downstream consumers.
 - [ ] Move/harden `HttpTokenBrokerClient` and rehydrate the broker DTO into a
   real, non-serializing `SecretEnvelope` with `expiresAt: Date`
   ([ADR-024](docs/adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md)).
@@ -1069,6 +1076,13 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 
 #### Phase 2: Make `token-broker-runtime` operational
 
+- [ ] Register `packages/token-broker-runtime` in the root `tsconfig.json`
+  `references` array and in downstream consumer `tsconfig.json` `references`
+  where applicable in `packages/capability-adapter`,
+  `plugins/platform-backend`, `apps/execution-worker`, and
+  `apps/token-broker`. Verify with `tsc -b` and Yarn/Turborepo that
+  `workflow-core -> token-broker-client -> token-broker-runtime` builds in
+  deterministic dependency order before the downstream consumers.
 - [ ] Replace `CredentialExchangeAdapter.exchange()` with the
   `BrokerCredentialProvider` lifecycle contract from
   [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md).
@@ -1178,6 +1192,14 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Create the single `@ai-crew-suite/token-broker-providers` package with
   `src/oauth2/`; add `src/github/` and `src/atlassian/` only as declarative
   dialect preset modules and dedicated conformance suites.
+- [ ] Register `packages/token-broker-providers` in the root `tsconfig.json`
+  `references` array and in downstream consumer `tsconfig.json` `references`
+  where applicable in `packages/capability-adapter`,
+  `plugins/platform-backend`, `apps/execution-worker`, and
+  `apps/token-broker`. Verify with `tsc -b` and Yarn/Turborepo that
+  `workflow-core -> token-broker-client -> token-broker-runtime ->
+  token-broker-providers -> apps/* / plugins/*` builds in deterministic
+  dependency order.
 - [ ] Implement `OAuth2BrokerProvider` with the four named presets and explicit
   dialect overrides, including `authProtocol: 'custom'` + `dialectId`.
 - [ ] Require `OAuth2BrokerProvider` to fail closed for every configured
