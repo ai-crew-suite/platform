@@ -662,6 +662,21 @@ Subsystem 06 delivers the control-plane contracts in RELEASE-SCOPE §3.6: **3.6.
 - **Links:** REQ-014, REQ-017, ADR-001, ADR-021, RFC-201, 3.6.PL-01, 3.6.PL-18, 3.7.PL-11, [CONTRACT-STUB: 07-nfrs-security-observability]
 - **Notes:** OTel, logs, or best-effort stream events are not substitutes for durable audit records.
 
+### REQ-642: Self-Service Connected Accounts Listing, OAuth Initiation, and Disconnect
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** The Backstage control plane (`platform-backend` and `plugins/platform`) shall expose user-scoped routes and UI actions to list non-secret connected account metadata, initiate OAuth consent flows, and disconnect owned connections (invoking upstream grant revocation and purging stored credentials while denying cross-principal requests).
+- **Verification:**
+  - **Scenario:** Authenticate multiple principals, list their connections, initiate OAuth, and attempt list, initiate, and disconnect operations for owned and cross-principal connections.
+  - **Expected Result:** Each principal receives only non-secret metadata for owned connections, can initiate consent, and can disconnect only owned connections after upstream revocation succeeds and stored credentials are purged.
+  - **Failure Behavior:** Cross-principal requests are denied without metadata disclosure; revocation or credential-purge failures prevent a success-shaped disconnect and leave no false-disconnected status.
+  - **Method:** E2E Test
+- **Source:** `docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md` — §1. Four-Step Handshake in `kms-envelope-custody` Mode
+- **Links:** REQ-400, REQ-417, ADR-021, ADR-026, ADR-027
+- **Notes:** External-broker deployments shall expose equivalent user-scoped actions while deferring provider-specific consent and revocation behavior to the configured external broker.
+
 ### 2.9 Capability Map Traceability and Thresholds
 
 | RELEASE-SCOPE capability | Covering requirement(s) |

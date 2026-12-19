@@ -554,6 +554,36 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Links:** REQ-400, ADR-021, ADR-026
 - **Notes:** The exact dormant threshold is `[TBD: threshold]`; it must be deployment-configurable and covered by operator evidence rather than inferred by the sweeper.
 
+### REQ-435: Upstream Refresh Failure Connection Status Transition
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** When upstream credential refresh fails due to revoked or expired refresh credentials (`invalid_grant` / `401`) or missing scopes (`403`), `TokenBrokerEngine` shall atomically transition the connection's persisted status to `reconnect_required` or `insufficient_permission` and emit a redacted audit event before returning `AWAITING_REAUTH`.
+- **Verification:**
+  - **Scenario:** Attempt refresh with upstream responses for `invalid_grant`, `401`, and `403`, then inspect the persisted connection and emitted audit evidence.
+  - **Expected Result:** Revoked or expired credentials persist `reconnect_required` and missing scopes persist `insufficient_permission`; the redacted audit event records the outcome before `AWAITING_REAUTH` is returned.
+  - **Failure Behavior:** Any persistence or audit failure prevents a success-shaped refresh outcome and leaves the connection conservatively unusable until it is reauthenticated or reauthorized.
+  - **Method:** Fault-Injection Test
+- **Source:** `docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md` — §Consequences
+- **Links:** REQ-400, REQ-417, ADR-021, ADR-025
+- **Notes:** Redacted audit evidence shall never contain refresh credentials, authorization-code material, upstream secret values, or raw upstream response bodies.
+
+### REQ-436: Custody-Optional External Broker Deployment Isolation
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** When configured in `external-broker` mode, `platform-backend` and `execution-worker` shall resolve credentials through `@ai-crew-suite/token-broker-client` without deploying `apps/token-broker` or applying broker-only custody DDL (`credential_payloads`, `connector_generation_fences`, `credential_refresh_lease`).
+- **Verification:**
+  - **Scenario:** Deploy an `external-broker` configuration and resolve credentials for control-plane and execution-worker operations while inspecting the deployed workloads and applied database migrations.
+  - **Expected Result:** Both workloads use the external broker client successfully and `apps/token-broker` plus all broker-only custody tables and lease/fence DDL are absent.
+  - **Failure Behavior:** Missing external-broker configuration or broker-client resolution failure is explicit; the deployment does not start `apps/token-broker` or provision the broker-only custody DDL as a fallback.
+  - **Method:** Inspection
+- **Source:** `docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md` — §1. Optional `apps/token-broker` and Conditional Custody Schema
+- **Links:** REQ-400, ADR-015, ADR-022, ADR-026
+- **Notes:** External broker implementations may provide their own custody and are not permitted to make broker-only DDL mandatory for core platform deployments.
+
 ## 3. Contract Stubs Raised
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved → REQ-###`) |

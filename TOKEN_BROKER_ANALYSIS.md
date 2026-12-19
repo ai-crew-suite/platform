@@ -1056,6 +1056,20 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `platform-backend` and the `createExecutionWorker({ tokenBroker })`
   contract on `execution-worker`; these seams must allow external adapters to
   plug in without changing caller code.
+- [ ] Update `plugins/platform-backend/src/plugin.ts` configuration parsing for
+  `aiCrewSuite.tokenBroker.mode`
+  (`'kms-envelope-custody' | 'external-broker' | 'ephemeral'`), `baseUrl`,
+  `externalProvider`, `externalConsentUrl`, `providerInstances`,
+  `allowedPostConnectOrigins`, `allowLoopbackPostConnectRedirect`, and
+  `maxPendingConsentsPerPrincipal`. Validate each value at startup under
+  [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md),
+  [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md),
+  and
+  [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md),
+  and update `app-config.yaml` and `app-config.modern.yaml` with valid examples.
+  If `plugins/platform-backend` has `config.d.ts` or
+  `app-config.schema.json`, include every key in that schema and do not reject
+  valid configurations through strict Backstage config validation.
 - [ ] If `plugins/platform-backend` defines a Backstage config schema
   (`config.d.ts` or `app-config.schema.json`), add
   `aiCrewSuite.tokenBroker.mode`
@@ -1563,6 +1577,18 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 
 #### Phase 5: Implement the OAuth consent front door
 
+- [ ] Implement startup parsing and validation in
+  `plugins/platform-backend/src/plugin.ts` for
+  `aiCrewSuite.tokenBroker.mode`
+  (`'kms-envelope-custody' | 'external-broker' | 'ephemeral'`), `baseUrl`,
+  `externalProvider`, `externalConsentUrl`, `providerInstances`,
+  `allowedPostConnectOrigins`, `allowLoopbackPostConnectRedirect`, and
+  `maxPendingConsentsPerPrincipal`; update any `config.d.ts` or
+  `app-config.schema.json` for the keys and add valid examples to
+  `app-config.yaml` and `app-config.modern.yaml`. The parsing must preserve
+  ADR-025 provider-instance configuration, ADR-026 external-broker behavior,
+  and ADR-027 consent redirect/limit behavior without strict-validator or
+  startup rejection of valid configurations.
 - [ ] Expose `GET /api/ai-crew-suite/connections` on `plugins/platform-backend`,
   authenticate the Backstage user session, and delegate to
   `ConnectionLookupClient.listConnections()`; add `PlatformClient.listConnections()`

@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 04 Tool & Capability Registry, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** None (direct decision)
 - **Related Candidates:** ADR-008; ADR-015; ADR-021; ADR-024; ADR-025; ADR-026
-- **Dependent REQ IDs:** REQ-400, REQ-417, REQ-432
+- **Dependent REQ IDs:** REQ-400, REQ-417, REQ-432, REQ-642
 - **Supersedes:** None
 
 ## Context

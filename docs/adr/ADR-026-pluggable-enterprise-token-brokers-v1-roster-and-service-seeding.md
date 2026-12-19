@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 04 Tool & Capability Registry, 05 Context, Memory & RAG, 06 Backstage Control Plane, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** None (direct decision)
 - **Related Candidates:** ADR-015; ADR-021; ADR-022; ADR-024; ADR-025
-- **Dependent REQ IDs:** REQ-400, REQ-417, REQ-434, REQ-052–REQ-054
+- **Dependent REQ IDs:** REQ-400, REQ-417, REQ-434, REQ-436, REQ-642, REQ-052–REQ-054
 - **Supersedes:** None
 
 ## Context
