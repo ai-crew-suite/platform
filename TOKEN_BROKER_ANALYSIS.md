@@ -1018,6 +1018,15 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `POST /internal/v1/connections/list` and validating the non-secret connection
   summary DTO array (`connectionId`, `providerInstanceId`, `standing`,
   `status`, `providerAccountId`, `grantedScopes`, `lastUsedAtUtc`) end to end.
+- [ ] Add `revokeConnection(request)` to `ConnectionLookupClient`
+  (`packages/token-broker-client/src/connection-lookup-client.ts`) for
+  self-service user connection revocation. It shall call
+  `POST /internal/v1/connections/revoke` with
+  `{ tenantId, principalId, connectionId }`, preserving the caller's principal
+  boundary and the non-enumerating denial contract in
+  [ADR-021](docs/adr/ADR-021-operator-identity-and-workload-authentication.md)
+  and
+  [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md).
 - [ ] Add the protocol-generic `OAuth2AuthorizationBuilder`
   ([ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md)).
 - [ ] Add `OAuthCallbackExchangeClient` for private
@@ -1223,6 +1232,18 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   summaries (`connectionId`, `providerInstanceId`, `standing`, `status`,
   `providerAccountId`, `grantedScopes`, `lastUsedAtUtc`), with zero secret
   fields on the wire.
+- [ ] Expose `POST /internal/v1/connections/revoke` on `apps/token-broker` as a
+  distinct self-service route, separate from the break-glass
+  `POST /internal/v1/admin/credentials/revoke` route. Verify
+  `(tenantId, principalId)` ownership inside
+  `inTenantTransaction(tenantId, ...)`; perform best-effort upstream
+  `provider.revokeGrant()`; mark `connections.status = 'revoked'`; and purge
+  `credential_payloads` for that connection. Return a uniform, non-enumerating
+  `NOT_FOUND` denial for cross-principal or nonexistent connection IDs. Emit a
+  secret-free `credential.revoke` `AuditLogSink` event, aligned with
+  [ADR-021](docs/adr/ADR-021-operator-identity-and-workload-authentication.md)
+  and
+  [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md).
 - [ ] Implement the four `apps/token-broker` custody routes
   `/internal/v1/tokens/exchange`, `/internal/v1/connections/lookup`,
   `/internal/v1/connections/verify-reauth`, and
@@ -1496,6 +1517,18 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   end-to-end Connected Accounts list surface, aligned with
   [ADR-021](docs/adr/ADR-021-operator-identity-and-workload-authentication.md),
   [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md),
+  and
+  [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md).
+- [ ] Expose `DELETE /api/ai-crew-suite/connections/:connectionId` on
+  `plugins/platform-backend`. Authenticate the Backstage user session, derive
+  `(tenantId, principalId)` from that session, and delegate to
+  `ConnectionLookupClient.revokeConnection()`; add
+  `PlatformClient.disconnectConnection(connectionId)` in `plugins/platform` and
+  a **"Disconnect"** button in the Connected Accounts table. Add cross-principal
+  ownership and route integration tests proving that one principal cannot
+  revoke another principal's connection and that nonexistent/cross-principal
+  IDs receive the same non-enumerating denial, aligned with
+  [ADR-021](docs/adr/ADR-021-operator-identity-and-workload-authentication.md)
   and
   [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md).
 - [ ] Wire `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` to
