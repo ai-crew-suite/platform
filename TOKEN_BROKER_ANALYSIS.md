@@ -1172,6 +1172,32 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   Right-to-Erasure control for GDPR erasure, HIPAA minimum-necessary and
   disposal expectations, FINRA reviewability, and SOC-2 CC6.2 logical-access
   removal and unauthorized-disclosure prevention.
+- [ ] Implement an Automated Stale-Credential & Dormant-Account Sweeper
+  (`SOC-2 CC6.2` / `HIPAA §164.308(a)(3)(ii)(C)`) as a self-contained
+  periodic maintenance task inside `apps/token-broker`. Configure the idle
+  threshold from `TOKEN_BROKER_MAX_IDLE_DAYS`, with a default of `90` days,
+  and expose `POST /internal/v1/admin/credentials/sweep-idle` as an internal
+  trigger for deterministic tests and cron runs. The sweeper must:
+  1. For each tenant, query `principal_kind = 'user'` connections whose
+     effective idle time is `last_used_at_utc`, or `updated_at_utc` when
+     `last_used_at_utc` is never set, and select rows whose effective time
+     exceeds `TOKEN_BROKER_MAX_IDLE_DAYS`.
+  2. Invoke upstream `provider.revokeGrant()` as a best-effort operation for
+     every selected connection; provider reachability failures and
+     already-revoked grants must not block local custody cleanup. For that
+     connection, hard-delete (`purge()`) its `credential_payloads` and
+     `connections` rows inside `inTenantTransaction(tenantId, ...)`. Emit a
+     secret-free `credential.idle_sweep` `AuditLogSink` event attributed via
+     the one-way tenant-salted `principalRefHash`, never raw principal PII or
+     secret values.
+  3. Prune expired `oauth_consents` rows past their `expiresAt` TTL during
+     the same maintenance cycle. The periodic task and internal route must
+     execute the same deterministic sweep implementation, so manual and
+     scheduled runs produce equivalent local cleanup and audit behavior.
+  This end-to-end behavior is the documented dormant-account and stale-
+  credential disposal control for least-privilege logical access removal,
+  timely deauthorization of unused credentials, and HIPAA access
+  termination/review evidence.
 - [ ] Require `RedactionEngine`-scrubbed `AuditLogSink` events for all seven
   broker lifecycle operations: `token.exchange`, `token.refresh`,
   `token.unwrap`, `credential.revoke`, `credential.rewrap`,
