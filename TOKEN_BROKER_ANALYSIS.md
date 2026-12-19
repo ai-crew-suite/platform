@@ -1199,6 +1199,20 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `connector_generation_fences`, `credential_refresh_lease`, and
   `token_broker` grants into `apps/token-broker/migrations/`; remove the
   `storage-postgres/broker` export.
+- [ ] Update the core `storage-postgres` OAuth consent persistence migration
+  for ADR-027: replace any plaintext `oauth_consents.state`/callback nonce
+  column with a 64-character lowercase SHA-256 `state_hash` column, add a
+  tenant/principal plus unique or indexed lookup key for `state_hash`, and
+  remove plaintext nonce values from inserts and migrations. At consent
+  creation, persist `SHA-256(rawState)` only; at callback, compute
+  `SHA-256(incomingState)` and use that digest for the indexed tenant-bound
+  lookup. The raw `state` nonce must never be written to PostgreSQL, SQL
+  parameters, WAL, or database backups as an `oauth_consents` column value.
+  Store `code_verifier` as application-encrypted ciphertext with bounded
+  decryption only in the claiming callback transaction, or define it as
+  purge-only (clear the column immediately when the atomic callback claim
+  succeeds); in every case, zero/purge the stored verifier as soon as callback
+  consumption completes or the claim fails.
 - [ ] Verify that `oauth_consents` has `enable_tenant_rls` active and
   `FORCE ROW LEVEL SECURITY` enabled where applicable under
   [ADR-022](docs/adr/ADR-022-direct-postgres-driver-over-backstage-database-manager.md),
@@ -1377,12 +1391,29 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   when `regulatedMode: true`; reject wildcard `*` entries in
   `allowedPostConnectOrigins` during startup.
 - [ ] Persist short-lived, tenant/principal-bound, single-use PKCE consent state
-  in `oauth_consents`.
+  in `oauth_consents`. Generate a cryptographically random raw `state` only
+  in callback URLs/ephemeral start-response memory, compute and persist its
+  lowercase hexadecimal SHA-256 `state_hash`, and perform every callback lookup
+  by `SHA-256(incomingState)` with an indexed tenant/principal-bound predicate.
+  Do not insert, select for, or retain the raw state as an SQL value or a
+  `oauth_consents` row. Store `code_verifier` only as ciphertext or in no
+  durable plaintext form; decrypt it only after the atomic claim succeeds,
+  return it only over the bounded broker exchange transport, and purge the
+  ciphertext/verifier column immediately upon consumption or transaction
+  completion.
 - [ ] Wire `/api/ai-crew-suite/connections/oauth/callback` to consume state
   atomically inside `inTenantTransaction(tenantId, ...)`, tolerate
   `SameSite=Strict` browser behavior, scrub `code` and `state` query
   parameters from all request logs, and forward bounded data to
-  `OAuthCallbackExchangeClient`.
+  `OAuthCallbackExchangeClient`. Reject missing, malformed, tampered, expired,
+  replayed, or mismatched state values through one secret-free callback
+  result; do not expose row existence, status, tenant/principal, or consent
+  metadata through the result or redirect. Bound no-match, wrong-status,
+  expired, and replay paths to the same generic processing envelope and fixed
+  minimum callback work as the valid-claim path (for example, one bounded
+  dummy lookup/crypto operation and a common 400/409 response policy), and
+  avoid token-dependent control-flow timing. Use constant SHA-256 input
+  preprocessing for callbacks and do not log or redirect with any raw state.
 - [ ] Conclude `/api/ai-crew-suite/connections/oauth/callback` with a `302` or
   `303` redirect to a clean, parameter-free UI route, or to a validated
   `postConnectRedirectUri` that does not forward `code` or `state`. Strip
@@ -1394,7 +1425,7 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   and
   [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md):
   bind the callback to the server-side `oauth_consents` row claimed by
-  `(tenantId, principalId, state)` and read `providerInstanceId` exclusively
+  `(tenantId, principalId, state_hash)` and read `providerInstanceId` exclusively
   from that claimed row's `providerInstanceId`; ignore or reject any
   `providerInstanceId` callback query parameter rather than trusting it.
   If the authorization server includes an RFC 9207 `iss` query parameter,
@@ -1405,12 +1436,18 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `OAuthCallbackExchangeClient` is called.
 - [ ] Consume `oauth_consents` single-use state with
   `UPDATE oauth_consents SET status = 'exchanging', consumed_at_utc = now()
-  WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now()
+  WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3
+  AND status = 'pending' AND expires_at_utc > now()
   RETURNING *` in the callback's tenant transaction. `UPDATE ... RETURNING`
   must be the atomic claim; a concurrent duplicate callback that loses the
   claim must return an explicit replay/already-consumed error (`409 Conflict`
   or a clean redirect if the original callback already completed) and must
-  never attempt a second upstream authorization-code exchange.
+  never attempt a second upstream authorization-code exchange. In the SQL
+  application layer, pass only `SHA-256(incomingState)` as the indexed lookup
+  parameter; do not pass or persist the raw incoming state. The claim update
+  must clear/purge `code_verifier` (or decryptable ciphertext) in the same
+  atomic callback transaction or complete consumption so it cannot remain
+  available after callback consumption.
 - [ ] Wire `POST /internal/v1/oauth/exchange-callback` to independently verify
   the claimed consent, exchange the code with broker-only secrets, enforce
   granted scopes and `ACCOUNT_MATCH_ON_RECONNECT`, then upsert in place with a
@@ -1424,6 +1461,20 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   callback result: no authorization-code exchange, no credential/connection
   upsert, and no non-secret response that reveals or accepts Tenant B consent
   metadata.
+- [ ] Add unit and SQL integration tests for OAuth state storage and callback
+  validation: the unit tests must prove that raw state values are never
+  inserted or queried, that only `SHA-256(incomingState)` is used as the
+  indexed lookup parameter, that mismatched, malformed, replayed, and expired
+  state values share the same secret-free fail-closed outcome, and that timing
+  measurements do not reveal whether a digest matched or reveal tenant/status
+  differences beyond an agreed jitter bound. The SQL integration tests must
+  seed `oauth_consents` rows with `state_hash` only, assert that representative
+  raw state strings do not occur in any persisted `oauth_consents` column or
+  text result, verify Tenant A cannot read or claim a Tenant B hash, and prove
+  that tampered/mismatched state attempts produce no row update, authorization
+  code exchange, credential/connection upsert, or state-dependent error
+  disclosure. Use repeated, percentile-bounded timing assertions for a stable
+  callback processing envelope rather than a brittle single-run threshold.
 - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
   reconnect, and log-scrubbing tests.
 - [ ] Add route tests for both OAuth routes that assert
