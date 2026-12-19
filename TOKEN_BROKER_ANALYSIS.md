@@ -1076,11 +1076,34 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Complete `readSecret` -> decrypt -> provider refresh -> encrypt ->
   `compareAndSwapSecret` -> audit -> short-lived lease end to end, with account
   mismatch, access-loss, generation fencing, and complete failure mapping.
+- [ ] In `TokenBrokerEngine` and every runtime/transport path used by
+  `/internal/v1/tokens/exchange`, `/internal/v1/connections/lookup`,
+  `/internal/v1/connections/verify-reauth`, and
+  `/internal/v1/connections/revoke`, map missing `connectionId`, cross-tenant
+  `connectionId`, cross-principal `connectionId`, and DEK/KEK unwrap failures
+  to one uniform, non-enumerating denial: HTTP `404 NOT_FOUND` /
+  `connection_unavailable`. Every case must return the identical status code
+  and sanitized payload shape. No wire response may distinguish nonexistent,
+  cross-boundary, or cryptographically unavailable connections, expose an
+  internal KEK/DEK key version, reveal SQL/provider details, or disclose
+  cross-principal existence. Record only a granular diagnostic reason in the
+  broker's `RedactionEngine`-scrubbed `AuditLogSink` event
+  (for example, `connection_missing`, `tenant_mismatch`,
+  `principal_mismatch`, `dek_unwrap_failed`, or `kek_unwrap_failed`);
+  ADR-021 and ADR-024 require the operational audit trail to remain detailed
+  while the external response remains constant and secret-free.
 - [ ] Add injected-clock `TokenBrokerEngine` unit tests proving that tokens
   within the configured skew window trigger proactive refresh, while newly
   minted short-TTL tokens whose issued TTL makes the clamped skew expire
   beyond the immediate refresh threshold do not immediately re-trigger
   refresh.
+- [ ] Add a matrix of `TokenBrokerEngine` and route tests proving that
+  nonexistent, cross-principal, and cross-tenant `connectionId` requests use
+  identical status codes and identical sanitized error payloads on all four
+  routes. Assert that DEK/KEK unwrap failures also converge on the same HTTP
+  `NOT_FOUND` / `connection_unavailable` wire denial while the
+  `AuditLogSink` receives only its corresponding redacted, granular internal
+  reason.
 - [ ] Apply the Phase 2 `TOKEN_BROKER_EXPIRY_SKEW_SECONDS` setting in
   `apps/token-broker` startup composition and validate it before traffic is
   accepted: default `30`, reject startup configuration above `300` seconds,
@@ -1188,6 +1211,29 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Move `PostgresCredentialStore` into
   `apps/token-broker/src/credential-store.ts`; consume only the public
   `inTenantTransaction` helper from `storage-postgres`.
+- [ ] Implement the four `apps/token-broker` custody routes
+  `/internal/v1/tokens/exchange`, `/internal/v1/connections/lookup`,
+  `/internal/v1/connections/verify-reauth`, and
+  `/internal/v1/connections/revoke` with a shared, centralized
+  connection-unavailable mapping. Return one uniform HTTP `404 NOT_FOUND` /
+  `connection_unavailable` denial for nonexistent `connectionId`,
+  cross-tenant `connectionId`, cross-principal `connectionId`, and DEK/KEK
+  unwrap failures, with the identical status code and sanitized payload for
+  every case. Never select or serialize an existence distinction,
+  key version, SQL error, provider error, or cross-principal metadata into
+  the response; emit the granular reason only to the broker's
+  `RedactionEngine`-scrubbed `AuditLogSink`. This mapping is mandatory for
+  [ADR-021](docs/adr/ADR-021-operator-identity-and-workload-authentication.md)
+  and [ADR-024](docs/adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md)
+  and must suppress cryptographic and enumeration error oracles across both
+  engine and HTTP boundaries.
+- [ ] Add route integration tests and SQL/crypto tests covering nonexistent,
+  cross-principal, and cross-tenant `connectionId` lookup plus DEK/KEK unwrap
+  failures. Each case must produce the identical HTTP status and sanitized
+  payload shape (`NOT_FOUND` / `connection_unavailable`) across all four
+  routes, with no key version or database/provider diagnostic on the wire;
+  the tests must prove that only the corresponding granular reason reaches
+  the scrubbed `AuditLogSink`.
 - [ ] Implement atomic connection upserts in `PostgresCredentialStore` using
   `INSERT INTO connections ... ON CONFLICT (tenant_id, principal_kind,
   principal_id, provider_instance_id, provider_account_id) DO UPDATE ...`.
