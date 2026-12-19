@@ -1119,6 +1119,18 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `connector_generation_fences`, `credential_refresh_lease`, and
   `token_broker` grants into `apps/token-broker/migrations/`; remove the
   `storage-postgres/broker` export.
+- [ ] Verify that `oauth_consents` has `enable_tenant_rls` active and
+  `FORCE ROW LEVEL SECURITY` enabled where applicable under
+  [ADR-022](docs/adr/ADR-022-direct-postgres-driver-over-backstage-database-manager.md),
+  with migration verification that the `token_broker` role cannot bypass the
+  tenant context. Make the read-only consent lookup used by
+  `apps/token-broker` run exclusively inside
+  `inTenantTransaction(tenantId, ...)` (never through a tenant-unscoped
+  client or direct pool query), and after loading a row explicitly assert
+  `row.tenantId === request.tenantId && row.principalId ===
+  request.principalId`; reject mismatched rows before any consent or custody
+  operation. These checks preserve strict cross-tenant RLS isolation for
+  consent reads under [ADR-027](docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md).
 - [ ] Fix `rewrapSecret` to build the complete `KeyContext` AAD from tenant,
   connection, principal, provider instance, purpose, and generation.
 - [ ] Make `POST /internal/v1/admin/credentials/rewrap` idempotent and
@@ -1246,6 +1258,14 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   consent, exchange the code with broker-only secrets, enforce granted scopes
   and `ACCOUNT_MATCH_ON_RECONNECT`, then upsert in place with a `generation`
   increment and non-secret response.
+- [ ] Add a negative SQL/RLS integration test under the `token_broker` role:
+  seed a pending `oauth_consents` row belonging to Tenant B, execute
+  `POST /internal/v1/oauth/exchange-callback` as Tenant A for that consent
+  identifier, and prove that Tenant A cannot read or exchange Tenant B's
+  pending row. The test must verify both RLS invisibility and a fail-closed
+  callback result: no authorization-code exchange, no credential/connection
+  upsert, and no non-secret response that reveals or accepts Tenant B consent
+  metadata.
 - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
   reconnect, and log-scrubbing tests.
 

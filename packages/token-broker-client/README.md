@@ -85,7 +85,7 @@ Because Backstage (`platform-backend`) performs connection lookups/re-auth check
    });
    ```
 
-OAuth Post-Connect Redirect Allowlist (`postConnectRedirectUri`)
+## OAuth Post-Connect Redirect Allowlist (`postConnectRedirectUri`)
 
 During user-delegated OAuth connection flows (`ADR-027`), callers of `GET /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` can supply an optional `postConnectRedirectUri` telling Backstage where to return the user's browser once `/oauth/callback` completes.
 
@@ -96,7 +96,7 @@ To prevent open-redirect phishing attacks—where a crafted authorization link b
 3. **Loopback CLI Listeners (Toggleable):** `http://127.0.0.1:<port>/...` and `http://localhost:<port>/...` (requiring an explicit numeric port) for local CLI authentication loops. Controlled by `aiCrewSuite.tokenBroker.allowLoopbackPostConnectRedirect`—defaults to `true` in standard deployments and automatically defaults to `false` when `aiCrewSuite.compliance.regulatedMode: true` so InfoSec teams can block local port redirects on developer workstations.
 4. **Operator-Pinned Enterprise Origins (Opt-In):** Exact `https://` origins explicitly configured in `aiCrewSuite.tokenBroker.allowedPostConnectOrigins` (wildcards such as `*` are rejected at startup).
 
-Common Enterprise Configuration Scenarios
+### Common Enterprise Configuration Scenarios
 
 - **Separate Corporate Portal or Multi-Domain Backstage:** If your organization embeds Backstage behind a corporate portal or vanity domain (for example, `https://portal.acme.com` redirecting to Backstage at `https://backstage.acme.com`) or routes users to a ChatOps confirmation page (`https://chatops.acme.com`), add those exact origins to `allowedPostConnectOrigins`:
 
