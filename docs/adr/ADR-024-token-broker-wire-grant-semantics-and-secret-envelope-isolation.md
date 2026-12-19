@@ -6,7 +6,7 @@
 - **Impacted Subsystems:** 02 Durable Execution Engine, 04 Tool & Capability Registry, 07 Cross-Cutting NFRs/Security/Observability
 - **Source RFCs:** None (direct decision)
 - **Related Candidates:** ADR-007; ADR-008; ADR-011; ADR-015; ADR-021
-- **Dependent REQ IDs:** REQ-400, REQ-417
+- **Dependent REQ IDs:** REQ-400, REQ-417, REQ-431, REQ-433
 - **Supersedes:** None
 
 ## Context

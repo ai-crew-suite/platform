@@ -164,3 +164,10 @@ Allowed **Disposition** values (exactly one per row):
 | `Open Question` | Needs product-owner input and is not an architectural boundary | `SD-##` or `OQ-NN-##` from §4 Open Questions |
 
 Rationale is mandatory for every row except `REQ`.
+
+## 6. Registered Requirements Added in the 2026-12-19 Audit
+
+| Subsystem | Registered IDs | Titles |
+| :--- | :--- | :--- |
+| 04 Tool & Capability Registry | `REQ-430`–`REQ-434` | Protocol-Generic Provider Instance and Scope Ceiling Enforcement; Egress SecretEnvelope Isolation and Redirect Prohibition; OAuth Consent Binding and Open-Redirect Allowlist; Monotonic Credential Generation and Non-Enumerating Denial; Automated Dormant Credential Sweeper |
+| 07 Cross-Cutting NFRs, Security, Observability & Testing | `REQ-052`–`REQ-054` | Regulated-Mode Key Custody and PITR Key-Retention Guardrail; Break-Glass Admin Attribution and Dual-Control Enforcement; Principal Offboarding Erasure with Non-PII Audit Retention |

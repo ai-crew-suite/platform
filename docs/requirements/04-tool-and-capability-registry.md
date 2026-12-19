@@ -479,6 +479,81 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Links:** ADR-007, RFC-400, 3.4.PL-13
 - **Notes:** Mid-run fallback re-runs provider sanitization without replacing canonical server validation.
 
+### REQ-430: Protocol-Generic Provider Instance and Scope Ceiling Enforcement
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** The provider-instance registry shall resolve protocol-generic instances only from an operator-frozen catalog and shall enforce the instance destination ceiling, enabled state, and requested credential scope before capability dispatch or OAuth broker exchange.
+- **Verification:**
+  - **Scenario:** Invoke a capability or begin credential exchange with an unknown, disabled, mismatched, unconfigured, or scope-beyond-ceiling provider instance.
+  - **Expected Result:** Resolution uses the verified `providerInstanceId` and frozen catalog, rejects unapproved endpoint or account targets, and passes only the catalog-approved destination and scope ceiling to dispatch or exchange.
+  - **Failure Behavior:** Unknown, disabled, mismatched, or scope-expanded instances are denied with typed non-leaking evidence and never fall back to another instance or provider.
+  - **Method:** Contract Test
+- **Source:** `docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md` — §2. Two-Layer `ProviderInstanceRegistry`
+- **Links:** REQ-400, REQ-417, ADR-025
+- **Notes:** Provider protocol dialects and custody/KMS providers remain separate from capability execution and instance-specific API destinations.
+
+### REQ-431: Egress SecretEnvelope Isolation and Redirect Prohibition
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** `SecretEnvelope` values shall remain in execution-worker memory and shall be attachable only to trusted in-process HTTP capability drivers with a destination origin equal to the envelope destination.
+- **Verification:**
+  - **Scenario:** Attach an envelope to HTTP, subprocess, or mismatched-origin egress, including a redirect, SDK retry, and error-propagation path.
+  - **Expected Result:** HTTP attachment succeeds only for the exact pinned origin; no envelope is serialized, passed to a subprocess, or forwarded across an origin or redirect.
+  - **Failure Behavior:** Mismatched or redirected destinations fail closed and the shared redaction boundary strips credential and error details before logs, history, or model results.
+  - **Method:** Fault-Injection Test
+- **Source:** `docs/adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md` — §Mandatory `capability-adapter` Driver Restriction
+- **Links:** REQ-400, ADR-024
+- **Notes:** Launch Option 1 intentionally retains short-lived raw credentials in worker memory; opaque lease and broker-mediated egress remain reserved future seams.
+
+### REQ-432: OAuth Consent Binding and Open-Redirect Allowlist
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** OAuth consent state shall bind tenant, principal, provider instance, requested scopes, and expiration to a cryptographically random single-use nonce and shall allow post-connect return only through an operator-approved callback allowlist.
+- **Verification:**
+  - **Scenario:** Start consent, replay or alter state, expire it, change the tenant/principal/instance binding, or submit an external or wildcard post-connect redirect.
+  - **Expected Result:** Only the matching unexpired single-use consent record is consumed, authorization endpoints come exclusively from the frozen instance catalog, and approved returns remain within the allowlisted callback set.
+  - **Failure Behavior:** Replay, mismatch, expiry, or unallowlisted redirect is denied and leaves no authorization code or secret material in browser-facing logs or state.
+  - **Method:** Integration Test
+- **Source:** `docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md` — §1. Four-Step Handshake in `kms-envelope-custody` Mode
+- **Links:** REQ-400, REQ-417, ADR-025, ADR-027
+- **Notes:** Optional post-connect confirmation may improve cookie resilience but does not expand the callback allowlist or weaken state binding.
+
+### REQ-433: Monotonic Credential Generation and Non-Enumerating Denial
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** Reconnect and credential rotation shall increment a persisted connection credential generation monotonically and shall return the same sanitized denial shape for unknown and unauthorized credential identifiers.
+- **Verification:**
+  - **Scenario:** Rotate or reconnect a credential repeatedly, retry a stale generation, and query known and unknown connection or credential identifiers across tenants.
+  - **Expected Result:** Each successful atomic rotation produces a strictly greater generation and stale or mismatched generations cannot overwrite newer custody state.
+  - **Failure Behavior:** Known and unknown identifiers produce non-enumerating denials; stale CAS values and mismatched standing or tenant bindings fail closed without metadata disclosure.
+  - **Method:** Replay Test
+- **Source:** `docs/adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md` — §Consequences
+- **Links:** REQ-400, ADR-015, ADR-021, ADR-024
+- **Notes:** Generation is persisted connection credential state, not a public identifier for credential enumeration or an authorization predicate.
+
+### REQ-434: Automated Dormant Credential Sweeper
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** The credential custody subsystem shall automatically sweep and revoke credentials that remain unused beyond the operator-configured dormant-credential threshold and shall preserve a non-secret audit outcome.
+- **Verification:**
+  - **Scenario:** Activate credentials, leave one or more dormant for the threshold interval, then retry use and inspect the sweep audit evidence.
+  - **Expected Result:** Eligible dormant credentials are marked or revoked and no live credential is used after successful sweep; sweep status and generation remain observable without secret values.
+  - **Failure Behavior:** Sweep dependency or custody failure leaves credentials conservatively unusable or visibly pending and emits sanitized audit evidence instead of silently retaining live access.
+  - **Method:** Drill
+- **Source:** `docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md` — §Consequences
+- **Links:** REQ-400, ADR-021, ADR-026
+- **Notes:** The exact dormant threshold is `[TBD: threshold]`; it must be deployment-configurable and covered by operator evidence rather than inferred by the sweeper.
+
 ## 3. Contract Stubs Raised
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved → REQ-###`) |

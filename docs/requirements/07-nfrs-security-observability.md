@@ -805,6 +805,51 @@
 - **Links:** ADR-003, ADR-004, ADR-008, RFC-003, RFC-004
 - **Notes:** Git commit or immutable bundle digest is the source of truth for skill/prompt versions.
 
+### REQ-052: Regulated-Mode Key Custody and PITR Key-Retention Guardrail
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** Regulated deployments shall retain PITR decryption keys and their key versions for the full recoverable-data window and shall fail PITR or custody readiness when a required key version is retired or unavailable.
+- **Verification:**
+  - **Scenario:** Recover a database snapshot or artifact at each supported PITR interval and make a required active, historical, or retired key unavailable.
+  - **Expected Result:** Recovery succeeds while retained key coverage spans the recoverable window, and all decryption paths report the exact required key-version state without exposing key material.
+  - **Failure Behavior:** PITR readiness fails closed or remains explicitly degraded when key retention gaps, missing versions, or key custody failures would prevent complete recovery.
+  - **Method:** Drill
+- **Source:** `docs/discovery/07-nfrs-security-observability.md` — §Cross-Store Point-in-Time Recovery (PITR), WORM Backups & Monthly DR Drills
+- **Links:** REQ-008, ADR-008, ADR-015, ADR-026
+- **Notes:** Customer-managed PITR orchestration and automated key restoration remain deployment responsibilities; the key-retention guardrail prevents false recovery readiness.
+
+### REQ-053: Break-Glass Admin Attribution and Dual-Control Enforcement
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** Break-glass administration shall require cryptographically attributed dual control and shall record a redacted audit event before an emergency privileged action becomes effective.
+- **Verification:**
+  - **Scenario:** Initiate and execute an emergency credential or policy action with one identity, two identities, missing attribution, or a stale or revoked approver.
+  - **Expected Result:** The exact authorized emergency change executes only after two distinct verified principals participate and durable attribution identifies initiator and approver.
+  - **Failure Behavior:** Missing, equal, stale, revoked, or unattributed control denies the action and emits no secret-bearing event or partial privileged state.
+  - **Method:** Contract Test
+- **Source:** `docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md` — §4. Service-Credential Seeding and Live Rotation
+- **Links:** REQ-008, ADR-008, ADR-026
+- **Notes:** This requirement applies to break-glass paths even when ordinary separation-of-duties policy is suspended for an emergency.
+
+### REQ-054: Principal Offboarding Erasure with Non-PII Audit Retention
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** Principal offboarding shall erase or irreversibly revoke the principal's credentials and tenant-bound PII, while preserving only non-PII audit records required for security and compliance.
+- **Verification:**
+  - **Scenario:** Offboard a principal with active user credentials, sessions, artifacts, memory, and pending work, then inspect stores and audit records.
+  - **Expected Result:** Active credentials and sessions are revoked, tenant-bound PII and principal-owned recoverable data are erased according to the retention policy, and retained audit records contain only permitted non-PII attribution.
+  - **Failure Behavior:** An unresolved store, credential, or PII erasure dependency blocks offboarding completion and reports explicit incomplete state rather than claiming erasure or silently retaining access.
+  - **Method:** Drill
+- **Source:** `docs/discovery/07-nfrs-security-observability.md` — §Offboarding, Deprovisioning & Deletion Lifecycle
+- **Links:** REQ-008, ADR-008, ADR-021, ADR-026
+- **Notes:** Retention rules must distinguish operational PII deletion from append-only non-PII audit retention; exact purge timing is governed by the deployment retention policy.
+
 ## 3. Contract Stubs Raised
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved -> REQ-###`) |
