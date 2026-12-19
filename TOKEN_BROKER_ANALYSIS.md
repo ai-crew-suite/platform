@@ -1024,11 +1024,21 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `platform-backend` and the `createExecutionWorker({ tokenBroker })`
   contract on `execution-worker`; these seams must allow external adapters to
   plug in without changing caller code.
-- [ ] Validate URLs and response DTOs, disable redirects, merge timeout/
+- [ ] Validate URLs and response DTOs, merge timeout/
   caller abort signals, and preserve structured denial/access-loss results.
 - [ ] Enforce in `capability-adapter`: `SecretEnvelope` only for
-  `kind: 'http'`; thin-`fetch` `destinationOrigin` verification before header
-  attachment; `RedactionEngine` scrubbing of every HTTP/SDK error.
+  `kind: 'http'`; its thin `fetch` wrapper (ADR-024) must parse
+  `requestUrl` with `new URL(requestUrl)`, reject any URL containing userinfo
+  (`url.username !== '' || url.password !== ''`), require exact normalized
+  origin match (`url.origin === lease.destinationOrigin`) and HTTPS for
+  non-loopback targets before attaching `Authorization`, and call `fetch()`
+  with `redirect: 'error'` to fail closed on HTTP redirects. Before header
+  attachment, reject mismatched protocols, hosts, ports, or origins and all
+  userinfo URLs; never forward the `SecretEnvelope` token across a redirect or
+  cross-origin hop. `RedactionEngine` must scrub every HTTP/SDK error.
+- [ ] Add negative unit tests in `packages/capability-adapter` proving userinfo
+  URLs (including `@` tricks), mismatched ports/origins, and HTTP `302`
+  redirects fail closed without leaking the `SecretEnvelope` token.
 - [ ] Keep deprecated compatibility re-exports only until consumers migrate,
   and install the boundary rules before moving them.
 
