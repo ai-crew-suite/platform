@@ -1038,6 +1038,14 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `BrokerCredentialProvider` lifecycle contract from
   [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md).
 - [ ] Move `TokenBrokerEngine` into `token-broker-runtime`.
+- [ ] Configure a deterministic access-token expiry safety skew in
+  `TokenBrokerEngine`. Read `TOKEN_BROKER_EXPIRY_SKEW_SECONDS` with a default
+  of `30` seconds, validate it at startup as a non-negative integer with a
+  hard ceiling of `300` seconds, and clamp the effective runtime skew for
+  each issued token to `<= 50%` of that token's issued TTL. Use the resulting
+  effective skew to refresh access tokens proactively as they enter the
+  expiration window; this prevents short-lived tokens from entering a
+  premature refresh loop.
 - [ ] Add a two-layer, validated, startup-frozen `ProviderInstanceRegistry`.
 - [ ] Enforce an optional operator-configured `allowedScopes` ceiling on every
   `ProviderInstanceConfig`. OAuth authorization URL construction and
@@ -1058,6 +1066,17 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Complete `readSecret` -> decrypt -> provider refresh -> encrypt ->
   `compareAndSwapSecret` -> audit -> short-lived lease end to end, with account
   mismatch, access-loss, generation fencing, and complete failure mapping.
+- [ ] Add injected-clock `TokenBrokerEngine` unit tests proving that tokens
+  within the configured skew window trigger proactive refresh, while newly
+  minted short-TTL tokens whose issued TTL makes the clamped skew expire
+  beyond the immediate refresh threshold do not immediately re-trigger
+  refresh.
+- [ ] Apply the Phase 2 `TOKEN_BROKER_EXPIRY_SKEW_SECONDS` setting in
+  `apps/token-broker` startup composition and validate it before traffic is
+  accepted: default `30`, reject startup configuration above `300` seconds,
+  and pass the validated value to `TokenBrokerEngine` so it can clamp each
+  effective skew to no more than `50%` of the token-issued TTL before
+  proactive refresh.
 - [ ] Implement all five v1 `KeyProtectionProvider` adapters under
   `packages/token-broker-runtime/src/key-protection/`:
   `local-node-crypto-key-provider.ts` (`local-node`),
@@ -1258,6 +1277,11 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   authenticated `POST /internal/v1/admin/credentials/rewrap`.
 - [ ] Add real local-development composition and SQL/RLS integration tests
   for encrypted read/refresh/rotation/rewrap and revoke semantics.
+- [ ] Add startup configuration validation tests for
+  `TOKEN_BROKER_EXPIRY_SKEW_SECONDS`, including the default `30` seconds,
+  accepted values through `300` seconds, and rejection of values greater than
+  `300` seconds; verify that startup cannot enter service with an invalid
+  safety-skew setting.
 - [ ] Add parallel `PostgresCredentialStore` connection-upsert integration
   tests that start concurrent connect/reconnect callbacks for the same
   `(tenantId, principalKind, principalId, providerInstanceId,
