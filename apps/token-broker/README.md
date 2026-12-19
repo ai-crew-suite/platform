@@ -39,6 +39,48 @@ production broker or assume that a healthy listener can issue credentials.
 - **OpenTelemetry & Cluster-Internal Health (`src/health.ts` — `ADR-003` / `ADR-008`):**
   - Installs the OTel SDK with mandatory `RedactionEngine` span processing and exposes a cluster-internal `/healthz` and `/metrics` endpoint with zero public ingress.
 
+## KEK Rotation / Rewrap & Disaster Recovery Runbook
+
+> **Disaster recovery control:** This runbook operationalizes HIPAA
+> `164.308(a)(7)` contingency planning and SOC-2 `A1.2` recovery/resilience
+> requirements. It is not a certification claim; the complete deployed
+> environment, governance, tested recovery procedures, and retained evidence
+> determine compliance.
+
+1. Confirm that the PostgreSQL PITR retention window and
+   `TOKEN_BROKER_PITR_RETENTION_DAYS` agree. The broker default is `35` days;
+   configure the environment variable explicitly when the deployed PITR window
+   differs. PITR and KEK retention settings must use the same recovery horizon.
+2. Activate the new KEK or KEK version in the approved KMS/Vault provider.
+   Verify that both the current key version and every key version still
+   referenced by `credential_payloads` are present and enabled.
+3. Call the authenticated break-glass operation
+   `POST /internal/v1/admin/credentials/rewrap` with the required ticket and
+   reason. Repeat it as needed; the operation is idempotent and returns
+   `{ rewrappedCount, remainingDeprecatedCount, safeKeyDeletionAfterUtc }`.
+   Record the full secret-free response in the incident/change record.
+4. Do not schedule or approve old-KEK/key-version destruction until
+   `remainingDeprecatedCount === 0`. The returned `safeKeyDeletionAfterUtc`
+   is the exact PITR-safe UTC timestamp for the current configured recovery
+   window. Never destroy the old key before that timestamp.
+5. Enforce KMS/Vault key-version retention and scheduled-deletion windows that
+   are **strictly greater than or equal to** the PostgreSQL Point-in-Time
+   Recovery (PITR) backup retention window. For example, use at least `35`
+   days for both the KMS/Vault key-version/deletion window and PostgreSQL PITR
+   retention. A scheduled deletion occurring before the PITR-safe horizon is
+   a fail-closed recovery violation.
+6. Before old-KEK destruction, perform and retain evidence for a PITR restore
+   drill covering credential rewrap and decrypt/read recovery. Verify that the
+   startup KEK health probe succeeds, that no disabled/missing key version is
+   referenced, and that the broker can recover without secret-bearing
+   overrides or unsafe key re-enablement.
+
+If rewrap is partial or fails, stop scheduling destruction, keep the old KEK
+version active and restorable, rerun the idempotent rewrap operation, and
+escalate any startup probe finding that reports a missing, disabled, or
+scheduled-for-imminent-deletion key version. Do not bypass fail-closed startup
+checks or destroy an old KEK while deprecated payload references remain.
+
 ## Boundary Rules
 
 Per `ADR-015`, `ADR-019`, `ADR-020`, `ADR-021`, and `3.7.PL-17`:

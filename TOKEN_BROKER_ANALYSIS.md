@@ -1121,6 +1121,31 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `storage-postgres/broker` export.
 - [ ] Fix `rewrapSecret` to build the complete `KeyContext` AAD from tenant,
   connection, principal, provider instance, purpose, and generation.
+- [ ] Make `POST /internal/v1/admin/credentials/rewrap` idempotent and
+  convergent: repeated requests for the same tenant/connection scope must
+  return the same secret-free result shape, `{ rewrappedCount,
+  remainingDeprecatedCount, safeKeyDeletionAfterUtc }`, and must not rewrap
+  an already-current payload repeatedly. Count only successfully rewrapped
+  deprecated payloads and count only payloads that still reference a
+  deprecated KEK version. Compute `safeKeyDeletionAfterUtc` from the
+  deployment-configured `TOKEN_BROKER_PITR_RETENTION_DAYS`, default `35`,
+  with the exact ISO-8601 UTC timestamp at which the oldest PITR restore
+  window has elapsed and old-KEK destruction is safe. Operators must verify
+  `remainingDeprecatedCount === 0` before scheduling destruction of the old
+  KEK version. Never permit a response to suppress or misrepresent
+  remaining deprecated payloads. This rotation control supports HIPAA
+  `164.308(a)(7)` disaster recovery and SOC-2 `A1.2` recovery/resilience
+  evidence.
+- [ ] Add an `apps/token-broker` startup KEK health and deprecation probe before
+  accepting traffic. Query `SELECT DISTINCT kek_id, kek_version FROM
+  credential_payloads`, and for every distinct referenced `(kek_id,
+  kek_version)` call `KeyProtectionProvider` health/deprecation metadata to
+  verify that the key version is present, enabled, and not scheduled for
+  imminent deletion. Fail closed at startup if any referenced key version is
+  missing, disabled, or has a deletion schedule inside the configured PITR
+  retention window. Keep the probe secret-free and log one redacted
+  key-reference diagnostic per unsafe reference; do not start the broker with
+  a credential payload it cannot rewrap or decrypt.
 - [ ] Implement the shared `upsertServiceCredential()` path backing
   `TOKEN_BROKER_SEED_FILE` and
   `POST /internal/v1/admin/credentials/service`, including service-standing
@@ -1206,8 +1231,60 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Delete `packages/storage-postgres/src/broker.ts` and its `./broker`
   package export.
 - [ ] Remove compatibility exports and stale class-instantiation-only tests.
-- [ ] Update package READMEs and implementation docs to distinguish the
-  implemented client/runtime/provider/custody boundaries.
+- [ ] Update or create the package READMEs
+  `packages/token-broker-client/README.md`,
+  `packages/token-broker-runtime/README.md`, and
+  `apps/token-broker/README.md`, plus the implementation and compliance
+  documentation, to distinguish the implemented client/runtime/provider/custody
+  boundaries.
+- [ ] Add a **KEK Rotation / Rewrap & Disaster Recovery Runbook** to
+  `apps/token-broker/README.md` that documents the break-glass KEK-rotation
+  procedure as a recovery control aligned with HIPAA
+  `164.308(a)(7)` and SOC-2 `A1.2`. The runbook must require operators to:
+  - verify the new KEK is active and the provider reports the old and new key
+    versions as healthy;
+  - call `POST /internal/v1/admin/credentials/rewrap` until
+    `remainingDeprecatedCount === 0` and record the secret-free response,
+    including `rewrappedCount`, `remainingDeprecatedCount`, and
+    `safeKeyDeletionAfterUtc`;
+  - confirm there are no remaining deprecated payload references before
+    scheduling old-KEK or key-version destruction;
+  - verify that KMS/Vault key-version retention and scheduled-deletion windows
+    are strictly greater than or equal to the PostgreSQL PITR backup retention
+    window (for example, `>= 35` days);
+  - prohibit old-KEK deletion before
+    `safeKeyDeletionAfterUtc` and require a tested PITR restore drill that
+    proves credential custody and rewrap recovery remain operable; and
+  - document rollback, key-provider outage, and partial-rewrap recovery:
+    stop scheduling destruction, keep the old key active and restorable,
+    rerun the idempotent rewrap operation, and escalate fail-closed startup
+    health probe findings rather than overriding them.
+- [ ] Frame the platform strictly as **"Designed-For Regulated Deployments
+  (SOC-2, HIPAA, FINRA)"** in every package README and compliance document
+  named above, consistent with [ADR-008](docs/adr/ADR-008-shared-redaction-engine-and-compliance-posture.md).
+  Never describe the self-hosted software itself as SOC-2, HIPAA, or FINRA
+  certified. Such certification is a property of the complete deployed
+  environment, including hosting, KMS/HSM, governance, BAAs/DPAs, procedures,
+  and evidence collection.
+- [ ] Include a **Shared Responsibility Matrix** in the package and compliance
+  documentation. Map the following platform-enforced controls to the
+  corresponding operator-owned infrastructure controls:
+
+  | Platform-enforced control | Operator-owned infrastructure responsibility |
+  | :--- | :--- |
+  | Tenant RLS isolates broker and control-plane records by tenant. | Operate the PostgreSQL roles, RLS context, database network, backup, and administrative access controls. |
+  | AEAD envelope encryption protects credential payloads with a DEK and KEK. | Provide FIPS HSM-backed KMS keys, approved KMS/HSM high availability, key administration, and key-usage separation. |
+  | `regulatedMode` rejects the `local-node` KEK in regulated deployments. | Provision and operate an approved external FIPS HSM/KMS KEK provider; retain PITR-compatible KEK and key-version coverage for disaster recovery. |
+  | `SecretEnvelope` isolation uses `kind: 'http'` and keeps raw secrets outside other driver kinds and workflow/telemetry state. | Operate mTLS/SPIFFE workload identity, destination/network policy, and container or host isolation. |
+  | `RedactionEngine` scrubs secret, PII/PHI, and topology evidence at broker and system boundaries. | Set and maintain approved redaction policy, classify destinations, monitor blocked exports, and retain evidence. |
+  | `principalRefHash` audit attribution avoids raw principal PII in broker lifecycle events. | Operate external WORM/SIEM retention, immutable audit transport, retention schedules, and review procedures. |
+  | `allowedScopes` ceilings cap provider authorization and exchange scopes. | Configure approved provider instances and ceilings, review scope changes, and enforce application-owner approval. |
+  | `POST /internal/v1/admin/principals/:principalId/offboard` performs break-glass principal erasure and offboarding. | Operate authenticated operator/IAM controls, ticketing and dual authorization, vendor revocation dependencies, and data-removal verification. |
+  | Broker custody and audit boundaries reduce credential and PII propagation. | Execute vendor BAAs/DPAs, configure vendor retention and deletion, and verify vendor security attestations. |
+
+  The matrix is not a claim that the platform is certified. It documents which
+  guarantees the platform enforces and which controls remain the deploying
+  operator's responsibility.
 - [ ] Run focused package tests, repository typecheck, lint,
   dependency-cruiser, route integration tests, and `git diff --check`.
 
