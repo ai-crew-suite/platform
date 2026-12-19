@@ -1056,6 +1056,12 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `platform-backend` and the `createExecutionWorker({ tokenBroker })`
   contract on `execution-worker`; these seams must allow external adapters to
   plug in without changing caller code.
+- [ ] If `plugins/platform-backend` defines a Backstage config schema
+  (`config.d.ts` or `app-config.schema.json`), add
+  `aiCrewSuite.tokenBroker.mode`
+  (`'kms-envelope-custody' | 'external-broker' | 'ephemeral'`), `baseUrl`,
+  `externalConsentUrl`, and `providerInstances` to the schema so Backstage's
+  strict config validator accepts the token-broker configuration at startup.
 - [ ] Validate URLs and response DTOs, merge timeout/
   caller abort signals, and preserve structured denial/access-loss results.
 - [ ] Enforce in `capability-adapter`: `SecretEnvelope` only for
