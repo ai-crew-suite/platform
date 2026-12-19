@@ -1095,6 +1095,19 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `gcp-kms-key-provider.ts` (`gcp-kms`), and
   `azure-key-vault-key-provider.ts` (`azure-keyvault`). Cloud KMS SDKs remain
   optional peer dependencies, with dedicated unit tests for every adapter.
+  Every implementation must bind the complete custody identity
+  `{ tenantId, connectionId, principalKind, principalId, providerInstanceId,
+  purpose, generation }` into AEAD Additional Authenticated Data (AAD), using
+  provider-native `EncryptionContext` or Vault Transit `context` as applicable
+  (`local-node`, `vault-transit`, `aws-kms`, `gcp-kms`, and
+  `azure-keyvault`), for both wrapping and unwrapping. Fail closed on missing,
+  mismatched, or reordered binding fields; never permit a wrapped DEK or KEK
+  context to be substituted across a tenant, connection, principal, provider
+  instance, purpose, or generation. Before every `unwrapKey` call, verify
+  `kekId` against the operator's startup-configured allowed KEK registry and
+  reject unapproved or unknown KEK IDs before provider invocation. These
+  fail-closed binding and registry checks enforce ADR-015 and ADR-021 and
+  prevent KEK/wrapped-DEK downgrade and cross-tenant substitution.
 
 #### Phase 3: Consolidate `token-broker-providers`
 
@@ -1173,6 +1186,15 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   row and atomically increment its `generation` rather than inserting a
   duplicate row or allowing competing callbacks to skip or overwrite a
   monotonic generation increment.
+- [ ] Enforce strict monotonic generation fencing in
+  `PostgresCredentialStore.compareAndSwapSecret`: reject any
+  `newGeneration !== expectedGeneration + 1` input before executing SQL,
+  then execute the CAS with
+  `WHERE tenant_id = $1 AND connection_id = $2 AND generation = $3`
+  setting `generation = $3 + 1`. The SQL predicate and update must both use
+  the exact tenant, connection, and expected-generation scope; replay,
+  stale-generation, or concurrent rewrites must not decrement, skip, or
+  overwrite the fenced generation.
 - [ ] Move custody-only DDL for `credential_payloads`,
   `connector_generation_fences`, `credential_refresh_lease`, and
   `token_broker` grants into `apps/token-broker/migrations/`; remove the
@@ -1242,6 +1264,14 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   error is secret-free, including canary strings present in malformed JSON or
   YAML, oversized or non-regular `secretFile` fixtures, and missing or
   unset environment values.
+- [ ] Add `apps/token-broker` SQL and crypto tamper tests proving that replayed
+  `generation - 1` ciphertext and stale or mismatched generation CAS attempts
+  fail closed, and that credential rows referencing an unapproved `kek_id`
+  fail startup, rewrap, unwrap, and custody mutation checks. The tests must
+  also prove that correct tenant/connection/principal/provider/purpose/
+  generation AAD binding rejects cross-tenant or cross-context substitution
+  and that no test path silently substitutes an operator-registry-unapproved
+  KEK or stale ciphertext.
 - [ ] Implement principal offboarding and right-to-erasure at
   `POST /internal/v1/admin/principals/:principalId/offboard` with break-glass
   admin authentication. The request is authenticated with an extracted
