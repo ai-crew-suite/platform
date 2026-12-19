@@ -1137,6 +1137,13 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Move `PostgresCredentialStore` into
   `apps/token-broker/src/credential-store.ts`; consume only the public
   `inTenantTransaction` helper from `storage-postgres`.
+- [ ] Implement atomic connection upserts in `PostgresCredentialStore` using
+  `INSERT INTO connections ... ON CONFLICT (tenant_id, principal_kind,
+  principal_id, provider_instance_id, provider_account_id) DO UPDATE ...`.
+  Every reconnect or concurrent callback must reuse the existing connection
+  row and atomically increment its `generation` rather than inserting a
+  duplicate row or allowing competing callbacks to skip or overwrite a
+  monotonic generation increment.
 - [ ] Move custody-only DDL for `credential_payloads`,
   `connector_generation_fences`, `credential_refresh_lease`, and
   `token_broker` grants into `apps/token-broker/migrations/`; remove the
@@ -1251,6 +1258,12 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   authenticated `POST /internal/v1/admin/credentials/rewrap`.
 - [ ] Add real local-development composition and SQL/RLS integration tests
   for encrypted read/refresh/rotation/rewrap and revoke semantics.
+- [ ] Add parallel `PostgresCredentialStore` connection-upsert integration
+  tests that start concurrent connect/reconnect callbacks for the same
+  `(tenantId, principalKind, principalId, providerInstanceId,
+  providerAccountId)` scope and prove that exactly one connection row exists
+  and that `generation` increments monotonically exactly once per successful
+  upsert without lost updates or duplicate rows.
 
 #### Phase 5: Implement the OAuth consent front door
 
@@ -1273,13 +1286,23 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Persist short-lived, tenant/principal-bound, single-use PKCE consent state
   in `oauth_consents`.
 - [ ] Wire `/api/ai-crew-suite/connections/oauth/callback` to consume state
-  atomically, tolerate `SameSite=Strict` browser behavior, scrub `code` and
-  `state` query parameters from all request logs, and forward bounded data to
+  atomically inside `inTenantTransaction(tenantId, ...)`, tolerate
+  `SameSite=Strict` browser behavior, scrub `code` and `state` query
+  parameters from all request logs, and forward bounded data to
   `OAuthCallbackExchangeClient`.
+- [ ] Consume `oauth_consents` single-use state with
+  `UPDATE oauth_consents SET status = 'exchanging', consumed_at_utc = now()
+  WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now()
+  RETURNING *` in the callback's tenant transaction. `UPDATE ... RETURNING`
+  must be the atomic claim; a concurrent duplicate callback that loses the
+  claim must return an explicit replay/already-consumed error (`409 Conflict`
+  or a clean redirect if the original callback already completed) and must
+  never attempt a second upstream authorization-code exchange.
 - [ ] Wire `POST /internal/v1/oauth/exchange-callback` to independently verify
-  consent, exchange the code with broker-only secrets, enforce granted scopes
-  and `ACCOUNT_MATCH_ON_RECONNECT`, then upsert in place with a `generation`
-  increment and non-secret response.
+  the claimed consent, exchange the code with broker-only secrets, enforce
+  granted scopes and `ACCOUNT_MATCH_ON_RECONNECT`, then upsert in place with a
+  `generation` increment and non-secret response. Never perform an upstream
+  code exchange unless the atomic consent claim succeeded.
 - [ ] Add a negative SQL/RLS integration test under the `token_broker` role:
   seed a pending `oauth_consents` row belonging to Tenant B, execute
   `POST /internal/v1/oauth/exchange-callback` as Tenant A for that consent
@@ -1290,6 +1313,11 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   metadata.
 - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
   reconnect, and log-scrubbing tests.
+- [ ] Add concurrent duplicate-callback integration tests that submit the same
+  OAuth callback state twice (and include a prefetch/double-click race) and
+  prove that only one authorization-code exchange is attempted, a concurrent
+  replay receives `409 Conflict` or a clean already-completed redirect, and
+  no duplicate credential or connection is created.
 
 #### Phase 6: Verify external-broker compatibility
 
