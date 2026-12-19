@@ -1116,6 +1116,15 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   dialect preset modules and dedicated conformance suites.
 - [ ] Implement `OAuth2BrokerProvider` with the four named presets and explicit
   dialect overrides, including `authProtocol: 'custom'` + `dialectId`.
+- [ ] Require `OAuth2BrokerProvider` to fail closed for every configured
+  account-identification path. Whenever `accountDiscovery` or `id_token`
+  `sub` extraction is configured on a `ProviderInstanceConfig`, a successful
+  exchange or refresh must extract a non-empty, trimmed `providerAccountId`;
+  missing, blank, whitespace-only, or extraction-failed values must map to a
+  sanitized provider-account-identification error and must not produce a grant,
+  connection upsert, or fallback to an empty or instance-only identity. This
+  fail-closed invariant prevents cross-instance `providerAccountId` collisions
+  and preserves `REQ-417` under [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md).
 - [ ] For every upstream OAuth2 `fetch()` response, read the body through a
   streaming byte-limited reader instead of buffering unbounded
   `response.text()`; cancel the response stream immediately when
@@ -1186,6 +1195,15 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   row and atomically increment its `generation` rather than inserting a
   duplicate row or allowing competing callbacks to skip or overwrite a
   monotonic generation increment.
+- [ ] Add or verify a custody-migration `CHECK` constraint on `connections`
+  enforcing `principal_kind <> 'user' OR (provider_account_id IS NOT NULL AND
+  btrim(provider_account_id) <> '')`. Canonicalize `provider_account_id` to
+  `NULL` for `principal_kind = 'service'` when no upstream user account exists,
+  and require a non-empty, trimmed value for every user connection. Add or
+  update migration validation to reject existing blank or null user
+  `provider_account_id` values before the constraint is applied, so database
+  enforcement prevents cross-instance identity collapse and `REQ-417` bypass
+  through a blank user-account key.
 - [ ] Enforce strict monotonic generation fencing in
   `PostgresCredentialStore.compareAndSwapSecret`: reject any
   `newGeneration !== expectedGeneration + 1` input before executing SQL,
@@ -1470,6 +1488,22 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   granted scopes and `ACCOUNT_MATCH_ON_RECONNECT`, then upsert in place with a
   `generation` increment and non-secret response. Never perform an upstream
   code exchange unless the atomic consent claim succeeded.
+- [ ] Reject `/internal/v1/oauth/exchange-callback` with a structured, secret-free
+  denial if a claimed `standing: 'user'` connection has a missing or blank
+  `providerAccountId` (including whitespace-only values). Trim before
+  validation and identity-key construction; return a stable machine-readable
+  error such as `provider_account_id_required` with HTTP `400 Bad Request`, and
+  perform no upstream authorization-code exchange, credential write,
+  connection upsert, or `ACCOUNT_MATCH_ON_RECONNECT` fallback. This fail-closed
+  check is mandatory for `REQ-417`, `ADR-025`, and `ADR-027`.
+- [ ] Add unit and SQL constraint tests for blank account identities and
+  `ACCOUNT_MATCH_ON_RECONNECT`: unit tests must cover missing, whitespace-only,
+  and valid-but-untrimmed `providerAccountId` inputs and prove that only the
+  trimmed non-empty value is accepted; SQL tests must prove a user connection
+  with `NULL` or `btrim(...)= ''` is rejected by the `connections` `CHECK`
+  constraint, service connections use canonical `NULL`, and reconnect attempts
+  with mismatched, missing, or blank upstream account identities cannot bypass
+  `ACCOUNT_MATCH_ON_RECONNECT` or reuse/create a cross-account connection.
 - [ ] Add a negative SQL/RLS integration test under the `token_broker` role:
   seed a pending `oauth_consents` row belonging to Tenant B, execute
   `POST /internal/v1/oauth/exchange-callback` as Tenant A for that consent
