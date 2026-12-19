@@ -1290,6 +1290,35 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   migration succeeds with core tables and app-runtime grants and no
   broker-custody tables or token-broker role grants, while the custody migration
   then adds exactly the custody tables and grants required by the broker.
+- [ ] Add a hardened local container build for `apps/token-broker` under
+  [ADR-024](docs/adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md):
+  create `apps/token-broker/Dockerfile` that builds and runs the broker as an
+  unprivileged UID, sets `PR_SET_DUMPABLE=0` before accepting traffic, and
+  drops `CAP_SYS_PTRACE`; use a minimal runtime image and do not add an
+  interactive shell, package-manager, or debug tooling to the final image.
+  Add the workspace container script
+  `"container:build": "docker build --file Dockerfile --tag ai-crew-suite/token-broker:local ../.."` to
+  `apps/token-broker/package.json`, plus the matching root workspace entry
+  `"container:build:token-broker": "yarn workspace @ai-crew-suite/token-broker container:build"` in root `package.json`, so local
+  builds use the repository-root build context consistently.
+- [ ] Add an optional `token-broker` service to `compose.yml` using
+  `profiles: ["broker"]`, `apps/token-broker/Dockerfile`, and the local
+  `ai-crew-suite/token-broker:local` image/build convention. Wire
+  `depends_on.pgvector.condition: service_healthy` and Postgres variables
+  (`POSTGRES_HOST=pgvector`, `POSTGRES_PORT=5432`, plus the existing
+  `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` environment), and set
+  `TOKEN_BROKER_CUSTODY_MODE=kms-envelope-custody`,
+  `TOKEN_BROKER_KEY_PROVIDER=local-node`. Under
+  [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md),
+  set `TOKEN_BROKER_SEED_FILE=/run/config/token-broker.seed.json` and mount
+  the sample non-secret
+  `apps/token-broker/config/token-broker.seed.example.json` template as
+  `/run/config/token-broker.seed.json:ro`; the template may describe provider
+  instances and `envVar`/`secretFile` reference names but must contain no
+  plaintext credential, private key, or other secret.
+  Drop `CAP_SYS_PTRACE`, set `security_opt: ["no-new-privileges:true"]`, and
+  run the service on the broker profile without exposing the broker port or
+  seed mount outside the local Compose network.
 - [ ] Update the core `storage-postgres` OAuth consent persistence migration
   for ADR-027: replace any plaintext `oauth_consents.state`/callback nonce
   column with a 64-character lowercase SHA-256 `state_hash` column, add a
