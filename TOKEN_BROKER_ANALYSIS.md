@@ -1125,11 +1125,28 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `TOKEN_BROKER_SEED_FILE` and
   `POST /internal/v1/admin/credentials/service`, including service-standing
   validation, fresh DEK wrapping, atomic CAS, and audit.
-- [ ] Implement `POST /internal/v1/admin/principals/:principalId/offboard`,
-  authenticated with break-glass admin auth. The handler must revoke upstream
-  provider grants with `provider.revokeGrant()`, purge all
-  `credential_payloads`, `connections`, and `oauth_consents` rows for that
-  principal, and emit a secret-free `principal.offboard` audit event.
+- [ ] Implement principal offboarding and right-to-erasure at
+  `POST /internal/v1/admin/principals/:principalId/offboard` with break-glass
+  admin authentication. The request is authenticated with an extracted
+  `operatorId` and requires `reason` and `ticketRef`; it must not accept a
+  caller-supplied operator identity. The handler must complete the following
+  operations in order:
+  1. Iterate through every user connection for `(tenantId, principalId)` and
+     invoke upstream `provider.revokeGrant()` as a best-effort operation for
+     each connection. Provider reachability failures and already-revoked grants
+     must never block or roll back local erasure.
+  2. Hard-delete (`purge()`) every `credential_payloads`, `connections`, and
+     `oauth_consents` record belonging to that `(tenantId, principalId)` so
+     all credential payloads, local connection metadata, and consent state are
+     removed from the credential custody database.
+  3. Emit a secret-free `principal.offboard` `AuditLogSink` event attributed with
+     the one-way tenant-salted `principalRefHash` rather than raw principal PII.
+     Preserve immutable `audit_log` retention for the audit record and must not
+     store personal identifiers or secret values in that event or audit log.
+  This end-to-end behavior is the documented Principal Offboarding &
+  Right-to-Erasure control for GDPR erasure, HIPAA minimum-necessary and
+  disposal expectations, FINRA reviewability, and SOC-2 CC6.2 logical-access
+  removal and unauthorized-disclosure prevention.
 - [ ] Require `RedactionEngine`-scrubbed `AuditLogSink` events for all seven
   broker lifecycle operations: `token.exchange`, `token.refresh`,
   `token.unwrap`, `credential.revoke`, `credential.rewrap`,
