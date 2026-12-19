@@ -84,3 +84,28 @@ Because Backstage (`platform-backend`) performs connection lookups/re-auth check
      tokenBroker: new CyberArkTokenBrokerClient(/* config */),
    });
    ```
+
+OAuth Post-Connect Redirect Allowlist (`postConnectRedirectUri`)
+
+During user-delegated OAuth connection flows (`ADR-027`), callers of `GET /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` can supply an optional `postConnectRedirectUri` telling Backstage where to return the user's browser once `/oauth/callback` completes.
+
+To prevent open-redirect phishing attacks—where a crafted authorization link bounces an authenticated user to an untrusted external site after OAuth completes—both `/oauth/start` and `/oauth/callback` enforce a strict allowlist on `postConnectRedirectUri`:
+
+1. **Single-Slash Relative Paths (Always Allowed):** Relative paths within Backstage (for example, `/ai-crew-suite/runs/123`). Protocol-relative paths (`//...`), backslash variants (`/\...`), and control characters are always rejected.
+2. **Configured Backstage Origin (Always Allowed):** Full URLs whose origin strictly matches `app.baseUrl` in `app-config.yaml`.
+3. **Loopback CLI Listeners (Toggleable):** `http://127.0.0.1:<port>/...` and `http://localhost:<port>/...` (requiring an explicit numeric port) for local CLI authentication loops. Controlled by `aiCrewSuite.tokenBroker.allowLoopbackPostConnectRedirect`—defaults to `true` in standard deployments and automatically defaults to `false` when `aiCrewSuite.compliance.regulatedMode: true` so InfoSec teams can block local port redirects on developer workstations.
+4. **Operator-Pinned Enterprise Origins (Opt-In):** Exact `https://` origins explicitly configured in `aiCrewSuite.tokenBroker.allowedPostConnectOrigins` (wildcards such as `*` are rejected at startup).
+
+Common Enterprise Configuration Scenarios
+
+- **Separate Corporate Portal or Multi-Domain Backstage:** If your organization embeds Backstage behind a corporate portal or vanity domain (for example, `https://portal.acme.com` redirecting to Backstage at `https://backstage.acme.com`) or routes users to a ChatOps confirmation page (`https://chatops.acme.com`), add those exact origins to `allowedPostConnectOrigins`:
+
+  ```yaml
+  aiCrewSuite:
+    tokenBroker:
+      allowedPostConnectOrigins:
+        - https://portal.acme.com
+        - https://chatops.acme.com
+  ```
+
+- **Desktop Applications & IDE Extensions:** Per RFC 8252, modern desktop apps and IDE extensions (such as VS Code or JetBrains plugins) should use an ephemeral loopback HTTP listener (`http://127.0.0.1:<port>/callback`) rather than custom URI schemes (`vscode://...`), which are rejected by the allowlist. If your environment runs with `regulatedMode: true` and approves IDE/CLI loopback auth, set `allowLoopbackPostConnectRedirect: true` explicitly.

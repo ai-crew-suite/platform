@@ -1222,6 +1222,20 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 
 - [ ] Wire `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` to
   return JSON `{ authorizationUrl }` from the frozen catalog.
+- [ ] For both
+  `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` and
+  `/api/ai-crew-suite/connections/oauth/callback`, permit
+  `postConnectRedirectUri` only for (1) a single-slash relative path beginning
+  with `/` and not `//` or `/\`, with no control characters; (2) an origin
+  matching the configured Backstage `app.baseUrl`; (3) an explicit loopback CLI
+  URL of the form `http://127.0.0.1:<port>/...` or
+  `http://localhost:<port>/...` with a numeric port, only when
+  `aiCrewSuite.tokenBroker.allowLoopbackPostConnectRedirect` is enabled;
+  or (4) an exact `https://` origin in
+  `aiCrewSuite.tokenBroker.allowedPostConnectOrigins`. Default
+  `allowLoopbackPostConnectRedirect` to `true` in standard mode and `false`
+  when `regulatedMode: true`; reject wildcard `*` entries in
+  `allowedPostConnectOrigins` during startup.
 - [ ] Persist short-lived, tenant/principal-bound, single-use PKCE consent state
   in `oauth_consents`.
 - [ ] Wire `/api/ai-crew-suite/connections/oauth/callback` to consume state
