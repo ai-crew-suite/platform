@@ -1012,6 +1012,17 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Move/harden `HttpTokenBrokerClient` and rehydrate the broker DTO into a
   real, non-serializing `SecretEnvelope` with `expiresAt: Date`
   ([ADR-024](docs/adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md)).
+- [ ] Wire `@ai-crew-suite/token-broker-client` (`HttpTokenBrokerClient` in
+  `kms-envelope-custody` mode, or the configured `externalProvider` /
+  `createExecutionWorker({ tokenBroker })` override in `external-broker`
+  mode) into `apps/execution-worker/src/start.ts` and pass it into
+  `CapabilityGateway` so `kind: 'http'` capability executions acquire hydrated
+  `SecretEnvelope` leases at runtime. Implement this under
+  [ADR-024](docs/adr/ADR-024-token-broker-wire-grant-semantics-and-secret-envelope-isolation.md),
+  [ADR-026](docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md),
+  and
+  [RFC-401](docs/rfc/RFC-401-standalone-capability-driver-packages-and-worker-shell.md).
+  Require a worker startup/capability-gateway wiring test for this path.
 - [ ] Move the backend connection-lookup and worker re-auth HTTP clients.
 - [ ] Add `ConnectionLookupClient.listConnections(request)` to
   `packages/token-broker-client/src/connection-lookup-client.ts`, calling
