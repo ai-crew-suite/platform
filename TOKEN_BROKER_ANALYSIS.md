@@ -1101,6 +1101,22 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Complete `readSecret` -> decrypt -> provider refresh -> encrypt ->
   `compareAndSwapSecret` -> audit -> short-lived lease end to end, with account
   mismatch, access-loss, generation fencing, and complete failure mapping.
+- [ ] When `TokenBrokerEngine` invokes `provider.refreshCredential()` and the
+  upstream provider returns `invalid_grant` / HTTP `401` (revoked or expired
+  refresh token), or HTTP `403` / missing-scope insufficiency, atomically
+  update `connections.status` through `CredentialStore.setStatus(...)` to
+  `'reconnect_required'` or `'insufficient_permission'`, respectively, and
+  emit the corresponding audit event before returning `AWAITING_REAUTH`.
+  This ordering is required for [ADR-021](docs/adr/ADR-021-tenant-principal-identity-and-delegation.md),
+  [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md),
+  and `REQ-417`, so subsequent `/connections/lookup` and
+  `/connections/list` calls immediately surface the degraded connection
+  state rather than returning stale `'connected'` metadata.
+- [ ] Add unit tests in `packages/token-broker-runtime` proving that an upstream
+  `invalid_grant` / HTTP `401` refresh failure transitions
+  `connections.status` from `'connected'` to `'reconnect_required'`, and that
+  an upstream HTTP `403` / missing-scope refresh failure transitions it from
+  `'connected'` to `'insufficient_permission'`.
 - [ ] In `TokenBrokerEngine` and every runtime/transport path used by
   `/internal/v1/tokens/exchange`, `/internal/v1/connections/lookup`,
   `/internal/v1/connections/verify-reauth`, and
