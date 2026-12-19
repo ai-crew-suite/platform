@@ -1074,6 +1074,24 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   dialect preset modules and dedicated conformance suites.
 - [ ] Implement `OAuth2BrokerProvider` with the four named presets and explicit
   dialect overrides, including `authProtocol: 'custom'` + `dialectId`.
+- [ ] For every upstream OAuth2 `fetch()` response, read the body through a
+  streaming byte-limited reader instead of buffering unbounded
+  `response.text()`; cancel the response stream immediately when
+  `Content-Length` or streamed bytes exceed the applicable limit. Enforce a
+  strict 64 KiB (`65,536` bytes) limit for `tokenUrl` and `revocationUrl`
+  responses. Enforce a 256 KiB (`262,144` bytes) default limit for
+  `accountDiscovery` responses:
+  ```ts
+  // 256 KiB accommodates enterprise multi-site discovery payloads: Atlassian
+  // accessible-resources across 100+ Jira/Confluence Cloud sites and large
+  // OIDC /userinfo payloads routinely exceed 64 KiB.
+  const DEFAULT_ACCOUNT_DISCOVERY_MAX_RESPONSE_BYTES = 262_144;
+  ```
+  Permit `ProviderInstanceConfig.accountDiscovery.maxResponseBytes` to
+  override the default, but never allow the effective limit to exceed 1 MiB
+  (`1,048,576` bytes). Oversized responses must be aborted mid-stream and
+  mapped to the sanitized upstream provider error, never to an unbounded
+  body-read failure or raw upstream payload.
 - [ ] Configure GitHub instances with `'json-basic-auth'` and Atlassian instances
   with `'rotating-refresh-discovery'`; all instances dispatch with
   `providerType: 'oauth2'`, never vendor-specific provider types.
@@ -1081,6 +1099,10 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 - [ ] Add dedicated `oauth2/`, `github/`, and `atlassian/` tests for request
   shapes, scope enforcement, refresh rotation, account discovery, error
   redaction, revocation, timeout/abort, and injected clocks.
+- [ ] In the `packages/token-broker-providers` `oauth2/` suite, add unit tests
+  that prove oversized token and discovery responses abort the upstream stream
+  mid-stream (beyond 64 KiB and 256 KiB respectively) and are mapped to a
+  sanitized upstream provider error.
 - [ ] Keep all secret-bearing providers unreachable from Backstage, worker,
   and `capability-adapter`.
 
