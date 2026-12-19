@@ -1401,6 +1401,23 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   return it only over the bounded broker exchange transport, and purge the
   ciphertext/verifier column immediately upon consumption or transaction
   completion.
+- [ ] In `PostgresOAuthConsentFlowStore`, enforce a per-principal cap on active
+  pending `oauth_consents` rows for ADR-027 to prevent database exhaustion
+  denial of service: default to `10` pending consents per
+  `(tenantId, principalId)`, allow operators to configure the limit with
+  `aiCrewSuite.tokenBroker.maxPendingConsentsPerPrincipal`, and validate
+  the startup value in `1..100` at `platform-backend` startup (rejecting values
+  below `1` or above `100`). Before admission, prune expired pending consents
+  and perform the pending-count check and insert atomically under the tenant
+  transaction or with an equivalent PostgreSQL constraint/locking mechanism,
+  so concurrent starts cannot exceed the cap. Fail closed with
+  `429 Too Many Requests` when the `(tenantId, principalId)` cap is reached;
+  never admit or retain an unbounded expired/pending set. Apply per-principal
+  rate limiting to both
+  `/api/ai-crew-suite/connections/:providerInstanceId/oauth/start` and
+  `/api/ai-crew-suite/connections/oauth/callback`, keyed by
+  `(tenantId, principalId)`, and make the routes fail closed with `429` under
+  rate-limit or pending-cap exhaustion.
 - [ ] Wire `/api/ai-crew-suite/connections/oauth/callback` to consume state
   atomically inside `inTenantTransaction(tenantId, ...)`, tolerate
   `SameSite=Strict` browser behavior, scrub `code` and `state` query
@@ -1475,6 +1492,18 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   code exchange, credential/connection upsert, or state-dependent error
   disclosure. Use repeated, percentile-bounded timing assertions for a stable
   callback processing envelope rather than a brittle single-run threshold.
+- [ ] Add startup configuration validation tests for
+  `aiCrewSuite.tokenBroker.maxPendingConsentsPerPrincipal`, including the
+  default `10`, accepted values within `1..100`, and rejection of values
+  `< 1` or `> 100`; verify that `platform-backend` startup cannot enter
+  service with an invalid pending-consent cap.
+- [ ] Add `PostgresOAuthConsentFlowStore` and route tests proving that an
+  `(N + 1)`th concurrent pending consent for the same
+  `(tenantId, principalId)` is rejected with `429`, where `N` is the configured
+  cap, and that expired pending consents are pruned before admission so a
+  principal may create a replacement consent once expired rows are removed.
+  Cover both OAuth routes and concurrent route/store calls without allowing
+  the pending count to exceed `N`.
 - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
   reconnect, and log-scrubbing tests.
 - [ ] Add route tests for both OAuth routes that assert
