@@ -1039,6 +1039,11 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   [ADR-025](docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md).
 - [ ] Move `TokenBrokerEngine` into `token-broker-runtime`.
 - [ ] Add a two-layer, validated, startup-frozen `ProviderInstanceRegistry`.
+- [ ] Enforce an optional operator-configured `allowedScopes` ceiling on every
+  `ProviderInstanceConfig`. OAuth authorization URL construction and
+  `TokenBrokerEngine` token exchange must both fail closed when any requested
+  scope exceeds the ceiling approved for that provider instance, preserving
+  HIPAA/SOC-2 minimum-necessary scope controls.
 - [ ] Expose `createTokenBrokerApp({ store, keyProvider, providers,
   instanceRegistry, custodyMode, auditSink })` as the framework-agnostic
   runtime composition factory in `@ai-crew-suite/token-broker-runtime`,
@@ -1081,6 +1086,32 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
 
 #### Phase 4: Complete `apps/token-broker` custody and migrations
 
+- [ ] For every `POST /internal/v1/admin/*` break-glass route—credential
+  revoke, credential rewrap, service-credential upsert, and
+  `principals/:principalId/offboard`—require authenticated operator attribution
+  extracted from the mTLS/JWT break-glass authenticator as `operatorId`, never
+  from a caller-supplied identity field. These routes are invoked directly by
+  the operator CLI, incident automation, or IAM offboarding hooks and must not
+  be exposed as Backstage browser routes. Require a mandatory non-empty
+  `reason` of 1..512 characters and a `ticketRef` of at most 128 characters
+  matching configurable `TOKEN_BROKER_ADMIN_TICKET_PATTERN`, default
+  `^[A-Za-z0-9._:/-]+$`; reject malformed or absent attribution input before
+  executing custody mutations. Record `{ operatorId, reason, ticketRef,
+  authMethod }` on every admin `AuditLogSink` event, including all
+  `credential.revoke`, `credential.rewrap`, `credential.service_upsert`, and
+  `principal.offboard` operations, so the audit trail satisfies SOC-2 CC6.1
+  and FINRA break-glass reviewability and separation-of-duties expectations.
+- [ ] When `regulatedMode: true` is enabled on `apps/token-broker`, forbid static
+  shared `TOKEN_BROKER_ADMIN_TOKEN` authentication: the break-glass
+  authenticator must require and extract an individual operator identity and
+  authentication method. Where dual control is configured, require an
+  independently authenticated `approverOperatorId` distinct from `operatorId`
+  before mutation, and reject self-approval.
+- [ ] Enforce the optional operator-configured `ProviderInstanceConfig.allowedScopes`
+  ceiling at the `apps/token-broker` custody boundary and in runtime composition;
+  authorization URL construction and `TokenBrokerEngine` token exchange must
+  fail closed for any requested scope above the deployment-approved ceiling
+  (HIPAA/SOC-2 minimum necessary).
 - [ ] Move `PostgresCredentialStore` into
   `apps/token-broker/src/credential-store.ts`; consume only the public
   `inTenantTransaction` helper from `storage-postgres`.
@@ -1094,6 +1125,17 @@ Add negative fixtures for each forbidden edge; static rules are useful guardrail
   `TOKEN_BROKER_SEED_FILE` and
   `POST /internal/v1/admin/credentials/service`, including service-standing
   validation, fresh DEK wrapping, atomic CAS, and audit.
+- [ ] Implement `POST /internal/v1/admin/principals/:principalId/offboard`,
+  authenticated with break-glass admin auth. The handler must revoke upstream
+  provider grants with `provider.revokeGrant()`, purge all
+  `credential_payloads`, `connections`, and `oauth_consents` rows for that
+  principal, and emit a secret-free `principal.offboard` audit event.
+- [ ] Require `RedactionEngine`-scrubbed `AuditLogSink` events for all seven
+  broker lifecycle operations: `token.exchange`, `token.refresh`,
+  `token.unwrap`, `credential.revoke`, `credential.rewrap`,
+  `credential.service_upsert`, and `principal.offboard`. Database hash-chaining
+  and WORM/SIEM export remain explicitly deferred to the `RFC-007`
+  `storage-postgres` audit refactor.
 - [ ] Add explicit `CustodyMode` startup validation across all three
   runtimes; fail closed for broker boot under `external-broker` and for
   `ephemeral` in production.
