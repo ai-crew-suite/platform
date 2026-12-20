@@ -140,6 +140,18 @@ The 126-item migration inventory is partitioned as follows:
     before encoding. This fixed tuple and length-prefixing deliberately prevent
     delimiter-collision and reordered-field ambiguity; adapters must not define
     independent field orderings or alternate canonical forms.
+  - [ ] Pin the closed-enum algorithm identifiers on the canonical credential
+    envelope for ADR-015: `payloadAlgorithm` is strictly
+    `'AES-256-GCM'` (256-bit random DEK, 96-bit random IV, and 128-bit
+    authentication tag bound to canonical AAD), and `kekWrapAlgorithm` is one
+    of the provider-scoped identifiers `'HKDF-SHA256-AES-256-GCM'`,
+    `'VAULT-TRANSIT-AES256-GCM96'`, `'AWS-KMS-SYMMETRIC-DEFAULT'`,
+    `'GCP-KMS-GOOGLE-SYMMETRIC-ENCRYPTION'`,
+    `'AZURE-KV-RSA-OAEP-256'`, or `'AZURE-KV-A256KW'`. Every
+    `KeyProtectionProvider` implementation must reject unknown or mismatched
+    `payloadAlgorithm` and `kekWrapAlgorithm` identifiers before unwrapping;
+    provider implementations must advertise and accept only the wrap identifier
+    appropriate to their configured provider mechanism.
   - [ ] Adopt and record the raw short-lived access-token wire grant and
     `SecretEnvelope` rehydration contract from ADR-024, including a JSON-only
     wire DTO, a private in-memory secret carrier, `expiresAt: Date`, and
@@ -498,6 +510,17 @@ The 126-item migration inventory is partitioned as follows:
     order, separators, normalization, or alternate encodings. Reject missing,
     mismatched, reordered, substituted, or extra binding fields before provider
     invocation. Reject unapproved `kekId` values before provider invocation.
+  - [ ] Enforce closed-enum algorithm identifiers on the canonical credential
+    envelope: `payloadAlgorithm` must be exactly `'AES-256-GCM'`, and
+    `kekWrapAlgorithm` must be exactly one of
+    `'HKDF-SHA256-AES-256-GCM'` for `local-node`,
+    `'VAULT-TRANSIT-AES256-GCM96'` for `vault-transit`,
+    `'AWS-KMS-SYMMETRIC-DEFAULT'` for `aws-kms`,
+    `'GCP-KMS-GOOGLE-SYMMETRIC-ENCRYPTION'` for `gcp-kms`, and
+    `'AZURE-KV-RSA-OAEP-256'` or `'AZURE-KV-A256KW'` for the configured
+    `azure-keyvault` wrapping mechanism. Reject unknown, missing, or mismatched
+    identifiers before every unwrap, including cross-provider substitution,
+    and do not accept a provider-specific alias or legacy algorithm name.
   - [ ] Fix credential rewrap to construct `context` for the complete fixed tuple
     by calling the shared `encodeCanonicalEnvelopeAad(context)` specification,
     not adapter-local field assembly, tenant-only AAD, or partial `KeyContext`
@@ -517,7 +540,11 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Add SQL and cryptographic tamper tests proving generation rollback,
     stale CAS, mismatched AAD, cross-context ciphertext substitution, and
     unapproved KEK references fail at startup, unwrap, rewrap, and custody
-    mutation boundaries.
+    mutation boundaries. Add negative tamper tests for unknown and mismatched
+    `payloadAlgorithm` and `kekWrapAlgorithm` identifiers, including cross-
+    provider wrap/unwrap substitution and tampering from `'AES-256-GCM'` or
+    from a provider's accepted identifier to another closed-enum value; every
+    case must fail before unwrap/provider invocation.
 
 - **Exit Verification Gate:**
   - `yarn workspace @ai-crew-suite/token-broker-runtime typecheck`
