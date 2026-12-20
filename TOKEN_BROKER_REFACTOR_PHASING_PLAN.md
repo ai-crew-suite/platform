@@ -301,7 +301,11 @@ The 126-item migration inventory is partitioned as follows:
     non-enumerating denial contract.
   - [ ] Add the protocol-generic `OAuth2AuthorizationBuilder`, driven only by
     public frozen provider-instance configuration; it must not accept secrets
-    or runtime endpoint URLs.
+    or runtime endpoint URLs. It must require `code_challenge_method=S256`
+    (`RFC 7636`) on every user OAuth2 authorization flow under `ADR-025` and
+    `ADR-027`, reject `code_challenge_method=plain` or disabled PKCE at config
+    validation time, and verify `code_challenge_method=S256` in authorization
+    URL tests.
   - [ ] Add `OAuthCallbackExchangeClient` for the private
     `POST /internal/v1/oauth/exchange-callback` workload-authenticated route.
   - [ ] Add client DTO validation for every OAuth input before any hash, database
@@ -489,7 +493,12 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Implement one `OAuth2BrokerProvider` for
     `rfc6749-standard`, `json-basic-auth`, `rotating-refresh-discovery`, and
     `nested-user-token`, including explicit immutable-safe overrides and
-    `authProtocol: 'custom'` plus `dialectId` for non-OAuth2 providers.
+    `authProtocol: 'custom'` plus `dialectId` for non-OAuth2 providers. Every
+    declarative OAuth2 preset, including GitHub and Atlassian, must require
+    `code_challenge_method=S256` (`RFC 7636`) under `ADR-025` and `ADR-027`;
+    reject `code_challenge_method=plain` or disabled PKCE at config validation
+    time, and verify `code_challenge_method=S256` in authorization URL tests
+    for every preset and vendor conformance suite.
   - [ ] Require account discovery and `id_token sub` extraction paths to produce
     a non-empty trimmed provider account ID; reject missing, blank,
     whitespace-only, or failed extraction with a sanitized identification
@@ -762,7 +771,14 @@ The 126-item migration inventory is partitioned as follows:
     with confirmation and pending/incomplete feedback, and prove cross-principal
     requests receive a non-enumerating denial.
   - [ ] Wire authenticated OAuth start to return JSON `{ authorizationUrl }`
-    only from the frozen provider-instance catalog.
+    only from the frozen provider-instance catalog. `/oauth/start` must require
+    `code_challenge_method=S256` (`RFC 7636`) for every user OAuth2
+    authorization flow and every declarative preset
+    (`rfc6749-standard`, `json-basic-auth`, `rotating-refresh-discovery`,
+    `nested-user-token`, including GitHub and Atlassian) under `ADR-025` and
+    `ADR-027`; reject `code_challenge_method=plain` or disabled PKCE at config
+    validation time and verify `code_challenge_method=S256` in authorization
+    URL tests.
   - [ ] Add typed `PlatformClient.startOAuthConsent(providerInstanceId, options)`
     to call the start route, validate the returned URL, navigate the browser,
     preserve an optional validated post-connect route, and handle unsupported
