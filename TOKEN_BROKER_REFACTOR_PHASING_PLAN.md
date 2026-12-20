@@ -1,0 +1,836 @@
+# Token Broker Refactor Phasing Plan
+
+## Purpose
+
+This document is the standalone, executable working plan for the Token Broker
+refactor. It expands the 12-phase migration from
+`TOKEN_BROKER_ANALYSIS_REVIEW.md` while preserving every checklist item from
+`TOKEN_BROKER_ANALYSIS.md` §4.6.
+
+No phase starts until its entry prerequisite and all earlier exit gates are
+complete. No phase exits with skipped negative tests, expected failures, or a
+success-shaped fallback.
+
+## Target package dependency and boundary summary
+
+- **`packages/token-broker-client`**
+  - Owns public broker wire DTOs, HTTP transport clients, lease rehydration,
+    safe public OAuth authorization helpers, external-broker ports, and
+    Backstage/worker extension seams.
+  - May depend on `packages/workflow-core`.
+  - Must not import `pg`, `node:crypto` KEK primitives, broker runtime/provider
+    implementations, PostgreSQL custody code, Express routes, or
+    `apps/token-broker`.
+
+- **`packages/token-broker-runtime`**
+  - Owns the framework-neutral broker engine, provider registry,
+    `BrokerCredentialProvider` and custody ports, refresh coordination,
+    generation fencing, envelope orchestration, and KMS adapter contracts.
+  - Must not import `express`, `pg`, Backstage, `apps/execution-worker`, or
+    `apps/token-broker`.
+
+- **`packages/token-broker-providers`**
+  - Owns the single stateless `OAuth2BrokerProvider`, protocol dialects, and
+    GitHub/Atlassian declarative presets and conformance suites.
+  - May depend on runtime public contracts and `workflow-core`.
+  - Must not own persistence, KMS custody, refresh-token storage, or database
+    access.
+
+- **`apps/token-broker`**
+  - Is the only broker composition root.
+  - Owns Express HTTP transport, workload/admin authentication, PostgreSQL
+    credential-store wiring, custody-only migrations, startup validation,
+    lifecycle maintenance, and deployment packaging.
+  - Composes runtime, provider, key-protection, audit, and storage ports.
+
+- **`packages/capability-adapter`**
+  - Owns capability registry/gateway behavior and the trusted thin HTTP wrapper
+    that alone consumes a `SecretEnvelope`.
+  - May import the client package and `workflow-core`.
+  - Must never import broker runtime/provider or broker app internals.
+
+- **`plugins/platform-backend`**
+  - Owns authenticated connection list/disconnect APIs, OAuth start/callback
+    browser routes, consent-state persistence wiring, and configuration
+    parsing.
+  - Uses `token-broker-client`; it must not hold provider `clientSecret`,
+    refresh tokens, or wrapped credential payloads.
+
+- **`plugins/platform`**
+  - Owns the Connected Accounts UI and connect, reconnect, and disconnect
+    interactions.
+  - Uses only typed public platform API contracts and must never receive
+    broker secrets.
+
+- **`apps/execution-worker`**
+  - Owns driver execution and receives a `TokenBroker` dependency through
+    composition.
+  - May acquire only a short-lived, destination-bound in-memory lease.
+  - Must never import broker runtime/provider implementations, custody storage,
+    or `apps/token-broker`.
+
+The intended dependency direction is:
+
+```text
+workflow-core
+  ^ ports and consumer contracts
+  |
+  +-- token-broker-client
+  |
+  +-- token-broker-runtime
+  |
+  `-- token-broker-providers -> token-broker-runtime
+
+apps/token-broker -> token-broker-client
+                  -> token-broker-runtime
+                  -> token-broker-providers
+                  -> storage-postgres public support
+
+capability-adapter -> token-broker-client -> workflow-core
+platform-backend   -> token-broker-client -> workflow-core
+execution-worker   -> token-broker-client -> workflow-core
+plugins/platform   -> typed Backstage platform APIs only
+```
+
+## Checklist inventory
+
+The 126-item migration inventory is partitioned as follows:
+
+| Phase | Number of tasks |
+|---|---:|
+| P0 | 9 |
+| P1 | 11 |
+| P2 | 3 |
+| P3 | 14 |
+| P4 | 4 |
+| P5 | 10 |
+| P6 | 10 |
+| P7 | 9 |
+| P8 | 11 |
+| P9 | 22 |
+| P10 | 10 |
+| P11 | 13 |
+| **Total** | **126** |
+
+## Executable phases
+
+### Phase P0: Contracts, Fixtures, and Boundary Gates
+
+- **Blast Radius:** `TOKEN_BROKER_REFACTOR_PHASING_PLAN.md`; root
+  `eslint.config.mjs` and `.dependency-cruiser.cjs`; root `package.json`;
+  `tsconfig.json`; the protocol/route-ownership implementation document; golden
+  wire fixtures under the relevant future package test-fixture location.
+
+- **Entry Prerequisite:** Governing ADR, RFC, requirement, and review decisions
+  are available for resolution; this is the first implementation phase.
+
+- **Deliverables & Checklist:**
+  - [ ] Adopt and record the raw short-lived access-token wire grant and
+    `SecretEnvelope` rehydration contract from ADR-024, including a JSON-only
+    wire DTO, a private in-memory secret carrier, `expiresAt: Date`, and
+    serialization/inspection redaction.
+  - [ ] Adopt and record the lifecycle contract for
+    `BrokerCredentialProvider`, including protocol-generic registry and
+    declarative OAuth2 dialect behavior from ADR-025.
+  - [ ] Adopt and record optional custody modes, the Tier 1 enterprise roster,
+    external extension seams, and service-credential seeding from ADR-026.
+  - [ ] Adopt and record the Backstage-hosted OAuth start/callback boundary and
+    broker-owned callback exchange from ADR-027.
+  - [ ] Align standalone capability-driver manifests and worker composition
+    with RFC-401, and explicitly disposition every still-open RFC-401 item that
+    affects launch.
+  - [ ] Record the DF-32 post-v1 deferral for the `@ai-crew-suite/cli`
+    break-glass command group; internal broker admin endpoints remain launch
+    work.
+  - [ ] Write the protocol/version and route-ownership implementation document
+    for exchange, lookup, re-auth, callback, revoke, rewrap, service credential
+    rotation, list, and self-service disconnect. Resolve the
+    `SecretEnvelope` release primitive, OAuth claim state machine, admin
+    dual-control/audit ordering, custody-mode spelling, and persistence
+    ownership contradictions before implementation.
+  - [ ] Capture golden request/response fixtures for the current lookup,
+    re-auth, and exchange surfaces, including structured denial/access-loss
+    and secret-redaction expectations.
+  - [ ] Define temporary compatibility exports for the client extraction and
+    install package-boundary rules before moves begin; every deprecated
+    compatibility export must have a removal gate.
+  - [ ] Strengthen static boundary enforcement in `.dependency-cruiser.cjs` and
+    workspace lint rules beyond TypeScript AST imports: verify
+    `package.json` `dependencies` and `peerDependenciesMeta` optional-peer
+    declarations, transitive dependency edges, and package `exports` subpaths
+    (including forbidden subpath imports). Add negative fixtures proving that
+    declaring a forbidden dependency in `package.json` or importing a forbidden
+    package subpath fails both `yarn depcruise` and `yarn lint`.
+
+- **Exit Verification Gate:**
+  - `yarn lint --force`
+  - `yarn depcruise`
+  - `.dependency-cruiser.cjs` and workspace lint rules reject forbidden
+    TypeScript AST imports, `package.json` dependency and optional-peer
+    declarations, transitive dependency edges, and package `exports` subpaths;
+    negative fixtures prove that a forbidden manifest declaration or forbidden
+    subpath import fails `yarn depcruise` / `yarn lint`.
+  - Negative architecture fixtures for every forbidden edge pass.
+  - `git diff --check`
+  - The protocol implementation document and golden fixtures are reviewed and
+    versioned before P1 begins.
+
+### Phase P1: Extract and Harden the Safe Client Package
+
+- **Blast Radius:** new `packages/token-broker-client`; root `tsconfig.json`;
+  `packages/capability-adapter`; `plugins/platform-backend`;
+  `apps/execution-worker`; `apps/token-broker`; the package dependency and
+  architecture configuration.
+
+- **Entry Prerequisite:** P0 exits with frozen wire DTOs, route ownership,
+  extension ports, and package-boundary rules.
+
+- **Deliverables & Checklist:**
+  - [ ] Create `@ai-crew-suite/token-broker-client` with a framework-neutral
+    public package surface and required scripts, exports, README, and
+    TypeScript configuration.
+  - [ ] Register `packages/token-broker-client` in the root TypeScript project
+    references and only in downstream consumers that have a real dependency;
+    verify deterministic
+    `workflow-core -> token-broker-client -> consumer` build order with
+    `tsc -b` and Yarn/Turborepo.
+  - [ ] Move and harden `HttpTokenBrokerClient`; parse the broker wire DTO into a
+    real `SecretEnvelope` with `expiresAt: Date`, non-enumerable private secret
+    storage, and redacted `toJSON`, string, and inspect behavior.
+  - [ ] Move the Backstage connection-lookup HTTP client and execution-worker
+    re-auth HTTP transport into the client package while retaining
+    domain-specific orchestration in their current callers.
+  - [ ] Add `ConnectionLookupClient.listConnections(request)` for
+    `POST /internal/v1/connections/list` and strictly validate the complete
+    non-secret summary DTO, including connection ID, provider instance,
+    standing, status, provider account display projection, granted scopes, and
+    last-used time.
+  - [ ] Add `revokeConnection(request)` for
+    `POST /internal/v1/connections/revoke` with `{ tenantId, principalId,
+    connectionId }`; preserve authenticated principal ownership and the uniform
+    non-enumerating denial contract.
+  - [ ] Add the protocol-generic `OAuth2AuthorizationBuilder`, driven only by
+    public frozen provider-instance configuration; it must not accept secrets
+    or runtime endpoint URLs.
+  - [ ] Add `OAuthCallbackExchangeClient` for the private
+    `POST /internal/v1/oauth/exchange-callback` workload-authenticated route.
+  - [ ] Expose `TokenBroker`, `ExternalSecretResolver`, versioned client-bundle
+    capability seams, `aiCrewSuite.tokenBroker.externalProvider` parsing, the
+    `tokenBrokerClientExtensionPoint`, and
+    `createExecutionWorker({ tokenBroker })` extension behavior without
+    changing normal callers.
+  - [ ] If `plugins/platform-backend` defines `config.d.ts` or an app-config
+    schema, add the client-compatible token-broker mode, `baseUrl`,
+    `externalConsentUrl`, and `providerInstances` entries so strict Backstage
+    config validation accepts them.
+  - [ ] Validate every base URL and response DTO; reject non-HTTP schemes,
+    userinfo, paths that violate the protocol contract, query/fragment, and
+    unsafe redirects; merge caller and timeout abort signals; preserve
+    structured denial and access-loss results.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/token-broker-client typecheck`
+  - `yarn workspace @ai-crew-suite/token-broker-client test:unit`
+  - `yarn workspace @ai-crew-suite/capability-adapter typecheck`
+  - `yarn workspace @ai-crew-suite/plugin-platform-backend typecheck`
+  - `yarn workspace @ai-crew-suite/execution-worker typecheck`
+  - `yarn depcruise`
+  - All client URL, DTO, timeout, abort, non-serializing envelope, malformed
+    response, and extension-seam tests pass.
+
+### Phase P2: Wire Worker Acquisition and Egress Isolation
+
+- **Blast Radius:** `packages/capability-adapter` and
+  `apps/execution-worker`.
+
+- **Entry Prerequisite:** P1's client wire conformance, DTO rehydration, and
+  external override ports pass.
+
+- **Deliverables & Checklist:**
+  - [ ] Wire the client `TokenBroker` into
+    `apps/execution-worker/src/start.ts` and pass it through `CapabilityGateway`
+    so `kind: 'http'` execution acquires a hydrated lease in
+    `kms-envelope-custody` mode or uses the configured external override in
+    `external-broker` mode; add a worker startup and gateway-wiring test.
+  - [ ] Enforce in `capability-adapter` that a `SecretEnvelope` is accepted only
+    by `kind: 'http'`; immediately before header attachment parse the URL with
+    `new URL`, reject userinfo, require an exact normalized origin and HTTPS for
+    non-loopback targets, use `redirect: 'error'`, reject mismatched protocol,
+    host, port, or origin, and redact every HTTP/SDK error before it crosses a
+    logging, persistence, or presentation boundary.
+  - [ ] Add negative capability-adapter tests for userinfo and `@` tricks,
+    mismatched origins, ports, schemes, and HTTP redirects, proving no token is
+    attached, forwarded, serialized, or exposed.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/capability-adapter typecheck`
+  - `yarn workspace @ai-crew-suite/capability-adapter test:unit`
+  - `yarn workspace @ai-crew-suite/execution-worker typecheck`
+  - `yarn workspace @ai-crew-suite/execution-worker test:unit`
+  - `yarn depcruise`
+  - Worker startup-to-gateway acquisition and all egress canary-secret tests
+    pass.
+
+### Phase P3: Implement the Runtime Engine and Frozen Registry
+
+- **Blast Radius:** new `packages/token-broker-runtime`; root TypeScript,
+  package, lint, and dependency-cruiser configuration; downstream project
+  references only where a real runtime dependency exists.
+
+- **Entry Prerequisite:** P0 contracts and P1 wire types are frozen; P2 proves
+  the client consumer path.
+
+- **Deliverables & Checklist:**
+  - [ ] Register `packages/token-broker-runtime` in root project references and
+    only actual downstream consumers; verify deterministic
+    `workflow-core -> token-broker-client/runtime` build ordering with
+    `tsc -b` and Yarn/Turborepo.
+  - [ ] Replace the legacy `CredentialExchangeAdapter.exchange()` operation with
+    the `BrokerCredentialProvider` lifecycle from ADR-025.
+  - [ ] Move `TokenBrokerEngine` into `token-broker-runtime` and remove its
+    production ownership from `capability-adapter`.
+  - [ ] Add deterministic access-token expiry skew configuration with default
+    30 seconds, a hard ceiling of 300 seconds, non-negative integer validation,
+    and a per-token effective clamp of no more than 50% of issued TTL.
+  - [ ] Add a two-layer, startup-validated and deep-frozen
+    `ProviderInstanceRegistry` for operator instance configuration and
+    protocol dispatch.
+  - [ ] Enforce an optional operator `allowedScopes` ceiling in authorization
+    construction and engine exchange so scope expansion fails closed.
+  - [ ] Expose the framework-neutral runtime composition factory with injected
+    store, key provider, providers, instance registry, custody mode, audit
+    sink, and clock; it must import neither `express` nor `pg`.
+  - [ ] Fix refresh lease handling so a `held` result never allows concurrent
+    work to continue while another holder owns the current generation.
+  - [ ] Implement the complete `readSecret -> decrypt -> provider refresh ->
+    encrypt -> compareAndSwapSecret -> audit -> short-lived lease` lifecycle,
+    including account mismatch, access loss, generation fencing, and complete
+    failure mapping.
+  - [ ] Transition persisted connection status to `reconnect_required` for
+    `invalid_grant`/401 refresh failure and `insufficient_permission` for
+    403/missing-scope failure; emit redacted audit evidence before returning
+    `AWAITING_REAUTH`.
+  - [ ] Add runtime unit tests proving both upstream refresh-failure status
+    transitions and audit-before-result behavior.
+  - [ ] Map nonexistent, cross-tenant, cross-principal, and DEK/KEK unwrap
+    failures to one non-enumerating runtime denial while retaining only
+    redacted granular reasons for audit.
+  - [ ] Add injected-clock tests proving configured skew refreshes tokens inside
+    the effective window without immediately refreshing newly minted short-TTL
+    tokens.
+  - [ ] Add a route/runtime error-matrix test proving all unknown, unauthorized,
+    and crypto-unavailable connection cases converge on identical status and
+    sanitized payload while audit receives only the corresponding internal
+    reason.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/token-broker-runtime typecheck`
+  - `yarn workspace @ai-crew-suite/token-broker-runtime test:unit`
+  - `yarn lint --force`
+  - `yarn depcruise`
+  - Injected-clock, refresh-lease, CAS, status-transition, non-enumeration,
+    and failure-audit tests pass.
+
+### Phase P4: Complete KMS and AAD Conformance
+
+- **Blast Radius:** `packages/token-broker-runtime`; one optional
+  infrastructure package per SDK-bearing KMS implementation when required;
+  `apps/token-broker` startup health wiring.
+
+- **Entry Prerequisite:** P0 resolves the canonical envelope/AAD schema and P3
+  exposes stable key-provider and runtime ports.
+
+- **Deliverables & Checklist:**
+  - [ ] Implement the v1 KMS roster behind `KeyProtectionProvider`: local-node,
+    Vault/OpenBao Transit, AWS KMS, GCP KMS, and Azure Key Vault Keys. Keep
+    vendor SDKs optional and outside core trust surfaces where required. Every
+    implementation must bind the canonical tenant, connection, principal kind
+    and ID, provider instance, purpose, and generation AAD for wrapping and
+    unwrapping; reject missing, mismatched, reordered, or substituted binding
+    fields. Reject unapproved `kekId` values before provider invocation.
+  - [ ] Fix credential rewrap to construct the complete `KeyContext` AAD from
+    tenant, connection, principal, provider instance, purpose, and generation.
+  - [ ] Add a broker startup KEK health and deprecation probe before readiness;
+    enumerate distinct referenced key IDs/versions, verify each is present,
+    enabled, and not scheduled for deletion inside the PITR window, fail closed
+    on unsafe references, and emit only redacted key-reference diagnostics.
+  - [ ] Add SQL and cryptographic tamper tests proving generation rollback,
+    stale CAS, mismatched AAD, cross-context ciphertext substitution, and
+    unapproved KEK references fail at startup, unwrap, rewrap, and custody
+    mutation boundaries.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/token-broker-runtime typecheck`
+  - `yarn workspace @ai-crew-suite/token-broker-runtime test:unit`
+  - `yarn workspace @ai-crew-suite/token-broker test:unit`
+  - `yarn depcruise`
+  - The key-provider conformance matrix, KEK startup probe, and tamper suite
+    pass without live cloud credentials.
+
+### Phase P5: Build the Stateless OAuth2 Provider Package
+
+- **Blast Radius:** new `packages/token-broker-providers`; root TypeScript,
+  package, lint, and dependency-cruiser configuration; `apps/token-broker` only
+  as the eventual consumer reference.
+
+- **Entry Prerequisite:** P3's `BrokerCredentialProvider` contract and P0's
+  public dialect/provider-instance model are frozen.
+
+- **Deliverables & Checklist:**
+  - [ ] Create `@ai-crew-suite/token-broker-providers` with `src/oauth2/`;
+    add GitHub and Atlassian only as declarative dialect presets and dedicated
+    conformance suites, not as provider classes or vendor `providerType`
+    values.
+  - [ ] Register the provider package in root TypeScript and dependency
+    configuration and only in actual consumers; verify
+    `workflow-core -> runtime -> providers -> broker app` build order.
+  - [ ] Implement one `OAuth2BrokerProvider` for
+    `rfc6749-standard`, `json-basic-auth`, `rotating-refresh-discovery`, and
+    `nested-user-token`, including explicit immutable-safe overrides and
+    `authProtocol: 'custom'` plus `dialectId` for non-OAuth2 providers.
+  - [ ] Require account discovery and `id_token sub` extraction paths to produce
+    a non-empty trimmed provider account ID; reject missing, blank,
+    whitespace-only, or failed extraction with a sanitized identification
+    error and no grant, upsert, or fallback identity.
+  - [ ] Read every OAuth token, revocation, and account-discovery response
+    through a streaming byte-limited reader; cap token/revocation bodies at
+    64 KiB, account discovery at 256 KiB by default with a 1 MiB ceiling, and
+    cancel/translate oversized responses without exposing upstream payloads.
+  - [ ] Configure GitHub through `json-basic-auth` and Atlassian through
+    `rotating-refresh-discovery`; dispatch all configured instances through
+    `providerType: 'oauth2'`.
+  - [ ] Keep the OAuth2 provider stateless and free of database and KMS
+    custody.
+  - [ ] Add dedicated OAuth2, GitHub, and Atlassian suites for request shapes,
+    scope enforcement, refresh rotation, account discovery, error redaction,
+    revocation, timeout/abort, and injected clocks.
+  - [ ] Add provider tests proving token and discovery streams are aborted
+    mid-stream beyond 64 KiB and 256 KiB respectively and map to a sanitized
+    upstream error.
+  - [ ] Prove secret-bearing provider implementation modules are unreachable
+    from Backstage, execution-worker, and `capability-adapter`.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/token-broker-providers typecheck`
+  - `yarn workspace @ai-crew-suite/token-broker-providers test:unit`
+  - `yarn depcruise`
+  - Shared provider, GitHub, Atlassian, bounded-stream, timeout, abort,
+    revocation, and redaction conformance tests pass.
+
+### Phase P6: Establish Custody Storage, Schema, and Migrations
+
+- **Blast Radius:** `packages/storage-postgres`; `apps/token-broker`;
+  custody and consent migrations; SQL/RLS integration tests; package exports and
+  migration configuration.
+
+- **Entry Prerequisite:** P0 decides the ADR-022 persistence ownership outcome,
+  and P4 freezes the canonical credential-envelope/AAD schema.
+
+- **Deliverables & Checklist:**
+  - [ ] Move or explicitly retain `PostgresCredentialStore` according to the
+    P0 ownership decision; if moved to the broker app, consume only the public
+    `inTenantTransaction` helper and remove the legacy broker subpath after the
+    migration; if retained, preserve and document the ADR-022 broker-only
+    entrypoint.
+  - [ ] Implement atomic connection upsert and reconnect in place with
+    `INSERT ... ON CONFLICT` on the complete tenant/principal/provider-instance/
+    provider-account identity, exactly-once monotonic generation increment, and
+    no duplicate/lost update.
+  - [ ] Add and validate a `connections` constraint requiring every user
+    connection to have a trimmed non-empty `provider_account_id`; canonicalize
+    absent service account IDs to `NULL` and reject legacy invalid rows before
+    applying the constraint.
+  - [ ] Enforce monotonic secret CAS: reject
+    `newGeneration !== expectedGeneration + 1` before SQL and update only where
+    tenant, connection, and expected generation match; stale and replayed
+    writes must not decrement, skip, or overwrite.
+  - [ ] Split the core and custody migrations so `connections`, `oauth_consents`,
+    and app-runtime grants remain in storage-postgres while credential payload,
+    generation fence, refresh lease, and `token_broker` custody DDL/grants
+    apply only in `kms-envelope-custody`; add fresh-database tests for
+    external-broker and custody modes.
+  - [ ] Replace plaintext OAuth callback state with a lowercase 64-character
+    `state_hash`, persist only `SHA-256(rawState)`, index it by tenant/principal,
+    encrypt or durably bound the verifier, and guarantee raw state is never
+    written to rows, SQL parameters, WAL, or backups.
+  - [ ] Verify `oauth_consents` tenant RLS and `FORCE ROW LEVEL SECURITY`; prove
+    the broker role cannot bypass tenant context; route consent reads only
+    through `inTenantTransaction(tenantId, ...)` and assert loaded tenant and
+    principal match the request.
+  - [ ] Add concurrent connection-upsert integration tests that create/reconnect
+    the same identity in parallel and prove exactly one connection exists with
+    one strictly increasing successful generation transition per upsert.
+  - [ ] Add unit and SQL constraint tests for missing, whitespace-only,
+    valid-but-untrimmed, and mismatched provider account IDs; prove blank user
+    IDs are rejected, service IDs use `NULL`, and account mismatch cannot reuse
+    or create a cross-account connection.
+  - [ ] Add negative SQL/RLS tests for Tenant B consent reads/exchanges by
+    Tenant A, raw-state persistence, state-hash lookup, replay, expiration,
+    mismatch, cross-tenant digest invisibility, and timing-bounded state
+    outcomes.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/storage-postgres typecheck`
+  - `yarn workspace @ai-crew-suite/storage-postgres test:unit`
+  - `yarn workspace @ai-crew-suite/token-broker typecheck`
+  - `yarn workspace @ai-crew-suite/token-broker test:unit`
+  - The fresh external-broker migration and fresh custody migration suites pass
+    independently; all RLS, CAS, account-identity, raw-state, and consent-hash
+    SQL tests pass.
+  - `yarn depcruise`
+
+### Phase P7: Complete Broker Credential and Connection Routes
+
+- **Blast Radius:** `apps/token-broker` transport/composition, routes, and
+  tests.
+
+- **Entry Prerequisite:** P3 runtime, P4 key providers, P5 OAuth2 providers,
+  and P6 storage/migrations are green.
+
+- **Deliverables & Checklist:**
+  - [ ] Keep `apps/token-broker` as the transport/composition wrapper around the
+    framework-neutral runtime; it alone owns Express routes, workload/admin
+    authentication, PostgreSQL wiring, and custody migrations.
+  - [ ] Apply `TOKEN_BROKER_EXPIRY_SKEW_SECONDS` in broker startup with default
+    30, max 300, and validated propagation into the runtime engine.
+  - [ ] Expose `POST /internal/v1/connections/list`, backed by tenant-principal
+    scoped metadata reads, and return only the defined non-secret summary
+    projection.
+  - [ ] Expose `POST /internal/v1/connections/revoke` as a distinct
+    self-service route; verify owner scope, initiate upstream revocation, mark
+    local state, purge custody data, preserve uniform denial, and emit a
+    secret-free event. Represent unresolved provider revocation as pending or
+    incomplete rather than as a false success.
+  - [ ] Implement exchange, lookup, verify-reauth, and revoke routes with one
+    centralized `connection_unavailable` mapper for nonexistent, cross-tenant,
+    cross-principal, and DEK/KEK unavailable cases, returning identical status,
+    body, and bounded behavior without key, SQL, or provider diagnostics.
+  - [ ] Add route integration plus SQL/crypto tests for all four route mappings;
+    prove identical non-enumerating output and verify only granular redacted
+    reasons reach audit.
+  - [ ] Implement `POST /internal/v1/oauth/exchange-callback` to independently
+    verify claimed consent, exchange with broker-only secrets, enforce scope
+    and `ACCOUNT_MATCH_ON_RECONNECT`, upsert generation in place, and return
+    only non-secret metadata; never exchange without a valid atomic claim.
+  - [ ] Reject a claimed user-standing exchange when `providerAccountId` is
+    missing, blank, or whitespace-only; trim before validation and identity
+    construction, and perform no exchange, write, upsert, or fallback.
+  - [ ] Add unit and SQL tests for provider-account extraction and reconnect:
+    only trimmed non-empty user identities are accepted, service identity is
+    canonicalized, and missing/blank/mismatched identities cannot bypass account
+    matching or create cross-account reuse.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/token-broker typecheck`
+  - `yarn workspace @ai-crew-suite/token-broker lint`
+  - `yarn workspace @ai-crew-suite/token-broker test:unit`
+  - Route, SQL, crypto, callback-exchange, non-enumeration, and partial-revocation
+    tests pass.
+  - `yarn depcruise`
+
+### Phase P8: Harden Broker Administration and Regulated Lifecycle
+
+- **Blast Radius:** `apps/token-broker` admin routes, startup configuration,
+  service seeding, maintenance tasks, audit composition, and tests.
+
+- **Entry Prerequisite:** P7 routes are operational and P0 has frozen the
+  break-glass, dual-control, audit-ordering, and partial-state contracts.
+
+- **Deliverables & Checklist:**
+  - [ ] Require authenticated individual operator attribution on every admin
+    route, never caller-supplied identity, with `operatorId` extracted from
+    mTLS/JWT; require non-empty reason and ticket fields with bounded lengths
+    and configurable ticket syntax, and record operator, approver, reason,
+    ticket, and auth method in every admin event.
+  - [ ] For regulated mode, forbid shared static admin bearer authentication;
+    require two distinct cryptographically verified principals for break-glass
+    dual control, reject self-approval and stale/revoked approval, and append
+    attributable authorization/audit evidence before mutation becomes
+    effective.
+  - [ ] Enforce `ProviderInstanceConfig.allowedScopes` at the broker custody
+    boundary and runtime composition, failing closed above the approved
+    deployment scope ceiling.
+  - [ ] Make credential rewrap idempotent and convergent; count only successful
+    deprecated payload rewraps, report all remaining deprecated references,
+    derive PITR-safe deletion evidence from actual retention/provider metadata,
+    and never permit repeated or false-safe completion.
+  - [ ] Implement one `upsertServiceCredential()` path for startup seed and live
+    admin rotation, with service-standing validation, fresh DEK wrapping,
+    atomic CAS, audit, non-regular file rejection, 64 KiB manifest and 16 KiB
+    secret-file bounds, missing-env failure, no inline plaintext secret, and
+    fully sanitized startup errors.
+  - [ ] Add seed-loading tests for malformed and oversized manifests/files,
+    directories/FIFOs/sockets/devices, missing env vars, inline secrets, and
+    secret-canary redaction from every startup error.
+  - [ ] Implement principal offboarding with break-glass attribution and durable
+    partial/incomplete behavior: revoke or track pending provider grants,
+    hard-delete local credential/connection/consent records, emit a non-PII
+    principal hash audit record, preserve audit retention, and never claim
+    complete erasure while a required dependency remains unresolved.
+  - [ ] Implement an idle/dormant-credential sweeper with configurable 90-day
+    default threshold, shared deterministic scheduled/manual path, paged
+    tenant-scoped selection, provider revocation and local purge, expired
+    consent pruning, pending/incomplete evidence, and secret-free audit.
+  - [ ] Require redacted audit events for exchange, refresh, unwrap, revoke,
+    rewrap, service upsert, principal offboard, consent claim, callback
+    exchange, route denial, and idle sweep; distinguish durable intake from
+    WORM-protected acknowledgement and govern WORM/SIEM behavior under the
+    correct ADR-008/RFC-004/REQ-012/013 audit authority.
+  - [ ] Validate `CustodyMode` in Backstage, worker, and broker startup; reject
+    broker boot in `external-broker`, reject production `ephemeral` under the
+    settled governing mode spelling, and reject invalid combinations before
+    readiness.
+  - [ ] Wire broker-only `TOKEN_BROKER_KEY_PROVIDER` selection and key IDs for
+    local, Vault Transit, AWS KMS, GCP KMS, and Azure Key Vault; keep the config
+    absent from Backstage and worker; reject local-node in regulated mode.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/token-broker typecheck`
+  - `yarn workspace @ai-crew-suite/token-broker lint`
+  - `yarn workspace @ai-crew-suite/token-broker test:unit`
+  - Break-glass dual-control, audit-before-mutation, rewrap, seed redaction,
+    offboard, sweep, custody-mode, regulated-mode, and partial-state tests pass.
+  - `yarn depcruise`
+
+### Phase P9: Deliver Backstage Connected Accounts and OAuth Consent
+
+- **Blast Radius:** `plugins/platform-backend`; `plugins/platform`;
+  `app-config.yaml`; `app-config.modern.yaml`; optional Backstage config schema;
+  route, client, component, and accessibility tests.
+
+- **Entry Prerequisite:** P1 public clients, P6 consent schema/RLS, P7 broker
+  routes, and P8 lifecycle semantics pass.
+
+- **Deliverables & Checklist:**
+  - [ ] Replace the legacy paired `connectionLookupUrl`/static-token parser with
+    explicit `mode`, `baseUrl`, `externalProvider`, `externalConsentUrl`,
+    `providerInstances`, `allowedPostConnectOrigins`,
+    `allowLoopbackPostConnectRedirect`, and
+    `maxPendingConsentsPerPrincipal` configuration while preserving a
+    documented compatibility path and precedence; update both app-config
+    examples and strict schemas.
+  - [ ] Expose authenticated
+    `GET /api/ai-crew-suite/connections` on the backend, add
+    `PlatformClient.listConnections()`, and render the Connected Accounts table
+    with standard Backstage components, status, scopes, last-used, loading,
+    empty, and safe error states.
+  - [ ] Expose authenticated
+    `DELETE /api/ai-crew-suite/connections/:connectionId`, derive identity from
+    the Backstage session, delegate to the client, add
+    `PlatformClient.disconnectConnection(connectionId)`, render Disconnect
+    with confirmation and pending/incomplete feedback, and prove cross-principal
+    requests receive a non-enumerating denial.
+  - [ ] Wire authenticated OAuth start to return JSON `{ authorizationUrl }`
+    only from the frozen provider-instance catalog.
+  - [ ] Add typed `PlatformClient.startOAuthConsent(providerInstanceId, options)`
+    to call the start route, validate the returned URL, navigate the browser,
+    preserve an optional validated post-connect route, and handle unsupported
+    external-consent mode without invalid navigation.
+  - [ ] Wire Connect and Reconnect actions in Connected Accounts and
+    `AWAITING_REAUTH` run banners, including accessible in-flight/error/success
+    handling and external-broker fallback.
+  - [ ] Add frontend client and component tests for authorization navigation,
+    malformed/missing URLs, unsupported mode, list/connect/reconnect/disconnect
+    behavior, pending/error states, accessibility, and `AWAITING_REAUTH`
+    reauth.
+  - [ ] Set `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on every
+    OAuth start and callback response.
+  - [ ] Validate every post-connect redirect as a safe single-slash relative
+    path, `app.baseUrl` origin, explicitly allowed loopback CLI URL, or exact
+    configured HTTPS origin; reject wildcards and default loopback according
+    to regulated mode.
+  - [ ] Persist short-lived tenant/principal/provider-instance/scope-bound
+    single-use consent with cryptographic raw state, hashed state only in
+    storage, encrypted or bound PKCE verifier, and purge/recovery semantics
+    aligned with the P0 claim state machine.
+  - [ ] Enforce a default per-principal pending-consent cap of 10 with configured
+    bounds 1–100, prune expired rows, atomically check/insert, return 429 on
+    cap/rate exhaustion, and rate-limit both start and callback routes by
+    tenant/principal.
+  - [ ] Consume callback state atomically in a tenant transaction, scrub `code`
+    and `state`, tolerate `SameSite=Strict` through the P0 recovery design,
+    bound callback timing, forward bounded data to the broker, and reject
+    malformed, expired, replayed, mismatched, or tampered state through one
+    secret-free result.
+  - [ ] Conclude callback with a clean 302/303 redirect or validated
+    post-connect redirect that never includes `code`, `state`, or verifier in
+    the `Location` URL.
+  - [ ] Harden against OAuth Mix-Up: obtain provider instance only from the
+    claimed consent row, reject callback provider override, validate RFC 9207
+    `iss` against pinned issuer or authorization origin, and fail before broker
+    exchange.
+  - [ ] Atomically claim one pending consent with `UPDATE ... RETURNING`; a
+    concurrent duplicate callback must produce replay/conflict behavior and
+    never attempt a second code exchange. Persist only the incoming state hash
+    and preserve the verifier until exchange completion under the P0 state
+    machine.
+  - [ ] Add startup configuration tests for `maxPendingConsentsPerPrincipal`,
+    including default 10, valid 1–100 range, invalid below/above bounds, and
+    fail-before-readiness behavior.
+  - [ ] Add consent-store/route tests proving the `(N + 1)`th concurrent pending
+    consent fails with 429, expiry pruning frees capacity, and the cap is never
+    exceeded.
+  - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
+    reconnect, and log-scrubbing integration tests.
+  - [ ] Add header and clean-redirect tests for no-referrer, no-store, and
+    absence of `code` and `state`.
+  - [ ] Add cross-provider code replay and issuer-mismatch callback tests that
+    fail before `OAuthCallbackExchangeClient` is called.
+  - [ ] Add concurrent duplicate-callback tests, including browser prefetch and
+    double-click races, proving one exchange attempt, one connection outcome,
+    and explicit 409/already-completed behavior for the loser.
+  - [ ] Integrate the P6 tests for raw state omission, state-hash-only lookup,
+    RLS, and percentile-bounded mismatch behavior into the OAuth route
+    acceptance suite.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/plugin-platform-backend typecheck`
+  - `yarn workspace @ai-crew-suite/plugin-platform-backend lint`
+  - `yarn workspace @ai-crew-suite/plugin-platform-backend test:unit`
+  - `yarn workspace @ai-crew-suite/plugin-platform typecheck`
+  - `yarn workspace @ai-crew-suite/plugin-platform lint`
+  - `yarn workspace @ai-crew-suite/plugin-platform test:unit`
+  - Strict config startup, backend route, SQL/RLS, OAuth replay/mix-up/race, UI
+    accessibility, connect/reconnect/disconnect, and external-mode tests pass.
+  - `yarn depcruise`
+
+### Phase P10: Prove External-Broker Conformance and Implement Tier 1 Adapters
+
+- **Blast Radius:** `packages/token-broker-client`; optional external adapter
+  packages for OIDC, Vault/OpenBao, AWS, GCP, and Azure; `plugins/platform-backend`
+  and `apps/execution-worker` client selection wiring.
+
+- **Entry Prerequisite:** P0 external contract, P1 extension seams, P9
+  external-consent behavior, and P6 external-broker migration isolation are
+  green.
+
+- **Deliverables & Checklist:**
+  - [ ] Build a fake external-broker conformance harness and prove
+    `external-broker` mode omits `apps/token-broker`, broker custody migrations,
+    local KMS initialization, `KeyProtectionProvider` initialization, and
+    `PostgresCredentialStore`.
+  - [ ] Run the same public client conformance suite against built-in and
+    external implementations, including explicit unsupported operations and
+    no fallback.
+  - [ ] Verify standard OIDC/RFC 8693 token exchange, Vault/OpenBao KV v2 and
+    dynamic secrets, and AWS, GCP, and Azure Secret Manager behavior.
+  - [ ] Verify an operator external IdP/portal consent URL is returned/redirected
+    when available or fails explicitly with
+    `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`.
+  - [ ] Keep vendor SDKs outside the core client/runtime packages and register
+    implementations through documented extension and optional-package seams.
+  - [ ] Implement the five external adapters: OIDC/RFC 8693 client covering
+    Keycloak/Entra/Okta/Ping/Authentik, Vault/OpenBao KV v2/dynamic resolver,
+    AWS Secrets Manager resolver, GCP Secret Manager resolver, and Azure Key
+    Vault Secrets resolver.
+  - [ ] Keep cloud SDK dependencies optional in their adapter packages; use
+    lightweight `fetch` for OIDC/RFC 8693 and Vault/OpenBao REST.
+  - [ ] Wire `aiCrewSuite.tokenBroker.externalProvider` in Backstage and worker
+    while preserving operator overrides through the client extension point and
+    `createExecutionWorker({ tokenBroker })`.
+  - [ ] Run the fake/built-in conformance suite and provider-specific mock tests
+    against all five adapters, including missing peer, timeout, malformed
+    response, auth, and regional/issuer configuration diagnostics.
+  - [ ] Update client and adapter documentation with supported modes, provider
+    IDs, configuration, workload-identity assumptions, peer diagnostics,
+    unsupported behavior, and extension examples.
+
+- **Exit Verification Gate:**
+  - `yarn workspace @ai-crew-suite/token-broker-client typecheck`
+  - `yarn workspace @ai-crew-suite/token-broker-client test:unit`
+  - Typecheck and unit test commands for every optional adapter workspace.
+  - `yarn workspace @ai-crew-suite/plugin-platform-backend typecheck`
+  - `yarn workspace @ai-crew-suite/execution-worker typecheck`
+  - `yarn depcruise`
+  - External-broker deployment omission, fake conformance, provider mock,
+    optional peer, consent unsupported, and no-fallback tests pass.
+
+### Phase P11: Package, Clean Up, Document, and Release-Assure
+
+- **Blast Radius:** `apps/token-broker`; root `package.json` and `compose.yml`;
+  `packages/capability-adapter`; `packages/storage-postgres`;
+  `packages/token-broker-client`; `packages/token-broker-runtime`;
+  documentation and package exports.
+
+- **Entry Prerequisite:** P1 through P10 all pass their focused gates and the
+  target behavior is stable enough to remove compatibility surfaces.
+
+- **Deliverables & Checklist:**
+  - [ ] Add a hardened local broker container build with an unprivileged UID,
+    `PR_SET_DUMPABLE=0`, no `CAP_SYS_PTRACE`, minimal final image, no shell or
+    debug tooling, and consistent root-context `container:build` scripts.
+  - [ ] Add an optional `token-broker` Compose profile using the hardened image,
+    healthy PostgreSQL dependency, broker-only internal network, secret-free
+    seed template, broker custody mode, local-node development key, no published
+    broker port, dropped capability, and `no-new-privileges`.
+  - [ ] Document and test the automated KEK rotation/rewrap runbook against the
+    authenticated broker rewrap route, including startup probe and partial
+    recovery behavior.
+  - [ ] Add a real local-development composition plus SQL/RLS integration tests
+    for encrypted read, refresh, rotation, rewrap, revoke, and recovery
+    semantics.
+  - [ ] Delete `packages/capability-adapter/src/broker/` after all consumers and
+    tests migrate.
+  - [ ] Delete or remove the legacy storage-postgres broker implementation and
+    export according to the P0 ADR-022 decision, and ensure no forbidden
+    import remains.
+  - [ ] Remove compatibility exports and stale class-instantiation-only tests
+    only after every consumer migration is verified.
+  - [ ] Update package READMEs and implementation/compliance documentation to
+    distinguish client, runtime, provider, app, worker, and custody ownership,
+    supported modes, current versus planned controls, and operator-required
+    responsibilities.
+  - [ ] Add the KEK Rotation/Rewrap and Disaster Recovery runbook with activation
+    checks, idempotent rewrap convergence, zero remaining deprecated
+    references, tested PITR restore, PITR/KMS retention alignment, safe deletion
+    evidence, rollback, outage, and partial-rewrap procedures.
+  - [ ] Frame every applicable README and compliance document strictly as
+    **"Designed-For Regulated Deployments"**; never claim the self-hosted
+    software is SOC-2, HIPAA, or FINRA certified.
+  - [ ] Include the shared-responsibility matrix covering RLS, HSM/KMS custody,
+    regulated mode, workload identity, redaction, non-PII audit, scope ceilings,
+    offboarding, vendor revocation, BAAs/DPAs, retention, WORM/SIEM, PITR, and
+    regional deployment.
+  - [ ] Add startup validation tests for `TOKEN_BROKER_EXPIRY_SKEW_SECONDS`,
+    including default 30, accepted values through 300, and rejection above 300
+    before readiness.
+  - [ ] Run focused package tests, repository typecheck, lint,
+    dependency-cruiser, route/SQL integration tests, migration gates, container
+    build, and diff validation; no phase may be released with a skipped
+    negative security fixture.
+
+- **Exit Verification Gate:**
+  - `yarn typecheck --force`
+  - `yarn lint --force`
+  - `yarn test:unit --force`
+  - `yarn depcruise`
+  - `yarn workspace @ai-crew-suite/token-broker container:build`
+  - The two-mode fresh-database migration suites and broker route/SQL/RLS suites
+    pass.
+  - `git diff --check`
+  - Final dependency and compatibility-export scans contain zero legacy broker
+    imports or stale exports.
+
+## Phase-entry summary
+
+| Phase | Must be green before work begins |
+|---|---|
+| P0 | None |
+| P1 | P0 |
+| P2 | P1 |
+| P3 | P0, P1, P2 |
+| P4 | P0, P3 |
+| P5 | P0, P3 |
+| P6 | P0, P4 |
+| P7 | P3, P4, P5, P6 |
+| P8 | P0, P7 |
+| P9 | P1, P6, P7, P8 |
+| P10 | P0, P1, P6, P9 |
+| P11 | P1–P10 |
+
+## Release condition
+
+The Token Broker refactor is complete only when all 12 exit gates pass, all 126
+tasks above are checked, no TypeScript/package boundary fixture is skipped, and
+the delivered documentation accurately distinguishes implemented platform
+controls from operator-owned deployment controls.
