@@ -136,6 +136,17 @@ The 126-item migration inventory is partitioned as follows:
     external extension seams, and service-credential seeding from ADR-026.
   - [ ] Adopt and record the Backstage-hosted OAuth start/callback boundary and
     broker-owned callback exchange from ADR-027.
+  - [ ] Freeze strict OAuth input bounds at every start, callback, and callback-
+    exchange boundary under ADR-025 and ADR-027: validate and reject before
+    hashing, database lookup, or upstream exchange. `state` must contain
+    32–256 characters and match `^[A-Za-z0-9._~-]+$` (validate before
+    computing its SHA-256 digest); `code` must contain 1–2048 printable ASCII
+    characters (codes 0x20–0x7E); `code_verifier` must contain 43–128 characters
+    and match `^[A-Za-z0-9._~-]+$` for RFC 7636 §4.1; `providerAccountId`
+    must contain 1–256 trimmed characters and contain no control characters
+    (`[\x00-\x1F\x7F]`); and `iss`, `error`, `error_description`, and
+    `postConnectRedirectUri` must have upper bounds of 512, 128, 512, and
+    2048 characters respectively.
   - [ ] Adopt and record a strict-PostgreSQL-RLS callback-session contract:
     `/oauth/callback` must never query `oauth_consents` or enter a tenant
     transaction without first recovering a verified, server-derived
@@ -293,6 +304,18 @@ The 126-item migration inventory is partitioned as follows:
     or runtime endpoint URLs.
   - [ ] Add `OAuthCallbackExchangeClient` for the private
     `POST /internal/v1/oauth/exchange-callback` workload-authenticated route.
+  - [ ] Add client DTO validation for every OAuth input before any hash, database
+    lookup, or upstream exchange: `state` is 32–256 characters matching
+    `^[A-Za-z0-9._~-]+$` and is checked before SHA-256 hashing; `code` is
+    1–2048 printable ASCII characters (0x20–0x7E); `code_verifier` is 43–128
+    characters matching `^[A-Za-z0-9._~-]+$`; `providerAccountId` is trimmed
+    and 1–256 characters with no control characters
+    (`[\x00-\x1F\x7F]`); `iss`, `error`, `error_description`, and
+    `postConnectRedirectUri` are at most 512, 128, 512, and 2048 characters.
+  - [ ] Add negative client unit tests proving oversized `state`, `code`,
+    `code_verifier`, `providerAccountId`, and callback parameters fail closed
+    with `400 Bad Request` before hashing or DB access; cover invalid character
+    sets and lower/upper boundaries for each bounded field.
   - [ ] Expose `TokenBroker`, `ExternalSecretResolver`, versioned client-bundle
     capability seams, `aiCrewSuite.tokenBroker.externalProvider` parsing, the
     `tokenBrokerClientExtensionPoint`, and
@@ -591,6 +614,16 @@ The 126-item migration inventory is partitioned as follows:
     verify claimed consent, exchange with broker-only secrets, enforce scope
     and `ACCOUNT_MATCH_ON_RECONNECT`, upsert generation in place, and return
     only non-secret metadata; never exchange without a valid atomic claim.
+    Before any SHA-256 hashing, database lookup, or upstream exchange, strictly
+    validate `state` as 32–256 characters matching
+    `^[A-Za-z0-9._~-]+$`, `code` as 1–2048 printable ASCII characters
+    (0x20–0x7E), `code_verifier` as 43–128 characters matching
+    `^[A-Za-z0-9._~-]+$`, trimmed `providerAccountId` as 1–256 characters
+    with no control characters (`[\x00-\x1F\x7F]`), and bounded callback
+    parameters `iss <= 512`, `error <= 128`, and
+    `error_description <= 512`; invalid or oversized input returns
+    `400 Bad Request` and performs no hash, consent lookup, database write,
+    or upstream exchange.
     Atomically claim only `pending -> exchanging` with
     `UPDATE ... WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now() RETURNING *`
     and a bounded `claim_lease_expires_at_utc` (for example, 30 seconds);
@@ -615,6 +648,12 @@ The 126-item migration inventory is partitioned as follows:
     only trimmed non-empty user identities are accepted, service identity is
     canonicalized, and missing/blank/mismatched identities cannot bypass account
     matching or create cross-account reuse.
+  - [ ] Add negative route/unit tests for
+    `POST /internal/v1/oauth/exchange-callback` proving oversized `state`,
+    `code`, `code_verifier`, `providerAccountId`, `iss`, `error`, and
+    `error_description` fail with `400 Bad Request` before state hashing,
+    consent/database lookup, or upstream exchange; cover invalid character sets
+    and lower/upper boundaries.
 
 - **Exit Verification Gate:**
   - `yarn workspace @ai-crew-suite/token-broker typecheck`
@@ -754,6 +793,23 @@ The 126-item migration inventory is partitioned as follows:
     bound callback timing, forward bounded data to the broker, and reject
     malformed, expired, replayed, mismatched, or tampered state through one
     secret-free result.
+  - [ ] Enforce strict OAuth start and callback input bounds before any SHA-256
+    hashing, database lookup, or upstream exchange:
+    `state` is 32–256 characters matching `^[A-Za-z0-9._~-]+$` (state is
+    validated before hashing); `code` is 1–2048 printable ASCII characters
+    (0x20–0x7E); `code_verifier` is 43–128 characters matching
+    `^[A-Za-z0-9._~-]+$`; trimmed `providerAccountId` is 1–256 characters
+    with no control characters (`[\x00-\x1F\x7F]`); `iss <= 512`, `error <=
+    128`, `error_description <= 512`, and `postConnectRedirectUri <= 2048`
+    characters. Oversized or malformed start/callback/verifier/provider-account
+    parameters must fail closed with `400 Bad Request` before hashing, consent
+    lookup, DB access, or broker/upstream exchange.
+  - [ ] Add negative `/oauth/start` and `/oauth/callback` route tests proving
+    oversized `state`, `code`, `code_verifier`, `providerAccountId`, `iss`,
+    `error`, `error_description`, and `postConnectRedirectUri` parameters
+    return `400 Bad Request` before hashing or DB access; also add character-
+    set and boundary cases and assert oversized callback parameters never reach
+    `OAuthCallbackExchangeClient` or an upstream exchange.
   - [ ] Implement `/oauth/callback` as an RLS-preserving recovery boundary:
     never query `oauth_consents` or call `inTenantTransaction(tenantId, ...)`
     until the route has verified the server-derived
