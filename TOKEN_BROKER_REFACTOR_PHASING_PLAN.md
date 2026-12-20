@@ -136,6 +136,15 @@ The 126-item migration inventory is partitioned as follows:
     external extension seams, and service-credential seeding from ADR-026.
   - [ ] Adopt and record the Backstage-hosted OAuth start/callback boundary and
     broker-owned callback exchange from ADR-027.
+  - [ ] Adopt and record
+    `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` as the
+    consent-initiation route under ADR-027. The route must create a server-side
+    `oauth_consents` row only after Backstage session authentication and must
+    return JSON `{ authorizationUrl }`; anti-CSRF/header-origin validation must
+    require an accepted same-origin `Origin` or `Sec-Fetch-Site: same-origin`
+    signal, or a valid Backstage bearer token, so browser link-prefetching,
+    crawlers, and cross-site `GET` triggers cannot mint consent rows or exhaust
+    `maxPendingConsentsPerPrincipal`.
   - [ ] Freeze strict OAuth input bounds at every start, callback, and callback-
     exchange boundary under ADR-025 and ADR-027: validate and reject before
     hashing, database lookup, or upstream exchange. `state` must contain
@@ -154,7 +163,8 @@ The 126-item migration inventory is partitioned as follows:
     Backstage session cookies may use either a same-origin top-level resume hop
     or a narrowly scoped `HttpOnly; Secure; SameSite=Lax;
     Path=/api/ai-crew-suite/connections/oauth` binding cookie set at
-    `/oauth/start`, paired with a same-origin `POST` confirmation hop that
+    `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start`,
+    paired with a same-origin `POST` confirmation hop that
     re-attaches the browser's `SameSite=Strict` session cookie before entering
     `inTenantTransaction(tenantId, ...)`. The binding cookie must carry only
     opaque, single-use, short-lived callback state and must never be an
@@ -838,8 +848,16 @@ The 126-item migration inventory is partitioned as follows:
     `PlatformClient.disconnectConnection(connectionId)`, render Disconnect
     with confirmation and pending/incomplete feedback, and prove cross-principal
     requests receive a non-enumerating denial.
-  - [ ] Wire authenticated OAuth start to return JSON `{ authorizationUrl }`
-    only from the frozen provider-instance catalog. `/oauth/start` must require
+  - [ ] Wire authenticated
+    `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` to
+    create a server-side `oauth_consents` row and return JSON
+    `{ authorizationUrl }` only from the frozen provider-instance catalog.
+    Requiring Backstage session authentication plus anti-CSRF/header-origin
+    validation under ADR-027 (`Origin` / `Sec-Fetch-Site: same-origin` /
+    Backstage bearer token), the route must reject cross-origin `POST` and
+    unauthenticated `GET` requests fail closed because browser link-prefetching,
+    crawlers, and cross-site `GET` triggers must not mint consent rows or
+    exhaust `maxPendingConsentsPerPrincipal`. The route must require
     `code_challenge_method=S256` (`RFC 7636`) for every user OAuth2
     authorization flow and every declarative preset
     (`rfc6749-standard`, `json-basic-auth`, `rotating-refresh-discovery`,
@@ -851,7 +869,9 @@ The 126-item migration inventory is partitioned as follows:
     `X-Forwarded-Host` values must have no effect, and the exact pinned value
     must be persisted and bound to the consent record.
   - [ ] Add typed `PlatformClient.startOAuthConsent(providerInstanceId, options)`
-    to call the start route, validate the returned URL, navigate the browser,
+    to issue an authenticated `POST` request to
+    `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start`,
+    validate the returned `{ authorizationUrl }` JSON, navigate the browser,
     preserve an optional validated post-connect route, and handle unsupported
     external-consent mode without invalid navigation.
   - [ ] Wire Connect and Reconnect actions in Connected Accounts and
@@ -891,7 +911,9 @@ The 126-item migration inventory is partitioned as follows:
     characters. Oversized or malformed start/callback/verifier/provider-account
     parameters must fail closed with `400 Bad Request` before hashing, consent
     lookup, DB access, or broker/upstream exchange.
-  - [ ] Add negative `/oauth/start` and `/oauth/callback` route tests proving
+  - [ ] Add negative
+    `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` and
+    `/oauth/callback` route tests proving
     oversized `state`, `code`, `code_verifier`, `providerAccountId`, `iss`,
     `error`, `error_description`, and `postConnectRedirectUri` parameters
     return `400 Bad Request` before hashing or DB access; also add character-
@@ -914,7 +936,8 @@ The 126-item migration inventory is partitioned as follows:
     post-connect redirect that never includes `code`, `state`, or verifier in
     the `Location` URL. Redirect expired or failed consents cleanly to the
     Backstage UI with only the safe `?oauthError=consent_expired` indicator
-    (never raw error text), so the user can restart `/oauth/start`.
+    (never raw error text), so the user can restart
+    `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start`.
   - [ ] Harden against OAuth Mix-Up: obtain provider instance only from the
     claimed consent row, reject callback provider override, validate RFC 9207
     `iss` against pinned issuer or authorization origin, and fail before broker
@@ -951,7 +974,8 @@ The 126-item migration inventory is partitioned as follows:
     connection without duplicate creation. `/oauth/callback` must redirect
     expired or failed consents to the Backstage UI with the safe
     `?oauthError=consent_expired` indicator and no raw error text, allowing
-    the user to restart `/oauth/start`.
+    the user to restart
+    `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start`.
   - [ ] Add startup configuration tests for `maxPendingConsentsPerPrincipal`,
     including default 10, valid 1–100 range, invalid below/above bounds, and
     fail-before-readiness behavior.
@@ -960,7 +984,12 @@ The 126-item migration inventory is partitioned as follows:
     exceeded.
   - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
     reconnect, and log-scrubbing integration tests.
-  - [ ] Add dedicated `/oauth/start` and `/oauth/callback` route tests for fixed
+  - [ ] Add dedicated consent-start and `/oauth/callback` route tests:
+    `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` route
+    tests must use authenticated `POST` requests and prove that a cross-origin
+    `POST` and an unauthenticated
+    `GET /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` fail
+    closed, with no consent-row or pending-capacity mutation. For fixed
     `redirect_uri` pinning: set conflicting `Host` and `X-Forwarded-Host`
     headers and prove they neither alter `authorizationUrl` nor reach the
     upstream token exchange; prove callback values that differ from the
