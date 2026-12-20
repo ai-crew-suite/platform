@@ -537,6 +537,16 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Add a two-layer, startup-validated and deep-frozen
     `ProviderInstanceRegistry` for operator instance configuration and
     protocol dispatch.
+  - [ ] Enforce a per-`providerInstanceId` in-flight upstream concurrency
+    semaphore for every upstream OAuth token, refresh, revocation, and
+    account-discovery request, configured by
+    `ProviderInstanceConfig.maxConcurrentUpstreamRequests` (default `16`,
+    startup validation range `1..256`). When the provider instance limit is
+    reached, fail fast with a sanitized `UPSTREAM_CONCURRENCY_LIMITED` /
+    `503` transient denial and `Retry-After`; do not queue upstream work or
+    impose a global semaphore that exhausts sockets across unrelated provider
+    instances. `ADR-025` requires this provider-instance isolation to apply
+    consistently through runtime dispatch and the stateless provider package.
   - [ ] Enforce an optional operator `allowedScopes` ceiling in authorization
     construction and engine exchange so scope expansion fails closed.
   - [ ] Expose the framework-neutral runtime composition factory with injected
@@ -577,7 +587,7 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn lint --force`
   - `yarn depcruise`
   - Injected-clock, refresh-lease, CAS, status-transition, non-enumeration,
-    and failure-audit tests pass.
+    provider-instance concurrency, and failure-audit tests pass.
 
 ### Phase P4: Complete KMS and AAD Conformance
 
@@ -801,6 +811,17 @@ The 126-item migration inventory is partitioned as follows:
     across `tokenUrl`, `revocationUrl`, `jwksUrl`, and
     `accountDiscovery.url`, plus opt-in coverage for
     `allowPrivateEndpoints: true`.
+  - [ ] Apply a per-`providerInstanceId` in-flight upstream concurrency
+    semaphore to token, refresh, revocation, JWKS, and account-discovery
+    requests. The semaphore limit comes from
+    `ProviderInstanceConfig.maxConcurrentUpstreamRequests`, defaults to `16`,
+    and is startup-validated within `1..256` per ADR-025. At the limit, fail
+    fast with a sanitized `UPSTREAM_CONCURRENCY_LIMITED` / `503` transient
+    denial and `Retry-After` rather than queueing or opening additional
+    upstream sockets; separate provider instances must not share or consume
+    one another's concurrency budget. Add concurrency-limit unit tests covering
+    saturation, release, isolation between provider instances, and the
+    sanitized `503` / `Retry-After` fail-fast response.
   - [ ] Force `redirect: 'error'` on every hardened upstream OAuth HTTP request
     and enforce `AbortSignal` timeouts plus streaming byte-limited response
     reading: token and revocation bodies default to `64 KiB`, account-discovery
@@ -838,8 +859,10 @@ The 126-item migration inventory is partitioned as follows:
     `allowedApiOrigins` pinning, private-IP SSRF protection with the explicit
     `allowPrivateEndpoints: true` exception, pinned-DNS rebinding rejection
     for `169.254.169.254` / `127.0.0.1`, redirect rejection, timeout/abort,
-    and bounded streaming-read unit and conformance tests across every outbound
-    OAuth URL.
+    bounded streaming-read, and per-provider-instance concurrency unit and
+    conformance tests across every outbound OAuth URL. Provider-instance
+    saturation, release, isolation, sanitized `503` /
+    `UPSTREAM_CONCURRENCY_LIMITED`, and `Retry-After` behavior must pass.
   - Shared provider, GitHub, Atlassian, bounded-stream, timeout, abort,
     revocation, SSRF, redirect, userinfo, and redaction conformance tests pass.
 
