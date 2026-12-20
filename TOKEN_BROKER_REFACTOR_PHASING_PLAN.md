@@ -1717,7 +1717,30 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Add an optional `token-broker` Compose profile using the hardened image,
     healthy PostgreSQL dependency, broker-only internal network, secret-free
     seed template, broker custody mode, local-node development key, no published
-    broker port, dropped capability, and `no-new-privileges`.
+    broker port, dropped capability, and `no-new-privileges`. Define a container
+    `healthcheck` and deterministic readiness behavior for `/readyz` and
+    `/healthz`; readiness must fail when no usable `ProviderInstanceConfig` is
+    configured, so an empty seed template cannot present a healthy listener that
+    falsely implies exchange readiness (`ADR-024`, `ADR-026`). Document internal
+    Compose DNS wiring for `platform-backend` and `execution-worker`, including
+    `http://token-broker:8085` with `allowInsecureHttpInDev: true` on the
+    broker-only isolated internal network. Verify that `compose.yml` publishes
+    zero host ports (all `ports:` entries omitted) and mounts zero real secret
+    files by default. Back this with a Phase P11 Compose/readiness validation test.
+  - [ ] Add a one-command local-broker startup path for the optional profile:
+    `docker compose --profile broker up` and, at root, an equivalent
+    package-script entry (for example, `broker:dev-up`) invoking that command.
+  - [ ] Document and test a migration and PostgreSQL-role preflight command/script
+    covering both `app_runtime` and `token_broker`: verify migrations are in the
+    required custody mode and fail actionably when `app_runtime` or
+    `token_broker` role grants are absent or mis-scoped.
+  - [ ] Add side-by-side, non-secret seed-template examples showing both
+    `envVar` and mounted `secretFile` references. Examples must contain no real
+    secrets and `compose.yml` must not mount any host secret file by default.
+  - [ ] Document actionable startup diagnostics for missing optional peer SDK
+    packages, invalid KMS configuration, and missing PostgreSQL role grants;
+    diagnostics must identify the missing dependency/configuration and point to
+    the focused installation, validation, migration, or preflight action.
   - [ ] Document and test the automated KEK rotation/rewrap runbook against the
     authenticated broker rewrap route, including startup probe and partial
     recovery behavior.
@@ -1762,6 +1785,20 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/token-broker container:build`
   - The two-mode fresh-database migration suites and broker route/SQL/RLS suites
     pass.
+  - The Phase P11 Compose/readiness validation test passes: the container
+    `healthcheck` and `/readyz`/`/healthz` readiness behavior reject an empty
+    `ProviderInstanceConfig` seed, internal Compose DNS examples resolve
+    `http://token-broker:8085` with `allowInsecureHttpInDev: true` for
+    `platform-backend` and `execution-worker`, and a migration/role preflight
+    covers `app_runtime` versus `token_broker`. Startup diagnostics are verified
+    for missing optional peer SDKs, invalid KMS configuration, and missing
+    PostgreSQL role grants.
+  - The single-command startup path is verified as
+    `docker compose --profile broker up` or the root package script that invokes
+    it, and both `envVar` and mounted `secretFile` non-secret seed-template
+    examples are present without real secrets or default host secret mounts.
+  - `compose.yml` has zero host-published ports (`ports:` omitted from all
+    services) and zero real secret-file mounts by default.
   - `git diff --check`
   - Final dependency and compatibility-export scans contain zero legacy broker
     imports or stale exports.
