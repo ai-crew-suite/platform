@@ -544,7 +544,20 @@ The 126-item migration inventory is partitioned as follows:
     identical with, the canonical tuple and must not use provider-specific field
     order, separators, normalization, or alternate encodings. Reject missing,
     mismatched, reordered, substituted, or extra binding fields before provider
-    invocation. Reject unapproved `kekId` values before provider invocation.
+    invocation.
+  - [ ] Require `apps/token-broker` to load `TOKEN_BROKER_KEY_ID` as the active
+    wrapping KEK and optional `TOKEN_BROKER_ALLOWED_KEK_IDS` as a
+    comma-separated allowlist of legacy KEKs permitted during rotation windows,
+    then freeze both inputs into a startup-frozen `ReadonlySet<string>` (ADR-015,
+    ADR-026). Every `KeyProtectionProvider` wrapper must assert
+    `allowedKekIds.has(envelope.kekId)` and
+    `envelope.kekProvider === activeProvider` before invoking `unwrapKey` or
+    `rewrapKey`; the checks must occur before any cloud KMS or Vault Transit
+    SDK/HTTP endpoint call. This prevents unapproved KEKs and cross-account KMS
+    confused-deputy invocations. Startup and provider tests must prove that
+    legacy allowlist entries work only during the configured rotation window and
+    that missing, unknown, decommissioned, or mismatched provider/KEK references
+    fail closed before provider invocation.
   - [ ] Enforce closed-enum algorithm identifiers on the canonical credential
     envelope: `payloadAlgorithm` must be exactly `'AES-256-GCM'`, and
     `kekWrapAlgorithm` must be exactly one of
@@ -947,9 +960,19 @@ The 126-item migration inventory is partitioned as follows:
     broker boot in `external-broker`, reject production `ephemeral` under the
     settled governing mode spelling, and reject invalid combinations before
     readiness.
-  - [ ] Wire broker-only `TOKEN_BROKER_KEY_PROVIDER` selection and key IDs for
-    local, Vault Transit, AWS KMS, GCP KMS, and Azure Key Vault; keep the config
-    absent from Backstage and worker; reject local-node in regulated mode.
+  - [ ] Wire broker-only `TOKEN_BROKER_KEY_PROVIDER` selection and provider
+    credentials for local, Vault Transit, AWS KMS, GCP KMS, and Azure Key Vault;
+    keep the config absent from Backstage and worker; reject local-node in
+    regulated mode. In `apps/token-broker`, load `TOKEN_BROKER_KEY_ID` as the
+    active wrapping KEK and optional `TOKEN_BROKER_ALLOWED_KEK_IDS` as a
+    comma-separated list of legacy KEKs permitted during rotation windows, and
+    freeze both inputs into a startup-frozen `ReadonlySet<string>` (ADR-015,
+    ADR-026). Before every `unwrapKey` or `rewrapKey` call, every
+    `KeyProtectionProvider` wrapper must assert
+    `allowedKekIds.has(envelope.kekId)` and
+    `envelope.kekProvider === activeProvider`; both checks must happen before
+    invoking any cloud KMS or Vault Transit SDK/HTTP endpoint, preventing
+    unapproved-KEK use and cross-account KMS confused-deputy invocations.
 
 - **Exit Verification Gate:**
   - `yarn workspace @ai-crew-suite/token-broker typecheck`
