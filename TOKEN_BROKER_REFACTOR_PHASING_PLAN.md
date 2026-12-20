@@ -537,6 +537,18 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Add a two-layer, startup-validated and deep-frozen
     `ProviderInstanceRegistry` for operator instance configuration and
     protocol dispatch.
+  - [ ] Configure and startup-validate a two-tier timeout budget on
+    `ProviderInstanceConfig` under `ADR-025`: `requestTimeoutMs` defaults to
+    `10_000` ms and is bounded to `500..30_000` ms for each individual upstream
+    HTTP call (`tokenUrl`, `accountDiscovery.url`, `revocationUrl`, and
+    `jwksUrl`); `totalOperationTimeoutMs` defaults to `20_000` ms and is bounded
+    to `1_000..60_000` ms while also requiring
+    `totalOperationTimeoutMs >= requestTimeoutMs`. Deep-frozen the validated
+    values in the runtime registry. The runtime must bound each
+    `exchangeCode`, `refreshCredential`, and `revokeGrant` operation by one
+    overarching total deadline and compose each sub-step with
+    `AbortSignal.any(...)` so the remaining total budget is inherited by
+    subsequent calls rather than creating or extending separate deadlines.
   - [ ] Enforce a per-`providerInstanceId` in-flight upstream concurrency
     semaphore for every upstream OAuth token, refresh, revocation, and
     account-discovery request, configured by
@@ -845,12 +857,29 @@ The 126-item migration inventory is partitioned as follows:
     saturation, release, isolation between provider instances, and the
     sanitized `503` / `Retry-After` fail-fast response.
   - [ ] Force `redirect: 'error'` on every hardened upstream OAuth HTTP request
-    and enforce `AbortSignal` timeouts plus streaming byte-limited response
-    reading: token and revocation bodies default to `64 KiB`, account-discovery
-    and JWKS bodies default to `256 KiB`, and all bounded readers enforce a
-    `1 MiB` maximum ceiling. Add dedicated unit tests for SSRF, origin and
-    userinfo rejection, redirect rejection, timeout/abort behavior, and bounded
-    streaming reads across token, revocation, JWKS, and account-discovery calls.
+    and enforce the two-tier timeout budget from
+    `ProviderInstanceConfig` plus streaming byte-limited response reading:
+    `requestTimeoutMs` defaults to `10_000` ms and is startup-validated within
+    `500..30_000` ms to bound each individual upstream HTTP call to `tokenUrl`,
+    `revocationUrl`, `jwksUrl`, and `accountDiscovery.url`;
+    `totalOperationTimeoutMs` defaults to `20_000` ms and is startup-validated
+    within `1_000..60_000` ms with
+    `totalOperationTimeoutMs >= requestTimeoutMs` to bound the entire
+    `exchangeCode`, `refreshCredential`, or `revokeGrant` operation. Create one
+    operation-level deadline per provider lifecycle method and compose it with
+    every per-call request timeout via `AbortSignal.any(...)`; pass that
+    composed signal to each sub-step so subsequent sub-steps inherit the
+    remaining total deadline budget and no sub-step can extend the operation
+    beyond the overarching deadline (`ADR-025`). Token and revocation bodies
+    default to `64 KiB`, account-discovery and JWKS bodies default to
+    `256 KiB`, and all bounded readers enforce a `1 MiB` maximum ceiling. Add
+    dedicated unit tests for SSRF, origin and userinfo rejection, redirect
+    rejection, timeout/abort behavior, and bounded streaming reads across
+    token, revocation, JWKS, and account-discovery calls. Add multi-step
+    deadline-budget unit tests proving per-request timeout isolation, operation
+    total-deadline expiry, remaining-budget inheritance across exchange,
+    refresh, discovery, and revocation sub-steps, and validation of defaults
+    and invalid/under-budget timeout configurations.
   - [ ] Require account discovery and `id_token sub` extraction paths to produce
     a non-empty trimmed provider account ID; reject missing, blank,
     whitespace-only, or failed extraction with a sanitized identification
