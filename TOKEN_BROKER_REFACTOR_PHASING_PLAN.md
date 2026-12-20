@@ -161,6 +161,20 @@ The 126-item migration inventory is partitioned as follows:
     wrapping, rewrap, and payload-AEAD use must run it in a `finally` block
     that executes `dek.fill(0)` after use (ADR-015). Validation is negative-
     testable and must never admit malformed or wrong-version envelopes.
+  - [ ] Require one centralized, deterministic, fail-closed
+    `parseAndValidateCredentialEnvelopeV1` pre-crypto envelope-validation gate
+    (ADR-015). It must reject unknown keys and any missing or unknown
+    `envelopeVersion` (`!== 1`), unapproved `kekId`, mismatched `kekProvider`,
+    or unknown or missing `kekVersion`, and unknown or unapproved
+    `payloadAlgorithm` or `kekWrapAlgorithm`. It must reject truncated,
+    oversized, non-buffer, or malformed `wrappedDek`, `payloadIv`,
+    `payloadAuthTag`, or `payloadCiphertext` fields, including
+    `payloadIv !== 12` bytes and `payloadAuthTag !== 16` bytes. This gate must
+    run before every KMS `unwrapKey`/`rewrapKey` and every AEAD `decrypt`;
+    validation failure must never fall back to plaintext or default keys,
+    external/provider responses must map to the non-enumerating
+    `connection_unavailable` error, and all KMS/AEAD call paths must share the
+    same non-enumerating denial behavior.
   - [ ] Pin the closed-enum algorithm identifiers on the canonical credential
     envelope for ADR-015: `payloadAlgorithm` is strictly
     `'AES-256-GCM'` (256-bit random DEK, 96-bit random IV, and 128-bit
@@ -558,17 +572,23 @@ The 126-item migration inventory is partitioned as follows:
     legacy allowlist entries work only during the configured rotation window and
     that missing, unknown, decommissioned, or mismatched provider/KEK references
     fail closed before provider invocation.
-  - [ ] Enforce closed-enum algorithm identifiers on the canonical credential
-    envelope: `payloadAlgorithm` must be exactly `'AES-256-GCM'`, and
-    `kekWrapAlgorithm` must be exactly one of
+  - [ ] Require the centralized, deterministic
+    `parseAndValidateCredentialEnvelopeV1` validator to gate every credential
+    envelope before any KMS `unwrapKey`/`rewrapKey` or AEAD `decrypt` operation
+    (ADR-015). The validator must fail closed on unknown keys and unknown or
+    missing `envelopeVersion` (`!== 1`); unapproved `kekId`, mismatched
+    `kekProvider`, or unknown or missing `kekVersion`; unknown or unapproved
+    `payloadAlgorithm`; and unknown or unapproved `kekWrapAlgorithm`, which
+    must be exactly one of
     `'HKDF-SHA256-AES-256-GCM'` for `local-node`,
     `'VAULT-TRANSIT-AES256-GCM96'` for `vault-transit`,
     `'AWS-KMS-SYMMETRIC-DEFAULT'` for `aws-kms`,
     `'GCP-KMS-GOOGLE-SYMMETRIC-ENCRYPTION'` for `gcp-kms`, and
     `'AZURE-KV-RSA-OAEP-256'` or `'AZURE-KV-A256KW'` for the configured
-    `azure-keyvault` wrapping mechanism. Reject unknown, missing, or mismatched
-    identifiers before every unwrap, including cross-provider substitution,
-    and do not accept a provider-specific alias or legacy algorithm name.
+    `azure-keyvault` wrapping mechanism. `payloadAlgorithm` must be exactly
+    `'AES-256-GCM'`. Reject provider-specific aliases or legacy names and
+    cross-provider substitution before provider invocation. No validation
+    failure may fall back to plaintext or a default key.
   - [ ] Implement and conformance-test the frozen `CredentialEnvelopeV1`
     schema (`envelopeVersion: 1`) before any provider or AEAD call. The strict
     object contract is: `envelopeVersion: 1` (number literal);
@@ -580,14 +600,19 @@ The 126-item migration inventory is partitioned as follows:
     12 decoded bytes); canonical-base64 `payloadAuthTag` (exactly 16 decoded
     bytes); and canonical-base64 `payloadCiphertext` (1–32768 decoded bytes).
     Reject extra fields, wrong types, wrong versions, noncanonical base64,
-    string byte-length violations, algorithm/key mismatches, and binary
-    byte-length violations before KMS/AEAD invocation. Add malformed-envelope
-    and wrong-version negative tests across the adapter conformance matrix,
-    including envelope-v1 rejection by all providers and a wrong-version
-    envelope that must be rejected without a wrap or unwrap call. On every
-    plaintext 32-byte DEK `Uint8Array` use, execute `dek.fill(0)` in a
-    `finally` block after wrap, unwrap, rewrap, encrypt, or decrypt use
-    (ADR-015), and add tests proving zeroization on success and failure.
+    string byte-length violations, algorithm/key mismatches, truncated,
+    oversized, non-buffer, or malformed binary fields, including
+    `payloadIv !== 12` bytes and `payloadAuthTag !== 16` bytes, before
+    KMS/AEAD invocation. Map external/provider and validation responses to
+    the non-enumerating `connection_unavailable` external result; never expose
+    unapproved KEK, provider, algorithm, version, or payload diagnostics.
+    Add malformed-envelope and wrong-version negative tests across the adapter
+    conformance matrix, including envelope-v1 rejection by all providers and
+    a wrong-version envelope that must be rejected without a wrap or unwrap
+    call. On every plaintext 32-byte DEK `Uint8Array` use, execute
+    `dek.fill(0)` in a `finally` block after wrap, unwrap, rewrap, encrypt,
+    or decrypt use (ADR-015), and add tests proving zeroization on success
+    and failure.
   - [ ] Require strict CSPRNG uniqueness across all envelope encryption and KEK
     wrapping/rewrapping: every payload encryption for connect, refresh
     rotation, and service credential upsert must generate a fresh 32-byte DEK
@@ -622,6 +647,21 @@ The 126-item migration inventory is partitioned as follows:
     provider wrap/unwrap substitution and tampering from `'AES-256-GCM'` or
     from a provider's accepted identifier to another closed-enum value; every
     case must fail before unwrap/provider invocation.
+  - [ ] Add four dedicated Phase P4 negative-test classes for the centralized
+    `parseAndValidateCredentialEnvelopeV1` gate: (1) envelope identity and
+    unknown-key rejection for missing/unknown `envelopeVersion`, extra or
+    unknown keys, wrong types, and wrong-version envelopes; (2) KEK identity
+    rejection for unapproved `kekId`, mismatched `kekProvider`, and unknown or
+    missing `kekVersion`; (3) algorithm rejection for unknown or mismatched
+    `payloadAlgorithm` and `kekWrapAlgorithm`, cross-provider substitution,
+    aliases, and legacy names; and (4) binary/payload rejection for
+    truncated, oversized, non-buffer, noncanonical-base64, or malformed
+    `wrappedDek`, `payloadIv`, `payloadAuthTag`, and `payloadCiphertext`,
+    with `payloadIv` and `payloadAuthTag` exact-length enforcement. Every
+    negative test in all four classes must prove no `unwrapKey`, `rewrapKey`,
+    or AEAD `decrypt` call occurs and that external responses are mapped to
+    the non-enumerating `connection_unavailable` result with no plaintext,
+    default-key, or diagnostic fallback.
 
 - **Exit Verification Gate:**
   - `yarn workspace @ai-crew-suite/token-broker-runtime typecheck`
