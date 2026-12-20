@@ -1002,6 +1002,27 @@ The 126-item migration inventory is partitioned as follows:
     deprecated payload rewraps, report all remaining deprecated references,
     derive PITR-safe deletion evidence from actual retention/provider metadata,
     and never permit repeated or false-safe completion.
+  - [ ] Add and run one single compound PostgreSQL concurrency and fault-
+    injection integration suite covering all eight broker race scenarios together
+    against real PostgreSQL transactions/RLS (ADR-015, ADR-021, ADR-027): (1)
+    provider refresh-token rotation succeeds, then local CAS commit fails or
+    crashes; (2) local CAS commit succeeds, then the broker crashes before HTTP
+    reply and a subsequent exchange reads the committed generation cleanly;
+    (3) a refresh lease expires mid-provider-rotation while a second caller
+    acquires the lease and stale overwrite is fenced; (4) concurrent reconnect
+    callbacks target the same
+    `(tenantId, principalKind, principalId, providerInstanceId,
+    providerAccountId)` identity simultaneously; (5) a stale generation retry
+    after a newer committed write fails closed without overwriting; (6) two
+    concurrent callbacks race to claim the same `state_hash`, yielding one
+    winner and a loser with `409 Conflict` and zero upstream calls; (7) a
+    callback claim succeeds (`pending -> exchanging`) and is followed by
+    upstream exchange failure, producing terminal `failed` with
+    `code_verifier` purge; and (8) admin `rewrap` executes concurrently with live
+    credential rotation and CAS detects the concurrent rotation without
+    clobbering newly rotated ciphertext. P8 owns scenarios 1-5 and 8; P9
+    extends this same compound suite with callback-claim scenarios 6-7 rather
+    than replacing or duplicating the suite.
   - [ ] Implement one `upsertServiceCredential()` path for startup seed and live
     admin rotation, with service-standing validation, fresh DEK wrapping,
     atomic CAS, audit, non-regular file rejection, 64 KiB manifest and 16 KiB
@@ -1054,6 +1075,9 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/token-broker test:unit`
   - Break-glass dual-control, audit-before-mutation, rewrap, seed redaction,
     offboard, sweep, custody-mode, regulated-mode, and partial-state tests pass.
+  - The one compound PostgreSQL concurrency and fault-injection integration
+    suite passes for real-transaction/RLS scenarios 1-5 and 8 above (the P9
+    callback-claim scenarios 6-7 are required in the same suite).
   - `yarn depcruise`
 
 ### Phase P9: Deliver Backstage Connected Accounts and OAuth Consent
@@ -1243,14 +1267,22 @@ The 126-item migration inventory is partitioned as follows:
     fail before `OAuthCallbackExchangeClient` is called.
   - [ ] Add concurrent duplicate-callback tests, including browser prefetch and
     double-click races, proving one exchange attempt, one connection outcome,
-    and explicit 409/already-completed behavior for the loser.
+    and explicit `409/already-completed` behavior for the loser. Include these
+    duplicate-claim assertions in the P8/P9 compound PostgreSQL concurrency and
+    fault-injection integration suite: scenario 6 requires one winner claiming
+    the same `state_hash` and the loser to receive `409 Conflict` with zero
+    upstream calls under real PostgreSQL transactions/RLS.
   - [ ] Add stale-lease and terminal-transition tests proving:
     expired/completed/failed/other non-`pending` states fail atomically with
     `409 Conflict` and no upstream exchange; stale leases transition to
     expired/failed and purge `code_verifier`; successful callbacks set
     `completed_at_utc` and purge `code_verifier`; and upstream rejection,
     scope-ceiling violation, and `ACCOUNT_MATCH_ON_RECONNECT` mismatch set
-    sanitized `failure_code` and purge `code_verifier`.
+    sanitized `failure_code` and purge `code_verifier`. Include scenario 7 in
+    the same P8/P9 compound PostgreSQL concurrency and fault-injection
+    integration suite: callback claim success (`pending -> exchanging`) followed
+    by upstream exchange failure must atomically finalize `failed` and purge
+    `code_verifier` under real PostgreSQL transactions/RLS.
   - [ ] Integrate the P6 tests for raw state omission, state-hash-only lookup,
     RLS, and percentile-bounded mismatch behavior into the OAuth route
     acceptance suite.
@@ -1264,6 +1296,10 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/plugin-platform test:unit`
   - Strict config startup, backend route, SQL/RLS, OAuth replay/mix-up/race, UI
     accessibility, connect/reconnect/disconnect, and external-mode tests pass.
+  - The P8/P9 compound PostgreSQL concurrency and fault-injection integration
+    suite passes unchanged as one suite for all eight race scenarios; P9
+    coverage is complete when callback-claim scenarios 6-7 pass under real
+    PostgreSQL transactions/RLS together with P8 scenarios 1-5 and 8.
   - `yarn depcruise`
 
 ### Phase P10: Prove External-Broker Conformance and Implement Tier 1 Adapters
