@@ -263,6 +263,23 @@ The 126-item migration inventory is partitioned as follows:
     external extension seams, and service-credential seeding from ADR-026.
   - [ ] Adopt and record the Backstage-hosted OAuth start/callback boundary and
     broker-owned callback exchange from ADR-027.
+  - [ ] Preserve `ADR-022` by retaining
+    `@ai-crew-suite/storage-postgres/broker` as the canonical broker-only
+    persistence entrypoint. Enforce this in `.dependency-cruiser.cjs` and
+    `eslint-plugin-boundaries` with an allowlist that permits only
+    `apps/token-broker` to import `@ai-crew-suite/storage-postgres/broker`;
+    imports from `platform-backend`, `execution-worker`, and
+    `capability-adapter` are forbidden. Any future removal or replacement
+    requires an explicit ADR-022 superseding amendment approved in P0; ADR-026
+    alone does not supersede this entrypoint decision.
+  - [ ] Standardize `CustodyMode` on exactly
+    `'kms-envelope-custody' | 'external-broker' | 'ephemeral-interactive'`
+    across every `CustodyMode` type, `app-config.yaml` example,
+    `app-config.modern.yaml` example, Backstage schema, and Backstage/worker/
+    broker startup validator. Match ADR-015 and
+    `packages/workflow-core`; do not accept or generate a legacy
+    `'ephemeral'` alias. P6, P8, P9, P10, and P11 must use
+    `ephemeral-interactive` consistently.
   - [ ] Adopt and record
     `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` as the
     consent-initiation route under ADR-027. The route must create a server-side
@@ -331,8 +348,35 @@ The 126-item migration inventory is partitioned as follows:
        recovery must deterministically link `resulting_connection_id` or surface
        the active connection cleanly without creating any duplicate connection.
   - [ ] Align standalone capability-driver manifests and worker composition
-    with RFC-401, and explicitly disposition every still-open RFC-401 item that
-    affects launch.
+    with RFC-401. Disposition all six remaining RFC-401 open-item groups before
+    P2 begins and record one launch decision for each:
+    1. **(a) Driver package signatures:** promote for launch. Freeze a canonical
+       manifest signature and digest format, ADR-011 trust anchors and key
+       rotation, and offline verification behavior; reject missing, invalid,
+       mismatched, or unverifiable digests at worker startup.
+    2. **(b) Registry discovery:** promote for launch. Use a shared immutable
+       admitted-capability and slash-prompt registry as the only preflight/UI
+       discovery source; freeze its schema and version at startup and prohibit
+       worker-reported or post-boot registry mutation.
+    3. **(c) Template upgrades:** disposition: **defer to post-v1** unless P0
+       records an explicit launch amendment. Do not silently promote
+       workflow-bundle references or package/Dockerfile template synchronization
+       into P2-P11.
+    4. **(d) Sandboxing:** disposition: **launch as an organizational hardened-
+       runner boundary**, with the portable candidate-workspace and immutable
+       `EnvironmentProfile` policy from ADR-011; WASM or platform-managed
+       microVM sandboxing remains explicitly out of scope.
+    5. **(e) Destination-origin composition:** promote for launch. Compose the
+       driver declaration and deployment/tenant policy as an intersection:
+       neither a package nor a caller may weaken the strictest platform or tenant
+       origin boundary, and exact-origin/SSRF validation occurs immediately
+       before dispatch.
+    6. **(f) Replica proof:** promote for launch. The control plane must prove
+       the worker registry, capability/driver digests, and run pin agree before
+       dispatch; a mismatch fails closed rather than relying on replica identity
+       or an in-band worker claim.
+    No unpromoted RFC-401 item may enter P2 or later implementation until P0
+    records an explicit launch decision; this gate is binding for P2 entry.
   - [ ] Record the DF-32 post-v1 deferral for the `@ai-crew-suite/cli`
     break-glass command group; internal broker admin endpoints remain launch
     work.
@@ -1016,8 +1060,16 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Move or explicitly retain `PostgresCredentialStore` according to the
     P0 ownership decision; if moved to the broker app, consume only the public
     `inTenantTransaction` helper and remove the legacy broker subpath after the
-    migration; if retained, preserve and document the ADR-022 broker-only
-    entrypoint.
+    migration; if retained, preserve and document
+    `@ai-crew-suite/storage-postgres/broker` as the canonical ADR-022 broker-only
+    entrypoint. Enforce `.dependency-cruiser.cjs` and
+    `eslint-plugin-boundaries` so only `apps/token-broker` may import that
+    subpath and `platform-backend`, `execution-worker`, and
+    `capability-adapter` remain forbidden.
+  - [ ] Validate and document `CustodyMode` as exactly
+    `'kms-envelope-custody' | 'external-broker' | 'ephemeral-interactive'`
+    in storage startup and examples; never accept or persist an `'ephemeral'`
+    alias, per ADR-015 and `packages/workflow-core`.
   - [ ] Implement atomic connection upsert and reconnect in place with
     `INSERT ... ON CONFLICT` on the complete tenant/principal/provider-instance/
     provider-account identity, exactly-once monotonic generation increment, and
@@ -1471,9 +1523,14 @@ The 126-item migration inventory is partitioned as follows:
     path proving transaction/outbox rollback or durable delayed intake leaves
     no `2xx` success and no silently committed state.
   - [ ] Validate `CustodyMode` in Backstage, worker, and broker startup; reject
-    broker boot in `external-broker`, reject production `ephemeral` under the
-    settled governing mode spelling, and reject invalid combinations before
-    readiness.
+    broker boot in `external-broker`, reject production
+    `'ephemeral-interactive'` unless the deployment explicitly requires its
+    documented interactive-only behavior, and reject invalid combinations before
+    readiness. Use exactly
+    `'kms-envelope-custody' | 'external-broker' | 'ephemeral-interactive'`;
+    do not accept an `'ephemeral'` alias. Keep
+    `@ai-crew-suite/storage-postgres/broker` as the P0-frozen ADR-022 broker-only
+    entrypoint and prohibit imports outside `apps/token-broker`.
   - [ ] Wire broker-only `TOKEN_BROKER_KEY_PROVIDER` selection and provider
     credentials for local, Vault Transit, AWS KMS, GCP KMS, and Azure Key Vault;
     keep the config absent from Backstage and worker; reject local-node in
@@ -1571,6 +1628,15 @@ The 126-item migration inventory is partitioned as follows:
     Backstage config validation through both `config.d.ts` and
     `app-config.schema.json`, including unknown-key rejection and valid
     legacy/new fixture coverage.
+  - [ ] Preserve the P0 ADR-022 boundary in Backstage composition: no
+    `platform-backend` import may use
+    `@ai-crew-suite/storage-postgres/broker`; broker custody remains imported
+    and composed only by `apps/token-broker`.
+  - [ ] Standardize both app-config examples and Backstage startup validation on
+    the exact `CustodyMode` union
+    `'kms-envelope-custody' | 'external-broker' | 'ephemeral-interactive'`
+    (ADR-015 and `packages/workflow-core`). Reject `'ephemeral'` rather than
+    accepting an alias or silently falling back.
   - [ ] Expose authenticated
     `GET /api/ai-crew-suite/connections` on the backend, add
     `PlatformClient.listConnections()`, and render the Connected Accounts table
@@ -1973,6 +2039,14 @@ The 126-item migration inventory is partitioned as follows:
   target behavior is stable enough to remove compatibility surfaces.
 
 - **Deliverables & Checklist:**
+  - [ ] Preserve the P0 traceability settlement across release documentation:
+    `@ai-crew-suite/storage-postgres/broker` remains the canonical ADR-022
+    broker-only entrypoint unless P0 approved an ADR-022 superseding amendment;
+    dependency-cruiser and ESLint boundary evidence must show only
+    `apps/token-broker` importing it. Release docs, schemas, validators, and
+    examples must use only
+    `'kms-envelope-custody' | 'external-broker' | 'ephemeral-interactive'`,
+    with no `'ephemeral'` alias.
   - [ ] Add a hardened local broker container build with an unprivileged UID,
     `PR_SET_DUMPABLE=0`, no `CAP_SYS_PTRACE`, minimal final image, no shell or
     debug tooling, and consistent root-context `container:build` scripts.
