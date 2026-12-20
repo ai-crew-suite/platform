@@ -468,18 +468,30 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Move and harden `HttpTokenBrokerClient`; parse the broker wire DTO into a
     real `SecretEnvelope` with `expiresAt: Date`, non-enumerable private secret
     storage, and redacted `toJSON`, string, and inspect behavior.
-  - [ ] Move the Backstage connection-lookup HTTP client and execution-worker
-    re-auth HTTP transport into the client package while retaining
-    domain-specific orchestration in their current callers.
-  - [ ] Add `ConnectionLookupClient.listConnections(request)` for
+  - [ ] Split connection HTTP responsibilities into domain-specific clients:
+    (1) `ConnectionBindingClient` (or `ConnectionLookupClient`) shall be scoped
+    strictly to run-admission lookup
+    `POST /internal/v1/connections/lookup` for execution-worker binding and
+    re-auth orchestration; (2) `ConnectionManagementClient` shall own
+    self-service connection discovery and revocation only; and (3)
+    `OAuthCallbackExchangeClient` shall own the private callback handoff
+    `POST /internal/v1/oauth/exchange-callback`. Do not reuse the run-admission
+    lookup client for Backstage account management or OAuth callback exchange
+    (ADR-021, ADR-026, ADR-027).
+  - [ ] Add `ConnectionManagementClient.listConnections(request)` for
     `POST /internal/v1/connections/list` and strictly validate the complete
     non-secret summary DTO, including connection ID, provider instance,
     standing, status, provider account display projection, granted scopes, and
     last-used time.
-  - [ ] Add `revokeConnection(request)` for
+  - [ ] Add `ConnectionManagementClient.revokeConnection(request)` for
     `POST /internal/v1/connections/revoke` with `{ tenantId, principalId,
     connectionId }`; preserve authenticated principal ownership and the uniform
-    non-enumerating denial contract.
+    non-enumerating denial contract. Keep this self-service management client
+    separate from run-admission connection lookup (ADR-021, ADR-026, ADR-027).
+  - [ ] Retain domain-specific orchestration in its current caller while moving
+    the lookup and re-auth transports into `@ai-crew-suite/token-broker-client`;
+    `ConnectionBindingClient`/`ConnectionLookupClient` shall validate only the
+    run-admission lookup DTO and shall not expose list or revoke methods.
   - [ ] Add the protocol-generic `OAuth2AuthorizationBuilder`, driven only by
     public frozen provider-instance configuration; it must not accept secrets
     or runtime endpoint URLs. It must require `code_challenge_method=S256`
@@ -1643,7 +1655,11 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Expose authenticated
     `GET /api/ai-crew-suite/connections` on the backend, add
     `PlatformClient.listConnections()`, and render the Connected Accounts table
-    with standard Backstage components. In `plugins/platform-backend` and
+    with standard Backstage components. Wire this route in
+    `plugins/platform-backend` to `ConnectionManagementClient.listConnections`
+    for `POST /internal/v1/connections/list`; do not use the run-admission
+    `ConnectionBindingClient`/`ConnectionLookupClient` for this self-service
+    endpoint (ADR-021, ADR-026, ADR-027). In `plugins/platform-backend` and
     `plugins/platform`, expose and render non-secret account metadata that
     combines operator-configured provider-instance `displayName` with a
     user-friendly account display label, plus granted `scopes` and
@@ -1655,9 +1671,12 @@ The 126-item migration inventory is partitioned as follows:
     leakage.
   - [ ] Expose authenticated
     `DELETE /api/ai-crew-suite/connections/:connectionId`, derive identity from
-    the Backstage session, delegate to the client, add
-    `PlatformClient.disconnectConnection(connectionId)`, and render Disconnect
-    behind a confirmation dialog before the API call. Disable Disconnect, OAuth
+    the Backstage session, delegate to `ConnectionManagementClient.revokeConnection`,
+    add `PlatformClient.disconnectConnection(connectionId)`, and render
+    Disconnect behind a confirmation dialog before the API call. Wire
+    `plugins/platform-backend` to `POST /internal/v1/connections/revoke` through
+    `ConnectionManagementClient` rather than the run-admission lookup client
+    (ADR-021, ADR-026, ADR-027). Disable Disconnect, OAuth
     Connect, and Reconnect buttons while their actions are in flight so
     double-clicks cannot start duplicate actions, and provide explicit Retry
     controls for transient upstream/broker and network failures. Track partial
