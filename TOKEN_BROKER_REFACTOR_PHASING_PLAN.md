@@ -154,28 +154,31 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Adopt and record the authoritative `oauth_consents` transition protocol
     from ADR-027: `pending -> exchanging -> completed | failed | expired`.
     Define the PKCE verifier and claim-lease lifecycle as follows:
-    1. Atomically claim a consent with
+    1. **Transaction 1 (Atomic Claim: `pending -> exchanging`)** atomically
+       claims a consent with
        `UPDATE ... WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now() RETURNING *`,
        set a bounded `claim_lease_expires_at_utc` (for example, 30 seconds), and
        transition `pending -> exchanging`. A concurrent caller that observes
        `exchanging`, `completed`, `failed`, expired, mismatched, or otherwise
        non-`pending` consent must fail immediately with `409 Conflict` and must
-       perform no upstream exchange.
-    2. After the `connections` and `credential_payloads` writes commit,
-       transition `exchanging -> completed`, set `completed_at_utc`, and purge
-       `code_verifier` by setting it to `NULL`.
-    3. On upstream code rejection, scope-ceiling violation, or
-       `ACCOUNT_MATCH_ON_RECONNECT` mismatch, transition
-       `exchanging -> failed`, set a sanitized `failure_code`, and purge
-       `code_verifier` by setting it to `NULL`; never revert a consumed OAuth
-       authorization code to `pending`.
-    4. Stale exchange-lease recovery: for an `oauth_consents` row in
+       perform no upstream exchange. Transaction 1 must retain
+       `code_verifier` in `oauth_consents` and return it in memory to
+       `platform-backend`, so `OAuthCallbackExchangeClient.exchangeCallback(...)`
+       can forward it to `apps/token-broker`.
+    2. **Transaction 2 (Terminal Finalization:
+       `exchanging -> completed | failed`)** runs only after the broker RPC
+       completes. It sets `status = 'completed' | 'failed'` and purges
+       `code_verifier` by setting it to `NULL` at that point; for success it
+       also sets `completed_at_utc`, and for failure it sets a sanitized
+       `failure_code`.
+    3. Stale exchange-lease recovery: for an `oauth_consents` row in
        `exchanging`, compare `claim_lease_expires_at_utc <= now()` before reuse.
        Active, unexpired `exchanging` leases return `409 Conflict`
        (`exchange_in_progress`) to duplicate callers. Expired `exchanging`
        leases are deterministically transitioned to terminal `expired` with
        `failure_code = 'exchange_lease_expired'` and `code_verifier = NULL`;
-       never re-attempt the single-use OAuth authorization code. If the
+       during sweep/cleanup; never re-attempt the single-use OAuth authorization
+       code. If the
        underlying connection upsert already committed before a broker crash,
        recovery must deterministically link `resulting_connection_id` or surface
        the active connection cleanly without creating any duplicate connection.
@@ -778,24 +781,29 @@ The 126-item migration inventory is partitioned as follows:
     setting a bounded `claim_lease_expires_at_utc` (for example, 30 seconds)
     and transitioning `pending -> exchanging`. A concurrent duplicate callback
     that observes non-`pending` status must receive replay/conflict behavior
-    and must perform no second code exchange. Persist only the incoming state
-    hash and preserve the verifier only while `exchanging`.
-  - [ ] Enforce the exact ADR-027 four-state terminal protocol:
-    `exchanging -> completed` only after `connections` and
-    `credential_payloads` commit, with `completed_at_utc` set and
-    `code_verifier = NULL`; `exchanging -> failed` on upstream code rejection,
-    scope-ceiling violation, or `ACCOUNT_MATCH_ON_RECONNECT` mismatch, with a
-    sanitized `failure_code` and `code_verifier = NULL`; never revert a
-    consumed authorization code to `pending`. Losers of duplicate callbacks
-    must retain explicit `409/already-completed` behavior.
+    and must perform no second code exchange. **Transaction 1 (Atomic Claim:
+    `pending -> exchanging`)** must retain `code_verifier` in `oauth_consents`
+    and return it in memory to `platform-backend`, so
+    `OAuthCallbackExchangeClient.exchangeCallback(...)` can forward it to
+    `apps/token-broker`.
+  - [ ] Enforce the exact ADR-027 two-transaction terminal protocol:
+    **Transaction 2 (Terminal Finalization:
+    `exchanging -> completed | failed`)** runs after the broker RPC completes,
+    setting `status = 'completed' | 'failed'` and purging `code_verifier`
+    (`NULL`) at that point. Success sets `completed_at_utc`; failure on upstream
+    code rejection, scope-ceiling violation, or `ACCOUNT_MATCH_ON_RECONNECT`
+    mismatch sets a sanitized `failure_code`. Never revert a consumed
+    authorization code to `pending`. Losers of duplicate callbacks must retain
+    explicit `409/already-completed` behavior.
   - [ ] Implement stale exchange-lease expiration under ADR-027: for an
     `oauth_consents` row in `exchanging`, active unexpired leases
     (`claim_lease_expires_at_utc > now()`) return `409 Conflict`
     (`exchange_in_progress`) to duplicate callbacks and perform no second
     exchange; expired leases (`claim_lease_expires_at_utc <= now()`) are
     deterministically transitioned to terminal `expired` with
-    `failure_code = 'exchange_lease_expired'` and `code_verifier = NULL`, never
-    re-attempting the authorization code. If the connection upsert committed
+    `failure_code = 'exchange_lease_expired'` and `code_verifier = NULL` during
+    sweep/cleanup, never re-attempting the authorization code. If the connection
+    upsert committed
     before a crash, link `resulting_connection_id` or surface the active
     connection without duplicate creation. `/oauth/callback` must redirect
     expired or failed consents to the Backstage UI with the safe
