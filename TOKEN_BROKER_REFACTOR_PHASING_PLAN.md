@@ -17,6 +17,12 @@ success-shaped fallback.
   - Owns public broker wire DTOs, HTTP transport clients, lease rehydration,
     safe public OAuth authorization helpers, external-broker ports, and
     Backstage/worker extension seams.
+  - Exports only fixed ports and contracts plus the zero-SDK implementations:
+    `LocalNodeCryptoKeyProvider`, REST `VaultTransitKeyProtectionProvider`,
+    the OIDC/RFC 8693 `fetch` client, and the Vault/OpenBao REST resolver.
+    Vendor-SDK implementations are prohibited here.
+  - Has no `@aws-sdk/*`, `@google-cloud/*`, or `@azure/*` packages in
+    `dependencies` or `peerDependencies`.
   - May depend on `packages/workflow-core`.
   - Must not import `pg`, `node:crypto` KEK primitives, broker runtime/provider
     implementations, PostgreSQL custody code, Express routes, or
@@ -26,8 +32,28 @@ success-shaped fallback.
   - Owns the framework-neutral broker engine, provider registry,
     `BrokerCredentialProvider` and custody ports, refresh coordination,
     generation fencing, envelope orchestration, and KMS adapter contracts.
+  - Exports only fixed ports and contracts plus the zero-SDK implementations:
+    `LocalNodeCryptoKeyProvider`, REST `VaultTransitKeyProtectionProvider`,
+    the OIDC/RFC 8693 `fetch` client, and the Vault/OpenBao REST resolver.
+    Vendor-SDK implementations are prohibited here.
+  - Has no `@aws-sdk/*`, `@google-cloud/*`, or `@azure/*` packages in
+    `dependencies` or `peerDependencies`.
   - Must not import `express`, `pg`, Backstage, `apps/execution-worker`, or
     `apps/token-broker`.
+
+- **Vendor SDK adapter packages**
+  - Package AWS, GCP, and Azure SDK-bearing KMS implementations as
+    independently installable `packages/token-broker-kms-aws`,
+    `packages/token-broker-kms-gcp`, and `packages/token-broker-kms-azure`
+    packages (P4), and package AWS, GCP, and Azure SDK-bearing external
+    secret-manager implementations as independently installable
+    `packages/token-broker-external-aws`,
+    `packages/token-broker-external-gcp`, and
+    `packages/token-broker-external-azure` packages (P10).
+  - Import vendor adapter packages exclusively at composition roots
+    `apps/token-broker`, `plugins/platform-backend`, and
+    `apps/execution-worker`; never from core client/runtime packages or shared
+    provider packages.
 
 - **`packages/token-broker-providers`**
   - Owns the single stateless `OAuth2BrokerProvider`, protocol dialects, and
@@ -125,6 +151,25 @@ The 126-item migration inventory is partitioned as follows:
   are available for resolution; this is the first implementation phase.
 
 - **Deliverables & Checklist:**
+  - [ ] Establish and enforce the P0 core-package boundary:
+    `@ai-crew-suite/token-broker-client` and
+    `@ai-crew-suite/token-broker-runtime` shall export only fixed ports,
+    contracts, and zero-SDK implementations (`LocalNodeCryptoKeyProvider`, REST
+    `VaultTransitKeyProtectionProvider`, the OIDC/RFC 8693 `fetch` client, and
+    the Vault/OpenBao REST resolver). They shall have zero cloud/vendor SDK
+    dependencies: no `@aws-sdk/*`, `@google-cloud/*`, or `@azure/*` package may
+    appear in either package's `dependencies` or `peerDependencies`. P4
+    vendor-SDK-bearing KMS implementations shall live only in independently
+    installable `packages/token-broker-kms-aws`,
+    `packages/token-broker-kms-gcp`, and `packages/token-broker-kms-azure`;
+    P10 vendor-SDK-bearing external implementations shall live only in
+    independently installable `packages/token-broker-external-aws`,
+    `packages/token-broker-external-gcp`, and
+    `packages/token-broker-external-azure`. Vendor adapters shall be imported
+    exclusively at composition roots (`apps/token-broker`,
+    `plugins/platform-backend`, and `apps/execution-worker`) and shall never
+    be imported by core client/runtime or shared provider packages (ADR-015,
+    ADR-021, ADR-026).
   - [ ] Adopt the following normative four-surface Configuration
     Source-of-Truth Matrix across ADR-025, ADR-026, and ADR-027; duplicate
     ownership is prohibited and startup shall fail closed for conflicting
@@ -715,17 +760,31 @@ The 126-item migration inventory is partitioned as follows:
 
 ### Phase P4: Complete KMS and AAD Conformance
 
-- **Blast Radius:** `packages/token-broker-runtime`; one optional
-  infrastructure package per SDK-bearing KMS implementation when required;
+- **Blast Radius:** `packages/token-broker-runtime`;
+  `packages/token-broker-kms-aws`, `packages/token-broker-kms-gcp`, and
+  `packages/token-broker-kms-azure`;
   `apps/token-broker` startup health wiring.
 
 - **Entry Prerequisite:** P0 resolves the canonical envelope/AAD schema and P3
   exposes stable key-provider and runtime ports.
 
 - **Deliverables & Checklist:**
-  - [ ] Implement the v1 KMS roster behind `KeyProtectionProvider`: local-node,
-    Vault/OpenBao Transit, AWS KMS, GCP KMS, and Azure Key Vault Keys. Keep
-    vendor SDKs optional and outside core trust surfaces where required.
+  - [ ] Implement the v1 KMS roster behind `KeyProtectionProvider` with strict
+    package isolation: `@ai-crew-suite/token-broker-client` and
+    `@ai-crew-suite/token-broker-runtime` shall export only fixed ports,
+    contracts, and zero-SDK implementations (`LocalNodeCryptoKeyProvider`,
+    REST `VaultTransitKeyProtectionProvider`, the OIDC/RFC 8693 `fetch` client,
+    and the Vault/OpenBao REST resolver), and shall contain zero
+    `@aws-sdk/*`, `@google-cloud/*`, or `@azure/*` entries in `dependencies`
+    or `peerDependencies`. Package the AWS KMS SDK implementation in
+    independently installable `packages/token-broker-kms-aws`, GCP KMS in
+    independently installable `packages/token-broker-kms-gcp`, and Azure Key
+    Vault Keys in independently installable `packages/token-broker-kms-azure`.
+    Import these adapter packages exclusively at composition roots
+    (`apps/token-broker`, `plugins/platform-backend`, and
+    `apps/execution-worker`); never import vendor SDK implementations from
+    core client/runtime or shared provider packages (ADR-015, ADR-021,
+    ADR-026).
   - [ ] Wrap `KeyProtectionProvider` in a deterministic, startup-frozen
     bounded-concurrency and queue-depth limiter for every KMS and Vault Transit
     operation: `wrapKey`, `unwrapKey`, `rewrapKey`, and `getKeyHealth` (ADR-015,
@@ -1943,9 +2002,11 @@ The 126-item migration inventory is partitioned as follows:
 
 ### Phase P10: Prove External-Broker Conformance and Implement Tier 1 Adapters
 
-- **Blast Radius:** `packages/token-broker-client`; optional external adapter
-  packages for OIDC, Vault/OpenBao, AWS, GCP, and Azure; `plugins/platform-backend`
-  and `apps/execution-worker` client selection wiring.
+- **Blast Radius:** `packages/token-broker-client`; `packages/token-broker-external-aws`,
+  `packages/token-broker-external-gcp`, `packages/token-broker-external-azure`;
+  OIDC/RFC 8693 and Vault/OpenBao REST implementations in core or dedicated
+  zero-SDK adapter packages; `plugins/platform-backend` and
+  `apps/execution-worker` client selection wiring.
 
 - **Entry Prerequisite:** P0 external contract, P1 extension seams, P9
   external-consent behavior, and P6 external-broker migration isolation are
@@ -1987,12 +2048,30 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Verify an operator external IdP/portal consent URL is returned/redirected
     when available or fails explicitly with
     `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`.
-  - [ ] Keep vendor SDKs outside the core client/runtime packages and register
-    implementations through documented extension and optional-package seams.
-  - [ ] Implement the five external adapters: OIDC/RFC 8693 client covering
-    Keycloak/Entra/Okta/Ping/Authentik, Vault/OpenBao KV v2/dynamic resolver,
-    AWS Secrets Manager resolver, GCP Secret Manager resolver, and Azure Key
-    Vault Secrets resolver.
+  - [ ] Strictly prohibit vendor SDKs inside
+    `@ai-crew-suite/token-broker-client` and
+    `@ai-crew-suite/token-broker-runtime`: they shall export only fixed ports,
+    contracts, and zero-SDK implementations (`LocalNodeCryptoKeyProvider`,
+    REST `VaultTransitKeyProtectionProvider`, the OIDC/RFC 8693 `fetch`
+    client, and the Vault/OpenBao REST resolver). Both packages shall have
+    zero `@aws-sdk/*`, `@google-cloud/*`, or `@azure/*` entries in
+    `dependencies` or `peerDependencies`. Package the AWS, GCP, and Azure
+    Secret Manager SDK implementations only in independently installable
+    `packages/token-broker-external-aws`,
+    `packages/token-broker-external-gcp`, and
+    `packages/token-broker-external-azure`, imported exclusively at
+    composition roots (`apps/token-broker`, `plugins/platform-backend`, and
+    `apps/execution-worker`). Register implementations through documented
+    extension seams, never by core-package SDK dependencies (ADR-015,
+    ADR-021, ADR-026).
+  - [ ] Implement the five external adapters with strict package boundaries:
+    OIDC/RFC 8693 client covering Keycloak/Entra/Okta/Ping/Authentik and
+    Vault/OpenBao KV v2/dynamic resolver as zero-SDK implementations (in core
+    packages or dedicated zero-SDK adapter packages), plus AWS Secrets Manager
+    in independently installable `packages/token-broker-external-aws`, GCP
+    Secret Manager in independently installable
+    `packages/token-broker-external-gcp`, and Azure Key Vault Secrets in
+    independently installable `packages/token-broker-external-azure`.
   - [ ] Keep cloud SDK dependencies optional in their adapter packages; use
     lightweight `fetch` for OIDC/RFC 8693 and Vault/OpenBao REST.
   - [ ] Wire `aiCrewSuite.tokenBroker.externalProvider` in Backstage and worker
