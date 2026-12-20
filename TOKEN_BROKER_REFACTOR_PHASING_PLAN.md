@@ -151,6 +151,27 @@ The 126-item migration inventory is partitioned as follows:
   are available for resolution; this is the first implementation phase.
 
 - **Deliverables & Checklist:**
+  - [ ] Define two non-interchangeable provider-instance configuration contracts
+    under ADR-025 and ADR-027:
+    `PublicOAuth2ProviderInstanceConfig` shall be exported by
+    `@ai-crew-suite/token-broker-client` and shall contain only
+    `providerInstanceId`, `displayName`, `dialectId`, `clientId`,
+    `authorizationUrl`, `issuer`, `redirectUri`, `defaultScopes`,
+    `allowedScopes`, and `pkceMethod: 'S256'`. It shall be the complete public
+    catalog shape shared with browser-facing and worker-facing public clients;
+    it shall not contain secret, KMS, Vault, refresh-token, custody, or runtime
+    endpoint fields. `BrokerOAuth2ProviderInstanceConfig` shall be used
+    exclusively in `@ai-crew-suite/token-broker-runtime`,
+    `@ai-crew-suite/token-broker-providers`, and `apps/token-broker`, and shall
+    add broker-only `tokenUrl`, `revocationUrl`, `jwksUrl`,
+    `accountDiscovery`, `clientSecretRef` / secret material, and
+    `allowedApiOrigins` to the public identity and authorization fields.
+    Public and broker catalogs shall remain distinct TypeScript contracts, shall
+    not be erased into a single `ProviderInstanceConfig` union or
+    `Record<string, unknown>`, and shall be exact-key validated at startup.
+    Broker composition shall load/merge only through the broker secret boundary;
+    public config shall never receive broker-only keys or become an alternate
+    copy of the broker catalog (ADR-025, ADR-027).
   - [ ] Establish and enforce the P0 core-package boundary:
     `@ai-crew-suite/token-broker-client` and
     `@ai-crew-suite/token-broker-runtime` shall export only fixed ports,
@@ -538,8 +559,23 @@ The 126-item migration inventory is partitioned as follows:
     `ConnectionBindingClient`/`ConnectionLookupClient` shall validate only the
     run-admission lookup DTO and shall not expose list or revoke methods.
   - [ ] Add the protocol-generic `OAuth2AuthorizationBuilder`, driven only by
-    public frozen provider-instance configuration; it must not accept secrets
-    or runtime endpoint URLs. It must require `code_challenge_method=S256`
+    `PublicOAuth2ProviderInstanceConfig` exported by
+    `@ai-crew-suite/token-broker-client`; this public type shall contain only
+    `providerInstanceId`, `displayName`, `dialectId`, `clientId`,
+    `authorizationUrl`, `issuer`, `redirectUri`, `defaultScopes`,
+    `allowedScopes`, and `pkceMethod: 'S256'`. The builder constructor/factory
+    shall accept only this public type and shall not accept
+    `BrokerOAuth2ProviderInstanceConfig` or any object with broker-only keys,
+    including `tokenUrl`, `revocationUrl`, `jwksUrl`, `accountDiscovery`,
+    `allowedApiOrigins`, `clientSecretRef`, `clientSecret`, KMS, or Vault
+    properties. It must reject unknown secret/KMS/Vault keys at runtime with
+    exact-key validation and a sanitized configuration error before any URL is
+    constructed. TypeScript negative coverage shall include
+    `// @ts-expect-error - OAuth2AuthorizationBuilder accepts only public configuration`
+    calls that pass `clientSecret`, KMS, or Vault properties; runtime unit
+    coverage shall pass each of those properties and prove rejection, including
+    `clientSecret`, KMS identifier/key fields, and Vault resolver fields.
+    It must require `code_challenge_method=S256`
     (`RFC 7636`) on every user OAuth2 authorization flow under `ADR-025` and
     `ADR-027`, reject `code_challenge_method=plain` or disabled PKCE at config
     validation time, and verify `code_challenge_method=S256` in authorization
@@ -678,7 +714,21 @@ The 126-item migration inventory is partitioned as follows:
     and a per-token effective clamp of no more than 50% of issued TTL.
   - [ ] Add a two-layer, startup-validated and deep-frozen
     `ProviderInstanceRegistry` for operator instance configuration and
-    protocol dispatch.
+    protocol dispatch. The public catalog layer shall expose only
+    `PublicOAuth2ProviderInstanceConfig` values (strictly
+    `providerInstanceId`, `displayName`, `dialectId`, `clientId`,
+    `authorizationUrl`, `issuer`, `redirectUri`, `defaultScopes`,
+    `allowedScopes`, and `pkceMethod: 'S256'`), while the broker-only runtime
+    layer shall use `BrokerOAuth2ProviderInstanceConfig` exclusively in
+    `@ai-crew-suite/token-broker-runtime`, with `tokenUrl`, `revocationUrl`,
+    `jwksUrl`, `accountDiscovery`, `clientSecretRef` / secret material, and
+    `allowedApiOrigins`. These shall be distinct exact-key TypeScript types;
+    public catalog values shall never be widened to broker configuration and
+    broker-only secret/custody fields shall never cross into client exports,
+    workflow DTOs, worker manifests, or public registry projections. Startup
+    shall deep-freeze and exact-key validate both layers and fail closed on
+    unknown secret/KMS/Vault keys or cross-layer field mixing (ADR-025,
+    ADR-027).
   - [ ] Configure and startup-validate a two-tier timeout budget on
     `ProviderInstanceConfig` under `ADR-025`: `requestTimeoutMs` defaults to
     `10_000` ms and is bounded to `500..30_000` ms for each individual upstream
@@ -1010,7 +1060,19 @@ The 126-item migration inventory is partitioned as follows:
     `rfc6749-standard`, `json-basic-auth`, `rotating-refresh-discovery`, and
     `nested-user-token`, including explicit immutable-safe overrides and
     `authProtocol: 'custom'` plus `dialectId` for non-OAuth2 providers. Every
-    declarative OAuth2 preset, including GitHub and Atlassian, must require
+    provider operation shall accept only
+    `BrokerOAuth2ProviderInstanceConfig`, used exclusively by
+    `@ai-crew-suite/token-broker-providers` and `apps/token-broker` and adding
+    broker-only `tokenUrl`, `revocationUrl`, `jwksUrl`, `accountDiscovery`,
+    `clientSecretRef` / secret material, and `allowedApiOrigins` to the public
+    provider identity fields. It shall never export or accept
+    `PublicOAuth2ProviderInstanceConfig` as a substitute for the broker
+    configuration: public-only configuration lacks the broker endpoints and
+    secret/custody material required for exchange, refresh, and revocation.
+    The two types shall remain compile-time distinct and startup/dispatch
+    validation shall reject unknown or cross-boundary keys before any OAuth
+    call (ADR-025, ADR-027). Every declarative OAuth2 preset, including GitHub
+    and Atlassian, must require
     `code_challenge_method=S256` (`RFC 7636`) under `ADR-025` and `ADR-027`;
     reject `code_challenge_method=plain` or disabled PKCE at config validation
     time, and verify `code_challenge_method=S256` in authorization URL tests
