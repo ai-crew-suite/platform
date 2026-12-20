@@ -136,8 +136,8 @@ The 126-item migration inventory is partitioned as follows:
     external extension seams, and service-credential seeding from ADR-026.
   - [ ] Adopt and record the Backstage-hosted OAuth start/callback boundary and
     broker-owned callback exchange from ADR-027.
-  - [ ] Adopt and record the authoritative four-state `oauth_consents` transition
-    protocol from ADR-027: `pending -> exchanging -> completed | failed`.
+  - [ ] Adopt and record the authoritative `oauth_consents` transition protocol
+    from ADR-027: `pending -> exchanging -> completed | failed | expired`.
     Define the PKCE verifier and claim-lease lifecycle as follows:
     1. Atomically claim a consent with
        `UPDATE ... WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now() RETURNING *`,
@@ -154,10 +154,16 @@ The 126-item migration inventory is partitioned as follows:
        `exchanging -> failed`, set a sanitized `failure_code`, and purge
        `code_verifier` by setting it to `NULL`; never revert a consumed OAuth
        authorization code to `pending`.
-    4. Stale Lease Recovery: if `claim_lease_expires_at_utc <= now()` and the
-       consent has not completed, treat the consent as expired/failed and purge
-       `code_verifier` during cleanup so the user restarts `/oauth/start`
-       cleanly.
+    4. Stale exchange-lease recovery: for an `oauth_consents` row in
+       `exchanging`, compare `claim_lease_expires_at_utc <= now()` before reuse.
+       Active, unexpired `exchanging` leases return `409 Conflict`
+       (`exchange_in_progress`) to duplicate callers. Expired `exchanging`
+       leases are deterministically transitioned to terminal `expired` with
+       `failure_code = 'exchange_lease_expired'` and `code_verifier = NULL`;
+       never re-attempt the single-use OAuth authorization code. If the
+       underlying connection upsert already committed before a broker crash,
+       recovery must deterministically link `resulting_connection_id` or surface
+       the active connection cleanly without creating any duplicate connection.
   - [ ] Align standalone capability-driver manifests and worker composition
     with RFC-401, and explicitly disposition every still-open RFC-401 item that
     affects launch.
@@ -642,7 +648,13 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Implement an idle/dormant-credential sweeper with configurable 90-day
     default threshold, shared deterministic scheduled/manual path, paged
     tenant-scoped selection, provider revocation and local purge, expired
-    consent pruning, pending/incomplete evidence, and secret-free audit.
+    consent pruning, pending/incomplete evidence, and secret-free audit. Sweep
+    expired `exchanging` rows alongside expired `pending` rows: deterministically
+    transition expired `exchanging` leases to terminal `expired` with
+    `failure_code = 'exchange_lease_expired'` and purge `code_verifier`; do not
+    re-attempt the consumed authorization code. Recover any connection upsert
+    that committed before a crash by linking `resulting_connection_id` or
+    surfacing the active connection without duplicate creation.
   - [ ] Require redacted audit events for exchange, refresh, unwrap, revoke,
     rewrap, service upsert, principal offboard, consent claim, callback
     exchange, route denial, and idle sweep; distinguish durable intake from
@@ -726,7 +738,9 @@ The 126-item migration inventory is partitioned as follows:
     secret-free result.
   - [ ] Conclude callback with a clean 302/303 redirect or validated
     post-connect redirect that never includes `code`, `state`, or verifier in
-    the `Location` URL.
+    the `Location` URL. Redirect expired or failed consents cleanly to the
+    Backstage UI with only the safe `?oauthError=consent_expired` indicator
+    (never raw error text), so the user can restart `/oauth/start`.
   - [ ] Harden against OAuth Mix-Up: obtain provider instance only from the
     claimed consent row, reject callback provider override, validate RFC 9207
     `iss` against pinned issuer or authorization origin, and fail before broker
@@ -746,10 +760,19 @@ The 126-item migration inventory is partitioned as follows:
     sanitized `failure_code` and `code_verifier = NULL`; never revert a
     consumed authorization code to `pending`. Losers of duplicate callbacks
     must retain explicit `409/already-completed` behavior.
-  - [ ] Implement stale-lease expiration under ADR-027: if
-    `claim_lease_expires_at_utc <= now()` finds an incomplete `exchanging`
-    consent, treat it as expired/failed and purge `code_verifier` during
-    cleanup so the user can restart `/oauth/start` cleanly.
+  - [ ] Implement stale exchange-lease expiration under ADR-027: for an
+    `oauth_consents` row in `exchanging`, active unexpired leases
+    (`claim_lease_expires_at_utc > now()`) return `409 Conflict`
+    (`exchange_in_progress`) to duplicate callbacks and perform no second
+    exchange; expired leases (`claim_lease_expires_at_utc <= now()`) are
+    deterministically transitioned to terminal `expired` with
+    `failure_code = 'exchange_lease_expired'` and `code_verifier = NULL`, never
+    re-attempting the authorization code. If the connection upsert committed
+    before a crash, link `resulting_connection_id` or surface the active
+    connection without duplicate creation. `/oauth/callback` must redirect
+    expired or failed consents to the Backstage UI with the safe
+    `?oauthError=consent_expired` indicator and no raw error text, allowing
+    the user to restart `/oauth/start`.
   - [ ] Add startup configuration tests for `maxPendingConsentsPerPrincipal`,
     including default 10, valid 1–100 range, invalid below/above bounds, and
     fail-before-readiness behavior.
