@@ -602,6 +602,28 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Implement the v1 KMS roster behind `KeyProtectionProvider`: local-node,
     Vault/OpenBao Transit, AWS KMS, GCP KMS, and Azure Key Vault Keys. Keep
     vendor SDKs optional and outside core trust surfaces where required.
+  - [ ] Wrap `KeyProtectionProvider` in a deterministic, startup-frozen
+    bounded-concurrency and queue-depth limiter for every KMS and Vault Transit
+    operation: `wrapKey`, `unwrapKey`, `rewrapKey`, and `getKeyHealth` (ADR-015,
+    ADR-026). Load `TOKEN_BROKER_MAX_CONCURRENT_KMS_OPS` with a default of `16`
+    and `TOKEN_BROKER_MAX_KMS_QUEUE_DEPTH` with a default of `64`; validate both
+    at startup as integer strings, require concurrency to be at least `1`, and
+    require queue depth to be at least `0`, fail startup for missing,
+    malformed, or out-of-range values, and compose the limiter around all
+    providers rather than exempting local-node or adding provider-specific
+    bypasses. Admit calls deterministically up to the concurrency limit,
+    queue only when capacity is available, and reject a caller as soon as
+    `queued >= maxQueueDepth` with a sanitized `KMS_QUEUE_SATURATED` denial,
+    HTTP `503`, and `Retry-After`. Queued callers must observe `AbortSignal`
+    cancellation immediately: remove/evict the queued request before KMS
+    invocation and reject it without calling `wrapKey`, `unwrapKey`, `rewrapKey`,
+    or `getKeyHealth`; preserve the caller's cancellation result and do not
+    leak queue/provider details. A permit must be released deterministically
+    after success, error, or `AbortSignal` cancellation. Add focused Phase P4
+    unit tests for queue saturation and `AbortSignal` eviction, proving that
+    saturation fails fast with `KMS_QUEUE_SATURATED` / `503` / `Retry-After`
+    and that cancelled queued callers are removed immediately and invoke no
+    KMS or Vault Transit endpoint.
   - [ ] Harden every REST or SDK endpoint override used by Vault/OpenBao
     Transit and Cloud KMS adapters: require `https:` unless an explicit
     local-dev/test loopback opt-in is configured; force `redirect: 'error'`;
@@ -1081,6 +1103,21 @@ The 126-item migration inventory is partitioned as follows:
     mTLS/JWT; require non-empty reason and ticket fields with bounded lengths
     and configurable ticket syntax, and record operator, approver, reason,
     ticket, and auth method in every admin event.
+  - [ ] Apply the P4 bounded KMS and Vault Transit concurrency/queue limiter
+    to all `KeyProtectionProvider` operations used by regulated administration
+    and lifecycle paths, including `rewrapKey`, `getKeyHealth`,
+    `wrapKey`/`unwrapKey` for service-credential seed and live rotation, and
+    maintenance sweeps (ADR-015, ADR-026). Preserve the startup-frozen
+    `TOKEN_BROKER_MAX_CONCURRENT_KMS_OPS` default `16` and
+    `TOKEN_BROKER_MAX_KMS_QUEUE_DEPTH` default `64`, startup validation,
+    deterministic FIFO admission, immediate `AbortSignal` eviction from the
+    queue, permit cleanup on every terminal outcome, and the sanitized
+    `KMS_QUEUE_SATURATED` / `503` / `Retry-After` fail-fast response when
+    `queued >= maxQueueDepth`. Admin and lifecycle code must not bypass the
+    limiter or invoke a provider directly outside the wrapper. Add P8
+    lifecycle/admission tests proving queue saturation and cancellation remain
+    enforced across regulated rewrap, health, seed/rotation, and sweep paths
+    while permit cleanup is preserved after success and failure.
   - [ ] Enforce a configurable concurrency limit across every
     `/internal/v1/admin/*` route. Add `TOKEN_BROKER_MAX_CONCURRENT_ADMIN_OPS`
     with a startup default of `2`; validate it as an integer from `1..16`
@@ -1106,7 +1143,13 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Make credential rewrap idempotent and convergent; count only successful
     deprecated payload rewraps, report all remaining deprecated references,
     derive PITR-safe deletion evidence from actual retention/provider metadata,
-    and never permit repeated or false-safe completion.
+    and never permit repeated or false-safe completion. Load
+    `TOKEN_BROKER_REWRAP_BATCH_SIZE` with a default of `100` and validate it at
+    startup as an integer from `1..1000` before readiness. Cap every rewrap call
+    at the startup-frozen batch size and enforce a strict absolute per-call
+    maximum of `1000` rows, even if malformed or caller-supplied input requests
+    a larger batch; continue convergently across calls and expose `hasMore`
+    continuation.
   - [ ] Add and run one single compound PostgreSQL concurrency and fault-
     injection integration suite covering all eight broker race scenarios together
     against real PostgreSQL transactions/RLS (ADR-015, ADR-021, ADR-027): (1)
@@ -1140,7 +1183,15 @@ The 126-item migration inventory is partitioned as follows:
     partial/incomplete behavior: revoke or track pending provider grants,
     hard-delete local credential/connection/consent records, emit a non-PII
     principal hash audit record, preserve audit retention, and never claim
-    complete erasure while a required dependency remains unresolved.
+    complete erasure while a required dependency remains unresolved. For
+    `SOC-2 CC6.2`, GDPR, and HIPAA-regulated lifecycle handling, load
+    `TOKEN_BROKER_OFFBOARD_MAX_CONNECTIONS` with a default of `200` and validate
+    it at startup as an integer from `1..1000` before readiness. Process
+    offboarding in bounded per-batch chunks and cap per-request volume at this
+    startup-frozen ceiling; if more connections remain, stop before exceeding
+    the ceiling and return explicit continuation/partial status
+    `offboarding_incomplete` with `hasMore: true` rather than claiming complete
+    erasure.
   - [ ] Implement an idle/dormant-credential sweeper with configurable 90-day
     default threshold, shared deterministic scheduled/manual path, paged
     tenant-scoped selection, provider revocation and local purge, expired
@@ -1150,7 +1201,16 @@ The 126-item migration inventory is partitioned as follows:
     `failure_code = 'exchange_lease_expired'` and purge `code_verifier`; do not
     re-attempt the consumed authorization code. Recover any connection upsert
     that committed before a crash by linking `resulting_connection_id` or
-    surfacing the active connection without duplicate creation.
+    surfacing the active connection without duplicate creation. For
+    `SOC-2 CC6.2`, GDPR, and HIPAA bulk-lifecycle safety, load
+    `TOKEN_BROKER_SWEEP_BATCH_SIZE` with a default of `100` and validate it at
+    startup as an integer from `1..1000` before readiness. Cap each sweep
+    execution to at most `batchSize` dormant connections and at most `batchSize`
+    expired `oauth_consents`, with bounded PostgreSQL transactions/locks and
+    bounded upstream revocation bursts. Return
+    `{ sweptConnectionsCount, prunedConsentsCount, hasMore }` and set `hasMore`
+    only when an additional bounded batch remains, so large backlogs drain safely
+    through continuation.
   - [ ] Require redacted audit events for exchange, refresh, unwrap, revoke,
     rewrap, service upsert, principal offboard, consent claim, callback
     exchange, route denial, and idle sweep; distinguish durable intake from
@@ -1180,6 +1240,21 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/token-broker test:unit`
   - Break-glass dual-control, audit-before-mutation, rewrap, seed redaction,
     offboard, sweep, custody-mode, regulated-mode, and partial-state tests pass.
+  - Startup configuration is frozen and validated for
+    `TOKEN_BROKER_SWEEP_BATCH_SIZE` (default `100`, integer `1..1000`),
+    `TOKEN_BROKER_OFFBOARD_MAX_CONNECTIONS` (default `200`, integer `1..1000`),
+    and `TOKEN_BROKER_REWRAP_BATCH_SIZE` (default `100`, integer `1..1000`);
+    missing, malformed, and out-of-range values fail startup before readiness.
+  - Phase P8 batch-limit and continuation tests prove: an idle sweep never
+    exceeds `batchSize` for either dormant connections or expired
+    `oauth_consents` and returns
+    `{ sweptConnectionsCount, prunedConsentsCount, hasMore }`; principal
+    offboarding caps per-request connection volume, returns
+    `offboarding_incomplete` / `hasMore` when continuation is required, and
+    never claims complete erasure for unresolved work; and KEK rewrap caps every
+    call below or at `1000` rows and provides `hasMore` continuation for remaining
+    deprecated payloads. These ceilings are verified for
+    `SOC-2 CC6.2`, GDPR, and HIPAA-regulated lifecycle behavior.
   - The one compound PostgreSQL concurrency and fault-injection integration
     suite passes for real-transaction/RLS scenarios 1-5 and 8 above (the P9
     callback-claim scenarios 6-7 are required in the same suite).
