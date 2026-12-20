@@ -442,6 +442,16 @@ The 126-item migration inventory is partitioned as follows:
     userinfo, paths that violate the protocol contract, query/fragment, and
     unsafe redirects; merge caller and timeout abort signals; preserve
     structured denial and access-loss results.
+  - [ ] Provide a shared, hardened outbound HTTP helper in
+    `@ai-crew-suite/token-broker-client` for internal clients and
+    external-broker adapters: enforce `https:` for non-loopback targets,
+    reject URL userinfo, force `redirect: 'error'`, merge caller and
+    bounded timeout `AbortSignal`s, pin exact operator-approved origins or
+    issuers/regions where applicable, and cap response byte streams with
+    streaming limits. Reuse this helper across `HttpTokenBrokerClient`,
+    connection-lookup/re-auth transports, `OAuthCallbackExchangeClient`, and
+    all external-broker HTTP REST adapters under `ADR-024`, `ADR-025`, and
+    `ADR-026`.
 
 - **Exit Verification Gate:**
   - `yarn workspace @ai-crew-suite/token-broker-client typecheck`
@@ -582,6 +592,16 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Implement the v1 KMS roster behind `KeyProtectionProvider`: local-node,
     Vault/OpenBao Transit, AWS KMS, GCP KMS, and Azure Key Vault Keys. Keep
     vendor SDKs optional and outside core trust surfaces where required.
+  - [ ] Harden every REST or SDK endpoint override used by Vault/OpenBao
+    Transit and Cloud KMS adapters: require `https:` unless an explicit
+    local-dev/test loopback opt-in is configured; force `redirect: 'error'`;
+    apply bounded timeouts and streaming response-size limits; reject URL
+    userinfo and DNS-rebinding/private destinations unless explicitly
+    operator-permitted; and pin exact operator-configured endpoint origins
+    plus AWS region, GCP project/location or endpoint, and Azure Key Vault
+    origin. Add negative tests for redirects, origin drift, SSRF/private
+    rebinding, timeout, and oversized responses across the P4 conformance
+    matrix (`ADR-024`, `ADR-025`, `ADR-026`).
   - [ ] Require every `KeyProtectionProvider` adapter—`local-node`,
     `vault-transit`, `aws-kms`, `gcp-kms`, and `azure-keyvault`—to bind the
     exact canonical bytes produced by `encodeCanonicalEnvelopeAad(context)`
@@ -955,6 +975,15 @@ The 126-item migration inventory is partitioned as follows:
     provider instance, and callback value (`RFC 6749 §4.1.3`, `ADR-025`,
     `ADR-027`). Return the same pinned value in the authorization and upstream
     token-exchange requests.
+  - [ ] Harden callback validation HTTP: pin JWKS, OIDC issuer, and token-exchange
+    origins against `ProviderInstanceConfig.allowedApiOrigins` and the
+    consent/provider-instance configuration; require `https:` for non-loopback
+    targets, reject URL userinfo and private/DNS-rebinding destinations unless
+    explicitly permitted, force `redirect: 'error'`, merge caller and timeout
+    `AbortSignal`s, and bound JWKS and token-response streams. Reject issuer,
+    origin, redirect, or endpoint drift before exchange, and add unit and
+    route tests for negative redirect, origin, issuer, timeout, bounded-read,
+    and SSRF cases (`ADR-024`, `ADR-025`, `ADR-026`).
     Atomically claim only `pending -> exchanging` with
     `UPDATE ... WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now() RETURNING *`
     and a bounded `claim_lease_expires_at_utc` (for example, 30 seconds);
@@ -1365,6 +1394,17 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Run the fake/built-in conformance suite and provider-specific mock tests
     against all five adapters, including missing peer, timeout, malformed
     response, auth, and regional/issuer configuration diagnostics.
+  - [ ] Require OIDC/RFC 8693 external-broker clients, Vault/OpenBao KV v2 and
+    dynamic REST adapters, and AWS/GCP/Azure Secret Manager endpoint overrides
+    to enforce `https:` for non-loopback targets, exact pinned issuer and origin
+    checks, AWS region/AWS endpoint, GCP project/location/endpoint, and Azure
+    Key Vault origin checks, `redirect: 'error'`, merged caller/timeout
+    `AbortSignal`s, and bounded streaming response reads. Reuse the P1 hardened
+    outbound helper and reject URL userinfo, private/DNS-rebinding destinations,
+    redirects, issuer/origin drift, region drift, timeout failures, and
+    oversized responses. Verify these negative redirect, origin, SSRF,
+    timeout, and bounded-response cases across the adapter conformance suite
+    (`ADR-024`, `ADR-025`, `ADR-026`).
   - [ ] Update client and adapter documentation with supported modes, provider
     IDs, configuration, workload-identity assumptions, peer diagnostics,
     unsupported behavior, and extension examples.
