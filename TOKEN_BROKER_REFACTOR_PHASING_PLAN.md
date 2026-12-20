@@ -2026,7 +2026,13 @@ The 126-item migration inventory is partitioned as follows:
     configuration, but they do not place or guarantee placement of underlying
     infrastructure. The operator remains responsible for infrastructure region
     placement and residency, DPAs/BAAs, and upstream vendor deletion/retention
-    behavior (`ADR-025`, `ADR-026`).
+    behavior (`ADR-025`, `ADR-026`). READMEs and implementation/compliance
+    documentation shall document only routes, feature flags, and response shapes
+    that are actually implemented and verified by the Phase P11 test suite;
+    unimplemented features and planned endpoints shall not be presented as
+    operational instructions. Frame each applicable document consistently as
+    **"Designed-For Regulated Deployments"** and never claim SOC-2, HIPAA, or
+    FINRA certification.
   - [ ] Make offboarding, erasure, and compliance documentation strictly
     compliant with `REQ-054` and `ADR-008` by explicitly distinguishing all
     six erasure and retention layers: (1) hard deletion of live custody-store
@@ -2043,7 +2049,10 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Add the KEK Rotation/Rewrap and Disaster Recovery runbook with activation
     checks, idempotent rewrap convergence, zero remaining deprecated
     references, tested PITR restore, PITR/KMS retention alignment, safe deletion
-    evidence, rollback, outage, and partial-rewrap procedures.
+    evidence, rollback, outage, and partial-rewrap procedures. The runbook shall
+    document only routes, flags, and response shapes actually implemented and
+    verified by the Phase P11 test suite; it shall not describe planned endpoints
+    or otherwise present unimplemented behavior as an operational procedure.
   - [ ] Add and test the `tenantAuditHmacKey` rotation runbook in the operator
     secret store/KMS: activate a new key version, atomically freeze the matching
     explicit `auditHmacKeyVersion` on new audit events, preserve old-key
@@ -2070,7 +2079,15 @@ The 126-item migration inventory is partitioned as follows:
     routing boundaries from operator responsibility for underlying infrastructure
     region placement, DPA/BAA coverage, and upstream vendor deletion behavior;
     the matrix shall state that routing controls cannot attest or substitute for
-    those infrastructure, contractual, and deletion guarantees.
+    those infrastructure, contractual, and deletion guarantees. Every matrix row
+    shall carry an explicit status classification as (a) **currently implemented**,
+    (b) **planned**, (c) **operator-required**, or (d) **dependent on the
+    deployed hosting/KMS/governance environment**. A row that spans more than one
+    status shall identify every applicable classification rather than leaving
+    the implementation posture ambiguous. Each matrix and every applicable
+    accompanying compliance document shall retain the required
+    **"Designed-For Regulated Deployments"** positioning and shall never claim
+    SOC-2, HIPAA, or FINRA certification.
   - [ ] Add startup validation tests for `TOKEN_BROKER_EXPIRY_SKEW_SECONDS`,
     including default 30, accepted values through 300, and rejection above 300
     before readiness.
@@ -2104,6 +2121,17 @@ The 126-item migration inventory is partitioned as follows:
   - `git diff --check`
   - Final dependency and compatibility-export scans contain zero legacy broker
     imports or stale exports.
+  - The shared-responsibility matrix is approved only after every row is marked
+    with an explicit status of (a) **currently implemented**, (b) **planned**,
+    (c) **operator-required**, or (d) **dependent on the deployed
+    hosting/KMS/governance environment**; mixed-status rows identify every
+    applicable status, and the matrix explicitly preserves
+    **"Designed-For Regulated Deployments"** positioning without claiming
+    SOC-2, HIPAA, or FINRA certification.
+  - Package READMEs and the KEK Rotation/Rewrap & DR runbook are approved only
+    when their routes, flags, and response shapes are limited to behavior
+    verified by the Phase P11 test suite; planned or unimplemented endpoints
+    are not presented as operational instructions.
 
 ## Phase-entry summary
 
