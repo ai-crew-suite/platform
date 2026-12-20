@@ -660,9 +660,10 @@ The 126-item migration inventory is partitioned as follows:
     `ADR-026`), backed by negative issuer, region, account, and exact-origin
     mismatch tests.
   - [ ] Expose the framework-neutral runtime composition helper
-    `createBrokerRuntime(...)` with injected store, key provider, providers,
-    instance registry, custody mode, audit sink, and clock; it must import
-    neither `express` nor `pg`.
+    `createBrokerRuntime(...)` in `packages/token-broker-runtime` with injected
+    store, key provider, providers, instance registry, custody mode, audit sink,
+    and clock (ADR-021). Keep the runtime helper free of `App` naming and
+    Express/HTTP-app composition; it must import neither `express` nor `pg`.
   - [ ] Fix refresh lease handling so a `held` result never allows concurrent
     work to continue while another holder owns the current generation.
   - [ ] Implement the complete `readSecret -> decrypt -> provider refresh ->
@@ -1154,9 +1155,9 @@ The 126-item migration inventory is partitioned as follows:
 
 - **Deliverables & Checklist:**
   - [ ] Implement `createTokenBrokerHttpApp(...)` in `apps/token-broker` as the
-    Express transport/composition wrapper around `createBrokerRuntime(...)`; it
-    alone owns Express routes, workload/admin authentication, PostgreSQL wiring,
-    and custody migrations.
+    Express HTTP-app composition wrapper around `createBrokerRuntime(...)`
+    (ADR-021); it alone owns Express routes, workload/admin authentication,
+    PostgreSQL wiring, and custody migrations.
   - [ ] Apply `TOKEN_BROKER_EXPIRY_SKEW_SECONDS` in broker startup with default
     30, max 300, and validated propagation into the runtime engine.
   - [ ] Enforce one configurable in-flight concurrency guard across broker
