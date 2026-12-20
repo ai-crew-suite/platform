@@ -1732,6 +1732,29 @@ The 126-item migration inventory is partitioned as follows:
     `external-broker` mode omits `apps/token-broker`, broker custody migrations,
     local KMS initialization, `KeyProtectionProvider` initialization, and
     `PostgresCredentialStore`.
+  - [ ] Require `external-broker` initialization and every optional adapter
+    factory (OIDC/RFC 8693, Vault/OpenBao, AWS Secrets Manager, GCP Secret
+    Manager, and Azure Key Vault) to emit structured, secret-free startup
+    diagnostics under the ADR-026 implementation seam. Diagnostics shall
+    identify the selected custody mode (`external-broker`) and configured
+    `externalProvider` ID; the selected external adapter implementation package
+    and exact package/version; the exact missing optional peer dependency
+    package name and actionable install guidance when an optional cloud SDK is
+    absent; and the client/adapter protocol-version compatibility check,
+    which shall fail closed with an exact
+    `EXTERNAL_ADAPTER_PROTOCOL_VERSION_MISMATCH` classification instead of
+    starting. Diagnostics shall also identify the active workload-identity
+    mechanism and assumptions (for example AWS IRSA/default chain, GCP ADC,
+    Azure Workload Identity, Kubernetes/JWT OIDC, or Vault token/AppRole),
+    report whether an operator `externalConsentUrl` is configured or self-service
+    OAuth consent will fail closed with
+    `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`, and explicitly confirm that silent
+    fallback to `kms-envelope-custody` or `ephemeral` is disabled. Missing
+    optional peer SDKs shall use the exact
+    `EXTERNAL_ADAPTER_OPTIONAL_PEER_MISSING` classification and shall include
+    the missing package name plus the package-manager install command or
+    workspace add guidance; external-broker fallback-attempt failures shall use
+    the exact `EXTERNAL_BROKER_FALLBACK_PROHIBITED` classification.
   - [ ] Run the same public client conformance suite against built-in and
     external implementations, including explicit unsupported operations and
     no fallback.
@@ -1773,6 +1796,17 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/token-broker-client typecheck`
   - `yarn workspace @ai-crew-suite/token-broker-client test:unit`
   - Typecheck and unit test commands for every optional adapter workspace.
+  - Phase P10 diagnostic tests pass for `external-broker` initialization and
+    every OIDC/RFC 8693, Vault/OpenBao, AWS, GCP, and Azure optional adapter:
+    emitted diagnostics are structured and secret-free; selected custody mode,
+    `externalProvider` ID, adapter implementation package/version, protocol
+    compatibility, workload-identity assumptions, and `externalConsentUrl`
+    state are asserted; exact missing-peer package names and install guidance
+    are asserted for absent SDK peers; version mismatches fail closed with
+    `EXTERNAL_ADAPTER_PROTOCOL_VERSION_MISMATCH`; consent absence returns
+    `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`; and every attempted fallback to
+    `kms-envelope-custody` or `ephemeral` is rejected with
+    `EXTERNAL_BROKER_FALLBACK_PROHIBITED`.
   - `yarn workspace @ai-crew-suite/plugin-platform-backend typecheck`
   - `yarn workspace @ai-crew-suite/execution-worker typecheck`
   - `yarn depcruise`
