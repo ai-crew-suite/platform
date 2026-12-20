@@ -526,14 +526,32 @@ The 126-item migration inventory is partitioned as follows:
     scheme/host/port/path/trailing-slash differences, must be rejected before
     the upstream token request; and every preset and vendor suite must prove
     exact `redirect_uri` parity across authorization and token exchange.
+  - [ ] Require every upstream OAuth call made by `OAuth2BrokerProvider` for
+    `tokenUrl`, `revocationUrl`, `jwksUrl`, and `accountDiscovery.url` to share
+    a hardened outbound HTTP client wrapper under `ADR-024` and `ADR-025`:
+    validate each URL with `new URL(...)`, reject URL userinfo (`@`), and enforce
+    `https:` for non-loopback targets; require an exact origin match against
+    `ProviderInstanceConfig.allowedApiOrigins`; reject private, loopback,
+    link-local, and cloud-metadata IPv4/IPv6 ranges, including
+    `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+    `169.254.169.254`, `::1`, `fc00::/7`, and `fe80::/10`, unless the operator
+    explicitly sets `allowPrivateEndpoints: true` on that
+    `ProviderInstanceConfig` for self-hosted enterprise IdPs, GitHub Enterprise,
+    or test fixtures.
+  - [ ] Force `redirect: 'error'` on every hardened upstream OAuth HTTP request
+    and enforce `AbortSignal` timeouts plus streaming byte-limited response
+    reading: token and revocation bodies default to `64 KiB`, account-discovery
+    and JWKS bodies default to `256 KiB`, and all bounded readers enforce a
+    `1 MiB` maximum ceiling. Add dedicated unit tests for SSRF, origin and
+    userinfo rejection, redirect rejection, timeout/abort behavior, and bounded
+    streaming reads across token, revocation, JWKS, and account-discovery calls.
   - [ ] Require account discovery and `id_token sub` extraction paths to produce
     a non-empty trimmed provider account ID; reject missing, blank,
     whitespace-only, or failed extraction with a sanitized identification
     error and no grant, upsert, or fallback identity.
-  - [ ] Read every OAuth token, revocation, and account-discovery response
-    through a streaming byte-limited reader; cap token/revocation bodies at
-    64 KiB, account discovery at 256 KiB by default with a 1 MiB ceiling, and
-    cancel/translate oversized responses without exposing upstream payloads.
+  - [ ] Read every OAuth token, revocation, JWKS, and account-discovery response
+    through the hardened streaming byte-limited reader; cancel and translate
+    oversized responses without exposing upstream payloads.
   - [ ] Configure GitHub through `json-basic-auth` and Atlassian through
     `rotating-refresh-discovery`; dispatch all configured instances through
     `providerType: 'oauth2'`.
@@ -552,8 +570,13 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/token-broker-providers typecheck`
   - `yarn workspace @ai-crew-suite/token-broker-providers test:unit`
   - `yarn depcruise`
+  - `OAuth2BrokerProvider` outbound calls to `tokenUrl`, `revocationUrl`,
+    `jwksUrl`, and `accountDiscovery.url` pass URL validation, exact
+    `allowedApiOrigins` pinning, private-IP SSRF protection with the explicit
+    `allowPrivateEndpoints: true` exception, redirect rejection, timeout/abort,
+    and bounded streaming-read unit and conformance tests.
   - Shared provider, GitHub, Atlassian, bounded-stream, timeout, abort,
-    revocation, and redaction conformance tests pass.
+    revocation, SSRF, redirect, userinfo, and redaction conformance tests pass.
 
 ### Phase P6: Establish Custody Storage, Schema, and Migrations
 
