@@ -470,12 +470,27 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Enforce in `capability-adapter` that a `SecretEnvelope` is accepted only
     by `kind: 'http'`; immediately before header attachment parse the URL with
     `new URL`, reject userinfo, require an exact normalized origin and HTTPS for
-    non-loopback targets, use `redirect: 'error'`, reject mismatched protocol,
-    host, port, or origin, and redact every HTTP/SDK error before it crosses a
-    logging, persistence, or presentation boundary.
+    non-loopback targets, reject mismatched protocol, host, port, or origin,
+    and redact every HTTP/SDK error before it crosses a logging, persistence,
+    or presentation boundary.
+  - [ ] In the same P2 implementation as `SecretEnvelope` lease hydration,
+    update `packages/capability-adapter/src/safe-execution.ts` so authenticated
+    HTTP execution sets `redirect: 'error'` instead of following same-origin
+    redirects and therefore cannot retain or forward `Authorization` across a
+    redirect (`REQ-431`, `ADR-024`, `ADR-025`).
+  - [ ] Add DNS-rebinding protection to authenticated HTTP egress with a pinned
+    `lookup` hook (or `dns.lookup(..., { all: true })` bound directly to the
+    outbound socket) that validates every resolved address and rejects private,
+    loopback, link-local, multicast, and cloud-metadata IPv4/IPv6 addresses,
+    including `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`,
+    `192.168.0.0/16`, `169.254.0.0/16`, `::1`, `fc00::/7`, and `fe80::/10`,
+    unless the operator explicitly permits private endpoints on that target.
+    Add unit tests proving DNS rebinding to `169.254.169.254` and `127.0.0.1`
+    is rejected and same-origin redirects are rejected by
+    `safe-execution.ts` without token forwarding or `Authorization` retention.
   - [ ] Add negative capability-adapter tests for userinfo and `@` tricks,
-    mismatched origins, ports, schemes, and HTTP redirects, proving no token is
-    attached, forwarded, serialized, or exposed.
+    mismatched origins, ports, schemes, DNS-rebinding addresses, and HTTP
+    redirects, proving no token is attached, forwarded, serialized, or exposed.
 
 - **Exit Verification Gate:**
   - `yarn workspace @ai-crew-suite/capability-adapter typecheck`
@@ -484,7 +499,9 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/execution-worker test:unit`
   - `yarn depcruise`
   - Worker startup-to-gateway acquisition and all egress canary-secret tests
-    pass.
+    pass, including DNS rebinding to `169.254.169.254` / `127.0.0.1`, private
+    endpoint opt-in behavior, same-origin redirect rejection, and confirmation
+    that no `Authorization` header is forwarded across redirects.
 
 ### Phase P3: Implement the Runtime Engine and Frozen Registry
 
@@ -751,12 +768,19 @@ The 126-item migration inventory is partitioned as follows:
     validate each URL with `new URL(...)`, reject URL userinfo (`@`), and enforce
     `https:` for non-loopback targets; require an exact origin match against
     `ProviderInstanceConfig.allowedApiOrigins`; reject private, loopback,
-    link-local, and cloud-metadata IPv4/IPv6 ranges, including
+    link-local, multicast, and cloud-metadata IPv4/IPv6 ranges, including
     `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
-    `169.254.169.254`, `::1`, `fc00::/7`, and `fe80::/10`, unless the operator
+    `169.254.0.0/16`, `::1`, `fc00::/7`, and `fe80::/10`, unless the operator
     explicitly sets `allowPrivateEndpoints: true` on that
     `ProviderInstanceConfig` for self-hosted enterprise IdPs, GitHub Enterprise,
-    or test fixtures.
+    or test fixtures. Bind a pinned `lookup` hook (or
+    `dns.lookup(..., { all: true })`) directly to the outbound socket and
+    validate every resolved address before connection so DNS rebinding cannot
+    replace a public hostname with private or metadata addresses. Back this
+    with DNS-rebinding unit tests for `169.254.169.254` and `127.0.0.1`
+    across `tokenUrl`, `revocationUrl`, `jwksUrl`, and
+    `accountDiscovery.url`, plus opt-in coverage for
+    `allowPrivateEndpoints: true`.
   - [ ] Force `redirect: 'error'` on every hardened upstream OAuth HTTP request
     and enforce `AbortSignal` timeouts plus streaming byte-limited response
     reading: token and revocation bodies default to `64 KiB`, account-discovery
@@ -792,8 +816,10 @@ The 126-item migration inventory is partitioned as follows:
   - `OAuth2BrokerProvider` outbound calls to `tokenUrl`, `revocationUrl`,
     `jwksUrl`, and `accountDiscovery.url` pass URL validation, exact
     `allowedApiOrigins` pinning, private-IP SSRF protection with the explicit
-    `allowPrivateEndpoints: true` exception, redirect rejection, timeout/abort,
-    and bounded streaming-read unit and conformance tests.
+    `allowPrivateEndpoints: true` exception, pinned-DNS rebinding rejection
+    for `169.254.169.254` / `127.0.0.1`, redirect rejection, timeout/abort,
+    and bounded streaming-read unit and conformance tests across every outbound
+    OAuth URL.
   - Shared provider, GitHub, Atlassian, bounded-stream, timeout, abort,
     revocation, SSRF, redirect, userinfo, and redaction conformance tests pass.
 
