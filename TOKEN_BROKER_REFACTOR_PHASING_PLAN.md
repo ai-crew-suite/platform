@@ -1405,14 +1405,28 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Expose authenticated
     `GET /api/ai-crew-suite/connections` on the backend, add
     `PlatformClient.listConnections()`, and render the Connected Accounts table
-    with standard Backstage components, status, scopes, last-used, loading,
-    empty, and safe error states.
+    with standard Backstage components. In `plugins/platform-backend` and
+    `plugins/platform`, expose and render non-secret account metadata that
+    combines operator-configured provider-instance `displayName` with a
+    user-friendly account display label, plus granted `scopes` and
+    `lastUsedAtUtc`; keep raw upstream `providerAccountId` values masked or
+    hidden by default, with optional support-only reveal. Implement explicit
+    UI states and API handling for `loading`, `empty`, HTTP `429` consent/rate
+    exhaustion, `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`, upstream/broker failures,
+    and unexpected errors, with no secret or provider-internal diagnostic
+    leakage.
   - [ ] Expose authenticated
     `DELETE /api/ai-crew-suite/connections/:connectionId`, derive identity from
     the Backstage session, delegate to the client, add
-    `PlatformClient.disconnectConnection(connectionId)`, render Disconnect
-    with confirmation and pending/incomplete feedback, and prove cross-principal
-    requests receive a non-enumerating denial.
+    `PlatformClient.disconnectConnection(connectionId)`, and render Disconnect
+    behind a confirmation dialog before the API call. Disable Disconnect, OAuth
+    Connect, and Reconnect buttons while their actions are in flight so
+    double-clicks cannot start duplicate actions, and provide explicit Retry
+    controls for transient upstream/broker and network failures. Track partial
+    disconnect resolution as an explicit **`Revocation Pending`** UI state
+    whenever upstream provider revocation or local purge remains unresolved;
+    never render a `"Disconnected"` state for `revocation_pending`. Prove
+    cross-principal requests receive a non-enumerating denial.
   - [ ] Wire authenticated
     `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start` to
     create a server-side `oauth_consents` row and return JSON
@@ -1438,14 +1452,27 @@ The 126-item migration inventory is partitioned as follows:
     `POST /api/ai-crew-suite/connections/:providerInstanceId/oauth/start`,
     validate the returned `{ authorizationUrl }` JSON, navigate the browser,
     preserve an optional validated post-connect route, and handle unsupported
-    external-consent mode without invalid navigation.
+    external-consent mode without invalid navigation. In `external-broker`
+    mode, return or render clear explanatory messaging that self-service OAuth
+    consent is managed externally and that no Backstage broker callback or local
+    custody exchange is available; do not expose a misleading Connect action
+    when `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE` is returned.
   - [ ] Wire Connect and Reconnect actions in Connected Accounts and
-    `AWAITING_REAUTH` run banners, including accessible in-flight/error/success
-    handling and external-broker fallback.
+    `AWAITING_REAUTH` run banners. Both surfaces shall support explicit
+    Reconnect actions, accessible in-flight/error/success handling, transient
+    retry controls, and external-broker fallback. Announce async state updates
+    and OAuth return errors from `?oauthError=...` through `aria-live`, and
+    manage keyboard focus for dialogs, post-action state changes, OAuth return
+    notifications, and reconnection focus.
   - [ ] Add frontend client and component tests for authorization navigation,
     malformed/missing URLs, unsupported mode, list/connect/reconnect/disconnect
-    behavior, pending/error states, accessibility, and `AWAITING_REAUTH`
-    reauth.
+    behavior, loading/empty/429/external/unsupported/upstream/broker error
+    states, revocation-pending behavior (including no `"Disconnected"` rendering),
+    masked account IDs, retry and in-flight double-click prevention,
+    confirmation dialogs, `aria-live` and keyboard focus, accessibility, and
+    `AWAITING_REAUTH` reauth. Add React component and `axe` accessibility tests
+    covering every UI state, including external-broker messaging and every
+    async/transient/terminal state.
   - [ ] Set `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on every
     OAuth start and callback response.
   - [ ] Validate every post-connect redirect as a safe single-slash relative
@@ -1632,6 +1659,25 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/plugin-platform test:unit`
   - Strict config startup, backend route, SQL/RLS, OAuth replay/mix-up/race, UI
     accessibility, connect/reconnect/disconnect, and external-mode tests pass.
+  - `plugins/platform-backend` and `plugins/platform` list/disconnect APIs and
+    React components explicitly cover loading, empty, `429`,
+    `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`, and upstream/broker/other failure
+    states; provider-instance `displayName`, friendly account labels, granted
+    scopes, and `lastUsedAtUtc` are rendered while raw `providerAccountId`
+    remains hidden/masked by default with support-only reveal.
+  - In-flight actions are disabled to prevent double-clicks, transient failures
+    expose Retry controls, every Disconnect action requires confirmation, and
+    unresolved upstream revocation or local purge remains visible as
+    **`Revocation Pending`** (never `"Disconnected"` for `revocation_pending`)
+    under `REQ-642`.
+  - Async state updates, `?oauthError=...` callback errors, dialogs, focus
+    transitions, and reconnection notifications have verified `aria-live`
+    announcements and keyboard focus management; React component tests and `axe`
+    results cover every state, and Reconnect is available from both Connected
+    Accounts and `AWAITING_REAUTH` run banners.
+  - `external-broker` mode renders clear messaging that consent is managed
+    externally, and React/`axe` tests cover the external-broker, unsupported,
+    retry, revocation-pending, empty, loading, error, and success states.
   - The P8/P9 compound PostgreSQL concurrency and fault-injection integration
     suite passes unchanged as one suite for all eight race scenarios; P9
     coverage is complete when callback-claim scenarios 6-7 pass under real
