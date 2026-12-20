@@ -25,9 +25,11 @@ module.exports = {
       name: 'zone-a-no-upward-imports',
       severity: 'error',
       comment: 'Zone A cannot import Zones B, C, or D; move the dependency into the relevant adapter.',
-      from: { path: '^packages/workflow-core/src' },
+      from: {
+        path: '^(packages/workflow-core/src|tests/architecture/token-broker/forbidden-imports/workflow-core-)',
+      },
       to: {
-        path: '^(packages/reasoning-core|packages/[^/]+-adapter|plugins/|apps/)',
+        path: '^(packages/reasoning-core|packages/[^/]+-adapter|packages/token-broker-(client|runtime|providers)|@ai-crew-suite/token-broker-(client|runtime|providers)$|plugins/|apps/)',
       },
     },
     {
@@ -109,12 +111,127 @@ module.exports = {
         path: '^(@temporalio/worker|@ai-crew-suite/execution-worker|@ai-crew-suite/storage-postgres/broker|@ai-crew-suite/capability-adapter/broker)(/|$)',
       },
     },
+    {
+      name: 'token-broker-client-dag',
+      severity: 'error',
+      comment:
+        'The client package may depend only on workflow-core and cannot reach runtime, providers, server, storage, or I/O frameworks.',
+      from: {
+        path: '^(packages/token-broker-client/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/(client-|token-client-))',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?token-broker-(runtime|providers)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|^(@ai-crew-suite/storage-postgres/broker|node:crypto$)|(^|/)node_modules/(express|pg)(/|$)',
+      },
+    },
+    {
+      name: 'token-broker-runtime-dag',
+      severity: 'error',
+      comment:
+        'The runtime package may depend only on workflow-core and cannot reach clients, providers, adapters, applications, storage custody, Express, or PostgreSQL.',
+      from: {
+        path: '^(packages/token-broker-runtime/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/runtime-)',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-providers|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)(apps/token-broker|plugins/platform-backend|apps/execution-worker)(/|$)|(^|/)node_modules/(express|pg)(/|$)',
+      },
+    },
+    {
+      name: 'token-broker-providers-dag',
+      severity: 'error',
+      comment:
+        'Provider implementations may depend only on runtime and workflow-core, never on clients, applications, Express, PostgreSQL, or broker storage.',
+      from: {
+        path: '^(packages/token-broker-providers/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/(providers-|token-providers-))',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)',
+      },
+    },
+    {
+      name: 'capability-adapter-no-broker-private',
+      severity: 'error',
+      comment:
+        'Capability adapter cannot own broker runtime/provider implementation or depend on the broker application.',
+      from: {
+        path: '^(packages/capability-adapter/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/capability-)',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?token-broker-(runtime|providers)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)',
+      },
+    },
+    {
+      name: 'capability-adapter-broker-private-compatibility',
+      severity: 'error',
+      comment:
+        'P3 removal owner: only the exact three P0 capability compatibility files may import broker-private workflow contracts; remove by P11.',
+      from: {
+        path: '^packages/capability-adapter/src/broker/',
+        pathNot:
+          '^packages/capability-adapter/src/broker/(?:index|adapters|local-node-crypto-key-provider)\\.ts$',
+      },
+      to: {
+        path: '^@ai-crew-suite/workflow-core$',
+      },
+    },
+    {
+      name: 'storage-postgres-broker-private-compatibility',
+      severity: 'error',
+      comment:
+        'P6 removal owner: only the exact P0 storage broker file may import broker-private workflow contracts; remove by P11.',
+      from: {
+        path: '^packages/storage-postgres/src',
+        pathNot: '^packages/storage-postgres/src/broker\\.ts$',
+      },
+      to: {
+        path: '^@ai-crew-suite/workflow-core$',
+      },
+    },
+    {
+      name: 'broker-storage-subpath-allowlist',
+      severity: 'error',
+      comment:
+        'Only the token broker composition root may import the ADR-022 broker storage entrypoint.',
+      from: {
+        path: '^(packages|plugins|apps|tests/architecture/token-broker)',
+        pathNot:
+          '^(apps/token-broker/src|tests/architecture/token-broker/valid/token-broker-app-)',
+      },
+      to: {
+        path: '^(@ai-crew-suite/storage-postgres/broker|packages/storage-postgres/src/broker\\.ts)$',
+      },
+    },
+    {
+      name: 'broker-implementation-deep-paths',
+      severity: 'error',
+      comment:
+        'Broker package implementation, migration, private route, and private provider paths are never public entrypoints.',
+      from: {
+        path: '^tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?token-broker-(client|runtime|providers)/(src|dist|private|routes|migrations)(/|$)|^(@ai-crew-suite/storage-postgres/(migrations|private|routes)|@ai-crew-suite/capability-adapter/broker/private)(/|$)|(^|/)apps/token-broker/src/(private|routes)(/|$)|(^|/)apps/token-broker/src/main\\.(ts|js)$',
+      },
+    },
+    {
+      name: 'broker-manifest-export-closedness',
+      severity: 'error',
+      comment:
+        'Package manifest validation is authoritative; dependency resolution must never accept a non-exported source or dist subpath.',
+      from: {
+        path: '^(packages|plugins|apps|tests/architecture/token-broker)',
+      },
+      to: {
+        path: '^@ai-crew-suite/[^/]+/(src|dist|migrations|routes|private)(/|$)',
+        couldNotResolve: true,
+      },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
-    exclude: '(^|/)__tests__/',
+    exclude:
+      '^(tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths))/',
     includeOnly: {
-      path: '^(packages|plugins|apps)/',
+      path: '^(packages|plugins|apps|tests/architecture/token-broker)/',
     },
     tsConfig: { fileName: 'tsconfig.json' },
     tsPreCompilationDeps: true,

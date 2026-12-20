@@ -1,0 +1,9 @@
+{
+  "status": "completed",
+  "connectionId": "connection-p0-github",
+  "providerInstanceId": "github-enterprise",
+  "generation": 2,
+  "grantedScopes": [
+    "repo:read"
+  ]
+}

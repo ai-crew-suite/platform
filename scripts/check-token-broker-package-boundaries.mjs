@@ -1,0 +1,283 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const repositoryRoot = resolve(import.meta.dirname, '..');
+const defaultManifestPaths = [
+  'packages/workflow-core/package.json',
+  'packages/token-broker-client/package.json',
+  'packages/token-broker-runtime/package.json',
+  'packages/token-broker-providers/package.json',
+  'packages/capability-adapter/package.json',
+  'packages/storage-postgres/package.json',
+];
+
+const rootExport = {
+  '.': {
+    types: './dist/index.d.ts',
+    import: './dist/index.js',
+  },
+};
+
+const expectedExports = {
+  '@ai-crew-suite/workflow-core': rootExport,
+  '@ai-crew-suite/token-broker-client': rootExport,
+  '@ai-crew-suite/token-broker-runtime': rootExport,
+  '@ai-crew-suite/token-broker-providers': rootExport,
+  '@ai-crew-suite/capability-adapter': {
+    ...rootExport,
+    './broker': {
+      types: './dist/broker/index.d.ts',
+      import: './dist/broker/index.js',
+    },
+  },
+  '@ai-crew-suite/storage-postgres': {
+    ...rootExport,
+    './broker': {
+      types: './dist/broker.d.ts',
+      import: './dist/broker.js',
+    },
+  },
+};
+
+const allowedInternalDependencies = {
+  '@ai-crew-suite/workflow-core': new Set(),
+  '@ai-crew-suite/token-broker-client': new Set([
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker-runtime': new Set([
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker-providers': new Set([
+    '@ai-crew-suite/token-broker-runtime',
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/capability-adapter': new Set([
+    '@ai-crew-suite/token-broker-client',
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/storage-postgres': new Set([
+    '@ai-crew-suite/token-broker-runtime',
+    '@ai-crew-suite/workflow-core',
+  ]),
+};
+
+const dependencySections = [
+  'dependencies',
+  'optionalDependencies',
+  'peerDependencies',
+  'peerDependenciesMeta',
+];
+
+function readManifest(path) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+function findWorkspaceManifestPaths(directory) {
+  const paths = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const child = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      const manifest = join(child, 'package.json');
+    if (existsSync(manifest)) {
+      paths.push(manifest);
+      }
+      if (directory.endsWith('/plugins')) {
+        paths.push(...findWorkspaceManifestPaths(child));
+      }
+    }
+  }
+  return paths;
+}
+
+function collectWorkspaceManifests() {
+  const manifests = new Map();
+  const packageDirectories = [
+    join(repositoryRoot, 'packages'),
+    join(repositoryRoot, 'apps'),
+    join(repositoryRoot, 'plugins'),
+  ];
+  for (const directory of packageDirectories) {
+    for (const path of findWorkspaceManifestPaths(directory)) {
+      const manifest = readManifest(path);
+      if (typeof manifest.name === 'string') {
+        manifests.set(manifest.name, manifest);
+      }
+    }
+  }
+  return manifests;
+}
+
+function declaredDependencies(manifest) {
+  const names = new Set();
+  for (const section of dependencySections) {
+    const declaration = manifest[section];
+    if (
+      declaration !== null &&
+      typeof declaration === 'object' &&
+      !Array.isArray(declaration)
+    ) {
+      for (const name of Object.keys(declaration)) {
+        names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+function checkExports(manifest, label, errors) {
+  const expected = expectedExports[manifest.name];
+  if (!expected) {
+    errors.push(`${label}: unsupported package name ${manifest.name}`);
+    return;
+  }
+  if (
+    manifest.exports === null ||
+    typeof manifest.exports !== 'object' ||
+    Array.isArray(manifest.exports)
+  ) {
+    errors.push(`${label}: ${manifest.name} exports path is missing or invalid`);
+    return;
+  }
+  if (
+    Object.hasOwn(manifest.exports, './*') ||
+    Object.hasOwn(manifest.exports, 'default')
+  ) {
+    errors.push(`${label}: ${manifest.name} exports must be closed without "./*" or default`);
+  }
+  if (JSON.stringify(manifest.exports) !== JSON.stringify(expected)) {
+    errors.push(
+      `${label}: ${manifest.name} exports path does not match the exact closed map`,
+    );
+  }
+}
+
+function checkManifestPolicy(manifest, label, errors) {
+  const allowed = allowedInternalDependencies[manifest.name];
+  if (!allowed) {
+    errors.push(`${label}: unsupported package name ${manifest.name}`);
+    return;
+  }
+  const declared = declaredDependencies(manifest);
+  for (const dependency of declared) {
+    if (
+      dependency.startsWith('@ai-crew-suite/') &&
+      dependency !== manifest.name &&
+      !allowed.has(dependency)
+    ) {
+      errors.push(
+        `${label}: ${manifest.name} forbidden internal dependency ${dependency}`,
+      );
+    }
+  }
+  if (
+    manifest.name === '@ai-crew-suite/token-broker-client' ||
+    manifest.name === '@ai-crew-suite/token-broker-runtime'
+  ) {
+    for (const dependency of declared) {
+      if (
+        dependency.startsWith('@aws-sdk/') ||
+        dependency.startsWith('@google-cloud/') ||
+        dependency.startsWith('@azure/')
+      ) {
+        errors.push(
+          `${label}: ${manifest.name} forbidden vendor SDK ${dependency}`,
+        );
+      }
+    }
+  }
+}
+
+function validateTransitiveGraph(
+  rootName,
+  workspaceManifests,
+  label,
+  errors,
+) {
+  const visited = new Set();
+  const stack = [];
+  stack.push({ name: rootName, path: [rootName] });
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || visited.has(current.name)) {
+      continue;
+    }
+    visited.add(current.name);
+    const manifest = workspaceManifests.get(current.name);
+    if (!manifest) {
+      errors.push(
+        `${label}: ${rootName} unresolved workspace dependency ${current.name}`,
+      );
+      continue;
+    }
+    const allowed = allowedInternalDependencies[current.name];
+    for (const dependency of declaredDependencies(manifest)) {
+      if (!workspaceManifests.has(dependency)) {
+        continue;
+      }
+      const nextPath = [...current.path, dependency];
+      if (allowed && !allowed.has(dependency)) {
+        errors.push(
+          `${label}: ${rootName} forbidden transitive path ${nextPath.join(' -> ')}`,
+        );
+      }
+      stack.push({ name: dependency, path: nextPath });
+    }
+  }
+}
+
+const explicitPaths = process.argv.slice(2).map(path => resolve(repositoryRoot, path));
+const manifestPaths =
+  explicitPaths.length > 0
+    ? explicitPaths
+    : defaultManifestPaths.map(path => resolve(repositoryRoot, path));
+const workspaceManifests = collectWorkspaceManifests();
+const errors = [];
+
+for (const path of manifestPaths) {
+  const manifest = readManifest(path);
+  const label = path.slice(repositoryRoot.length + 1);
+  checkExports(manifest, label, errors);
+  checkManifestPolicy(manifest, label, errors);
+  if (typeof manifest.name === 'string') {
+    workspaceManifests.set(manifest.name, manifest);
+  }
+}
+
+for (const path of manifestPaths) {
+  const manifest = readManifest(path);
+  if (typeof manifest.name === 'string') {
+    validateTransitiveGraph(
+      manifest.name,
+      workspaceManifests,
+      path.slice(repositoryRoot.length + 1),
+      errors,
+    );
+  }
+}
+
+for (const error of errors) {
+  console.error(`TOKEN_BROKER_PACKAGE_BOUNDARY: ${error}`);
+}
+
+if (errors.length > 0) {
+  process.exitCode = 1;
+} else {
+  console.log(
+    `TOKEN_BROKER_PACKAGE_BOUNDARY: ${manifestPaths.length} manifest(s) passed`,
+  );
+}

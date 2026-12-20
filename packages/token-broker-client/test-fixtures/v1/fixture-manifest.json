@@ -1,0 +1,161 @@
+{
+  "protocolVersion": "1",
+  "fixtures": [
+    {
+      "path": "exchange/granted.request.json",
+      "operation": "exchange",
+      "expectedHttpStatus": 200,
+      "sha256": "80aa7845c3428ba5e65eae63b99d9d2a4addc955b681c05926885e70036c8b86"
+    },
+    {
+      "path": "exchange/granted.response.json",
+      "operation": "exchange",
+      "expectedHttpStatus": 200,
+      "sha256": "9e617c4d6a5d8e5e6fb21352c87f2ed42e0e9e3a81a58a1a08fde59fd5c6370e"
+    },
+    {
+      "path": "exchange/denied-binding.response.json",
+      "operation": "exchange",
+      "expectedHttpStatus": 404,
+      "sha256": "bdf2ce6eff64eae1041aed6372f94dd8429db18e9d87aa4b634e09b39bc00cd1"
+    },
+    {
+      "path": "exchange/access-lost.response.json",
+      "operation": "exchange",
+      "expectedHttpStatus": 409,
+      "sha256": "ca03d7fd15269d6bc9301e450994f42c2f6ec0d30fd8472223fcf5d8752bc4f6"
+    },
+    {
+      "path": "lookup/owned.request.json",
+      "operation": "lookup",
+      "expectedHttpStatus": 200,
+      "sha256": "aeccf39e8b87666b578320e40fc5d0dc7b9d0c7bf06b1989a112a661ea0f8479"
+    },
+    {
+      "path": "lookup/owned.response.json",
+      "operation": "lookup",
+      "expectedHttpStatus": 200,
+      "sha256": "fa10f8766f6291fe765c83b185d03de7677130a6207c6d30a084049541957a5e"
+    },
+    {
+      "path": "lookup/denied.response.json",
+      "operation": "lookup",
+      "expectedHttpStatus": 404,
+      "sha256": "bdf2ce6eff64eae1041aed6372f94dd8429db18e9d87aa4b634e09b39bc00cd1"
+    },
+    {
+      "path": "verify-reauth/request.json",
+      "operation": "verify-reauth",
+      "expectedHttpStatus": 200,
+      "sha256": "5a5d992e6fb9a55dd652aebf5c94b00a6fcfd151d74d66dcaf013b690f12c16b"
+    },
+    {
+      "path": "verify-reauth/verified.response.json",
+      "operation": "verify-reauth",
+      "expectedHttpStatus": 200,
+      "sha256": "f3197ece566862d15ab02aa2b80102aef0fc1d4e9eb78ba90db79a632d3bfce0"
+    },
+    {
+      "path": "verify-reauth/not-completed.response.json",
+      "operation": "verify-reauth",
+      "expectedHttpStatus": 200,
+      "sha256": "d17822efa19a2c2c6e31bb856cec05d7ae6c65262376092e8d705b28bbcce3c2"
+    },
+    {
+      "path": "verify-reauth/access-revoked.response.json",
+      "operation": "verify-reauth",
+      "expectedHttpStatus": 403,
+      "sha256": "85a2d3a52a0e1aac643f556eed49681f8565ca215c4539ad8e1e83bba369e62a"
+    },
+    {
+      "path": "verify-reauth/account-mismatch.response.json",
+      "operation": "verify-reauth",
+      "expectedHttpStatus": 200,
+      "sha256": "68be7f610fccc203ca5b825c79f9ca6680a753fe5a9d9957d7dfdcc0bd14f7a4"
+    },
+    {
+      "path": "list/request.json",
+      "operation": "list",
+      "expectedHttpStatus": 200,
+      "sha256": "d4379af6c9f274dc604e0c5c69d72da0b44a4afc0e3999f33d25a6f326fb5dc0"
+    },
+    {
+      "path": "list/response.json",
+      "operation": "list",
+      "expectedHttpStatus": 200,
+      "sha256": "cebdc9cd574d4592177ec57a35234c4d1593ff15af3518341120049da5d69590"
+    },
+    {
+      "path": "list/denied.response.json",
+      "operation": "list",
+      "expectedHttpStatus": 404,
+      "sha256": "bdf2ce6eff64eae1041aed6372f94dd8429db18e9d87aa4b634e09b39bc00cd1"
+    },
+    {
+      "path": "revoke/request.json",
+      "operation": "revoke",
+      "expectedHttpStatus": 200,
+      "sha256": "1bb0d1cb3e0d1205ae72f1c036f2bf63363bb9e62fe7a9f1ef9abc32a4ba9f7f"
+    },
+    {
+      "path": "revoke/revoked.response.json",
+      "operation": "revoke",
+      "expectedHttpStatus": 200,
+      "sha256": "e4f966bdc3eca9ceba16d381951631f6cee3c252b98842d6fe26f37feab2639d"
+    },
+    {
+      "path": "revoke/revocation-pending.response.json",
+      "operation": "revoke",
+      "expectedHttpStatus": 202,
+      "sha256": "f0a45f045fceae1f231cdd7f778af8f2d9a01ce5ca490698feacc7892c384c3f"
+    },
+    {
+      "path": "revoke/denied.response.json",
+      "operation": "revoke",
+      "expectedHttpStatus": 404,
+      "sha256": "bdf2ce6eff64eae1041aed6372f94dd8429db18e9d87aa4b634e09b39bc00cd1"
+    },
+    {
+      "path": "oauth-exchange-callback/request.json",
+      "operation": "oauth-exchange-callback",
+      "expectedHttpStatus": 200,
+      "sha256": "e41595ac8438a441df7391cfa687287a465d208f714d4dfc88ade4531bd463f8"
+    },
+    {
+      "path": "oauth-exchange-callback/response.json",
+      "operation": "oauth-exchange-callback",
+      "expectedHttpStatus": 200,
+      "sha256": "4bdfa66bf2f4244dd2e63b1df2a3c5b7974039730bc5c21012060b70a4ab0d43"
+    },
+    {
+      "path": "oauth-exchange-callback/denied.response.json",
+      "operation": "oauth-exchange-callback",
+      "expectedHttpStatus": 403,
+      "sha256": "7e34eaf384c9ac575fef3b5b26adf76c6ca7ad78aeb284883fbee0df185de6c6"
+    },
+    {
+      "path": "oauth-exchange-callback/exchange-in-progress.response.json",
+      "operation": "oauth-exchange-callback",
+      "expectedHttpStatus": 409,
+      "sha256": "c035c85d8a3a98210d45057320252cbe90f10c3a9e23b541388957c9f9b74596"
+    },
+    {
+      "path": "redaction/exchange-wire-lease.json",
+      "operation": "redaction",
+      "expectedHttpStatus": 200,
+      "sha256": "7a91dce22aa136e02ae19e85079b74d81e610d85cfc905ac56a49a5bdb6f5893"
+    },
+    {
+      "path": "redaction/exchange-wire-lease.redacted.json",
+      "operation": "redaction",
+      "expectedHttpStatus": 200,
+      "sha256": "62f9037d97485f11cf76dd82dd91f7b3e551fa73cc3c31d0dec645efc7e713fb"
+    },
+    {
+      "path": "redaction/secret-envelope.redacted.json",
+      "operation": "redaction",
+      "expectedHttpStatus": 200,
+      "sha256": "8084709072d6a4c47f9600516a231397007dc3204d725f01873822db945feefd"
+    }
+  ]
+}

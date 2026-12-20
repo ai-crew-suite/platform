@@ -1,0 +1,159 @@
+{
+  "fixtures": [
+    {
+      "path": "forbidden-imports/client-imports-runtime.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-client-dag"]
+    },
+    {
+      "path": "forbidden-imports/client-imports-providers.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-client-dag"]
+    },
+    {
+      "path": "forbidden-imports/client-imports-broker-app.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-client-dag"]
+    },
+    {
+      "path": "forbidden-imports/runtime-imports-client.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-runtime-dag"]
+    },
+    {
+      "path": "forbidden-imports/runtime-imports-providers.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-runtime-dag"]
+    },
+    {
+      "path": "forbidden-imports/runtime-imports-broker-app.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-runtime-dag"]
+    },
+    {
+      "path": "forbidden-imports/runtime-imports-express.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["token-broker-runtime-dag"]
+    },
+    {
+      "path": "forbidden-imports/runtime-imports-pg.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["token-broker-runtime-dag"]
+    },
+    {
+      "path": "forbidden-imports/providers-import-client.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-providers-dag"]
+    },
+    {
+      "path": "forbidden-imports/providers-import-broker-app.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-providers-dag"]
+    },
+    {
+      "path": "forbidden-imports/capability-imports-runtime.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["capability-adapter-no-broker-private"]
+    },
+    {
+      "path": "forbidden-imports/capability-imports-providers.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["capability-adapter-no-broker-private"]
+    },
+    {
+      "path": "forbidden-imports/platform-backend-imports-storage-broker.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-storage-subpath-allowlist"]
+    },
+    {
+      "path": "forbidden-imports/execution-worker-imports-storage-broker.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-storage-subpath-allowlist"]
+    },
+    {
+      "path": "forbidden-imports/capability-adapter-imports-storage-broker.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-storage-subpath-allowlist"]
+    },
+    {
+      "path": "forbidden-imports/token-broker-client-imports-storage-broker.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-storage-subpath-allowlist"]
+    },
+    {
+      "path": "forbidden-imports/workflow-core-imports-runtime.ts",
+      "eslintRules": ["boundaries/dependencies"],
+      "dependencyRules": ["zone-a-no-upward-imports"]
+    },
+    {
+      "path": "forbidden-deep-paths/capability-imports-broker-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/storage-imports-broker-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/token-client-imports-runtime-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/token-client-imports-broker-route.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/token-providers-imports-provider-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/app-imports-token-broker-private-route.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-client-forbidden-runtime/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-client-forbidden-vendor-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-runtime-forbidden-client/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-runtime-forbidden-vendor-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-providers-forbidden-client/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-providers-forbidden-app/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/wildcard-exports/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/missing-closed-exports/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    }
+  ]
+}

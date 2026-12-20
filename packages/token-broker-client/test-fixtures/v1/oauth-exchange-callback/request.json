@@ -1,0 +1,10 @@
+{
+  "tenantId": "tenant-p0",
+  "principalId": "user:default/alice",
+  "providerInstanceId": "github-enterprise",
+  "consentId": "consent-p0",
+  "authorizationCode": "fixture-code-p0",
+  "codeVerifier": "fixture-verifier-0123456789-abcdefghijklmnopqrstuvwxyz",
+  "redirectUri": "https://backstage.example/api/ai-crew-suite/connections/oauth/callback",
+  "expectedProviderAccountId": "provider-account-p0"
+}

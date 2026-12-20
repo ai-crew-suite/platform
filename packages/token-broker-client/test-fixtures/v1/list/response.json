@@ -1,0 +1,15 @@
+{
+  "connections": [
+    {
+      "connectionId": "connection-p0-github",
+      "providerInstanceId": "github-enterprise",
+      "standing": "user",
+      "status": "connected",
+      "providerAccountDisplay": "provider-account-…",
+      "grantedScopes": [
+        "repo:read"
+      ],
+      "lastUsedAtUtc": "2029-12-31T23:59:00.000Z"
+    }
+  ]
+}

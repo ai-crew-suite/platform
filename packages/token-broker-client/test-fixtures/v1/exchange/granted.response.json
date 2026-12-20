@@ -1,0 +1,14 @@
+{
+  "status": "granted",
+  "lease": {
+    "protocolVersion": "1",
+    "issuedAtUtc": "2030-01-01T00:00:00.000Z",
+    "expiresAtUtc": "2030-01-01T00:05:00.000Z",
+    "accessToken": "fixture-exchange-token-01",
+    "tokenType": "Bearer",
+    "destinationOrigin": "https://api.github.example",
+    "grantedScopes": [
+      "repo:read"
+    ]
+  }
+}

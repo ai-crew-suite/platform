@@ -1,0 +1,11 @@
+{
+  "runId": "run-p0-verify",
+  "tenantRef": "tenant-p0",
+  "principal": {
+    "kind": "user",
+    "entityRef": "user:default/alice"
+  },
+  "connectionId": "connection-p0-github",
+  "consentRef": "consent-p0",
+  "providerInstanceId": "github-enterprise"
+}

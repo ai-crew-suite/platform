@@ -349,6 +349,31 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@ai-crew-suite/token-broker-client@workspace:packages/token-broker-client":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-client@workspace:packages/token-broker-client"
+  dependencies:
+    "@ai-crew-suite/workflow-core": "workspace:*"
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/token-broker-providers@workspace:packages/token-broker-providers":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-providers@workspace:packages/token-broker-providers"
+  dependencies:
+    "@ai-crew-suite/token-broker-runtime": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*"
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/token-broker-runtime@workspace:*, @ai-crew-suite/token-broker-runtime@workspace:packages/token-broker-runtime":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-runtime@workspace:packages/token-broker-runtime"
+  dependencies:
+    "@ai-crew-suite/workflow-core": "workspace:*"
+  languageName: unknown
+  linkType: soft
+
 "@ai-crew-suite/token-broker@workspace:apps/token-broker":
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/token-broker@workspace:apps/token-broker"

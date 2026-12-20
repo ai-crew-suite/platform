@@ -1,0 +1,24 @@
+{
+  "runId": "run-p0-exchange",
+  "operationKey": "read-repository",
+  "attempt": 1,
+  "tenantRef": "tenant-p0",
+  "principal": {
+    "kind": "user",
+    "entityRef": "user:default/alice"
+  },
+  "capabilityId": "scm.read-repository",
+  "standing": "user",
+  "connectionId": "connection-p0-github",
+  "providerAccountId": "provider-account-p0",
+  "destination": {
+    "providerInstanceId": "github-enterprise",
+    "origin": "https://api.github.example"
+  },
+  "requiredPermissions": [
+    "repo:read"
+  ],
+  "allowedOrigins": [
+    "https://api.github.example"
+  ]
+}

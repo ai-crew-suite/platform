@@ -1,0 +1,7 @@
+{
+  "tenantRef": "tenant-p0",
+  "principal": {
+    "kind": "user",
+    "entityRef": "user:default/alice"
+  }
+}

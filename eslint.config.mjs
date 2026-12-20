@@ -5,6 +5,9 @@ const zoneFiles = [
   'packages/workflow-core/src/**/*.{ts,tsx}',
   'packages/reasoning-core/src/**/*.{ts,tsx}',
   'packages/*-adapter/src/**/*.{ts,tsx}',
+  'packages/token-broker-client/src/**/*.{ts,tsx}',
+  'packages/token-broker-runtime/src/**/*.{ts,tsx}',
+  'packages/token-broker-providers/src/**/*.{ts,tsx}',
   'plugins/*/src/**/*.{ts,tsx}',
   'apps/*/src/**/*.{ts,tsx}',
 ];
@@ -77,7 +80,21 @@ const zoneRules = {
   plugins: { boundaries },
   settings: {
     'boundaries/elements': [
+      { type: 'platform-backend-tests', pattern: 'plugins/platform-backend/src/**/__tests__/**' },
+      { type: 'worker-tests', pattern: 'apps/execution-worker/src/**/__tests__/**' },
+      { type: 'capability-tests', pattern: 'packages/capability-adapter/src/**/__tests__/**' },
+      { type: 'token-broker-client', pattern: 'packages/token-broker-client/src/**' },
+      { type: 'token-broker-client', pattern: 'packages/token-broker-client/dist/**' },
+      { type: 'token-broker-runtime', pattern: 'packages/token-broker-runtime/src/**' },
+      { type: 'token-broker-runtime', pattern: 'packages/token-broker-runtime/dist/**' },
+      { type: 'token-broker-providers', pattern: 'packages/token-broker-providers/src/**' },
+      { type: 'token-broker-providers', pattern: 'packages/token-broker-providers/dist/**' },
+      { type: 'storage-postgres', pattern: 'packages/storage-postgres/src/**' },
+      { type: 'storage-postgres', pattern: 'packages/storage-postgres/dist/**' },
+      { type: 'capability-adapter', pattern: 'packages/capability-adapter/src/**' },
+      { type: 'capability-adapter', pattern: 'packages/capability-adapter/dist/**' },
       { type: 'workflow-core', pattern: 'packages/workflow-core/src/**' },
+      { type: 'workflow-core', pattern: 'packages/workflow-core/dist/**' },
       { type: 'reasoning-core', pattern: 'packages/reasoning-core/src/**' },
       { type: 'adapter', pattern: 'packages/*-adapter/src/**' },
       { type: 'prompt-context-common', pattern: 'plugins/prompt-context-common/src/**' },
@@ -86,6 +103,7 @@ const zoneRules = {
       { type: 'platform-frontend', pattern: 'plugins/platform/src/**' },
       { type: 'worker-root', pattern: 'apps/execution-worker/src/**' },
       { type: 'broker-root', pattern: 'apps/token-broker/src/**' },
+      { type: 'broker-root', pattern: 'apps/token-broker/dist/**' },
     ],
   },
   rules: {
@@ -99,12 +117,84 @@ const zoneRules = {
             allow: { to: { element: { type: 'workflow-core' } } },
           },
           {
+            from: { element: { type: 'token-broker-client' } },
+            allow: { to: { element: { type: 'workflow-core' } } },
+          },
+          {
+            from: { element: { type: 'token-broker-runtime' } },
+            allow: { to: { element: { type: 'workflow-core' } } },
+          },
+          {
+            from: { element: { type: 'token-broker-providers' } },
+            allow: { to: { element: { types: ['workflow-core', 'token-broker-runtime'] } } },
+          },
+          {
+            from: { element: { type: 'capability-adapter' } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'reasoning-core',
+                    'token-broker-client',
+                  ],
+                },
+              },
+            },
+          },
+          {
+            from: { element: { type: 'storage-postgres' } },
+            allow: { to: { element: { types: ['workflow-core', 'token-broker-runtime'] } } },
+          },
+          {
+            from: { element: { type: 'capability-tests' } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'reasoning-core',
+                    'token-broker-client',
+                  ],
+                },
+              },
+            },
+          },
+          {
             from: { element: { type: 'adapter' } },
             allow: { to: { element: { types: ['workflow-core', 'reasoning-core'] } } },
           },
           {
             from: { element: { type: 'platform-backend' } },
-            allow: { to: { element: { types: ['workflow-core', 'reasoning-core', 'adapter'] } } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'reasoning-core',
+                    'adapter',
+                    'capability-adapter',
+                    'token-broker-client',
+                  ],
+                },
+              },
+            },
+          },
+          {
+            from: { element: { type: 'platform-backend-tests' } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'reasoning-core',
+                    'adapter',
+                    'capability-adapter',
+                    'token-broker-client',
+                  ],
+                },
+              },
+            },
           },
           {
             from: { element: { type: 'prompt-context-backend' } },
@@ -114,6 +204,8 @@ const zoneRules = {
                   types: [
                     'workflow-core',
                     'adapter',
+                    'capability-adapter',
+                    'token-broker-client',
                     'prompt-context-common',
                   ],
                 },
@@ -146,8 +238,40 @@ const zoneRules = {
             },
           },
           {
+            from: { element: { type: 'worker-tests' } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'reasoning-core',
+                    'adapter',
+                    'capability-adapter',
+                    'token-broker-client',
+                    'prompt-context-common',
+                  ],
+                },
+              },
+            },
+          },
+          {
             from: { element: { type: 'broker-root' } },
-            allow: { to: { element: { types: ['workflow-core', 'reasoning-core', 'adapter'] } } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'reasoning-core',
+                    'adapter',
+                    'capability-adapter',
+                    'storage-postgres',
+                    'token-broker-client',
+                    'token-broker-runtime',
+                    'token-broker-providers',
+                  ],
+                },
+              },
+            },
           },
         ],
       },
@@ -163,7 +287,23 @@ const zoneA = {
     ...ioRestrictions,
     'no-restricted-imports': [
       'error',
-      { patterns: [ioImportPattern, ...forbiddenCoreImports] },
+      {
+        patterns: [
+          ioImportPattern,
+          ...forbiddenCoreImports,
+          {
+            group: ['@ai-crew-suite/storage-postgres/broker'],
+            message:
+              'Only apps/token-broker may import the broker-only storage entrypoint.',
+          },
+          {
+            regex:
+              '^@ai-crew-suite/[^/]+/(src|dist|migrations|routes|private)(/.*)?$',
+            message:
+              'AI Crew Suite packages expose only exact package.json export-map entrypoints.',
+          },
+        ],
+      },
     ],
   },
 };
@@ -196,6 +336,12 @@ const zoneB = {
         patterns: [
           ioImportPattern,
           {
+            regex:
+              '^@ai-crew-suite/[^/]+/(src|dist|migrations|routes|private)(/.*)?$',
+            message:
+              'AI Crew Suite packages expose only exact package.json export-map entrypoints.',
+          },
+          {
             regex: '^@ai-sdk/(?!provider$)',
             message: 'Vendor model SDKs belong in packages/model-adapter.',
           },
@@ -226,6 +372,422 @@ const promptContextCommon = {
             group: ['@backstage/backend-*'],
             message: 'Prompt-context common cannot import Backstage backend packages.',
           },
+          {
+            regex:
+              '^@ai-crew-suite/[^/]+/(src|dist|migrations|routes|private)(/.*)?$',
+            message:
+              'AI Crew Suite packages expose only exact package.json export-map entrypoints.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const tokenBrokerBoundarySettings = zoneRules.settings;
+const tokenBrokerFixtureBoundaryRule = [
+  'error',
+  {
+    default: 'allow',
+    checkAllOrigins: true,
+    policies: [
+      {
+        from: { file: { categories: 'token-broker-client' } },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/token-broker',
+            ],
+          },
+        },
+      },
+      {
+        from: { file: { categories: 'token-broker-runtime' } },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker-client',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/token-broker',
+            ],
+          },
+        },
+      },
+      {
+        from: { file: { categories: 'token-broker-providers' } },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker-client',
+              '@ai-crew-suite/token-broker',
+            ],
+          },
+        },
+      },
+      {
+        from: { file: { categories: 'capability-adapter' } },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-providers',
+            ],
+          },
+        },
+      },
+      {
+        from: { file: { categories: 'workflow-core' } },
+        disallow: {
+          dependency: {
+            source: '@ai-crew-suite/token-broker-runtime',
+          },
+        },
+      },
+    ],
+  },
+];
+
+const tokenBrokerFixtureFiles = [
+  { pattern: 'tests/architecture/token-broker/*/client-*', category: 'token-broker-client' },
+  { pattern: 'tests/architecture/token-broker/*/token-client-*', category: 'token-broker-client' },
+  { pattern: 'tests/architecture/token-broker/*/token-broker-client-*', category: 'token-broker-client' },
+  { pattern: 'tests/architecture/token-broker/*/runtime-*', category: 'token-broker-runtime' },
+  { pattern: 'tests/architecture/token-broker/*/providers-*', category: 'token-broker-providers' },
+  { pattern: 'tests/architecture/token-broker/*/token-providers-*', category: 'token-broker-providers' },
+  { pattern: 'tests/architecture/token-broker/*/workflow-core-*', category: 'workflow-core' },
+  { pattern: 'tests/architecture/token-broker/*/capability-*', category: 'capability-adapter' },
+  { pattern: 'tests/architecture/token-broker/*/storage-*', category: 'storage-postgres' },
+  { pattern: 'tests/architecture/token-broker/*/platform-backend-*', category: 'platform-backend' },
+  { pattern: 'tests/architecture/token-broker/*/execution-worker-*', category: 'worker-root' },
+  { pattern: 'tests/architecture/token-broker/*/app-*', category: 'broker-root' },
+  { pattern: 'tests/architecture/token-broker/valid/token-broker-app-*', category: 'broker-root' },
+];
+
+const tokenBrokerBoundaryFixtures = {
+  files: [
+    'tests/architecture/token-broker/forbidden-imports/**/*.ts',
+    'tests/architecture/token-broker/forbidden-deep-paths/**/*.ts',
+    'tests/architecture/token-broker/valid/**/*.ts',
+  ],
+  plugins: { boundaries },
+  settings: {
+    'boundaries/elements': [
+      ...tokenBrokerBoundarySettings['boundaries/elements'],
+    ],
+    'boundaries/files': tokenBrokerFixtureFiles,
+  },
+  rules: {
+    'boundaries/dependencies': tokenBrokerFixtureBoundaryRule,
+    '@typescript-eslint/consistent-type-imports': [
+      'error',
+      { prefer: 'type-imports' },
+    ],
+  },
+};
+
+const tokenBrokerBoundaryTests = {
+  files: [
+    'packages/**/src/**/__tests__/**/*.{ts,tsx}',
+    'plugins/**/src/**/__tests__/**/*.{ts,tsx}',
+    'apps/**/src/**/__tests__/**/*.{ts,tsx}',
+  ],
+  plugins: { boundaries },
+  settings: tokenBrokerBoundarySettings,
+  rules: {
+    'boundaries/dependencies': zoneRules.rules['boundaries/dependencies'],
+  },
+};
+
+const deepSubpathRestriction = {
+  regex: '^@ai-crew-suite/[^/]+/(src|dist|migrations|routes|private)(/.*)?$',
+  message: 'AI Crew Suite packages expose only exact package.json export-map entrypoints.',
+};
+
+const storageBrokerRestriction = {
+  group: [
+    '@ai-crew-suite/storage-postgres/broker',
+  ],
+  message: 'Only apps/token-broker may import the broker-only storage entrypoint.',
+};
+
+const tokenBrokerClientRules = {
+  files: [
+    'packages/token-broker-client/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/client-*.ts',
+    'tests/architecture/token-broker/**/token-client-*.ts',
+    'tests/architecture/token-broker/**/token-broker-client-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          deepSubpathRestriction,
+          {
+            group: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/capability-adapter/broker',
+              'node:crypto',
+              'crypto',
+              'express',
+              'pg',
+            ],
+            message: 'The token broker client may depend only on workflow-core contracts.',
+          },
+          storageBrokerRestriction,
+          {
+            group: [
+              '@ai-crew-suite/token-broker',
+              'apps/token-broker',
+            ],
+            message: 'The token broker client cannot import its server composition root.',
+          },
+          {
+            regex: '^(\\.\\.?/)+.*apps/token-broker(?:/.*)?$',
+            message: 'The token broker client cannot import its server composition root.',
+          },
+          {
+            regex: '^(\\.\\.?/)+.*(?:^|/)src/private(?:/.*)?$',
+            message: 'The token broker client cannot use private source paths.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const tokenBrokerRuntimeRules = {
+  files: [
+    'packages/token-broker-runtime/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/runtime-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          deepSubpathRestriction,
+          storageBrokerRestriction,
+          {
+            group: [
+              '@ai-crew-suite/token-broker-client',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/capability-adapter',
+              '@ai-crew-suite/capability-adapter/broker',
+              'express',
+              'pg',
+              '@ai-crew-suite/token-broker',
+              'apps/token-broker',
+              '@ai-crew-suite/plugin-platform-backend',
+              '@ai-crew-suite/execution-worker',
+            ],
+            message: 'The token broker runtime may depend only on workflow-core.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const tokenBrokerProvidersRules = {
+  files: [
+    'packages/token-broker-providers/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/providers-*.ts',
+    'tests/architecture/token-broker/**/token-providers-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          deepSubpathRestriction,
+          storageBrokerRestriction,
+          {
+            group: [
+              '@ai-crew-suite/token-broker-client',
+              '@ai-crew-suite/capability-adapter',
+              '@ai-crew-suite/capability-adapter/broker',
+              'express',
+              'pg',
+              '@ai-crew-suite/token-broker',
+              'apps/token-broker',
+            ],
+            message: 'Token broker providers may depend only on runtime and workflow-core.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const brokerPrivateWorkflowImports = [
+  'ConnectionBindingMetadata',
+  'ConnectionStatus',
+  'ConnectionMetadata',
+  'EncryptedCredentialRecord',
+  'CredentialStore',
+  'CredentialExchangeAdapter',
+  'KeyContext',
+  'WrappedKey',
+  'KeyProtectionProvider',
+];
+
+const capabilityBrokerPrivateRestriction = {
+  name: '@ai-crew-suite/workflow-core',
+  importNames: brokerPrivateWorkflowImports,
+  message:
+    'Broker-private workflow contracts are P0 compatibility imports limited to exact P3 legacy files.',
+};
+
+const storageBrokerPrivateRestriction = {
+  name: '@ai-crew-suite/workflow-core',
+  importNames: brokerPrivateWorkflowImports,
+  message:
+    'Storage broker compatibility imports are limited to the exact P6 legacy file.',
+};
+
+const capabilityAdapterRules = {
+  files: [
+    'packages/capability-adapter/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/capability-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          deepSubpathRestriction,
+          storageBrokerRestriction,
+          {
+            group: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/token-broker',
+              'apps/token-broker',
+            ],
+            message:
+              'Capability adapter must use token-broker-client compatibility ports, never broker runtime ownership.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const capabilityAdapterLegacyP0Allowlist = {
+  files: [
+    'packages/capability-adapter/src/broker/index.ts',
+    'packages/capability-adapter/src/broker/adapters.ts',
+    'packages/capability-adapter/src/broker/local-node-crypto-key-provider.ts',
+  ],
+  rules: {
+    // P3 removal owner. The exact three-file allowlist MUST be gone by P11.
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          deepSubpathRestriction,
+          storageBrokerRestriction,
+          {
+            group: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/token-broker',
+              'apps/token-broker',
+            ],
+            message:
+              'Capability adapter must use token-broker-client compatibility ports, never broker runtime ownership.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const storagePostgresRules = {
+  files: [
+    'packages/storage-postgres/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/storage-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        paths: [storageBrokerPrivateRestriction],
+        patterns: [deepSubpathRestriction],
+      },
+    ],
+  },
+};
+
+const storagePostgresLegacyP0Allowlist = {
+  files: ['packages/storage-postgres/src/broker.ts'],
+  rules: {
+    // P6 removal owner. The compatibility allowlist MUST be gone by P11.
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [deepSubpathRestriction],
+      },
+    ],
+  },
+};
+
+const storageBrokerConsumerRules = {
+  files: [
+    'plugins/platform-backend/src/**/*.{ts,tsx}',
+    'apps/execution-worker/src/**/*.{ts,tsx}',
+    'packages/backend/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/platform-backend-*.ts',
+    'tests/architecture/token-broker/**/execution-worker-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [storageBrokerRestriction, deepSubpathRestriction],
+      },
+    ],
+  },
+};
+
+const otherPackageDeepPathRules = {
+  files: [
+    'packages/**/src/**/*.{ts,tsx}',
+    'plugins/**/src/**/*.{ts,tsx}',
+    'apps/**/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/forbidden-deep-paths/**/*.ts',
+  ],
+  ignores: [
+    'packages/workflow-core/src/**/*.{ts,tsx}',
+    'packages/reasoning-core/src/**/*.{ts,tsx}',
+    'packages/token-broker-client/src/**/*.{ts,tsx}',
+    'packages/token-broker-runtime/src/**/*.{ts,tsx}',
+    'packages/token-broker-providers/src/**/*.{ts,tsx}',
+    'packages/capability-adapter/src/**/*.{ts,tsx}',
+    'packages/storage-postgres/src/**/*.{ts,tsx}',
+    'packages/backend/src/**/*.{ts,tsx}',
+    'plugins/platform-backend/src/**/*.{ts,tsx}',
+    'plugins/prompt-context-common/src/**/*.{ts,tsx}',
+    'apps/execution-worker/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/forbidden-deep-paths/capability-*.ts',
+    'tests/architecture/token-broker/forbidden-deep-paths/storage-*.ts',
+    'tests/architecture/token-broker/forbidden-deep-paths/token-client-*.ts',
+    'tests/architecture/token-broker/forbidden-deep-paths/token-providers-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          deepSubpathRestriction,
+          {
+            regex: '^(\\.\\.?/)?apps/token-broker/src(/.*)?$',
+            message: 'Composition-root internals cannot be imported by another package.',
+          },
         ],
       },
     ],
@@ -238,4 +800,15 @@ export default [
   zoneA,
   zoneB,
   promptContextCommon,
+  tokenBrokerBoundaryFixtures,
+  tokenBrokerClientRules,
+  tokenBrokerRuntimeRules,
+  tokenBrokerProvidersRules,
+  capabilityAdapterRules,
+  capabilityAdapterLegacyP0Allowlist,
+  storagePostgresRules,
+  storagePostgresLegacyP0Allowlist,
+  tokenBrokerBoundaryTests,
+  storageBrokerConsumerRules,
+  otherPackageDeepPathRules,
 ];

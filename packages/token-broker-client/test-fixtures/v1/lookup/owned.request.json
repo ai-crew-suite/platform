@@ -1,0 +1,10 @@
+{
+  "tenantRef": "tenant-p0",
+  "principal": {
+    "kind": "user",
+    "entityRef": "user:default/alice"
+  },
+  "connectionIds": [
+    "connection-p0-github"
+  ]
+}
