@@ -136,6 +136,28 @@ The 126-item migration inventory is partitioned as follows:
     external extension seams, and service-credential seeding from ADR-026.
   - [ ] Adopt and record the Backstage-hosted OAuth start/callback boundary and
     broker-owned callback exchange from ADR-027.
+  - [ ] Adopt and record the authoritative four-state `oauth_consents` transition
+    protocol from ADR-027: `pending -> exchanging -> completed | failed`.
+    Define the PKCE verifier and claim-lease lifecycle as follows:
+    1. Atomically claim a consent with
+       `UPDATE ... WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now() RETURNING *`,
+       set a bounded `claim_lease_expires_at_utc` (for example, 30 seconds), and
+       transition `pending -> exchanging`. A concurrent caller that observes
+       `exchanging`, `completed`, `failed`, expired, mismatched, or otherwise
+       non-`pending` consent must fail immediately with `409 Conflict` and must
+       perform no upstream exchange.
+    2. After the `connections` and `credential_payloads` writes commit,
+       transition `exchanging -> completed`, set `completed_at_utc`, and purge
+       `code_verifier` by setting it to `NULL`.
+    3. On upstream code rejection, scope-ceiling violation, or
+       `ACCOUNT_MATCH_ON_RECONNECT` mismatch, transition
+       `exchanging -> failed`, set a sanitized `failure_code`, and purge
+       `code_verifier` by setting it to `NULL`; never revert a consumed OAuth
+       authorization code to `pending`.
+    4. Stale Lease Recovery: if `claim_lease_expires_at_utc <= now()` and the
+       consent has not completed, treat the consent as expired/failed and purge
+       `code_verifier` during cleanup so the user restarts `/oauth/start`
+       cleanly.
   - [ ] Align standalone capability-driver manifests and worker composition
     with RFC-401, and explicitly disposition every still-open RFC-401 item that
     affects launch.
@@ -545,6 +567,23 @@ The 126-item migration inventory is partitioned as follows:
     verify claimed consent, exchange with broker-only secrets, enforce scope
     and `ACCOUNT_MATCH_ON_RECONNECT`, upsert generation in place, and return
     only non-secret metadata; never exchange without a valid atomic claim.
+    Atomically claim only `pending -> exchanging` with
+    `UPDATE ... WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now() RETURNING *`
+    and a bounded `claim_lease_expires_at_utc` (for example, 30 seconds);
+    concurrent callers that see non-`pending` status return `409 Conflict`
+    without upstream exchange.
+  - [ ] Enforce ADR-027 terminal transitions: after `connections` and
+    `credential_payloads` commit, transition `exchanging -> completed`, set
+    `completed_at_utc`, and set `code_verifier = NULL`; on upstream code
+    rejection, scope-ceiling violation, or `ACCOUNT_MATCH_ON_RECONNECT`
+    mismatch, transition `exchanging -> failed`, set a sanitized `failure_code`,
+    and set `code_verifier = NULL`; never revert a consumed authorization code
+    to `pending`.
+  - [ ] Implement stale-lease expiration cleanup: when
+    `claim_lease_expires_at_utc <= now()` leaves an `exchanging` consent
+    incomplete, treat it as expired/failed and purge `code_verifier`;
+    coordinate stale-lease recovery tests that require a clean
+    `/oauth/start` restart.
   - [ ] Reject a claimed user-standing exchange when `providerAccountId` is
     missing, blank, or whitespace-only; trim before validation and identity
     construction, and perform no exchange, write, upsert, or fallback.
@@ -692,11 +731,25 @@ The 126-item migration inventory is partitioned as follows:
     claimed consent row, reject callback provider override, validate RFC 9207
     `iss` against pinned issuer or authorization origin, and fail before broker
     exchange.
-  - [ ] Atomically claim one pending consent with `UPDATE ... RETURNING`; a
-    concurrent duplicate callback must produce replay/conflict behavior and
-    never attempt a second code exchange. Persist only the incoming state hash
-    and preserve the verifier until exchange completion under the P0 state
-    machine.
+  - [ ] Atomically claim one pending consent with
+    `UPDATE ... WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now() RETURNING *`,
+    setting a bounded `claim_lease_expires_at_utc` (for example, 30 seconds)
+    and transitioning `pending -> exchanging`. A concurrent duplicate callback
+    that observes non-`pending` status must receive replay/conflict behavior
+    and must perform no second code exchange. Persist only the incoming state
+    hash and preserve the verifier only while `exchanging`.
+  - [ ] Enforce the exact ADR-027 four-state terminal protocol:
+    `exchanging -> completed` only after `connections` and
+    `credential_payloads` commit, with `completed_at_utc` set and
+    `code_verifier = NULL`; `exchanging -> failed` on upstream code rejection,
+    scope-ceiling violation, or `ACCOUNT_MATCH_ON_RECONNECT` mismatch, with a
+    sanitized `failure_code` and `code_verifier = NULL`; never revert a
+    consumed authorization code to `pending`. Losers of duplicate callbacks
+    must retain explicit `409/already-completed` behavior.
+  - [ ] Implement stale-lease expiration under ADR-027: if
+    `claim_lease_expires_at_utc <= now()` finds an incomplete `exchanging`
+    consent, treat it as expired/failed and purge `code_verifier` during
+    cleanup so the user can restart `/oauth/start` cleanly.
   - [ ] Add startup configuration tests for `maxPendingConsentsPerPrincipal`,
     including default 10, valid 1–100 range, invalid below/above bounds, and
     fail-before-readiness behavior.
@@ -712,6 +765,13 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Add concurrent duplicate-callback tests, including browser prefetch and
     double-click races, proving one exchange attempt, one connection outcome,
     and explicit 409/already-completed behavior for the loser.
+  - [ ] Add stale-lease and terminal-transition tests proving:
+    expired/completed/failed/other non-`pending` states fail atomically with
+    `409 Conflict` and no upstream exchange; stale leases transition to
+    expired/failed and purge `code_verifier`; successful callbacks set
+    `completed_at_utc` and purge `code_verifier`; and upstream rejection,
+    scope-ceiling violation, and `ACCOUNT_MATCH_ON_RECONNECT` mismatch set
+    sanitized `failure_code` and purge `code_verifier`.
   - [ ] Integrate the P6 tests for raw state omission, state-hash-only lookup,
     RLS, and percentile-bounded mismatch behavior into the OAuth route
     acceptance suite.
