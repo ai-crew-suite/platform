@@ -318,10 +318,29 @@ The 126-item migration inventory is partitioned as follows:
     IV generation must remain internal to the encryption path. KEK wrapping
     and rewrapping APIs must also generate fresh wrapping randomness internally
     rather than accepting production caller-supplied nonce/IV/salt material.
-  - [ ] Adopt and record the raw short-lived access-token wire grant and
-    `SecretEnvelope` rehydration contract from ADR-024, including a JSON-only
-    wire DTO, a private in-memory secret carrier, `expiresAt: Date`, and
-    serialization/inspection redaction.
+  - [ ] Adopt and freeze the raw short-lived access-token wire grant and
+    rehydration contract from ADR-024 as two separate, non-interchangeable
+    types. `TokenBrokerWireLease` is strictly the JSON-serializable HTTP wire
+    DTO, with exactly the transport fields `expiresAtUtc: string`,
+    `issuedAtUtc: string`, `accessToken: string`, `tokenType: string`,
+    `destinationOrigin: string`, `grantedScopes: string[]`, and
+    `protocolVersion: string`; it has no `Date`, `WeakMap`, secret-envelope,
+    runtime-inspection, or capability-gateway behavior. `CredentialLease` /
+    `SecretEnvelope` is strictly the in-memory runtime carrier, with
+    `expiresAt: Date`, a private `WeakMap`-backed secret slot, no enumerable
+    secret fields, and redacted `toJSON`, `toString`, and `inspect` output.
+    The JSON form is transport-only, and a raw `TokenBrokerWireLease` may never
+    be constructed or passed as a runtime credential lease.
+  - [ ] Freeze `rehydrateCredentialLease(wireLease)` as the sole client
+    conversion boundary from `TokenBrokerWireLease` to `CredentialLease` /
+    `SecretEnvelope`. The HTTP client shall accept only the wire DTO at I/O
+    boundaries and shall return only the hydrated in-memory carrier; no
+    alternate parser, merge, type assertion, or direct-construction path may
+    bypass it. Add a TypeScript negative type test with `@ts-expect-error`
+    proving that raw `TokenBrokerWireLease` values cannot be passed directly
+    to `CapabilityGateway` or `fetchWithEnvelope(...)`; only a value returned
+    from `rehydrateCredentialLease(...)` may satisfy those runtime APIs
+    (`ADR-024`).
   - [ ] Adopt and record the lifecycle contract for
     `BrokerCredentialProvider`, including protocol-generic registry and
     declarative OAuth2 dialect behavior from ADR-025.
@@ -531,9 +550,28 @@ The 126-item migration inventory is partitioned as follows:
     verify deterministic
     `workflow-core -> token-broker-client -> consumer` build order with
     `tsc -b` and Yarn/Turborepo.
-  - [ ] Move and harden `HttpTokenBrokerClient`; parse the broker wire DTO into a
-    real `SecretEnvelope` with `expiresAt: Date`, non-enumerable private secret
-    storage, and redacted `toJSON`, string, and inspect behavior.
+  - [ ] Move and harden `HttpTokenBrokerClient`; define
+    `TokenBrokerWireLease` only as the JSON-serializable HTTP wire DTO
+    (`expiresAtUtc: string`, `issuedAtUtc: string`, `accessToken: string`,
+    `tokenType: string`, `destinationOrigin: string`,
+    `grantedScopes: string[]`, `protocolVersion: string`) and
+    `CredentialLease` / `SecretEnvelope` only as the in-memory runtime carrier
+    (`expiresAt: Date`, private `WeakMap`-backed secret slot, zero enumerable
+    secret fields, and redacted `toJSON`, `toString`, and `inspect` behavior).
+    `HttpTokenBrokerClient` shall call `rehydrateCredentialLease(wireLease)`
+    as the sole conversion boundary, and no API or fixture helper may cast or
+    otherwise pass raw wire DTO fields directly into runtime lease consumers.
+  - [ ] Add TypeScript negative coverage proving that raw
+    `TokenBrokerWireLease` objects cannot reach runtime credential APIs:
+    `declare const wireLease: TokenBrokerWireLease;`
+    `// @ts-expect-error - raw wire DTO: rehydrate before gateway use`
+    `gateway.execute(wireLease);`
+    `// @ts-expect-error - raw wire DTO: rehydrate before envelope fetch`
+    `fetchWithEnvelope(wireLease);`
+    Add positive tests that `rehydrateCredentialLease(wireLease)` is accepted
+    by `CapabilityGateway` and `fetchWithEnvelope(...)`, preserves
+    `expiresAt` as a `Date`, has no enumerable secret fields, and exposes only
+    redacted serialization and inspection output.
   - [ ] Split connection HTTP responsibilities into domain-specific clients:
     (1) `ConnectionBindingClient` (or `ConnectionLookupClient`) shall be scoped
     strictly to run-admission lookup
