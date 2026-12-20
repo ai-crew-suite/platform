@@ -141,6 +141,14 @@ The 126-item migration inventory is partitioned as follows:
     encoding. This fixed tuple and length-prefixing deliberately prevent
     delimiter-collision and reordered-field ambiguity; adapters must not define
     independent field orderings or alternate canonical forms.
+  - [ ] Separate KEK version metadata from canonical payload AAD identity:
+    `kekId`, `kekVersion`, `kekProvider`, and `kekWrapAlgorithm` are envelope
+    wrapping metadata stored in `CredentialEnvelopeV1` and must not be passed
+    to or included in `encodeCanonicalEnvelopeAad(context)`, whose canonical
+    identity remains the ADR-015 fixed tuple only. KEK rotation via
+    `rewrapKey` from `kekVersion: "v1"` to `"v2"` must re-wrap the DEK without
+    changing payload ciphertext or payload AAD, and Phase P4 must prove this
+    with a v1-to-v2 rotation, unwrap, and payload-decrypt test.
   - [ ] Freeze `CredentialEnvelopeV1` as the normative canonical credential
     envelope for ADR-015. The JSON/transport object has exactly these fields
     and types: `envelopeVersion: 1` (number literal, strictly integer `1`);
@@ -627,6 +635,15 @@ The 126-item migration inventory is partitioned as follows:
     by calling the shared `encodeCanonicalEnvelopeAad(context)` specification,
     not adapter-local field assembly, tenant-only AAD, or partial `KeyContext`
     fields.
+  - [ ] Keep KEK wrapping metadata separate from canonical payload AAD:
+    `kekId`, `kekVersion`, `kekProvider`, and `kekWrapAlgorithm` are stored as
+    envelope wrapping metadata in `CredentialEnvelopeV1`, not inside
+    `encodeCanonicalEnvelopeAad(context)`. Implement `rewrapKey` so a
+    `kekVersion` change from `v1` to `v2` re-wraps only the DEK and does not
+    alter payload ciphertext or the ADR-015 canonical payload AAD. Add a Phase
+    P4 v1-to-v2 rotation + unwrap + payload-decrypt test that proves the
+    payload ciphertext is unchanged and the payload remains decryptable after
+    rotation.
   - [ ] Add cross-adapter AAD byte-equality tests proving that identical
     canonical contexts produce the same canonical AAD bytes across `local-node`,
     `vault-transit`, `aws-kms`, `gcp-kms`, and `azure-keyvault`, including
