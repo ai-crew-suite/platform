@@ -13,6 +13,18 @@ success-shaped fallback.
 
 ## Target package dependency and boundary summary
 
+- **`packages/workflow-core`**
+  - May export only consumer-facing token-broker contracts:
+    `TokenBroker`, `CredentialIntent`, `CredentialLease`, `SecretEnvelope`,
+    `CustodyMode`, and structured denial/reauth result types.
+  - Must not own or export broker-private storage, KMS, or provider contracts,
+    including `CredentialStore`, encrypted credential/generation-fence record
+    types, `KeyProtectionProvider`, the expanded `KeyContext`
+    (`tenantId`, `connectionId`, `principalKind`, `principalId`,
+    `providerInstanceId`, `purpose`, `generation`),
+    `BrokerCredentialProvider`, provider grant/refresh types, or callback
+    custody types (ADR-021, ADR-024, ADR-025).
+
 - **`packages/token-broker-client`**
   - Owns public broker wire DTOs, HTTP transport clients, lease rehydration,
     safe public OAuth authorization helpers, external-broker ports, and
@@ -32,6 +44,12 @@ success-shaped fallback.
   - Owns the framework-neutral broker engine, provider registry,
     `BrokerCredentialProvider` and custody ports, refresh coordination,
     generation fencing, envelope orchestration, and KMS adapter contracts.
+  - Owns broker-private contracts, including `CredentialStore`, encrypted
+    credential/generation-fence record types, `KeyProtectionProvider`, the
+    expanded `KeyContext` tuple, `BrokerCredentialProvider`, provider
+    grant/refresh types, and callback custody types. Any temporary
+    compatibility re-export from `workflow-core` must be explicitly deprecated
+    and is removed in Phase P11.
   - Exports only fixed ports and contracts plus the zero-SDK implementations:
     `LocalNodeCryptoKeyProvider`, REST `VaultTransitKeyProtectionProvider`,
     the OIDC/RFC 8693 `fetch` client, and the Vault/OpenBao REST resolver.
@@ -58,7 +76,9 @@ success-shaped fallback.
 - **`packages/token-broker-providers`**
   - Owns the single stateless `OAuth2BrokerProvider`, protocol dialects, and
     GitHub/Atlassian declarative presets and conformance suites.
-  - May depend on runtime public contracts and `workflow-core`.
+  - Imports broker-private provider and custody contracts from
+    `@ai-crew-suite/token-broker-runtime`, and imports only consumer-facing
+    broker contracts from `@ai-crew-suite/workflow-core`.
   - Must not own persistence, KMS custody, refresh-token storage, or database
     access.
 
@@ -72,7 +92,8 @@ success-shaped fallback.
 - **`packages/capability-adapter`**
   - Owns capability registry/gateway behavior and the trusted thin HTTP wrapper
     that alone consumes a `SecretEnvelope`.
-  - May import the client package and `workflow-core`.
+  - May import the client package and consumer-facing contracts from
+    `workflow-core`; it must not import broker-private runtime contracts.
   - Must never import broker runtime/provider or broker app internals.
 
 - **`plugins/platform-backend`**
@@ -173,6 +194,17 @@ The 126-item migration inventory is partitioned as follows:
     public config shall never receive broker-only keys or become an alternate
     copy of the broker catalog (ADR-025, ADR-027).
   - [ ] Establish and enforce the P0 core-package boundary:
+    `@ai-crew-suite/workflow-core` shall contain only the consumer-facing
+    `TokenBroker`, `CredentialIntent`, `CredentialLease`, `SecretEnvelope`,
+    `CustodyMode`, and structured denial/reauth result contracts. Broker-private
+    `CredentialStore`, encrypted credential/generation-fence record types,
+    `KeyProtectionProvider`, expanded `KeyContext`
+    (`{ tenantId, connectionId, principalKind, principalId,
+    providerInstanceId, purpose, generation }`),
+    `BrokerCredentialProvider`, provider grant/refresh types, and callback
+    custody types shall live in `@ai-crew-suite/token-broker-runtime`. Temporary
+    compatibility re-exports in `workflow-core` are deprecated and shall be
+    removed in Phase P11 (ADR-021, ADR-024, ADR-025).
     `@ai-crew-suite/token-broker-client` and
     `@ai-crew-suite/token-broker-runtime` shall export only fixed ports,
     contracts, and zero-SDK implementations (`LocalNodeCryptoKeyProvider`, REST
@@ -238,8 +270,10 @@ The 126-item migration inventory is partitioned as follows:
     `{ tenantId, connectionId, principalKind, principalId, providerInstanceId,
     purpose, generation }` shape (ADR-015). Every implementation and call site
     must validate and pass all seven fields; tenant-only or partial contexts
-    are not valid, and P4 provider movement must not begin until this contract
-    upgrade is complete.
+    are not valid. This expanded `KeyContext` is a broker-private contract in
+    `@ai-crew-suite/token-broker-runtime`, not `@ai-crew-suite/workflow-core`,
+    and P4 provider movement must not begin until this contract upgrade is
+    complete.
   - [ ] Define one normative, canonical envelope AAD specification for
     `KeyProtectionProvider` implementations (ADR-015 and ADR-021):
     `encodeCanonicalEnvelopeAad(context)` is the canonical envelope-v1
@@ -350,7 +384,12 @@ The 126-item migration inventory is partitioned as follows:
     broker-owned callback exchange from ADR-027.
   - [ ] Preserve `ADR-022` by retaining
     `@ai-crew-suite/storage-postgres/broker` as the canonical broker-only
-    persistence entrypoint. Enforce this in `.dependency-cruiser.cjs` and
+    persistence entrypoint. Its broker implementation shall import
+    broker-private `CredentialStore`, encrypted credential/generation-fence
+    records, `KeyProtectionProvider`, expanded `KeyContext`,
+    `BrokerCredentialProvider`, provider grant/refresh types, and callback
+    custody types from `@ai-crew-suite/token-broker-runtime`, never from
+    `workflow-core`. Enforce this in `.dependency-cruiser.cjs` and
     `eslint-plugin-boundaries` with an allowlist that permits only
     `apps/token-broker` to import `@ai-crew-suite/storage-postgres/broker`;
     imports from `platform-backend`, `execution-worker`, and
@@ -739,6 +778,21 @@ The 126-item migration inventory is partitioned as follows:
   the client consumer path.
 
 - **Deliverables & Checklist:**
+  - [ ] Establish `@ai-crew-suite/token-broker-runtime` as the sole owner of
+    broker-private `CredentialStore`, encrypted credential/generation-fence
+    record types, `KeyProtectionProvider`, expanded `KeyContext`
+    (`{ tenantId, connectionId, principalKind, principalId,
+    providerInstanceId, purpose, generation }`),
+    `BrokerCredentialProvider`, provider grant/refresh types, and callback
+    custody types. Keep `@ai-crew-suite/workflow-core` limited to
+    `TokenBroker`, `CredentialIntent`, `CredentialLease`, `SecretEnvelope`,
+    `CustodyMode`, and structured denial/reauth result types. Update
+    `@ai-crew-suite/storage-postgres/broker` and
+    `@ai-crew-suite/token-broker-providers` to import these broker-private
+    contracts from `@ai-crew-suite/token-broker-runtime`, not
+    `@ai-crew-suite/workflow-core`. Temporary compatibility re-exports from
+    `workflow-core` shall be deprecated and removed in Phase P11 (ADR-021,
+    ADR-024, ADR-025).
   - [ ] Register `packages/token-broker-runtime` in root project references and
     only actual downstream consumers; verify deterministic
     `workflow-core -> token-broker-client/runtime` build ordering with
