@@ -865,6 +865,21 @@
 - **Links:** REQ-008, REQ-053, ADR-008, ADR-021, ADR-026
 - **Notes:** Audit degradation telemetry must be emitted without duplicate secret-bearing content and must remain distinct from the durable custody or security audit record itself.
 
+### REQ-056: Keyed Non-PII Audit Principal Attribution
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** Security and lifecycle audit payloads shall omit raw `providerAccountId`, email, and raw `principalRef` values and shall attribute principal actions only through a versioned keyed `HMAC-SHA-256` digest derived from an operator-managed audit HMAC secret identified by `auditHmacKeyVersion`.
+- **Verification:**
+  - **Scenario:** Generate security and lifecycle audit events for principal actions with configured provider account IDs, emails, and principal references, then inspect the serialized payloads and exercise key-version rotation.
+  - **Expected Result:** Payloads contain the versioned keyed digest and `auditHmacKeyVersion` but contain no raw `providerAccountId`, email, or raw `principalRef`; identical principal inputs produce consistent attribution under the same key version and new key versions remain distinguishable.
+  - **Failure Behavior:** Missing, invalid, or unavailable operator audit HMAC key configuration prevents the audit payload from being issued and the mandatory audit intake fails closed.
+  - **Method:** Integration Test
+- **Source:** `docs/adr/ADR-008-shared-redaction-engine-and-compliance-posture.md` — §Decision
+- **Links:** REQ-008, REQ-012, REQ-013, REQ-054, ADR-008, ADR-026
+- **Notes:** The keyed digest is an attributed, non-PII audit identifier rather than a reversible principal mapping; operator key custody, rotation, and retention govern its lifecycle.
+
 ## 3. Contract Stubs Raised
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved -> REQ-###`) |

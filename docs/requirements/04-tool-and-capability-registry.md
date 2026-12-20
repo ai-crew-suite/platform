@@ -629,6 +629,21 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Links:** REQ-400, ADR-021, ADR-024
 - **Notes:** Broker endpoints must not accept tenant payload authority as a substitute for caller workload authentication.
 
+### REQ-440: Regional and Sovereignty Ceiling Enforcement
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** The token broker and external adapters shall validate configured operator sovereignty ceilings — `allowedRegions`, `approvedIssuers`, `cloudAccountScope`, `pinnedKmsEndpoint`, and pinned provider destinations — before every outbound invocation.
+- **Verification:**
+  - **Scenario:** Invoke credential exchange, refresh, revocation, KMS, and external-adapter operations with matching and mismatching region, issuer, cloud-account, KMS-endpoint, and provider-destination configuration.
+  - **Expected Result:** Every matching invocation remains bound to the configured ceiling and mismatched regional, issuer, account, KMS, or provider-destination values are identified before credentials or requests leave the process.
+  - **Failure Behavior:** Any region, issuer, account, or endpoint mismatch fails closed and prevents outbound invocation.
+  - **Method:** Fault-Injection Test
+- **Source:** `docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md` — §Security
+- **Links:** REQ-400, REQ-430, REQ-436, ADR-025, ADR-026
+- **Notes:** Configured ceilings must bind both the built-in broker and external adapters; runtime workflow or caller values cannot widen the operator-approved regional or destination boundary.
+
 ## 3. Contract Stubs Raised
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved → REQ-###`) |

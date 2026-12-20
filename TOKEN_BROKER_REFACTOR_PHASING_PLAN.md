@@ -241,6 +241,21 @@ The 126-item migration inventory is partitioned as follows:
     `plugins/platform-backend`, and `apps/execution-worker`) and shall never
     be imported by core client/runtime or shared provider packages (ADR-015,
     ADR-021, ADR-026).
+    In `@ai-crew-suite/token-broker-client`, define the versioned
+    `ExternalBrokerBundleV1` seam for `protocolVersion: 1`:
+    `acquire` is required and is the `TokenBroker` /
+    `ExternalSecretResolver` port used for worker lease acquisition;
+    `binding?` is optional and is the `ConnectionBindingPort` for
+    `lookupConnection` and `verifyReauth`; `management?` is optional and is
+    the `ConnectionManagementPort` for `listConnections` and
+    `revokeConnection`; and `consent?` is optional and is the
+    `ExternalConsentPort`, which shall return a validated external IdP/portal
+    consent URL or the explicit `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`
+    result. The bundle shall be composed through
+    `tokenBrokerClientExtensionPoint`,
+    `aiCrewSuite.tokenBroker.externalProvider`, and
+    `createExecutionWorker({ tokenBroker })`, with no alternate
+    unversioned capability shape and no hidden fallback (ADR-026).
   - [ ] Establish and enforce the strict package DAG across
     `token-broker-client`, `token-broker-runtime`, and
     `token-broker-providers` in `.dependency-cruiser.cjs` and
@@ -725,11 +740,22 @@ The 126-item migration inventory is partitioned as follows:
     `code_verifier`, `providerAccountId`, and callback parameters fail closed
     with `400 Bad Request` before hashing or DB access; cover invalid character
     sets and lower/upper boundaries for each bounded field.
-  - [ ] Expose `TokenBroker`, `ExternalSecretResolver`, versioned client-bundle
-    capability seams, `aiCrewSuite.tokenBroker.externalProvider` parsing, the
-    `tokenBrokerClientExtensionPoint`, and
+  - [ ] Expose `TokenBroker`, `ExternalSecretResolver`, and the complete
+    versioned `ExternalBrokerBundleV1` capability seam from
+    `@ai-crew-suite/token-broker-client`. `ExternalBrokerBundleV1` shall require
+    `protocolVersion: 1` and shall contain required `acquire` as the
+    `TokenBroker` / `ExternalSecretResolver` port for worker lease acquisition,
+    optional `binding?` as `ConnectionBindingPort`
+    (`lookupConnection`, `verifyReauth`), optional `management?` as
+    `ConnectionManagementPort` (`listConnections`, `revokeConnection`), and
+    optional `consent?` as `ExternalConsentPort`. The consent port shall
+    validate and return an external IdP/portal consent URL or explicitly return
+    `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`; it shall never substitute a
+    broker-internal consent route or silently fall back. Wire all supported
+    bundle capabilities through `tokenBrokerClientExtensionPoint`,
+    `aiCrewSuite.tokenBroker.externalProvider` parsing, and
     `createExecutionWorker({ tokenBroker })` extension behavior without
-    changing normal callers.
+    changing normal callers (ADR-026).
   - [ ] If `plugins/platform-backend` defines `config.d.ts` or an app-config
     schema, add the client-compatible token-broker mode, `baseUrl`,
     `externalConsentUrl`, and `providerInstances` entries so strict Backstage
@@ -2236,9 +2262,19 @@ The 126-item migration inventory is partitioned as follows:
     the missing package name plus the package-manager install command or
     workspace add guidance; external-broker fallback-attempt failures shall use
     the exact `EXTERNAL_BROKER_FALLBACK_PROHIBITED` classification.
-  - [ ] Run the same public client conformance suite against built-in and
-    external implementations, including explicit unsupported operations and
-    no fallback.
+  - [ ] Run one shared `ExternalBrokerBundleV1` conformance harness against the
+    built-in client bundle and each of the five external adapters:
+    OIDC/RFC 8693, Vault/OpenBao, AWS, GCP, and Azure. The harness shall prove
+    `protocolVersion: 1`, the required `acquire` port, and every port exposed
+    by an implementation against the contract expectations for
+    `TokenBroker` / `ExternalSecretResolver`, `ConnectionBindingPort`,
+    `ConnectionManagementPort`, and `ExternalConsentPort`. For every optional
+    port omitted by an implementation, the harness shall prove an explicit
+    `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE` result and zero fallback to the
+    built-in implementation, `kms-envelope-custody`, `ephemeral-interactive`,
+    or any other capability. Unsupported-operation assertions and no-fallback
+    assertions are mandatory for the built-in bundle and every external adapter
+    (ADR-026).
   - [ ] Verify standard OIDC/RFC 8693 token exchange, Vault/OpenBao KV v2 and
     dynamic secrets, and AWS, GCP, and Azure Secret Manager behavior.
   - [ ] Verify an operator external IdP/portal consent URL is returned/redirected
