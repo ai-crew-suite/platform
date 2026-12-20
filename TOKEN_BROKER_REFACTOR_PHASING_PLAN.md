@@ -125,6 +125,14 @@ The 126-item migration inventory is partitioned as follows:
   are available for resolution; this is the first implementation phase.
 
 - **Deliverables & Checklist:**
+  - [ ] Upgrade the `KeyContext` contract before either
+    `LocalNodeCryptoKeyProvider` or any KMS adapter moves in Phase P4. Replace
+    the current tenant-and-purpose-only context with the complete required
+    `{ tenantId, connectionId, principalKind, principalId, providerInstanceId,
+    purpose, generation }` shape (ADR-015). Every implementation and call site
+    must validate and pass all seven fields; tenant-only or partial contexts
+    are not valid, and P4 provider movement must not begin until this contract
+    upgrade is complete.
   - [ ] Define one normative, canonical envelope AAD specification for
     `KeyProtectionProvider` implementations (ADR-015 and ADR-021):
     `encodeCanonicalEnvelopeAad(context)` is the canonical envelope-v1
@@ -567,6 +575,15 @@ The 126-item migration inventory is partitioned as follows:
     order, separators, normalization, or alternate encodings. Reject missing,
     mismatched, reordered, substituted, or extra binding fields before provider
     invocation.
+  - [ ] Require `KeyProtectionProvider.unwrapKey(...)` to select the exact
+    historical `(kekId, kekVersion)` pair recorded in the `CredentialEnvelopeV1`
+    wrapping metadata (ADR-015), never assuming that the latest active
+    `kekVersion` is the correct unwrap key. Historical rows restored by
+    PostgreSQL PITR must decrypt seamlessly when they retain an older KEK
+    version while newer rows use a newer KEK version. Add a Phase P4 multi-
+    version unwrap test with both `v1` and `v2` envelopes, proving exact
+    `kekVersion` selection and successful payload decrypt under the retained
+    older KEK as well as the newer KEK.
   - [ ] Require `apps/token-broker` to load `TOKEN_BROKER_KEY_ID` as the active
     wrapping KEK and optional `TOKEN_BROKER_ALLOWED_KEK_IDS` as a
     comma-separated allowlist of legacy KEKs permitted during rotation windows,
