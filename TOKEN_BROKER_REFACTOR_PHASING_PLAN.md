@@ -751,9 +751,16 @@ The 126-item migration inventory is partitioned as follows:
     `generation`; changing any field must change the canonical AAD bytes and
     fail wrap/unwrap across the adapter conformance matrix.
   - [ ] Add a broker startup KEK health and deprecation probe before readiness;
-    enumerate distinct referenced key IDs/versions, verify each is present,
-    enabled, and not scheduled for deletion inside the PITR window, fail closed
-    on unsafe references, and emit only redacted key-reference diagnostics.
+    bound it to at most `TOKEN_BROKER_MAX_STARTUP_KEK_PROBES` distinct
+    `(kek_id, kek_version)` pairs (default `32`, validated as an integer from
+    `1..128` at startup). Query distinct KEK references with `LIMIT max + 1`.
+    If more distinct pairs exist, or if any `kek_id` is outside the startup-
+    frozen `allowedKekIds` set, fail closed immediately at boot before issuing
+    any KMS network call. For valid bounded results, verify each pair is present,
+    enabled, and not scheduled for deletion inside the PITR window and run the
+    probes through the bounded KMS concurrency limiter (ADR-015, ADR-026). Emit
+    only redacted key-reference diagnostics and back the startup fail-closed
+    behavior with a Phase P4 excessive-KEK-references startup test.
   - [ ] Add SQL and cryptographic tamper tests proving generation rollback,
     stale CAS, mismatched AAD, cross-context ciphertext substitution, and
     unapproved KEK references fail at startup, unwrap, rewrap, and custody
