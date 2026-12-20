@@ -305,7 +305,20 @@ The 126-item migration inventory is partitioned as follows:
     (`RFC 7636`) on every user OAuth2 authorization flow under `ADR-025` and
     `ADR-027`, reject `code_challenge_method=plain` or disabled PKCE at config
     validation time, and verify `code_challenge_method=S256` in authorization
-    URL tests.
+    URL tests. Derive `redirect_uri` strictly from operator-configured
+    `app.baseUrl` or `ProviderInstanceConfig.redirectUri`, never from an
+    untrusted request `Host` or `X-Forwarded-Host` header, and include the
+    exact pinned value in the authorization request and consent binding.
+    No OAuth2 authorization URL may substitute a caller, proxy, or forwarded
+    host for the configured `redirect_uri`; `RFC 6749 §4.1.3` requires the
+    callback and upstream token exchange to use the exact pinned value.
+  - [ ] Add dedicated `OAuth2AuthorizationBuilder` unit tests proving
+    `redirect_uri` is fixed to `app.baseUrl` /
+    `ProviderInstanceConfig.redirectUri`, that conflicting `Host` and
+    `X-Forwarded-Host` values cannot alter it, and that callback drift or
+    a mismatch from the persisted pinned consent value is rejected before
+    upstream token exchange. Add test coverage for exact string equality,
+    including scheme, host, port, path, and trailing-slash differences.
   - [ ] Add `OAuthCallbackExchangeClient` for the private
     `POST /internal/v1/oauth/exchange-callback` workload-authenticated route.
   - [ ] Add client DTO validation for every OAuth input before any hash, database
@@ -499,6 +512,20 @@ The 126-item migration inventory is partitioned as follows:
     reject `code_challenge_method=plain` or disabled PKCE at config validation
     time, and verify `code_challenge_method=S256` in authorization URL tests
     for every preset and vendor conformance suite.
+  - [ ] Pin `redirect_uri` on every `OAuth2BrokerProvider` authorization and
+    token-exchange request strictly from the operator-configured
+    `ProviderInstanceConfig.redirectUri`; never derive or accept it from
+    request `Host`, `X-Forwarded-Host`, or any other untrusted header. Persist
+    and bind the pinned `redirect_uri` on the consent record, then require exact
+    equality in callback exchange against the provider instance configuration
+    before constructing or sending an upstream token request (`RFC 6749
+    §4.1.3`, `ADR-025`, `ADR-027`).
+  - [ ] Add dedicated provider unit/conformance tests for fixed redirect pinning:
+    spoofed `Host` and `X-Forwarded-Host` values must not change the authorization
+    or token-exchange `redirect_uri`; callback `redirect_uri` drift, including
+    scheme/host/port/path/trailing-slash differences, must be rejected before
+    the upstream token request; and every preset and vendor suite must prove
+    exact `redirect_uri` parity across authorization and token exchange.
   - [ ] Require account discovery and `id_token sub` extraction paths to produce
     a non-empty trimmed provider account ID; reject missing, blank,
     whitespace-only, or failed extraction with a sanitized identification
@@ -633,6 +660,16 @@ The 126-item migration inventory is partitioned as follows:
     `error_description <= 512`; invalid or oversized input returns
     `400 Bad Request` and performs no hash, consent lookup, database write,
     or upstream exchange.
+    Pin `redirect_uri` strictly from operator configuration:
+    `/oauth/start` and the consent record derive it only from
+    `app.baseUrl`/`ProviderInstanceConfig.redirectUri`, while callback exchange
+    verifies exact equality with the provider instance configuration and never
+    trusts `Host` or `X-Forwarded-Host`. Persist the pinned `redirect_uri` on
+    the consent record and bind it to the authorization-code grant; before any
+    upstream exchange, reject drift or a mismatch in the claimed consent,
+    provider instance, and callback value (`RFC 6749 §4.1.3`, `ADR-025`,
+    `ADR-027`). Return the same pinned value in the authorization and upstream
+    token-exchange requests.
     Atomically claim only `pending -> exchanging` with
     `UPDATE ... WHERE state_hash = $1 AND status = 'pending' AND expires_at_utc > now() RETURNING *`
     and a bounded `claim_lease_expires_at_utc` (for example, 30 seconds);
@@ -648,6 +685,14 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Implement stale-lease expiration cleanup: when
     `claim_lease_expires_at_utc <= now()` leaves an `exchanging` consent
     incomplete, treat it as expired/failed and purge `code_verifier`;
+  - [ ] Add route integration tests proving `/oauth/start` and
+    `/internal/v1/oauth/exchange-callback` never derive `redirect_uri` from
+    `Host` or `X-Forwarded-Host`, and proving spoofed headers do not change the
+    pinned authorization or upstream token-exchange value. Add callback drift
+    tests for exact equality failures against both the consent record and
+    provider instance configuration, including scheme, host, port, path, and
+    trailing-slash differences; assert every rejection occurs before upstream
+    token exchange.
     coordinate stale-lease recovery tests that require a clean
     `/oauth/start` restart.
   - [ ] Reject a claimed user-standing exchange when `providerAccountId` is
@@ -778,7 +823,10 @@ The 126-item migration inventory is partitioned as follows:
     `nested-user-token`, including GitHub and Atlassian) under `ADR-025` and
     `ADR-027`; reject `code_challenge_method=plain` or disabled PKCE at config
     validation time and verify `code_challenge_method=S256` in authorization
-    URL tests.
+    URL tests. Pin `redirect_uri` only from operator-configured `app.baseUrl`
+    or `ProviderInstanceConfig.redirectUri`; spoofed `Host` and
+    `X-Forwarded-Host` values must have no effect, and the exact pinned value
+    must be persisted and bound to the consent record.
   - [ ] Add typed `PlatformClient.startOAuthConsent(providerInstanceId, options)`
     to call the start route, validate the returned URL, navigate the browser,
     preserve an optional validated post-connect route, and handle unsupported
@@ -889,6 +937,13 @@ The 126-item migration inventory is partitioned as follows:
     exceeded.
   - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
     reconnect, and log-scrubbing integration tests.
+  - [ ] Add dedicated `/oauth/start` and `/oauth/callback` route tests for fixed
+    `redirect_uri` pinning: set conflicting `Host` and `X-Forwarded-Host`
+    headers and prove they neither alter `authorizationUrl` nor reach the
+    upstream token exchange; prove callback values that differ from the
+    consent/provider-instance pinned value are rejected before
+    `OAuthCallbackExchangeClient` and upstream exchange, and cover exact
+    scheme, host, port, path, and trailing-slash drift.
   - [ ] Add a route test that simulates a cookie-less cross-site
     `GET /oauth/callback` arrival under `SameSite=Strict` behavior, verifies
     that no consent lookup or RLS transaction occurs at that arrival, then
