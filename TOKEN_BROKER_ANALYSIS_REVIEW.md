@@ -68,7 +68,7 @@ The direction is sound, but static enforcement is incomplete as a release gate:
 
 - `eslint-plugin-boundaries` covers imports, not package-manifest or transitive dependency edges.
 - `dependency-cruiser` needs package-manifest, optional/peer dependency, exports/subpath, and negative-fixture coverage.
-- The proposed rules must name `token-broker-client`, `token-broker-runtime`, `token-broker-providers`, and the broker composition root directly rather than grouping every `*-adapter`.
+- extend the boundary-gate requirement so .dependency-cruiser.cjs and workspace lint rules
 - Tests should not be categorically excluded from architecture fixtures if they prove forbidden imports fail at compile/lint time.
 - Package-level exports must prevent consumers from reaching broker-private route, migration, storage, KMS, or provider implementations by deep path.
 

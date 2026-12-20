@@ -161,6 +161,14 @@ The 126-item migration inventory is partitioned as follows:
     (including forbidden subpath imports). Add negative fixtures proving that
     declaring a forbidden dependency in `package.json` or importing a forbidden
     package subpath fails both `yarn depcruise` and `yarn lint`.
+  - [ ] Require every workspace package (`token-broker-client`,
+    `token-broker-runtime`, `token-broker-providers`, `capability-adapter`,
+    `storage-postgres`) to declare an explicit, closed `package.json`
+    `"exports"` map that exposes only approved public subpaths and forbids
+    `"./*"` wildcard exports. Pair those manifests with
+    `eslint-plugin-boundaries` / `.dependency-cruiser.cjs` rules and negative
+    resolution fixtures proving that deep-path imports into broker-private
+    route, migration, storage, KMS, or provider implementation files fail closed.
   - [ ] Configure `.dependency-cruiser.cjs` and `eslint-plugin-boundaries`
     rules, including any scoped ESLint overrides, to govern both production
     files under `src/**` and test files under `tests/**` or `__tests__/**`
@@ -180,6 +188,14 @@ The 126-item migration inventory is partitioned as follows:
     declarations, transitive dependency edges, and package `exports` subpaths;
     negative fixtures prove that a forbidden manifest declaration or forbidden
     subpath import fails `yarn depcruise` / `yarn lint`.
+  - Every workspace package (`token-broker-client`, `token-broker-runtime`,
+    `token-broker-providers`, `capability-adapter`, `storage-postgres`) has
+    an explicit, closed `package.json` `"exports"` map exposing only approved
+    public subpaths, with no `"./*"` wildcard export. Resolution of deep-path
+    imports into broker-private route, migration, storage, KMS, or provider
+    implementation files is blocked and covered by negative resolution fixtures;
+    `eslint-plugin-boundaries` and `.dependency-cruiser.cjs` enforce the same
+    fail-closed boundary.
   - `.dependency-cruiser.cjs` and `eslint-plugin-boundaries` apply the package
     boundary rules to production (`src/**`) and test (`tests/**` /
     `__tests__/**`) files across packages. Test directories are not
