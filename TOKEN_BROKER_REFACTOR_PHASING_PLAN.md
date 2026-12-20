@@ -147,6 +147,25 @@ The 126-item migration inventory is partitioned as follows:
     manifests, or external capability-driver manifests (ADR-025, ADR-026).
     Broker composition and external-broker adapters shall enforce these
     boundaries at startup (ADR-027).
+  - [ ] Define the normative non-PII principal-attribution contract for every
+    audit event: compute `principalHash` as keyed
+    `HMAC-SHA-256(tenantAuditHmacKey, canonicalPrincipalRef)`, where
+    `canonicalPrincipalRef` is the normalized, tenant-scoped canonical reference
+    for the verified principal identity and is never raw PII. Carry an explicit
+    `auditHmacKeyVersion` rotation identifier on every audit event. Source
+    `tenantAuditHmacKey` only from the operator secret store/KMS secret boundary;
+    it shall never be sourced from or duplicated in `app-config.yaml`. Audit
+    payloads shall omit raw `providerAccountId`, email addresses, raw
+    `entityRef`, sensitive ticket descriptions (retaining only a validated opaque
+    `ticketRef` identifier), and raw operator PII. Centralize payload scrubbing
+    before audit intake and contract-test the omission of these fields
+    (ADR-008, RFC-004, REQ-012, REQ-013).
+  - [ ] Trace tamper-evident audit evidence, append-only intake, and WORM
+    acknowledgement exclusively to `ADR-008`, `RFC-004`, `REQ-012`, and
+    `REQ-013`; RFC-007 is not an audit-authority reference for these controls.
+    Require audit, outbox, and acknowledgment tests to prove unattributed writes
+    are rejected, writes are append-only and durable, and WORM protection is
+    reported separately from durable intake.
   - [ ] Upgrade the `KeyContext` contract before either
     `LocalNodeCryptoKeyProvider` or any KMS adapter moves in Phase P4. Replace
     the current tenant-and-purpose-only context with the complete required
@@ -583,6 +602,19 @@ The 126-item migration inventory is partitioned as follows:
     consistently through runtime dispatch and the stateless provider package.
   - [ ] Enforce an optional operator `allowedScopes` ceiling in authorization
     construction and engine exchange so scope expansion fails closed.
+  - [ ] Make the two-layer `ProviderInstanceRegistry` enforce optional operator
+    sovereignty ceilings in both startup validation and every provider dispatch:
+    `approvedIssuers`, `cloudAccountScope`, `allowedRegions` (or an equivalent
+    residency ceiling), exact provider/account destination origins, and exact
+    `pinnedKmsEndpoint` / `pinnedSecretManagerEndpoint` values where applicable.
+    The frozen configuration must reject unknown, malformed, mixed-scheme,
+    cross-account, cross-region, issuer mismatch, and endpoint-origin mismatch
+    declarations before readiness, and each outbound OAuth, account-discovery,
+    revocation, KMS, and secret-manager call must revalidate its target issuer,
+    account, region/residence, and origin against the frozen ceilings immediately
+    before dispatch. Fail closed with no outbound call on mismatch (`ADR-025`,
+    `ADR-026`), backed by negative issuer, region, account, and exact-origin
+    mismatch tests.
   - [ ] Expose the framework-neutral runtime composition factory with injected
     store, key provider, providers, instance registry, custody mode, audit
     sink, and clock; it must import neither `express` nor `pg`.
@@ -668,6 +700,20 @@ The 126-item migration inventory is partitioned as follows:
     origin. Add negative tests for redirects, origin drift, SSRF/private
     rebinding, timeout, and oversized responses across the P4 conformance
     matrix (`ADR-024`, `ADR-025`, `ADR-026`).
+  - [ ] Support optional, startup-frozen, operator-configured sovereignty
+    ceilings for every KMS and secret-manager adapter: `approvedIssuers`,
+    `cloudAccountScope`, `allowedRegions` (or an explicit residency ceiling),
+    exact `pinnedKmsEndpoint` / `pinnedSecretManagerEndpoint`, and exact
+    provider/account destination origins. Validate these fields at startup and
+    immediately before every wrap, unwrap, rewrap, health, KMS, and secret-manager
+    call; reject or abort any target whose issuer, AWS/GCP/Azure account or
+    project scope, region/residence, endpoint, or origin falls outside the
+    configured ceilings. Failing closed means no REST/SDK invocation and no
+    plaintext fallback on mismatch. Exact-origin pinning and region/account
+    ceilings shall be independent of loopback opt-in and shall remain enforced
+    for every in-scope call (`ADR-025`, `ADR-026`). Add negative endpoint,
+    region/residency, issuer, account/project, and cross-provider origin
+    mismatch tests.
   - [ ] Require every `KeyProtectionProvider` adapter—`local-node`,
     `vault-transit`, `aws-kms`, `gcp-kms`, and `azure-keyvault`—to bind the
     exact canonical bytes produced by `encodeCanonicalEnvelopeAad(context)`
@@ -1217,6 +1263,15 @@ The 126-item migration inventory is partitioned as follows:
     mutation commits; if audit intake fails, fail closed with
     `503 Service Unavailable` and `AUDIT_INTAKE_UNAVAILABLE` and do not
     commit or return `2xx`.
+    Represent principal attribution as non-PII keyed
+    `HMAC-SHA-256(tenantAuditHmacKey, canonicalPrincipalRef)` and include an
+    explicit `auditHmacKeyVersion` on every audit event. Source
+    `tenantAuditHmacKey` only from the operator secret store/KMS secret boundary,
+    never `app-config.yaml`. Scrub audit payloads before intake so they omit raw
+    `providerAccountId`, email addresses, raw `entityRef`, sensitive ticket
+    descriptions (retain only validated opaque `ticketRef`), and raw operator
+    PII. The audit contract is governed exclusively by `ADR-008`, `RFC-004`,
+    `REQ-012`, and `REQ-013`, never `RFC-007`.
   - [ ] Apply the P4 bounded KMS and Vault Transit concurrency/queue limiter
     to all `KeyProtectionProvider` operations used by regulated administration
     and lifecycle paths, including `rewrapKey`, `getKeyHealth`,
@@ -1332,8 +1387,12 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Implement principal offboarding with break-glass attribution and durable
     partial/incomplete behavior: revoke or track pending provider grants,
     hard-delete local credential/connection/consent records, emit a non-PII
-    principal hash audit record, preserve audit retention, and never claim
-    complete erasure while a required dependency remains unresolved. For
+    `principalHash = HMAC-SHA-256(tenantAuditHmacKey, canonicalPrincipalRef)`
+    audit record with explicit `auditHmacKeyVersion`, preserve audit retention,
+    and never claim complete erasure while a required dependency remains
+    unresolved. Omit raw `providerAccountId`, email addresses, raw `entityRef`,
+    sensitive ticket descriptions, and raw operator PII from the payload,
+    retaining only the validated opaque `ticketRef`. For
     `SOC-2 CC6.2`, GDPR, and HIPAA-regulated lifecycle handling, load
     `TOKEN_BROKER_OFFBOARD_MAX_CONNECTIONS` with a default of `200` and validate
     it at startup as an integer from `1..1000` before readiness. Process
@@ -1362,7 +1421,8 @@ The 126-item migration inventory is partitioned as follows:
     only when an additional bounded batch remains, so large backlogs drain safely
     through continuation.
   - [ ] Require the complete mandatory, redacted audit event taxonomy for every
-    OAuth and regulated lifecycle outcome (ADR-008, ADR-021, ADR-027):
+    OAuth and regulated lifecycle outcome (`ADR-008`, `RFC-004`, `REQ-012`,
+    `REQ-013`):
     OAuth consent initiation (`oauth.consent_start`), atomic callback state claim
     (`oauth.consent_claim`), and consent verification/callback failure
     (`oauth.consent_failure`); credential exchange
@@ -1382,12 +1442,14 @@ The 126-item migration inventory is partitioned as follows:
     telemetry and record degradation/recovery, rather than returning success or
     silently retrying/downgrading the durable audit requirement. Distinguish
     durable intake from WORM-protected acknowledgement and govern WORM/SIEM
-    behavior under the correct ADR-008/RFC-004/REQ-012/013 audit authority.
+    behavior exclusively under `ADR-008`, `RFC-004`, `REQ-012`, and `REQ-013`;
+    RFC-007 is never an audit-authority reference.
   - [ ] Require every `/internal/v1/admin/*` break-glass mutation and every
     `offboard` / `sweep-idle` lifecycle operation to write a non-secret,
     attributable pre-mutation authorization and audit record transactionally
     or through a transactional outbox before the custody mutation commits and
-    before any `2xx` completion is returned (ADR-008, ADR-021). The record
+    before any `2xx` completion is returned (`ADR-008`, `RFC-004`, `REQ-012`,
+    `REQ-013`). The record
     shall bind the cryptographically verified initiator and distinct approver
     identities, bounded reason, syntax-valid ticket reference, auth method,
     and mutation action. If audit intake fails, fail closed with
@@ -1431,6 +1493,13 @@ The 126-item migration inventory is partitioned as follows:
     pass for every admin mutation class and prove `503
     AUDIT_INTAKE_UNAVAILABLE` prevents any custody mutation and `2xx`
     response.
+  - Audit payload contract tests prove keyed HMAC-SHA-256 non-PII principal
+    attribution, explicit `auditHmacKeyVersion` propagation, operator-secret-store
+    key sourcing (never `app-config.yaml`), and omission of raw
+    `providerAccountId`, email addresses, raw `entityRef`, ticket descriptions,
+    and raw operator PII. Tamper-evident audit, append-only intake, and
+    WORM-acknowledgment tests trace exclusively to `ADR-008`, `RFC-004`,
+    `REQ-012`, and `REQ-013`, never `RFC-007`.
   - Shared static admin bearer tokens are present only in local development
     configurations where `NODE_ENV !== 'production'` and `regulatedMode !== true`;
     startup tests prove configuration in production or regulated mode fails
@@ -1844,6 +1913,19 @@ The 126-item migration inventory is partitioned as follows:
     oversized responses. Verify these negative redirect, origin, SSRF,
     timeout, and bounded-response cases across the adapter conformance suite
     (`ADR-024`, `ADR-025`, `ADR-026`).
+  - [ ] Support optional, startup-frozen, operator-configured sovereignty
+    ceilings across OIDC/RFC 8693 and every external secret-manager adapter:
+    `approvedIssuers`, `cloudAccountScope`, `allowedRegions` (or an explicit
+    residency ceiling), exact `pinnedSecretManagerEndpoint` and
+    `pinnedKmsEndpoint` values where applicable, and exact provider/account
+    destination origins. Validate configuration at startup and revalidate the
+    resolved issuer, account/project/subscription scope, region/residence,
+    endpoint origin, and provider/account destination immediately before each
+    outbound external-broker/provider call. Any mismatch, unresolved target,
+    origin drift, redirect, or region/account escape shall fail closed without
+    dispatch or fallback (`ADR-025`, `ADR-026`). Add negative issuer,
+    region/residency, endpoint-origin, account/project, and exact-destination
+    mismatch tests for all five adapters.
   - [ ] Update client and adapter documentation with supported modes, provider
     IDs, configuration, workload-identity assumptions, peer diagnostics,
     unsupported behavior, and extension examples.
@@ -1926,11 +2008,31 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Update package READMEs and implementation/compliance documentation to
     distinguish client, runtime, provider, app, worker, and custody ownership,
     supported modes, current versus planned controls, and operator-required
-    responsibilities.
+    responsibilities. State that exact-origin pinning and regional/sovereignty
+    ceiling enforcement are software routing-boundary controls only: they prevent
+    in-scope broker code from targeting issuers, accounts/projects/subscriptions,
+    regions/residency locations, or endpoints outside the operator's
+    configuration, but they do not place or guarantee placement of underlying
+    infrastructure. The operator remains responsible for infrastructure region
+    placement and residency, DPAs/BAAs, and upstream vendor deletion/retention
+    behavior (`ADR-025`, `ADR-026`).
   - [ ] Add the KEK Rotation/Rewrap and Disaster Recovery runbook with activation
     checks, idempotent rewrap convergence, zero remaining deprecated
     references, tested PITR restore, PITR/KMS retention alignment, safe deletion
     evidence, rollback, outage, and partial-rewrap procedures.
+  - [ ] Add and test the `tenantAuditHmacKey` rotation runbook in the operator
+    secret store/KMS: activate a new key version, atomically freeze the matching
+    explicit `auditHmacKeyVersion` on new audit events, preserve old-key
+    verification only for historical verification/reconciliation, verify new
+    principals and audit records use the active version, and safely retire old
+    key material only after the documented retention/drill window. The runbook
+    shall prohibit `tenantAuditHmacKey` and key material in `app-config.yaml`,
+    require keyed `HMAC-SHA-256(tenantAuditHmacKey, canonicalPrincipalRef)` with
+    non-PII canonical principal attribution, and require payload scrubbing for
+    raw `providerAccountId`, email addresses, raw `entityRef`, sensitive ticket
+    descriptions, and raw operator PII. Rotation, fail-closed audit, append-only
+    intake, and WORM acknowledgment trace exclusively to `ADR-008`, `RFC-004`,
+    `REQ-012`, and `REQ-013`; RFC-007 is not an audit authority.
   - [ ] Frame every applicable README and compliance document strictly as
     **"Designed-For Regulated Deployments"**; never claim the self-hosted
     software is SOC-2, HIPAA, or FINRA certified.
@@ -1939,7 +2041,12 @@ The 126-item migration inventory is partitioned as follows:
     regulated mode, workload identity, redaction, non-PII audit, scope ceilings,
     offboarding, vendor revocation, BAAs/DPAs, retention, WORM/SIEM, PITR, and
     regional deployment. Clearly assign FIPS-capable HSM/KMS operation, key
-    administration, and key availability as operator responsibilities.
+    administration, and key availability as operator responsibilities. Explicitly
+    distinguish software exact-origin and region-ceiling enforcement at broker
+    routing boundaries from operator responsibility for underlying infrastructure
+    region placement, DPA/BAA coverage, and upstream vendor deletion behavior;
+    the matrix shall state that routing controls cannot attest or substitute for
+    those infrastructure, contractual, and deletion guarantees.
   - [ ] Add startup validation tests for `TOKEN_BROKER_EXPIRY_SKEW_SECONDS`,
     including default 30, accepted values through 300, and rejection above 300
     before readiness.
