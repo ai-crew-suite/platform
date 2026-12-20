@@ -136,6 +136,21 @@ The 126-item migration inventory is partitioned as follows:
     external extension seams, and service-credential seeding from ADR-026.
   - [ ] Adopt and record the Backstage-hosted OAuth start/callback boundary and
     broker-owned callback exchange from ADR-027.
+  - [ ] Adopt and record a strict-PostgreSQL-RLS callback-session contract:
+    `/oauth/callback` must never query `oauth_consents` or enter a tenant
+    transaction without first recovering a verified, server-derived
+    `(tenantId, principalId)` session context. Supporting `SameSite=Strict`
+    Backstage session cookies may use either a same-origin top-level resume hop
+    or a narrowly scoped `HttpOnly; Secure; SameSite=Lax;
+    Path=/api/ai-crew-suite/connections/oauth` binding cookie set at
+    `/oauth/start`, paired with a same-origin `POST` confirmation hop that
+    re-attaches the browser's `SameSite=Strict` session cookie before entering
+    `inTenantTransaction(tenantId, ...)`. The binding cookie must carry only
+    opaque, single-use, short-lived callback state and must never be an
+    identity or tenant/RLS bypass. If the Backstage session is genuinely
+    expired upon return, redirect to Backstage login with the bounded,
+    tenant-unrevealing `?oauthError=session_expired` indicator; never weaken or
+    bypass PostgreSQL tenant RLS under ADR-027.
   - [ ] Adopt and record the authoritative `oauth_consents` transition protocol
     from ADR-027: `pending -> exchanging -> completed | failed | expired`.
     Define the PKCE verifier and claim-lease lifecycle as follows:
@@ -736,6 +751,19 @@ The 126-item migration inventory is partitioned as follows:
     bound callback timing, forward bounded data to the broker, and reject
     malformed, expired, replayed, mismatched, or tampered state through one
     secret-free result.
+  - [ ] Implement `/oauth/callback` as an RLS-preserving recovery boundary:
+    never query `oauth_consents` or call `inTenantTransaction(tenantId, ...)`
+    until the route has verified the server-derived
+    `(tenantId, principalId)` session context. A cookie-less cross-site
+    callback arrival must use a same-origin top-level resume hop, or the
+    narrowly scoped binding-cookie plus same-origin `POST` confirmation hop,
+    to re-attach the browser's `SameSite=Strict` Backstage session cookie.
+    Only after that resume/confirmation hop verifies the session context may
+    the route claim and exchange the consent under tenant RLS. If no valid
+    session remains because it genuinely expired, redirect to Backstage login
+    with only `?oauthError=session_expired`; do not reveal tenant or principal
+    data and do not use callback state, binding cookies, or broker results as
+    an RLS identity substitute.
   - [ ] Conclude callback with a clean 302/303 redirect or validated
     post-connect redirect that never includes `code`, `state`, or verifier in
     the `Location` URL. Redirect expired or failed consents cleanly to the
@@ -781,6 +809,11 @@ The 126-item migration inventory is partitioned as follows:
     exceeded.
   - [ ] Add replay, expiry, CSRF, connector-change, scope, account-substitution,
     reconnect, and log-scrubbing integration tests.
+  - [ ] Add a route test that simulates a cookie-less cross-site
+    `GET /oauth/callback` arrival under `SameSite=Strict` behavior, verifies
+    that no consent lookup or RLS transaction occurs at that arrival, then
+    follows the same-origin session-authenticated resume hop and completes
+    the exchange under the recovered, verified tenant RLS context.
   - [ ] Add header and clean-redirect tests for no-referrer, no-store, and
     absence of `code` and `state`.
   - [ ] Add cross-provider code replay and issuer-mismatch callback tests that
