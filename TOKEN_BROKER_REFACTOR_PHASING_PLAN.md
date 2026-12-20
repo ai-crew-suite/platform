@@ -130,16 +130,37 @@ The 126-item migration inventory is partitioned as follows:
     `encodeCanonicalEnvelopeAad(context)` is the canonical envelope-v1
     encoder for the fixed ordered tuple
     `(envelopeVersion, tenantId, connectionId, principalKind, principalId,
-    providerInstanceId, purpose, generation)`, with `envelopeVersion: 'v1'`.
+    providerInstanceId, purpose, generation)`, with `envelopeVersion: 1`.
     Encode the tuple as length-prefixed UTF-8: for each field in tuple order,
     emit a 4-byte unsigned big-endian `uint32BE` byte length followed by the
     UTF-8 bytes of that field's canonical string representation, without
     separators or per-field names. The 4-byte length is for the UTF-8 byte
     count, not the character count. Encode `generation` as its canonical base-10
-    integer string and reject missing, non-canonical, or ambiguous field values
-    before encoding. This fixed tuple and length-prefixing deliberately prevent
+    integer string and encode `envelopeVersion` as the canonical base-10 integer
+    string `1`; reject missing, non-canonical, or ambiguous field values before
+    encoding. This fixed tuple and length-prefixing deliberately prevent
     delimiter-collision and reordered-field ambiguity; adapters must not define
     independent field orderings or alternate canonical forms.
+  - [ ] Freeze `CredentialEnvelopeV1` as the normative canonical credential
+    envelope for ADR-015. The JSON/transport object has exactly these fields
+    and types: `envelopeVersion: 1` (number literal, strictly integer `1`);
+    `kekProvider: string` (provider identifier, UTF-8 1–128 bytes);
+    `kekId: string` (allowlisted key identifier, UTF-8 1–512 bytes);
+    `kekVersion: string` (provider key/version identifier, UTF-8 1–128 bytes);
+    `kekWrapAlgorithm: string` (closed provider-scoped enum, UTF-8 1–128 bytes);
+    `wrappedDek: string` (canonical base64 of a 1–4096-byte byte sequence);
+    `payloadAlgorithm: 'AES-256-GCM'` (exact string literal);
+    `payloadIv: string` (canonical base64 of exactly 12 bytes);
+    `payloadAuthTag: string` (canonical base64 of exactly 16 bytes); and
+    `payloadCiphertext: string` (canonical base64 of a 1–32768-byte byte
+    sequence). Binary fields are encoded only as canonical base64 and must use
+    the exact decoded byte lengths above; JSON must contain no extra fields.
+    Validate the complete object, literal values, base64 canonicality, field
+    byte lengths, and provider/key/algorithm allowlists before any KMS or AEAD
+    invocation. A plaintext DEK is a 32-byte `Uint8Array`; every unwrap,
+    wrapping, rewrap, and payload-AEAD use must run it in a `finally` block
+    that executes `dek.fill(0)` after use (ADR-015). Validation is negative-
+    testable and must never admit malformed or wrong-version envelopes.
   - [ ] Pin the closed-enum algorithm identifiers on the canonical credential
     envelope for ADR-015: `payloadAlgorithm` is strictly
     `'AES-256-GCM'` (256-bit random DEK, 96-bit random IV, and 128-bit
@@ -521,6 +542,25 @@ The 126-item migration inventory is partitioned as follows:
     `azure-keyvault` wrapping mechanism. Reject unknown, missing, or mismatched
     identifiers before every unwrap, including cross-provider substitution,
     and do not accept a provider-specific alias or legacy algorithm name.
+  - [ ] Implement and conformance-test the frozen `CredentialEnvelopeV1`
+    schema (`envelopeVersion: 1`) before any provider or AEAD call. The strict
+    object contract is: `envelopeVersion: 1` (number literal);
+    `kekProvider: string` (UTF-8 1–128 bytes); `kekId: string` (UTF-8
+    1–512 bytes); `kekVersion: string` (UTF-8 1–128 bytes);
+    `kekWrapAlgorithm: string` (provider-scoped closed enum, UTF-8 1–128
+    bytes); canonical-base64 `wrappedDek` (1–4096 decoded bytes);
+    `payloadAlgorithm: 'AES-256-GCM'`; canonical-base64 `payloadIv` (exactly
+    12 decoded bytes); canonical-base64 `payloadAuthTag` (exactly 16 decoded
+    bytes); and canonical-base64 `payloadCiphertext` (1–32768 decoded bytes).
+    Reject extra fields, wrong types, wrong versions, noncanonical base64,
+    string byte-length violations, algorithm/key mismatches, and binary
+    byte-length violations before KMS/AEAD invocation. Add malformed-envelope
+    and wrong-version negative tests across the adapter conformance matrix,
+    including envelope-v1 rejection by all providers and a wrong-version
+    envelope that must be rejected without a wrap or unwrap call. On every
+    plaintext 32-byte DEK `Uint8Array` use, execute `dek.fill(0)` in a
+    `finally` block after wrap, unwrap, rewrap, encrypt, or decrypt use
+    (ADR-015), and add tests proving zeroization on success and failure.
   - [ ] Fix credential rewrap to construct `context` for the complete fixed tuple
     by calling the shared `encodeCanonicalEnvelopeAad(context)` specification,
     not adapter-local field assembly, tenant-only AAD, or partial `KeyContext`
@@ -678,6 +718,23 @@ The 126-item migration inventory is partitioned as follows:
     generation fence, refresh lease, and `token_broker` custody DDL/grants
     apply only in `kms-envelope-custody`; add fresh-database tests for
     external-broker and custody modes.
+  - [ ] Persist and migrate only the frozen `CredentialEnvelopeV1` custody
+    schema (`envelopeVersion: 1`) in credential payload columns: exact number
+    literal `1`; `kekProvider: string` (UTF-8 1–128 bytes);
+    `kekId: string` (UTF-8 1–512 bytes); `kekVersion: string` (UTF-8
+    1–128 bytes); `kekWrapAlgorithm: string` (closed provider-scoped enum,
+    UTF-8 1–128 bytes); canonical-base64 `wrappedDek` (1–4096 decoded bytes);
+    `payloadAlgorithm: 'AES-256-GCM'`; canonical-base64 `payloadIv` (exactly
+    12 decoded bytes); canonical-base64 `payloadAuthTag` (exactly 16 decoded
+    bytes); and canonical-base64 `payloadCiphertext` (1–32768 decoded bytes).
+    Reject extra fields and strictly validate types, version, canonical base64,
+    string byte bounds, algorithm, and decoded binary byte lengths before
+    KMS/AEAD invocation or database deserialization use. Add migration,
+    malformed-envelope, and wrong-version negative tests proving v0/unknown
+    versions and malformed fields are rejected rather than coerced or migrated
+    implicitly. Add a failed-read and failed-write test for plaintext DEK
+    handling and require `dek.fill(0)` in a `finally` block after every use
+    (ADR-015).
   - [ ] Replace plaintext OAuth callback state with a lowercase 64-character
     `state_hash`, persist only `SHA-256(rawState)`, index it by tenant/principal,
     encrypt or durably bound the verifier, and guarantee raw state is never
