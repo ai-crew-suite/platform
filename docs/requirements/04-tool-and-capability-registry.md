@@ -584,6 +584,51 @@ This subsystem delivers the launch capabilities in 3.4.PL-01 through 3.4.PL-13 a
 - **Links:** REQ-400, ADR-015, ADR-022, ADR-026
 - **Notes:** External broker implementations may provide their own custody and are not permitted to make broker-only DDL mandatory for core platform deployments.
 
+### REQ-437: Honest Partial Revocation and Incomplete Offboarding State
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** Credential custody shall prevent a disconnect or principal-offboarding result from reporting full completion until upstream grant revocation is verified and local credential purging succeeds, while persisting and surfacing explicit partial state for an unverified or failed upstream step.
+- **Verification:**
+  - **Scenario:** Exercise self-service disconnect, principal offboarding, and idle-credential sweeping when upstream revocation is successful, unverified, denied, timed out, or failed and when local credential purge succeeds or fails.
+  - **Expected Result:** Successful upstream revocation plus successful local purge yields full completion; unverified or failed revocation persists `revocation_pending`, and unresolved local purge or incomplete offboarding persists `offboarding_incomplete` with a non-secret status reason.
+  - **Failure Behavior:** Any unverified upstream revocation or failed local purge remains explicitly partial and never masquerades as disconnected or fully offboarded.
+  - **Method:** Fault-Injection Test
+- **Source:** `docs/adr/ADR-027-backstage-hosted-oauth-consent-and-callback-boundary.md` — §Consequences
+- **Links:** REQ-054, REQ-400, REQ-642, ADR-021, ADR-026, ADR-027
+- **Notes:** Self-service disconnect, principal offboarding, and idle sweeping share the same completion invariant while retaining operation-specific retry and audit evidence.
+
+### REQ-438: Outbound Broker and OAuth Endpoint SSRF Protection
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** All credential-broker and OAuth provider HTTP requests for `tokenUrl`, `revocationUrl`, `jwksUrl`, `accountDiscovery`, and external adapters shall enforce HTTPS for non-loopback targets, exact origin or issuer pinning, `redirect: 'error'`, and pinned-DNS blocking of private, link-local, or metadata IP destinations unless explicitly operator-permitted.
+- **Verification:**
+  - **Scenario:** Exercise each outbound endpoint class with loopback and private targets, DNS rebinding, metadata/link-local addresses, cross-origin or issuer mismatch, redirects, and explicit private-endpoint operator configuration.
+  - **Expected Result:** HTTPS and exact pinning checks pass, redirects are rejected, pinned-DNS resolution excludes prohibited addresses, and explicitly permitted private endpoints remain the only exception.
+  - **Failure Behavior:** A scheme, origin, issuer, redirect, or DNS-IP-policy violation fails closed before credential or token material leaves the process.
+  - **Method:** Fault-Injection Test
+- **Source:** `docs/adr/ADR-025-protocol-generic-provider-instance-registry-and-oauth2-dialects.md` — §Security
+- **Links:** REQ-400, REQ-431, ADR-024, ADR-025
+- **Notes:** Private and loopback exceptions must be explicit operator configuration rather than destination heuristics or caller-supplied workflow values.
+
+### REQ-439: Workload-Authenticated Internal Broker Transport
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** Every `/internal/v1/*` credential-broker endpoint shall authenticate callers through a verified workload identity using mTLS or a signed short-lived workload JWT bound to an operator caller allowlist, audience, and issuer before tenant transaction entry.
+- **Verification:**
+  - **Scenario:** Call internal broker endpoints with a valid mTLS identity, valid workload JWT, missing or expired identity proof, unallowlisted caller, mismatched audience or issuer, and tenant-bound transaction input.
+  - **Expected Result:** Only verified allowlisted workload identities may enter tenant transaction processing and valid mTLS or JWT credentials are bound to the broker's workload-authentication policy.
+  - **Failure Behavior:** Missing, invalid, expired, unallowlisted, or mismatched workload identity returns a fail-closed denial before broker state or tenant mutation is accessed.
+  - **Method:** Integration Test
+- **Source:** `docs/adr/ADR-021-tenant-principal-identity-and-delegation.md` — §4. Unattended Run Authority & Internal Service Authentication
+- **Links:** REQ-400, ADR-021, ADR-024
+- **Notes:** Broker endpoints must not accept tenant payload authority as a substitute for caller workload authentication.
+
 ## 3. Contract Stubs Raised
 
 | Stub Target (`NN subsystem-name`) | Expected Contract | Dependent REQ-### | Status (`Open` / `Resolved → REQ-###`) |

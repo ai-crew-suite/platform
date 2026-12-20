@@ -840,15 +840,30 @@
 - **Type:** NFR
 - **Scope:** Launch
 - **Scope Basis:** Confirmed
-- **Statement:** Principal offboarding shall erase or irreversibly revoke the principal's credentials and tenant-bound PII, while preserving only non-PII audit records required for security and compliance.
+- **Statement:** Principal offboarding shall erase or irreversibly revoke the principal's credentials and tenant-bound PII, while preserving only non-PII audit records required for security and compliance and preventing full completion while revocation or purge remains unresolved.
 - **Verification:**
   - **Scenario:** Offboard a principal with active user credentials, sessions, artifacts, memory, and pending work, then inspect stores and audit records.
-  - **Expected Result:** Active credentials and sessions are revoked, tenant-bound PII and principal-owned recoverable data are erased according to the retention policy, and retained audit records contain only permitted non-PII attribution.
-  - **Failure Behavior:** An unresolved store, credential, or PII erasure dependency blocks offboarding completion and reports explicit incomplete state rather than claiming erasure or silently retaining access.
+  - **Expected Result:** Active credentials and sessions are revoked, tenant-bound PII and principal-owned recoverable data are erased according to the retention policy, retained audit records contain only permitted non-PII attribution, and full completion requires both verified upstream revocation and local credential purge.
+  - **Failure Behavior:** An unresolved store, credential, PII erasure, or upstream revocation dependency blocks offboarding completion and reports `offboarding_incomplete` or `revocation_pending` rather than claiming erasure or silently retaining access.
   - **Method:** Drill
 - **Source:** `docs/discovery/07-nfrs-security-observability.md` — §Offboarding, Deprovisioning & Deletion Lifecycle
-- **Links:** REQ-008, ADR-008, ADR-021, ADR-026
+- **Links:** REQ-008, REQ-437, ADR-008, ADR-021, ADR-026
 - **Notes:** Retention rules must distinguish operational PII deletion from append-only non-PII audit retention; exact purge timing is governed by the deployment retention policy.
+
+### REQ-055: Fail-Closed Mandatory Security Audit Intake
+
+- **Type:** NFR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Statement:** The token broker shall fail closed for privileged mutations whenever mandatory security or custody audit intake is unavailable or rejects a required audit record, without returning a successful completion or committing an unlogged mutation.
+- **Verification:**
+  - **Scenario:** Perform credential exchange, rotation, revocation, or custody mutation while the mandatory audit sink is unavailable, rejects a record, or becomes unavailable after the mutation begins.
+  - **Expected Result:** The broker emits an audit-degradation telemetry signal and rolls back or refuses `2xx` completion until the mutation is durably logged or the operation is explicitly refused.
+  - **Failure Behavior:** No privileged mutation is committed or success-confirmed while mandatory audit intake is failed or uncertain; the caller receives a retryable or explicit dependency-failure disposition.
+  - **Method:** Fault-Injection Test
+- **Source:** `docs/adr/ADR-026-pluggable-enterprise-token-brokers-v1-roster-and-service-seeding.md` — §Consequences
+- **Links:** REQ-008, REQ-053, ADR-008, ADR-021, ADR-026
+- **Notes:** Audit degradation telemetry must be emitted without duplicate secret-bearing content and must remain distinct from the durable custody or security audit record itself.
 
 ## 3. Contract Stubs Raised
 
