@@ -959,6 +959,19 @@ The 126-item migration inventory is partitioned as follows:
     authentication, PostgreSQL wiring, and custody migrations.
   - [ ] Apply `TOKEN_BROKER_EXPIRY_SKEW_SECONDS` in broker startup with default
     30, max 300, and validated propagation into the runtime engine.
+  - [ ] Enforce one configurable in-flight concurrency guard across broker
+    exchange, connection, and callback-exchange routes. Add
+    `TOKEN_BROKER_MAX_CONCURRENT_EXCHANGES` with a startup default of `64`;
+    validate it as an integer from `1..1024` before readiness and reject startup
+    for missing, malformed, or out-of-range values. Apply the guard to all
+    exchange, connection, and callback-exchange admissions so a burst cannot
+    exhaust the PostgreSQL pool or KMS limits. Fail saturated requests fast
+    with `429 Too Many Requests` and a bounded `Retry-After` header; use
+    `503 Service Unavailable` only for guard/runtime capacity not ready,
+    with neither path performing downstream database, provider, or KMS work.
+    Add a route concurrency saturation test that holds admitted work at the
+    guard limit and proves excess requests are denied, `Retry-After` is
+    present, and the admitted release closes without leaked permits.
   - [ ] Expose `POST /internal/v1/connections/list`, backed by tenant-principal
     scoped metadata reads, and return only the defined non-secret summary
     projection.
@@ -1068,6 +1081,20 @@ The 126-item migration inventory is partitioned as follows:
     mTLS/JWT; require non-empty reason and ticket fields with bounded lengths
     and configurable ticket syntax, and record operator, approver, reason,
     ticket, and auth method in every admin event.
+  - [ ] Enforce a configurable concurrency limit across every
+    `/internal/v1/admin/*` route. Add `TOKEN_BROKER_MAX_CONCURRENT_ADMIN_OPS`
+    with a startup default of `2`; validate it as an integer from `1..16`
+    before readiness and reject startup for missing, malformed, or
+    out-of-range values. Fail admission saturation fast and release permits
+    deterministically on success, error, and cancellation.
+  - [ ] Use single-flight guards for regulated `rewrap` and `sweep-idle`
+    maintenance operations. Reject any overlapping invocation with
+    `409 Conflict` instead of starting a duplicate run, and ensure the guard
+    is cleared after every terminal outcome.
+  - [ ] Add admin concurrency tests proving the aggregate
+    `/internal/v1/admin/*` limit is enforced across route types and that
+    overlapping `rewrap` or `sweep-idle` runs return `409 Conflict` while
+    permit and single-flight cleanup are verified after success and failure.
   - [ ] For regulated mode, forbid shared static admin bearer authentication;
     require two distinct cryptographically verified principals for break-glass
     dual control, reject self-approval and stale/revoked approval, and append
