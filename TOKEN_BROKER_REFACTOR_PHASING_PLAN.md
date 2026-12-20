@@ -944,6 +944,15 @@ The 126-item migration inventory is partitioned as follows:
     `newGeneration !== expectedGeneration + 1` before SQL and update only where
     tenant, connection, and expected generation match; stale and replayed
     writes must not decrement, skip, or overwrite.
+  - [ ] Configure bounded local PostgreSQL transaction timeouts for every broker
+    custody transaction: run `SET LOCAL lock_timeout` with a default of
+    `2000ms` and `SET LOCAL statement_timeout` with a default of `5000ms`,
+    tunable at startup through `TOKEN_BROKER_DB_LOCK_TIMEOUT_MS` and
+    `TOKEN_BROKER_DB_STATEMENT_TIMEOUT_MS`. Apply both settings within the
+    transaction before custody SQL and keep no transaction open beyond the
+    bounded custody operation. Add a lock-timeout integration test that holds
+    a conflicting lock and proves lock contention fails fast instead of stalling
+    the connection pool (ADR-015, ADR-021).
   - [ ] Split the core and custody migrations so `connections`, `oauth_consents`,
     and app-runtime grants remain in storage-postgres while credential payload,
     generation fence, refresh lease, and `token_broker` custody DDL/grants
@@ -1178,7 +1187,15 @@ The 126-item migration inventory is partitioned as follows:
     at the startup-frozen batch size and enforce a strict absolute per-call
     maximum of `1000` rows, even if malformed or caller-supplied input requests
     a larger batch; continue convergently across calls and expose `hasMore`
-    continuation.
+    continuation. Read candidate rows through a short read query with no
+    long-lived transaction, then execute each candidate KMS `rewrapKey` RPC
+    outside every PostgreSQL transaction. Commit each rewrapped row only after
+    the network call succeeds, in a separate fast single-row
+    `compareAndSwapSecret` transaction bounded by the P6 local lock/statement
+    timeouts; a CAS mismatch or row disappearance must fail closed for that row
+    rather than clobber newer ciphertext. Never hold a database row lock across
+    `rewrapKey`, refresh-provider rotation, or offboard revocation/network work
+    (ADR-015, ADR-021).
   - [ ] Add and run one single compound PostgreSQL concurrency and fault-
     injection integration suite covering all eight broker race scenarios together
     against real PostgreSQL transactions/RLS (ADR-015, ADR-021, ADR-027): (1)
