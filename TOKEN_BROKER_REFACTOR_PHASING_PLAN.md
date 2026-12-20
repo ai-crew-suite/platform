@@ -1169,6 +1169,20 @@ The 126-item migration inventory is partitioned as follows:
     before readiness and reject startup for missing, malformed, or
     out-of-range values. Fail admission saturation fast and release permits
     deterministically on success, error, and cancellation.
+  - [ ] Enforce per-operator and global token-bucket rate limits across every
+    `/internal/v1/admin/*` trigger (`POST /internal/v1/admin/credentials/revoke`,
+    `/rewrap`, `/service`, `/principals/:principalId/offboard`, and
+    `/credentials/sweep-idle`) for `SOC-2 CC6.1` and `ADR-026`. Load
+    `TOKEN_BROKER_ADMIN_RATE_LIMIT_MAX` with a startup default of `10` and
+    validate it as an integer from `1..120`; load
+    `TOKEN_BROKER_ADMIN_RATE_LIMIT_WINDOW_MS` with a startup default of
+    `60000` and validate it as an integer from `1000..300000`. Apply both
+    per-`operatorId` and global admin ceilings to all listed admin triggers,
+    reject exhausted-limit requests with `429 Too Many Requests` and
+    `Retry-After`, and emit a redacted audit event on limit exhaustion.
+    Add an admin rate-limit route test proving per-operator isolation,
+    global exhaustion, `429`/`Retry-After`, and redacted exhaustion audit
+    behavior across the admin routes.
   - [ ] Use single-flight guards for regulated `rewrap` and `sweep-idle`
     maintenance operations. Reject any overlapping invocation with
     `409 Conflict` instead of starting a duplicate run, and ensure the guard
@@ -1298,6 +1312,13 @@ The 126-item migration inventory is partitioned as follows:
     `TOKEN_BROKER_OFFBOARD_MAX_CONNECTIONS` (default `200`, integer `1..1000`),
     and `TOKEN_BROKER_REWRAP_BATCH_SIZE` (default `100`, integer `1..1000`);
     missing, malformed, and out-of-range values fail startup before readiness.
+    `TOKEN_BROKER_ADMIN_RATE_LIMIT_MAX` is frozen at startup with a default of
+    `10` and integer validation `1..120`, and
+    `TOKEN_BROKER_ADMIN_RATE_LIMIT_WINDOW_MS` is frozen at startup with a
+    default of `60000` and integer validation `1000..300000`; missing,
+    malformed, and out-of-range values fail startup before readiness.
+    The admin rate-limit route test passes for both per-operator and global
+    ceilings across every `/internal/v1/admin/*` trigger.
   - Phase P8 batch-limit and continuation tests prove: an idle sweep never
     exceeds `batchSize` for either dormant connections or expired
     `oauth_consents` and returns
