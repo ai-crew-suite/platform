@@ -125,6 +125,28 @@ The 126-item migration inventory is partitioned as follows:
   are available for resolution; this is the first implementation phase.
 
 - **Deliverables & Checklist:**
+  - [ ] Adopt the following normative four-surface Configuration
+    Source-of-Truth Matrix across ADR-025, ADR-026, and ADR-027; duplicate
+    ownership is prohibited and startup shall fail closed for conflicting
+    secret or broker-custody declarations.
+
+    | Configuration surface | Source of truth for | Must not own |
+    | --- | --- | --- |
+    | `app-config.yaml` | Public, operator-visible control-plane and deployment declarations: token-broker mode, public broker/consent and callback URLs, provider-instance public metadata (`providerInstanceId`, `displayName`, HTTPS authorization/token/revocation endpoints where applicable, `allowedApiOrigins`, `clientId`, allowed post-connect origins, and declarative dialect selections), and non-secret public deployment choices. | Raw or referenced secrets: `clientSecret`, KMS/KEK IDs or names, `token_broker` database credentials or DSNs containing credentials, seed secrets, refresh/access tokens, private keys, or broker admin tokens. These values belong only on the broker secret boundary. |
+    | Broker environment and secret store | Broker-only custody and credential inputs: `clientSecret` values, KMS/KEK provider configuration and identifiers, `token_broker` database credentials and broker-only role inputs, broker admin credentials, and seed-secret resolution via `envVar` or mounted `secretFile` (seed files contain references or mounts, never plaintext secrets). | Public provider identity or instance metadata that is already authoritative in `app-config.yaml` or an external adapter package, and worker-facing public catalog data duplicated into broker-only environment variables. |
+    | Worker composition | In-process wiring and private workload transport configuration: selecting `TokenBroker`/`ExternalSecretResolver`, peer base URL, workload authentication mechanism, and runtime composition of the execution worker. | OAuth `clientSecret`s, refresh tokens, custody payloads, KMS/KEK secrets or identifiers, `token_broker` DB credentials, seed secrets, provider OAuth endpoints, or provider-public display metadata that belongs in public configuration. |
+    | External adapter package config | Package-owned implementation and public adapter declarations: registered OAuth/custom `BrokerCredentialProvider` implementations, named dialect presets and public defaults/override schema, external-broker adapter capabilities, and public package-level adapter metadata. | Instance-specific raw secrets or custody credentials, broker-only environment parsing, `token_broker` DB credentials, KMS key material or KEK identifiers, and private workload auth. Instance-specific public endpoints and `clientId` values remain operator configuration rather than being duplicated into worker composition or broker env vars. |
+
+    The public provider catalog is authoritative only through public
+    `app-config.yaml` declarations and the validated external-adapter
+    registration surface; broker-only env vars are never an alternate copy.
+    Public metadata is not secret and may be mirrored only in derived in-memory
+    structures, never as a second configuration source. Secrets and KEK/KMS
+    identifiers are broker-local and shall never be flattened into
+    `app-config.yaml`, worker environment variables, worker composition
+    manifests, or external capability-driver manifests (ADR-025, ADR-026).
+    Broker composition and external-broker adapters shall enforce these
+    boundaries at startup (ADR-027).
   - [ ] Upgrade the `KeyContext` contract before either
     `LocalNodeCryptoKeyProvider` or any KMS adapter moves in Phase P4. Replace
     the current tenant-and-purpose-only context with the complete required
@@ -1399,9 +1421,20 @@ The 126-item migration inventory is partitioned as follows:
     explicit `mode`, `baseUrl`, `externalProvider`, `externalConsentUrl`,
     `providerInstances`, `allowedPostConnectOrigins`,
     `allowLoopbackPostConnectRedirect`, and
-    `maxPendingConsentsPerPrincipal` configuration while preserving a
-    documented compatibility path and precedence; update both app-config
-    examples and strict schemas.
+    `maxPendingConsentsPerPrincipal` configuration. Preserve legacy compatibility
+    with `aiCrewSuite.tokenBroker.connectionLookupUrl` plus
+    `aiCrewSuite.tokenBroker.internalServiceToken`, but apply deterministic
+    precedence: when both configurations are present,
+    `aiCrewSuite.tokenBroker.baseUrl` plus workload authentication take
+    precedence over `connectionLookupUrl` plus `internalServiceToken`; legacy
+    keys shall never override the new path. Emit at most one redacted startup
+    deprecation warning per process when legacy keys are used, state that they
+    are deprecated, omit all key values and tokens, and do not log or expose
+    secret-bearing configuration. Update both app-config examples and strict
+    Backstage schemas. Verify legacy and new configurations pass strict
+    Backstage config validation through both `config.d.ts` and
+    `app-config.schema.json`, including unknown-key rejection and valid
+    legacy/new fixture coverage.
   - [ ] Expose authenticated
     `GET /api/ai-crew-suite/connections` on the backend, add
     `PlatformClient.listConnections()`, and render the Connected Accounts table
