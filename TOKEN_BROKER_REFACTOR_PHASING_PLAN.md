@@ -1200,11 +1200,23 @@ The 126-item migration inventory is partitioned as follows:
   break-glass, dual-control, audit-ordering, and partial-state contracts.
 
 - **Deliverables & Checklist:**
-  - [ ] Require authenticated individual operator attribution on every admin
-    route, never caller-supplied identity, with `operatorId` extracted from
-    mTLS/JWT; require non-empty reason and ticket fields with bounded lengths
-    and configurable ticket syntax, and record operator, approver, reason,
-    ticket, and auth method in every admin event.
+  - [ ] Enforce cryptographically attributed dual control unconditionally for
+    every `/internal/v1/admin/*` break-glass mutation (`REQ-053`,
+    `ADR-008`, `ADR-026`), rather than only in an optional or
+    conditional mode: derive the initiating `operatorId` cryptographically
+    from the verified mTLS/JWT identity and never accept operator identity
+    from caller-supplied fields; require a distinct, cryptographically
+    verified approver identity for every mutation, verify that
+    `approverOperatorId !== operatorId`, validate the approver signature
+    and approval-token freshness/revocation status, and reject self-approval,
+    expired approval tokens, and revoked approvers. Require a mandatory,
+    bounded `reason` and syntax-validated `ticketRef` on every break-glass
+    mutation. Record only non-secret authorization/audit evidence containing
+    the operator, approver, reason, ticket, auth method, and mutation outcome
+    in a pre-mutation record written transactionally before the custody
+    mutation commits; if audit intake fails, fail closed with
+    `503 Service Unavailable` and `AUDIT_INTAKE_UNAVAILABLE` and do not
+    commit or return `2xx`.
   - [ ] Apply the P4 bounded KMS and Vault Transit concurrency/queue limiter
     to all `KeyProtectionProvider` operations used by regulated administration
     and lifecycle paths, including `rewrapKey`, `getKeyHealth`,
@@ -1248,11 +1260,14 @@ The 126-item migration inventory is partitioned as follows:
     `/internal/v1/admin/*` limit is enforced across route types and that
     overlapping `rewrap` or `sweep-idle` runs return `409 Conflict` while
     permit and single-flight cleanup are verified after success and failure.
-  - [ ] For regulated mode, forbid shared static admin bearer authentication;
-    require two distinct cryptographically verified principals for break-glass
-    dual control, reject self-approval and stale/revoked approval, and append
-    attributable authorization/audit evidence before mutation becomes
-    effective.
+  - [ ] Permit shared static admin bearer tokens only for local development
+    when `NODE_ENV !== 'production'` and `regulatedMode !== true`; in every
+    production or regulated deployment, prohibit shared static admin bearer
+    authentication and fail startup if such a token is configured. Do not
+    treat production or regulated status as an exemption from break-glass
+    dual control: every `/internal/v1/admin/*` break-glass mutation requires
+    the unconditional cryptographically attributed initiator/approver,
+    reason/ticket, and pre-mutation audit controls above.
   - [ ] Enforce `ProviderInstanceConfig.allowedScopes` at the broker custody
     boundary and runtime composition, failing closed above the approved
     deployment scope ceiling.
@@ -1368,13 +1383,17 @@ The 126-item migration inventory is partitioned as follows:
     silently retrying/downgrading the durable audit requirement. Distinguish
     durable intake from WORM-protected acknowledgement and govern WORM/SIEM
     behavior under the correct ADR-008/RFC-004/REQ-012/013 audit authority.
-  - [ ] Require every `/internal/v1/admin/*` mutation and every `offboard` /
-    `sweep-idle` lifecycle operation to write its mandatory audit record
-    transactionally or through a transactional outbox before the mutation is
-    committed and before any `2xx` completion is returned (ADR-008, ADR-021).
-    If audit intake fails, fail closed with `503 Service Unavailable` and
-    `AUDIT_INTAKE_UNAVAILABLE`; do not commit or return a success response,
-    and do not silently retry or downgrade the durable audit requirement.
+  - [ ] Require every `/internal/v1/admin/*` break-glass mutation and every
+    `offboard` / `sweep-idle` lifecycle operation to write a non-secret,
+    attributable pre-mutation authorization and audit record transactionally
+    or through a transactional outbox before the custody mutation commits and
+    before any `2xx` completion is returned (ADR-008, ADR-021). The record
+    shall bind the cryptographically verified initiator and distinct approver
+    identities, bounded reason, syntax-valid ticket reference, auth method,
+    and mutation action. If audit intake fails, fail closed with
+    `503 Service Unavailable` and `AUDIT_INTAKE_UNAVAILABLE`; do not commit
+    or return a success response, and do not silently retry or downgrade the
+    durable audit requirement.
     Add fault-injection coverage for every admin mutation class and lifecycle
     path proving transaction/outbox rollback or durable delayed intake leaves
     no `2xx` success and no silently committed state.
@@ -1400,8 +1419,23 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/token-broker typecheck`
   - `yarn workspace @ai-crew-suite/token-broker lint`
   - `yarn workspace @ai-crew-suite/token-broker test:unit`
-  - Break-glass dual-control, audit-before-mutation, rewrap, seed redaction,
-    offboard, sweep, custody-mode, regulated-mode, and partial-state tests pass.
+  - Every `/internal/v1/admin/*` break-glass mutation passes
+    cryptographically attributed dual-control tests proving that
+    `operatorId` comes only from verified mTLS/JWT identity, caller-supplied
+    identity is ignored or rejected, approver identity is distinct and
+    cryptographically verified, self-approval and expired/revoked approval
+    signatures or tokens are rejected, reason bounds and ticket syntax are
+    enforced, and the non-secret authorization/audit record is written
+    transactionally before mutation commits (`REQ-053`, `ADR-008`,
+    `ADR-026`). Break-glass audit-before-mutation fault-injection tests
+    pass for every admin mutation class and prove `503
+    AUDIT_INTAKE_UNAVAILABLE` prevents any custody mutation and `2xx`
+    response.
+  - Shared static admin bearer tokens are present only in local development
+    configurations where `NODE_ENV !== 'production'` and `regulatedMode !== true`;
+    startup tests prove configuration in production or regulated mode fails
+    startup before readiness. Rewrap, seed redaction, offboard, sweep,
+    custody-mode, and partial-state tests pass.
   - Startup configuration is frozen and validated for
     `TOKEN_BROKER_SWEEP_BATCH_SIZE` (default `100`, integer `1..1000`),
     `TOKEN_BROKER_OFFBOARD_MAX_CONNECTIONS` (default `200`, integer `1..1000`),
