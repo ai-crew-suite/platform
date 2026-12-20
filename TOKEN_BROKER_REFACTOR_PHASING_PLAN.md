@@ -29,6 +29,12 @@ success-shaped fallback.
   - Owns public broker wire DTOs, HTTP transport clients, lease rehydration,
     safe public OAuth authorization helpers, external-broker ports, and
     Backstage/worker extension seams.
+  - Must follow the strict package DAG: it depends only on
+    `@ai-crew-suite/workflow-core`. It shall never depend on
+    `@ai-crew-suite/token-broker-runtime`,
+    `@ai-crew-suite/token-broker-providers`, or `apps/token-broker`.
+    `.dependency-cruiser.cjs` and `eslint-plugin-boundaries` shall reject every
+    forbidden source import and package-manifest edge.
   - Exports only fixed ports and contracts plus the zero-SDK implementations:
     `LocalNodeCryptoKeyProvider`, REST `VaultTransitKeyProtectionProvider`,
     the OIDC/RFC 8693 `fetch` client, and the Vault/OpenBao REST resolver.
@@ -44,6 +50,12 @@ success-shaped fallback.
   - Owns the framework-neutral broker engine, provider registry,
     `BrokerCredentialProvider` and custody ports, refresh coordination,
     generation fencing, envelope orchestration, and KMS adapter contracts.
+  - Must follow the strict package DAG: it depends only on
+    `@ai-crew-suite/workflow-core`. It shall never depend on
+    `@ai-crew-suite/token-broker-client`,
+    `@ai-crew-suite/token-broker-providers`, or `apps/token-broker`.
+    `.dependency-cruiser.cjs` and `eslint-plugin-boundaries` shall reject every
+    forbidden source import and package-manifest edge.
   - Owns broker-private contracts, including `CredentialStore`, encrypted
     credential/generation-fence record types, `KeyProtectionProvider`, the
     expanded `KeyContext` tuple, `BrokerCredentialProvider`, provider
@@ -76,6 +88,12 @@ success-shaped fallback.
 - **`packages/token-broker-providers`**
   - Owns the single stateless `OAuth2BrokerProvider`, protocol dialects, and
     GitHub/Atlassian declarative presets and conformance suites.
+  - Must follow the strict package DAG: it depends only on
+    `@ai-crew-suite/token-broker-runtime` and
+    `@ai-crew-suite/workflow-core`. It shall never depend on
+    `@ai-crew-suite/token-broker-client` or `apps/token-broker`.
+    `.dependency-cruiser.cjs` and `eslint-plugin-boundaries` shall reject every
+    forbidden source import and package-manifest edge.
   - Imports broker-private provider and custody contracts from
     `@ai-crew-suite/token-broker-runtime`, and imports only consumer-facing
     broker contracts from `@ai-crew-suite/workflow-core`.
@@ -223,6 +241,24 @@ The 126-item migration inventory is partitioned as follows:
     `plugins/platform-backend`, and `apps/execution-worker`) and shall never
     be imported by core client/runtime or shared provider packages (ADR-015,
     ADR-021, ADR-026).
+  - [ ] Establish and enforce the strict package DAG across
+    `token-broker-client`, `token-broker-runtime`, and
+    `token-broker-providers` in `.dependency-cruiser.cjs` and
+    `eslint-plugin-boundaries`. `@ai-crew-suite/token-broker-runtime` shall
+    depend only on `@ai-crew-suite/workflow-core`, never on
+    `@ai-crew-suite/token-broker-client`,
+    `@ai-crew-suite/token-broker-providers`, or `apps/token-broker`.
+    `@ai-crew-suite/token-broker-client` shall depend only on
+    `@ai-crew-suite/workflow-core`, never on
+    `@ai-crew-suite/token-broker-runtime`,
+    `@ai-crew-suite/token-broker-providers`, or `apps/token-broker`.
+    `@ai-crew-suite/token-broker-providers` shall depend only on
+    `@ai-crew-suite/token-broker-runtime` and
+    `@ai-crew-suite/workflow-core`, never on
+    `@ai-crew-suite/token-broker-client` or `apps/token-broker`. The rules shall
+    cover source imports, `package.json` dependencies and peer dependencies,
+    transitive dependency edges, and package subpath exports; no forbidden edge
+    shall be allowed through a transitive or compatibility exception.
   - [ ] Adopt the following normative four-surface Configuration
     Source-of-Truth Matrix across ADR-025, ADR-026, and ADR-027; duplicate
     ownership is prohibited and startup shall fail closed for conflicting
