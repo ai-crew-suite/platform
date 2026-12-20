@@ -1302,11 +1302,28 @@ The 126-item migration inventory is partitioned as follows:
     `{ sweptConnectionsCount, prunedConsentsCount, hasMore }` and set `hasMore`
     only when an additional bounded batch remains, so large backlogs drain safely
     through continuation.
-  - [ ] Require redacted audit events for exchange, refresh, unwrap, revoke,
-    rewrap, service upsert, principal offboard, consent claim, callback
-    exchange, route denial, and idle sweep; distinguish durable intake from
-    WORM-protected acknowledgement and govern WORM/SIEM behavior under the
-    correct ADR-008/RFC-004/REQ-012/013 audit authority.
+  - [ ] Require the complete mandatory, redacted audit event taxonomy for every
+    OAuth and regulated lifecycle outcome (ADR-008, ADR-021, ADR-027):
+    OAuth consent initiation (`oauth.consent_start`), atomic callback state claim
+    (`oauth.consent_claim`), and consent verification/callback failure
+    (`oauth.consent_failure`); credential exchange
+    (`credential.exchange`/`credential.exchange_failed`), refresh
+    (`credential.refresh`/`credential.refresh_failed`), and unwrap
+    (`credential.unwrap`/`credential.unwrap_failed`); connection lookup
+    (`connection.lookup`), reauth verification
+    (`connection.reauth_verify`), list/revoke denial
+    (`connection.list_denied`/`connection.revoke_denied`), and self-service/admin
+    revocation (`connection.revoke`) including the durable
+    `revocation_pending` partial state; lifecycle maintenance
+    (`credential.rewrap`, `service_credential.upsert`,
+    `principal.offboard`) including the durable
+    `offboarding_incomplete` partial state, and `credential.idle_sweep`.
+    When primary audit intake fails closed, emit
+    `audit.intake_failed` / `audit.system_degraded` to secondary emergency
+    telemetry and record degradation/recovery, rather than returning success or
+    silently retrying/downgrading the durable audit requirement. Distinguish
+    durable intake from WORM-protected acknowledgement and govern WORM/SIEM
+    behavior under the correct ADR-008/RFC-004/REQ-012/013 audit authority.
   - [ ] Require every `/internal/v1/admin/*` mutation and every `offboard` /
     `sweep-idle` lifecycle operation to write its mandatory audit record
     transactionally or through a transactional outbox before the mutation is
@@ -1583,6 +1600,28 @@ The 126-item migration inventory is partitioned as follows:
     unexpected callback/list/connect/disconnect failures proving the sink
     receives the redacted diagnostic and the client response never exposes the
     root cause.
+  - [ ] Require the complete mandatory, redacted audit event taxonomy for every
+    OAuth and regulated lifecycle outcome (ADR-008, ADR-021, ADR-027):
+    OAuth consent initiation (`oauth.consent_start`), atomic callback state claim
+    (`oauth.consent_claim`), and consent verification/callback failure
+    (`oauth.consent_failure`); credential exchange
+    (`credential.exchange`/`credential.exchange_failed`), refresh
+    (`credential.refresh`/`credential.refresh_failed`), and unwrap
+    (`credential.unwrap`/`credential.unwrap_failed`); connection lookup
+    (`connection.lookup`), reauth verification
+    (`connection.reauth_verify`), list/revoke denial
+    (`connection.list_denied`/`connection.revoke_denied`), and self-service/admin
+    revocation (`connection.revoke`) including the durable
+    `revocation_pending` partial state; lifecycle maintenance
+    (`credential.rewrap`, `service_credential.upsert`,
+    `principal.offboard`) including the durable
+    `offboarding_incomplete` partial state, and `credential.idle_sweep`.
+    When primary audit intake fails closed, emit
+    `audit.intake_failed` / `audit.system_degraded` to secondary emergency
+    telemetry and record degradation/recovery, rather than returning success or
+    silently retrying/downgrading the durable audit requirement. Audit delivery
+    must distinguish durable primary intake from WORM-protected acknowledgement
+    and must follow the governing ADR-008/RFC-004/REQ-012/013 audit authority.
 
 - **Exit Verification Gate:**
   - `yarn workspace @ai-crew-suite/plugin-platform-backend typecheck`
