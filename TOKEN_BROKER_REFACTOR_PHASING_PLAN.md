@@ -382,9 +382,12 @@ The 126-item migration inventory is partitioned as follows:
     external extension seams, and service-credential seeding from ADR-026.
   - [ ] Adopt and record the Backstage-hosted OAuth start/callback boundary and
     broker-owned callback exchange from ADR-027.
-  - [ ] Preserve `ADR-022` by retaining
+  - [ ] Establish the settled persistence-ownership decision: preserve `ADR-022`
+    without an ADR amendment by retaining
     `@ai-crew-suite/storage-postgres/broker` as the canonical broker-only
-    persistence entrypoint. Its broker implementation shall import
+    persistence entrypoint. `PostgresCredentialStore` remains in
+    `@ai-crew-suite/storage-postgres/broker`. Its broker implementation shall
+    import
     broker-private `CredentialStore`, encrypted credential/generation-fence
     records, `KeyProtectionProvider`, expanded `KeyContext`,
     `BrokerCredentialProvider`, provider grant/refresh types, and callback
@@ -393,9 +396,11 @@ The 126-item migration inventory is partitioned as follows:
     `eslint-plugin-boundaries` with an allowlist that permits only
     `apps/token-broker` to import `@ai-crew-suite/storage-postgres/broker`;
     imports from `platform-backend`, `execution-worker`, and
-    `capability-adapter` are forbidden. Any future removal or replacement
-    requires an explicit ADR-022 superseding amendment approved in P0; ADR-026
-    alone does not supersede this entrypoint decision.
+    `capability-adapter` are forbidden. Under `ADR-026`, move the broker-only
+    custody migrations (`credential_payloads`,
+    `connector_generation_fences`, `credential_refresh_lease`, and
+    `GRANT ... TO token_broker`) to `apps/token-broker/migrations/`; the
+    ADR-022 entrypoint decision does not change under ADR-026.
   - [ ] Standardize `CustodyMode` on exactly
     `'kms-envelope-custody' | 'external-broker' | 'ephemeral-interactive'`
     across every `CustodyMode` type, `app-config.yaml` example,
@@ -1284,15 +1289,15 @@ The 126-item migration inventory is partitioned as follows:
   and P4 freezes the canonical credential-envelope/AAD schema.
 
 - **Deliverables & Checklist:**
-  - [ ] Move or explicitly retain `PostgresCredentialStore` according to the
-    P0 ownership decision; if moved to the broker app, consume only the public
-    `inTenantTransaction` helper and remove the legacy broker subpath after the
-    migration; if retained, preserve and document
-    `@ai-crew-suite/storage-postgres/broker` as the canonical ADR-022 broker-only
-    entrypoint. Enforce `.dependency-cruiser.cjs` and
-    `eslint-plugin-boundaries` so only `apps/token-broker` may import that
-    subpath and `platform-backend`, `execution-worker`, and
-    `capability-adapter` remain forbidden.
+  - [ ] Preserve `ADR-022` without an ADR amendment: `PostgresCredentialStore`
+    remains in `@ai-crew-suite/storage-postgres/broker`. Enforce
+    `.dependency-cruiser.cjs` and `eslint-plugin-boundaries` so
+    `@ai-crew-suite/storage-postgres/broker` imports are restricted exclusively
+    to `apps/token-broker`, with `platform-backend`, `execution-worker`, and
+    `capability-adapter` forbidden. Under `ADR-026`, move the broker-only custody
+    migrations (`credential_payloads`, `connector_generation_fences`,
+    `credential_refresh_lease`, and `GRANT ... TO token_broker`) to
+    `apps/token-broker/migrations/`.
   - [ ] Validate and document `CustodyMode` as exactly
     `'kms-envelope-custody' | 'external-broker' | 'ephemeral-interactive'`
     in storage startup and examples; never accept or persist an `'ephemeral'`
@@ -1319,9 +1324,10 @@ The 126-item migration inventory is partitioned as follows:
     a conflicting lock and proves lock contention fails fast instead of stalling
     the connection pool (ADR-015, ADR-021).
   - [ ] Split the core and custody migrations so `connections`, `oauth_consents`,
-    and app-runtime grants remain in storage-postgres while credential payload,
-    generation fence, refresh lease, and `token_broker` custody DDL/grants
-    apply only in `kms-envelope-custody`; add fresh-database tests for
+    and app-runtime grants remain in storage-postgres while
+    `credential_payloads`, `connector_generation_fences`,
+    `credential_refresh_lease`, and `GRANT ... TO token_broker` move to
+    `apps/token-broker/migrations/` under ADR-026; add fresh-database tests for
     external-broker and custody modes.
   - [ ] Persist and migrate only the frozen `CredentialEnvelopeV1` custody
     schema (`envelopeVersion: 1`) in credential payload columns: exact number
@@ -2295,10 +2301,13 @@ The 126-item migration inventory is partitioned as follows:
 
 - **Deliverables & Checklist:**
   - [ ] Preserve the P0 traceability settlement across release documentation:
-    `@ai-crew-suite/storage-postgres/broker` remains the canonical ADR-022
-    broker-only entrypoint unless P0 approved an ADR-022 superseding amendment;
-    dependency-cruiser and ESLint boundary evidence must show only
-    `apps/token-broker` importing it. Release docs, schemas, validators, and
+    preserve `ADR-022` without an ADR amendment: `PostgresCredentialStore`
+    remains in `@ai-crew-suite/storage-postgres/broker`, and
+    `.dependency-cruiser.cjs` plus `eslint-plugin-boundaries` restrict that
+    subpath exclusively to `apps/token-broker`. Under `ADR-026`, the broker-only
+    custody migrations (`credential_payloads`, `connector_generation_fences`,
+    `credential_refresh_lease`, and `GRANT ... TO token_broker`) remain in
+    `apps/token-broker/migrations/`. Release docs, schemas, validators, and
     examples must use only
     `'kms-envelope-custody' | 'external-broker' | 'ephemeral-interactive'`,
     with no `'ephemeral'` alias.
@@ -2340,9 +2349,10 @@ The 126-item migration inventory is partitioned as follows:
     semantics.
   - [ ] Delete `packages/capability-adapter/src/broker/` after all consumers and
     tests migrate.
-  - [ ] Delete or remove the legacy storage-postgres broker implementation and
-    export according to the P0 ADR-022 decision, and ensure no forbidden
-    import remains.
+  - [ ] Preserve the settled `ADR-022` storage-postgres broker implementation and
+    export, and ensure no forbidden import remains; do not move
+    `PostgresCredentialStore` or amend ADR-022. Preserve the `ADR-026`
+    custody-migration ownership in `apps/token-broker/migrations/`.
   - [ ] Remove compatibility exports and stale class-instantiation-only tests
     only after every consumer migration is verified.
   - [ ] Update package READMEs and implementation/compliance documentation to
