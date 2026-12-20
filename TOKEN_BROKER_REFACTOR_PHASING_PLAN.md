@@ -1384,15 +1384,26 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Add seed-loading tests for malformed and oversized manifests/files,
     directories/FIFOs/sockets/devices, missing env vars, inline secrets, and
     secret-canary redaction from every startup error.
-  - [ ] Implement principal offboarding with break-glass attribution and durable
-    partial/incomplete behavior: revoke or track pending provider grants,
-    hard-delete local credential/connection/consent records, emit a non-PII
-    `principalHash = HMAC-SHA-256(tenantAuditHmacKey, canonicalPrincipalRef)`
-    audit record with explicit `auditHmacKeyVersion`, preserve audit retention,
-    and never claim complete erasure while a required dependency remains
-    unresolved. Omit raw `providerAccountId`, email addresses, raw `entityRef`,
-    sensitive ticket descriptions, and raw operator PII from the payload,
-    retaining only the validated opaque `ticketRef`. For
+  - [ ] Implement principal offboarding under `REQ-054` and `ADR-008` with
+    break-glass attribution and durable partial/incomplete behavior:
+    `POST /internal/v1/admin/principals/:principalId/offboard` must call
+    `revokeGrant()` for every upstream provider grant, but if any call fails,
+    times out, or reports an unsupported revocation operation, the route must
+    never report complete erasure. Persist an explicit
+    `offboarding_incomplete` status plus unresolved dependency tracking for
+    each failed, timed-out, or unsupported provider grant and make that state
+    retryable/continuable rather than dropping the dependency. Independently
+    hard-delete live local custody rows (`credential_payloads`, `connections`,
+    and `oauth_consents`) even when upstream revocation remains unresolved,
+    then emit a non-PII keyed
+    `HMAC-SHA-256(tenantAuditHmacKey, canonicalPrincipalRef)` audit event
+    with explicit `auditHmacKeyVersion`, preserving retained audit records
+    only as permitted by `ADR-008` and never logging raw principal or grant
+    identifiers in the payload. Omit raw `providerAccountId`, email addresses,
+    raw `entityRef`, sensitive ticket descriptions, and raw operator PII,
+    retaining only the validated opaque `ticketRef` and non-PII status/dependency
+    evidence. Never claim complete erasure while any upstream grant remains
+    unrevoked or unresolved. For
     `SOC-2 CC6.2`, GDPR, and HIPAA-regulated lifecycle handling, load
     `TOKEN_BROKER_OFFBOARD_MAX_CONNECTIONS` with a default of `200` and validate
     it at startup as an integer from `1..1000` before readiness. Process
@@ -2016,6 +2027,19 @@ The 126-item migration inventory is partitioned as follows:
     infrastructure. The operator remains responsible for infrastructure region
     placement and residency, DPAs/BAAs, and upstream vendor deletion/retention
     behavior (`ADR-025`, `ADR-026`).
+  - [ ] Make offboarding, erasure, and compliance documentation strictly
+    compliant with `REQ-054` and `ADR-008` by explicitly distinguishing all
+    six erasure and retention layers: (1) hard deletion of live custody-store
+    rows, including `credential_payloads`, `connections`, and `oauth_consents`;
+    (2) upstream provider grant revocation for every grant; (3) short-lived
+    access-token TTL expiry; (4) recoverable PostgreSQL PITR copies that remain
+    within the operator-configured retention window; (5) cryptographic erasure
+    via KEK retirement/deletion only after `safeToDeleteAfterUtc` passes; and
+    (6) retained non-PII audit records under `ADR-008`. Test and document that
+    live custody-store deletion does not imply complete erasure, and forbid any
+    README, API response, compliance assertion, or runbook from claiming
+    complete erasure while recoverable PITR copies remain or while any upstream
+    grant is unrevoked/unresolved.
   - [ ] Add the KEK Rotation/Rewrap and Disaster Recovery runbook with activation
     checks, idempotent rewrap convergence, zero remaining deprecated
     references, tested PITR restore, PITR/KMS retention alignment, safe deletion
