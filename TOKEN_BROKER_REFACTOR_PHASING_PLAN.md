@@ -125,6 +125,21 @@ The 126-item migration inventory is partitioned as follows:
   are available for resolution; this is the first implementation phase.
 
 - **Deliverables & Checklist:**
+  - [ ] Define one normative, canonical envelope AAD specification for
+    `KeyProtectionProvider` implementations (ADR-015 and ADR-021):
+    `encodeCanonicalEnvelopeAad(context)` is the canonical envelope-v1
+    encoder for the fixed ordered tuple
+    `(envelopeVersion, tenantId, connectionId, principalKind, principalId,
+    providerInstanceId, purpose, generation)`, with `envelopeVersion: 'v1'`.
+    Encode the tuple as length-prefixed UTF-8: for each field in tuple order,
+    emit a 4-byte unsigned big-endian `uint32BE` byte length followed by the
+    UTF-8 bytes of that field's canonical string representation, without
+    separators or per-field names. The 4-byte length is for the UTF-8 byte
+    count, not the character count. Encode `generation` as its canonical base-10
+    integer string and reject missing, non-canonical, or ambiguous field values
+    before encoding. This fixed tuple and length-prefixing deliberately prevent
+    delimiter-collision and reordered-field ambiguity; adapters must not define
+    independent field orderings or alternate canonical forms.
   - [ ] Adopt and record the raw short-lived access-token wire grant and
     `SecretEnvelope` rehydration contract from ADR-024, including a JSON-only
     wire DTO, a private in-memory secret carrier, `expiresAt: Date`, and
@@ -472,13 +487,29 @@ The 126-item migration inventory is partitioned as follows:
 - **Deliverables & Checklist:**
   - [ ] Implement the v1 KMS roster behind `KeyProtectionProvider`: local-node,
     Vault/OpenBao Transit, AWS KMS, GCP KMS, and Azure Key Vault Keys. Keep
-    vendor SDKs optional and outside core trust surfaces where required. Every
-    implementation must bind the canonical tenant, connection, principal kind
-    and ID, provider instance, purpose, and generation AAD for wrapping and
-    unwrapping; reject missing, mismatched, reordered, or substituted binding
-    fields. Reject unapproved `kekId` values before provider invocation.
-  - [ ] Fix credential rewrap to construct the complete `KeyContext` AAD from
-    tenant, connection, principal, provider instance, purpose, and generation.
+    vendor SDKs optional and outside core trust surfaces where required.
+  - [ ] Require every `KeyProtectionProvider` adapter—`local-node`,
+    `vault-transit`, `aws-kms`, `gcp-kms`, and `azure-keyvault`—to bind the
+    exact canonical bytes produced by `encodeCanonicalEnvelopeAad(context)`
+    during both `wrapKey` and `unwrapKey`. A provider may expose those bytes
+    only through a deterministic `EncryptionContext` or base64 `context`
+    representation, but that representation must round-trip to, and be byte-
+    identical with, the canonical tuple and must not use provider-specific field
+    order, separators, normalization, or alternate encodings. Reject missing,
+    mismatched, reordered, substituted, or extra binding fields before provider
+    invocation. Reject unapproved `kekId` values before provider invocation.
+  - [ ] Fix credential rewrap to construct `context` for the complete fixed tuple
+    by calling the shared `encodeCanonicalEnvelopeAad(context)` specification,
+    not adapter-local field assembly, tenant-only AAD, or partial `KeyContext`
+    fields.
+  - [ ] Add cross-adapter AAD byte-equality tests proving that identical
+    canonical contexts produce the same canonical AAD bytes across `local-node`,
+    `vault-transit`, `aws-kms`, `gcp-kms`, and `azure-keyvault`, including
+    deterministic `EncryptionContext`/base64 `context` round trips. Add
+    field-tamper tests for every one of `tenantId`, `connectionId`,
+    `principalKind`, `principalId`, `providerInstanceId`, `purpose`, and
+    `generation`; changing any field must change the canonical AAD bytes and
+    fail wrap/unwrap across the adapter conformance matrix.
   - [ ] Add a broker startup KEK health and deprecation probe before readiness;
     enumerate distinct referenced key IDs/versions, verify each is present,
     enabled, and not scheduled for deletion inside the PITR window, fail closed
