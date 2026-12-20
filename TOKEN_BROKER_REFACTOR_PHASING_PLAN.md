@@ -173,6 +173,14 @@ The 126-item migration inventory is partitioned as follows:
     `payloadAlgorithm` and `kekWrapAlgorithm` identifiers before unwrapping;
     provider implementations must advertise and accept only the wrap identifier
     appropriate to their configured provider mechanism.
+  - [ ] Enforce strict ADR-015 CSPRNG uniqueness for every payload envelope
+    encryption operation: connect, refresh rotation, and service credential
+    upsert must generate a fresh 32-byte DEK and a fresh 12-byte `payloadIv`
+    with `crypto.randomBytes` for each operation. Production payload encryption
+    APIs must not accept or honor caller-supplied DEK or IV overrides; DEK and
+    IV generation must remain internal to the encryption path. KEK wrapping
+    and rewrapping APIs must also generate fresh wrapping randomness internally
+    rather than accepting production caller-supplied nonce/IV/salt material.
   - [ ] Adopt and record the raw short-lived access-token wire grant and
     `SecretEnvelope` rehydration contract from ADR-024, including a JSON-only
     wire DTO, a private in-memory secret carrier, `expiresAt: Date`, and
@@ -482,7 +490,13 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Implement the complete `readSecret -> decrypt -> provider refresh ->
     encrypt -> compareAndSwapSecret -> audit -> short-lived lease` lifecycle,
     including account mismatch, access loss, generation fencing, and complete
-    failure mapping.
+    failure mapping. Every refresh/rotation payload encryption must generate
+    a fresh 32-byte CSPRNG DEK and fresh 12-byte CSPRNG `payloadIv` via
+    `crypto.randomBytes`; connect-time and service-credential-upsert envelope
+    encryption paths must apply the same uniqueness contract. Production
+    `TokenBrokerEngine` APIs must reject or omit caller-supplied payload DEK
+    and IV overrides, and must never reuse a DEK or payload IV for consecutive
+    refresh, rotation, connect, or upsert operations.
   - [ ] Transition persisted connection status to `reconnect_required` for
     `invalid_grant`/401 refresh failure and `insufficient_permission` for
     403/missing-scope failure; emit redacted audit evidence before returning
@@ -561,6 +575,16 @@ The 126-item migration inventory is partitioned as follows:
     plaintext 32-byte DEK `Uint8Array` use, execute `dek.fill(0)` in a
     `finally` block after wrap, unwrap, rewrap, encrypt, or decrypt use
     (ADR-015), and add tests proving zeroization on success and failure.
+  - [ ] Require strict CSPRNG uniqueness across all envelope encryption and KEK
+    wrapping/rewrapping: every payload encryption for connect, refresh
+    rotation, and service credential upsert must generate a fresh 32-byte DEK
+    and fresh 12-byte `payloadIv` with `crypto.randomBytes`, and production
+    APIs must prohibit caller-supplied DEK or IV overrides. `LocalNodeCryptoKeyProvider`
+    `wrapKey` and `rewrapKey` must generate a fresh CSPRNG salt and fresh
+    12-byte CSPRNG IV on every invocation, use them only once, and expose no
+    production override for salt or IV. Add Phase P4 tests proving consecutive
+    payload encryptions never reuse DEKs or IVs and consecutive `wrapKey`/
+    `rewrapKey` operations never reuse salts or IVs.
   - [ ] Fix credential rewrap to construct `context` for the complete fixed tuple
     by calling the shared `encodeCanonicalEnvelopeAad(context)` specification,
     not adapter-local field assembly, tenant-only AAD, or partial `KeyContext`
