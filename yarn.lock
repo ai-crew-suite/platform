@@ -65,6 +65,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/capability-adapter@workspace:packages/capability-adapter"
   dependencies:
+    "@ai-crew-suite/token-broker-client": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
     "@types/express": "npm:^4.17.25"
     express: "npm:^4.22.3"
@@ -196,6 +197,7 @@ __metadata:
     "@ai-crew-suite/reasoning-core": "workspace:*"
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
+    "@ai-crew-suite/token-broker-client": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
     "@opentelemetry/api": "npm:^1.10.0"
     "@opentelemetry/core": "npm:^3.1.2"
@@ -267,6 +269,7 @@ __metadata:
     "@ai-crew-suite/memory-manager": "workspace:*"
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
+    "@ai-crew-suite/token-broker-client": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
     "@backstage/backend-plugin-api": "backstage:^"
     "@backstage/config": "backstage:^"
@@ -349,7 +352,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@ai-crew-suite/token-broker-client@workspace:packages/token-broker-client":
+"@ai-crew-suite/token-broker-client@workspace:*, @ai-crew-suite/token-broker-client@workspace:packages/token-broker-client":
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/token-broker-client@workspace:packages/token-broker-client"
   dependencies:

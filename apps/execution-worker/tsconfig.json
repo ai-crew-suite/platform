@@ -9,6 +9,7 @@
     { "path": "../../packages/workflow-core" },
     { "path": "../../packages/reasoning-core" },
     { "path": "../../packages/temporal-adapter" },
+    { "path": "../../packages/token-broker-client" },
     { "path": "../../packages/model-adapter" },
     { "path": "../../packages/capability-adapter" },
     { "path": "../../packages/memory-manager" },

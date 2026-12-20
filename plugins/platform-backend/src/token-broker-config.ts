@@ -1,0 +1,247 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import type { Config } from '@backstage/config';
+import {
+  OAuth2AuthorizationBuilder,
+  type PublicOAuth2ProviderInstanceConfig,
+} from '@ai-crew-suite/token-broker-client';
+import type { CustodyMode } from '@ai-crew-suite/workflow-core';
+
+const CONFIG_PATH = 'aiCrewSuite.tokenBroker';
+const LOOKUP_SUFFIX = '/internal/v1/connections/lookup';
+// P1 legacy connectionLookupUrl configuration; remove after migration in P11.
+const KNOWN_KEYS = [
+  'mode',
+  'baseUrl',
+  'externalProvider',
+  'externalConsentUrl',
+  'providerInstances',
+  'connectionLookupUrl',
+  'internalServiceToken',
+];
+const PROVIDER_KEYS = [
+  'providerInstanceId',
+  'displayName',
+  'dialectId',
+  'clientId',
+  'authorizationUrl',
+  'issuer',
+  'redirectUri',
+  'defaultScopes',
+  'allowedScopes',
+  'pkceMethod',
+];
+
+/** Validated public token-broker client configuration used at plugin startup. */
+export interface TokenBrokerClientRuntimeConfig {
+  readonly mode: CustodyMode;
+  readonly baseUrl?: string;
+  readonly internalServiceToken?: string;
+  readonly externalProvider?: string;
+  readonly externalConsentUrl?: string;
+  readonly providerInstances: readonly PublicOAuth2ProviderInstanceConfig[];
+}
+
+function invalid(message: string): Error {
+  return new Error(`Invalid ${CONFIG_PATH}: ${message}`);
+}
+
+function requireNoUnknownKeys(config: Config, allowed: readonly string[]): void {
+  const unknown = config.keys().filter(key => !allowed.includes(key));
+  if (unknown.length > 0) {
+    throw invalid(`unknown key ${unknown[0]}`);
+  }
+}
+
+function canonicalOrigin(input: string, allowRootOnly: boolean): string {
+  if (input.trim() !== input || input.includes('@')) {
+    throw invalid('URL is not canonical');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(input);
+  } catch {
+    throw invalid('URL must be absolute');
+  }
+  const loopback = parsed.hostname === 'localhost' ||
+    parsed.hostname === '127.0.0.1' ||
+    parsed.hostname === '[::1]';
+  if (
+    (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0 ||
+    (parsed.protocol === 'http:' && !loopback)
+  ) {
+    throw invalid('URL policy is invalid');
+  }
+  if (allowRootOnly) {
+    if (
+      parsed.pathname !== '/' ||
+      (input !== parsed.origin && input !== `${parsed.origin}/`)
+    ) {
+      throw invalid('baseUrl must be a canonical origin');
+    }
+    return parsed.origin;
+  }
+  return parsed.toString();
+}
+
+function optionalNonBlank(
+  config: Config,
+  key: string,
+): string | undefined {
+  const value = config.getOptionalString(key);
+  if (value === undefined) return undefined;
+  if (value.trim().length === 0) throw invalid(`${key} must not be blank`);
+  return value;
+}
+
+function baseFromLookupUrl(input: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(input);
+  } catch {
+    throw invalid('connectionLookupUrl must be absolute');
+  }
+  if (parsed.pathname !== LOOKUP_SUFFIX) {
+    throw invalid(`connectionLookupUrl must end with ${LOOKUP_SUFFIX}`);
+  }
+  const base = parsed.origin;
+  canonicalOrigin(base, true);
+  const canonicalLookup = new URL(LOOKUP_SUFFIX, base).toString();
+  if (canonicalLookup !== input) {
+    throw invalid('connectionLookupUrl is not canonical');
+  }
+  return base;
+}
+
+function parseProvider(
+  config: Config,
+): PublicOAuth2ProviderInstanceConfig {
+  requireNoUnknownKeys(config, PROVIDER_KEYS);
+  const pkceMethod = config.getString('pkceMethod');
+  if (pkceMethod !== 'S256') {
+    throw invalid('providerInstances pkceMethod must be S256');
+  }
+  const provider = Object.freeze({
+    providerInstanceId: config.getString('providerInstanceId'),
+    displayName: config.getString('displayName'),
+    dialectId: config.getString('dialectId'),
+    clientId: config.getString('clientId'),
+    authorizationUrl: config.getString('authorizationUrl'),
+    issuer: config.getString('issuer'),
+    redirectUri: config.getString('redirectUri'),
+    defaultScopes: Object.freeze(config.getStringArray('defaultScopes')),
+    allowedScopes: Object.freeze(config.getStringArray('allowedScopes')),
+    pkceMethod,
+  });
+  const textFields: ReadonlyArray<readonly [string, string]> = [
+    [provider.providerInstanceId, 'providerInstanceId'],
+    [provider.displayName, 'displayName'],
+    [provider.dialectId, 'dialectId'],
+    [provider.clientId, 'clientId'],
+    [provider.authorizationUrl, 'authorizationUrl'],
+    [provider.issuer, 'issuer'],
+    [provider.redirectUri, 'redirectUri'],
+  ];
+  for (const [value, key] of textFields) {
+    if (value.trim().length === 0) {
+      throw invalid(`providerInstances ${key} must not be blank`);
+    }
+  }
+  canonicalOrigin(provider.authorizationUrl, false);
+  canonicalOrigin(provider.issuer, false);
+  canonicalOrigin(provider.redirectUri, false);
+  try {
+    new OAuth2AuthorizationBuilder(provider);
+  } catch {
+    throw invalid('providerInstances public OAuth configuration is invalid');
+  }
+  return provider;
+}
+
+/** Parses only the public and explicitly retained legacy token-broker keys. */
+export function parseTokenBrokerClientConfig(
+  config: Config,
+): TokenBrokerClientRuntimeConfig | undefined {
+  const section = config.getOptionalConfig(CONFIG_PATH);
+  if (!section) return undefined;
+  requireNoUnknownKeys(section, KNOWN_KEYS);
+  const baseUrlInput = optionalNonBlank(section, 'baseUrl');
+  const lookupUrl = optionalNonBlank(section, 'connectionLookupUrl');
+  const token = optionalNonBlank(section, 'internalServiceToken');
+  if (lookupUrl && !token) {
+    throw invalid(
+      'connectionLookupUrl and internalServiceToken must be configured together',
+    );
+  }
+  const lookupBase = lookupUrl ? baseFromLookupUrl(lookupUrl) : undefined;
+  const baseUrl = baseUrlInput
+    ? canonicalOrigin(baseUrlInput, true)
+    : lookupBase;
+  if (lookupBase && baseUrl && lookupBase !== baseUrl) {
+    throw invalid('baseUrl and connectionLookupUrl origins differ');
+  }
+  const rawMode = section.getOptionalString('mode');
+  const mode = rawMode ?? (
+    baseUrl && token
+      ? 'kms-envelope-custody'
+      : undefined
+  );
+  if (
+    mode !== 'kms-envelope-custody' &&
+    mode !== 'external-broker' &&
+    mode !== 'ephemeral-interactive'
+  ) {
+    throw invalid('mode is required unless complete legacy configuration exists');
+  }
+  const externalProvider = optionalNonBlank(section, 'externalProvider');
+  const externalConsentUrlInput =
+    optionalNonBlank(section, 'externalConsentUrl');
+  const externalConsentUrl = externalConsentUrlInput
+    ? canonicalOrigin(externalConsentUrlInput, false)
+    : undefined;
+  if (mode === 'kms-envelope-custody' && (!baseUrl || !token)) {
+    throw invalid(
+      'kms-envelope-custody requires baseUrl and internalServiceToken',
+    );
+  }
+  if (mode === 'external-broker' && !externalProvider) {
+    throw invalid('external-broker requires externalProvider');
+  }
+  if (mode === 'external-broker' && (baseUrl || token)) {
+    throw invalid('external-broker cannot mix local broker configuration');
+  }
+  const providerInstances = (
+    section.getOptionalConfigArray('providerInstances') ?? []
+  ).map(parseProvider);
+  if (
+    new Set(providerInstances.map(provider => provider.providerInstanceId)).size !==
+    providerInstances.length
+  ) {
+    throw invalid('providerInstances IDs must be unique');
+  }
+  return Object.freeze({
+    mode,
+    providerInstances: Object.freeze(providerInstances),
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(token === undefined ? {} : { internalServiceToken: token }),
+    ...(externalProvider === undefined ? {} : { externalProvider }),
+    ...(externalConsentUrl === undefined ? {} : { externalConsentUrl }),
+  });
+}

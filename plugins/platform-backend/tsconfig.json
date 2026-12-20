@@ -9,7 +9,8 @@
     { "path": "../../packages/workflow-core" },
     { "path": "../../packages/storage-postgres" },
     { "path": "../../packages/temporal-adapter" },
-    { "path": "../../packages/memory-manager" }
+    { "path": "../../packages/memory-manager" },
+    { "path": "../../packages/token-broker-client" }
   ],
   "include": ["src/**/*.ts"]
 }

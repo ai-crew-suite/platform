@@ -3,6 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "configSchema": "config.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -13,6 +14,7 @@
     "@ai-crew-suite/memory-manager": "workspace:*",
     "@ai-crew-suite/storage-postgres": "workspace:*",
     "@ai-crew-suite/temporal-adapter": "workspace:*",
+    "@ai-crew-suite/token-broker-client": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*",
     "@backstage/backend-plugin-api": "backstage:^",
     "@backstage/config": "backstage:^",

@@ -14,7 +14,16 @@
  * limitations under the License.
  */
 export { default } from './plugin.js';
-export { runtimeStoreExtensionPoint, auditLogSinkExtensionPoint } from './plugin.js';
+export {
+  runtimeStoreExtensionPoint,
+  auditLogSinkExtensionPoint,
+  tokenBrokerClientExtensionPoint,
+  type TokenBrokerClientExtensionPoint,
+} from './plugin.js';
+export {
+  parseTokenBrokerClientConfig,
+  type TokenBrokerClientRuntimeConfig,
+} from './token-broker-config.js';
 export * from './auth/ingress.js';
 export {
   CONTROL_PLANE_PERMISSIONS,

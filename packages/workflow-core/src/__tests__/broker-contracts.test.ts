@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import {
   consumeSecretEnvelope,
   createSecretEnvelope,
+  type CredentialLease,
   type CustodyMode,
   type SecretEnvelopeSecret,
   type TokenBrokerWireLease,
@@ -52,6 +53,17 @@ function secretCarrier(overrides: Partial<SecretEnvelopeSecret> = {}): SecretEnv
 }
 
 describe('token broker compatibility contracts', () => {
+  it('accepts the structured non-enumerating connection denial', () => {
+    const lease = {
+      status: 'denied',
+      reason: 'connection_unavailable',
+    } satisfies CredentialLease;
+    expect(lease).toEqual({
+      status: 'denied',
+      reason: 'connection_unavailable',
+    });
+  });
+
   it('keeps the wire lease as seven-key plain JSON', () => {
     expect(Object.getPrototypeOf(wireLease)).toBe(Object.prototype);
     expect(Object.keys(wireLease).sort()).toEqual([

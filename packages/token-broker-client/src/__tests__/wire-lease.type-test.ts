@@ -15,10 +15,10 @@
  */
 import {
   consumeSecretEnvelope,
-  createSecretEnvelope,
   type CredentialLease,
   type SecretEnvelope,
   type TokenBrokerWireLease,
+  rehydrateCredentialLease,
 } from '../index.js';
 
 declare const wireLease: TokenBrokerWireLease;
@@ -48,16 +48,13 @@ void fetchWithEnvelope(wireLease, envelopeRequest);
 // @ts-expect-error protocol runtime envelopes do not expose token carriers.
 void runtimeEnvelope.accessToken;
 
-const hydratedEnvelope = createSecretEnvelope(
-  'lease-client-p0',
-  'https://api.github.example',
-  new Date('2030-01-01T00:05:00.000Z'),
-);
-const hydratedLease = {
-  status: 'granted',
-  credential: hydratedEnvelope,
-  expiresAt: hydratedEnvelope.expiresAt,
-} satisfies CredentialLease;
+const hydratedLease = rehydrateCredentialLease(wireLease);
+declare function executeWithGateway(lease: CredentialLease): void;
+executeWithGateway(hydratedLease);
+if (hydratedLease.status !== 'granted') {
+  throw new Error('P1 rehydration must produce a granted lease');
+}
+void fetchWithEnvelope(hydratedLease.credential, envelopeRequest);
 
 void runtimeLease;
 void hydratedLease;

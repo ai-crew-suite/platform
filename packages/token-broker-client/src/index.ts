@@ -16,21 +16,60 @@
 export {
   consumeSecretEnvelope,
   createSecretEnvelope,
-  type ConnectionBindingPort,
   type ConnectionListResult,
-  type ConnectionManagementPort,
   type ConnectionSummary,
   type ConnectionUnavailableResult,
   type CredentialIntent,
   type CredentialLease,
-  type ExternalBrokerBundleV1,
-  type ExternalConsentPort,
-  type ExternalSecretResolver,
   type OAuthCallbackExchangeResult,
   type RevocationResult,
   type SecretEnvelope,
   type SecretEnvelopeSecret,
   type SecretEnvelopeSecretProjection,
   type TokenBroker,
-  type TokenBrokerWireLease,
 } from '@ai-crew-suite/workflow-core';
+export {
+  ConnectionBindingClient,
+} from './connection-binding-client.js';
+export {
+  ConnectionManagementClient,
+} from './connection-management-client.js';
+export type {
+  ConnectionBindingPort,
+  ConnectionManagementPort,
+  ExternalBrokerBundleV1,
+  ExternalConsentPort,
+  ExternalSecretResolver,
+  PublicOAuth2ProviderInstanceConfig,
+  TokenBrokerWireLease,
+} from './contracts.js';
+export {
+  HttpTokenBrokerClient,
+  type TokenBrokerClientConfig,
+} from './http-token-broker-client.js';
+export {
+  rehydrateCredentialLease,
+} from './lease-rehydration.js';
+export {
+  OAuthCallbackExchangeClient,
+  type OAuthCallbackExchangeRequest,
+} from './oauth-callback-exchange-client.js';
+export {
+  validateOAuthCallbackParameters,
+  type OAuthCallbackParameters,
+} from './oauth-callback-validation.js';
+export {
+  OAuth2AuthorizationBuilder,
+  assertOAuthRedirectUriMatch,
+} from './oauth2-authorization-builder.js';
+export {
+  HardenedHttpClient,
+  type HardenedHttpClientConfig,
+  type HardenedJsonRequest,
+  type HardenedJsonResponse,
+  type TokenBrokerP1Route,
+} from './outbound-http.js';
+export {
+  TokenBrokerClientError,
+  type TokenBrokerClientErrorCode,
+} from './errors.js';

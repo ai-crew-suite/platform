@@ -5,6 +5,9 @@
     "rootDir": "src",
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
-  "references": [{ "path": "../workflow-core" }],
+  "references": [
+    { "path": "../workflow-core" },
+    { "path": "../token-broker-client" }
+  ],
   "include": ["src/**/*.ts"]
 }

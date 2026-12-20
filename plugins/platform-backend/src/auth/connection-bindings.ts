@@ -19,9 +19,14 @@ import type {
   ConnectionStatus,
   PrincipalRef,
   RunIdentity,
-  StandingMode,
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
+import type {
+  ConnectionBindingPort,
+} from '@ai-crew-suite/token-broker-client';
+import {
+  TokenBrokerClientError,
+} from '@ai-crew-suite/token-broker-client';
 import { standingKind } from '@ai-crew-suite/workflow-core';
 
 /** Authoritative, non-secret connection lookup used at run admission. */
@@ -49,28 +54,12 @@ export class ConnectionBindingResolutionError extends Error {
   }
 }
 
-/** Broker HTTP client configuration for the safe connection metadata projection. */
-export interface TokenBrokerConnectionLookupOptions {
-  readonly url: string;
-  readonly internalServiceToken: string;
-  readonly fetchImpl?: typeof fetch;
-}
-
 const RECONNECTABLE_STATUSES = new Set<ConnectionStatus>([
   'connected',
   'insufficient_permission',
   'expired',
   'reconnect_required',
 ]);
-
-function isPrincipalRef(value: unknown): value is PrincipalRef {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const principal = value as Record<string, unknown>;
-  return (principal['kind'] === 'user' &&
-      typeof principal['entityRef'] === 'string') ||
-    (principal['kind'] === 'service' &&
-      typeof principal['servicePrincipalId'] === 'string');
-}
 
 function samePrincipal(left: PrincipalRef, right: PrincipalRef): boolean {
   return left.kind === right.kind && (left.kind === 'user'
@@ -79,81 +68,41 @@ function samePrincipal(left: PrincipalRef, right: PrincipalRef): boolean {
       left.servicePrincipalId === right.servicePrincipalId);
 }
 
-function isConnectionStatus(value: unknown): value is ConnectionStatus {
-  return value === 'connected' ||
-    value === 'insufficient_permission' ||
-    value === 'expired' ||
-    value === 'revoked' ||
-    value === 'reconnect_required';
-}
-
-function isConnectionMetadata(value: unknown): value is ConnectionBindingMetadata {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  return typeof record['connectionId'] === 'string' &&
-    typeof record['tenantRef'] === 'string' &&
-    isPrincipalRef(record['principal']) &&
-    typeof record['providerInstanceId'] === 'string' &&
-    isConnectionStatus(record['status']);
-}
-
-/** Creates the control-plane client for Token Broker's principal-scoped lookup API. */
+/** Adapts the P1 singular binding transport into the run-admission lookup port. */
 export function createTokenBrokerConnectionLookup(
-  options: TokenBrokerConnectionLookupOptions,
+  client: ConnectionBindingPort,
 ): ConnectionLookupPort {
-  let endpoint: URL;
-  try {
-    endpoint = new URL(options.url);
-  } catch {
-    throw new TypeError('Token Broker connection lookup URL must be absolute');
-  }
-  if (
-    (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') ||
-    endpoint.username ||
-    endpoint.password ||
-    endpoint.search ||
-    endpoint.hash ||
-    !options.internalServiceToken.trim()
-  ) {
-    throw new TypeError('Token Broker connection lookup configuration is invalid');
-  }
-  const fetchImpl = options.fetchImpl ?? fetch;
   return {
     async listForPrincipal(input) {
-      const response = await fetchImpl(endpoint, {
-        method: 'POST',
-        redirect: 'error',
-        headers: {
-          authorization: `Bearer ${options.internalServiceToken}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
+      if (!input.connectionIds || input.connectionIds.length === 0) {
+        throw new ConnectionBindingResolutionError(
+          404,
+          'CONNECTION_NOT_FOUND',
+        );
+      }
+      try {
+        const result = await client.lookupConnection({
           tenantRef: input.tenantRef,
           principal: input.principal,
-          ...(input.connectionIds ? { connectionIds: input.connectionIds } : {}),
-        }),
-      });
-      if (response.status === 404) {
-        throw new ConnectionBindingResolutionError(404, 'CONNECTION_NOT_FOUND');
-      }
-      if (!response.ok) {
+          connectionIds: input.connectionIds,
+        }, new AbortController().signal);
+        if (result.status === 'denied') {
+          throw new ConnectionBindingResolutionError(
+            404,
+            'CONNECTION_NOT_FOUND',
+          );
+        }
+        return [result];
+      } catch (error) {
+        if (error instanceof ConnectionBindingResolutionError) throw error;
+        if (error instanceof TokenBrokerClientError) {
+          throw new ConnectionBindingResolutionError(
+            503,
+            'CONNECTION_LOOKUP_UNAVAILABLE',
+          );
+        }
         throw new ConnectionBindingResolutionError(503, 'CONNECTION_LOOKUP_UNAVAILABLE');
       }
-      let payload: unknown;
-      try {
-        payload = await response.json();
-      } catch {
-        throw new ConnectionBindingResolutionError(503, 'CONNECTION_LOOKUP_UNAVAILABLE');
-      }
-      if (
-        !payload ||
-        typeof payload !== 'object' ||
-        !Array.isArray((payload as Record<string, unknown>)['connections']) ||
-        !(payload as { connections: unknown[] }).connections.every(isConnectionMetadata)
-      ) {
-        throw new ConnectionBindingResolutionError(503, 'CONNECTION_LOOKUP_UNAVAILABLE');
-      }
-      return (payload as { connections: ConnectionBindingMetadata[] }).connections;
     },
   };
 }
@@ -250,8 +199,8 @@ export async function resolveRunConnectionBindings(input: {
     connectionId: connection.connectionId,
     providerInstanceId: connection.providerInstanceId,
     standing: input.principal.kind === 'user'
-      ? 'user' as StandingMode
-      : 'service' as StandingMode,
+      ? 'user'
+      : 'service',
   }));
   return Object.freeze({
     ...input.identity,

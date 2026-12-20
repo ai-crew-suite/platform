@@ -15,6 +15,7 @@
     "@ai-crew-suite/reasoning-core": "workspace:*",
     "@ai-crew-suite/storage-postgres": "workspace:*",
     "@ai-crew-suite/temporal-adapter": "workspace:*",
+    "@ai-crew-suite/token-broker-client": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/core": "^3.1.2",

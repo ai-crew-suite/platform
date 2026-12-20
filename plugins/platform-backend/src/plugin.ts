@@ -29,6 +29,7 @@ import {
 import type {
   AuditLogSink,
   CapabilityDescriptor,
+  PrincipalRef,
   StandingMode,
   RunStore,
   RevisionCatalogStore,
@@ -37,6 +38,12 @@ import type {
   TenantResolver,
   VerifiedCaller,
 } from '@ai-crew-suite/workflow-core';
+import {
+  ConnectionBindingClient,
+  ConnectionManagementClient,
+  HttpTokenBrokerClient,
+  type ExternalBrokerBundleV1,
+} from '@ai-crew-suite/token-broker-client';
 import {
   PostgresApprovalStore,
   PostgresAuditLogSink,
@@ -64,6 +71,7 @@ import {
   validateInternalServiceToken,
 } from './auth/ingress.js';
 import { createTokenBrokerConnectionLookup } from './auth/connection-bindings.js';
+import { parseTokenBrokerClientConfig } from './token-broker-config.js';
 import { createPublicRouter } from './routes/public-routes.js';
 import { createInternalRouter } from './routes/internal-routes.js';
 import type { ControlPlanePermission } from './permissions.js';
@@ -93,6 +101,57 @@ export const auditLogSinkExtensionPoint =
     id: 'ai-crew-suite.audit-log-sink',
   });
 
+/** Version-one extension used by one registered external broker bundle. */
+export interface TokenBrokerClientExtensionPoint {
+  readonly setClient: (bundle: ExternalBrokerBundleV1) => void;
+}
+
+/** Registers the external token broker client extension point. */
+export const tokenBrokerClientExtensionPoint =
+  createExtensionPoint<TokenBrokerClientExtensionPoint>({
+    id: 'ai-crew-suite.token-broker-client',
+  });
+
+function validBundle(value: ExternalBrokerBundleV1): boolean {
+  const keys = Reflect.ownKeys(value);
+  if (
+    keys.some(key => typeof key !== 'string') ||
+    keys.some(key =>
+      ![
+        'protocolVersion',
+        'acquire',
+        'binding',
+        'management',
+        'consent',
+      ].includes(String(key))
+    ) ||
+    value.protocolVersion !== 1 ||
+    typeof value.acquire?.acquire !== 'function' ||
+    typeof value.acquire?.resolve !== 'function' ||
+    (
+      value.binding !== undefined &&
+      (
+        typeof value.binding.lookupConnection !== 'function' ||
+        typeof value.binding.verifyReauth !== 'function'
+      )
+    ) ||
+    (
+      value.management !== undefined &&
+      (
+        typeof value.management.listConnections !== 'function' ||
+        typeof value.management.revokeConnection !== 'function'
+      )
+    ) ||
+    (
+      value.consent !== undefined &&
+      typeof value.consent.createAuthorizationUrl !== 'function'
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** Creates a resolver that fails closed when no host tenant mapping exists. */
 export function createConfiguredTenantResolver(
   tenantId: string,
@@ -109,6 +168,18 @@ export function createConfiguredTenantResolver(
 export default createBackendPlugin({
   pluginId: 'ai-crew-suite',
   register(env) {
+    let externalBundle: ExternalBrokerBundleV1 | undefined;
+    env.registerExtensionPoint(tokenBrokerClientExtensionPoint, {
+      setClient(bundle) {
+        if (externalBundle) {
+          throw new Error('Token broker client extension accepts one bundle only');
+        }
+        if (!validBundle(bundle)) {
+          throw new Error('Token broker client extension protocol mismatch');
+        }
+        externalBundle = bundle;
+      },
+    });
     env.registerInit({
       deps: {
         httpRouter: coreServices.httpRouter,
@@ -212,22 +283,40 @@ export default createBackendPlugin({
         await controlPlaneStore.probe();
         const temporal = await TemporalRunGateway.create(validated, runStore);
         lifecycle.addShutdownHook(async () => temporal.close());
-        const brokerLookupUrl = config.getOptionalString(
-          'aiCrewSuite.tokenBroker.connectionLookupUrl',
-        );
-        const brokerServiceToken = config.getOptionalString(
-          'aiCrewSuite.tokenBroker.internalServiceToken',
-        );
-        if (Boolean(brokerLookupUrl) !== Boolean(brokerServiceToken)) {
+        const brokerRuntime = parseTokenBrokerClientConfig(config);
+        let selectedBundle: ExternalBrokerBundleV1 | undefined;
+        if (brokerRuntime?.mode === 'kms-envelope-custody') {
+          if (externalBundle) {
+            throw new Error(
+              'External token broker bundle cannot mix with local custody mode',
+            );
+          }
+          const clientConfig = {
+            baseUrl: brokerRuntime.baseUrl ?? '',
+            internalServiceToken: brokerRuntime.internalServiceToken ?? '',
+            allowInsecureHttpInDev: true,
+          };
+          const acquire = new HttpTokenBrokerClient(clientConfig);
+          selectedBundle = {
+            protocolVersion: 1,
+            acquire,
+            binding: new ConnectionBindingClient(clientConfig),
+            management: new ConnectionManagementClient(clientConfig),
+          };
+        } else if (brokerRuntime?.mode === 'external-broker') {
+          if (!externalBundle) {
+            throw new Error(
+              'External token broker mode requires a registered client bundle',
+            );
+          }
+          selectedBundle = externalBundle;
+        } else if (externalBundle) {
           throw new Error(
-            'Token Broker connection lookup URL and service token must be configured together',
+            'External token broker bundle requires external-broker configuration',
           );
         }
-        const connectionLookup = brokerLookupUrl && brokerServiceToken
-          ? createTokenBrokerConnectionLookup({
-            url: brokerLookupUrl,
-            internalServiceToken: brokerServiceToken,
-          })
+        const connectionLookup = selectedBundle?.binding
+          ? createTokenBrokerConnectionLookup(selectedBundle.binding)
           : undefined;
         const capabilityDescriptors: Array<{
           readonly capabilityId: string;
@@ -296,7 +385,7 @@ export default createBackendPlugin({
           try {
             credentials = await httpAuth.credentials(req, {
               allow: ['user', 'service'],
-            } as never);
+            });
           } catch (error) {
             const ingressFailure = classifyHttpAuthFailure(error);
             throw new PlatformError(
@@ -368,28 +457,40 @@ export default createBackendPlugin({
             try {
               credentials = await httpAuth.credentials(req, {
                 allow: ['user', 'service'],
-              } as never);
+              });
             } catch (error) {
               throw classifyHttpAuthFailure(error);
             }
-            const principal = 'principal' in credentials
-              ? credentials.principal as {
-                readonly type?: string;
-                readonly userEntityRef?: string;
-                readonly subject?: string;
-              }
+            const principalValue = 'principal' in credentials
+              ? credentials.principal
+              : undefined;
+            const principal = typeof principalValue === 'object' &&
+              principalValue !== null
+              ? principalValue
+              : undefined;
+            const principalType = principal && 'type' in principal &&
+              typeof principal.type === 'string'
+              ? principal.type
+              : undefined;
+            const userEntityRef = principal && 'userEntityRef' in principal &&
+              typeof principal.userEntityRef === 'string'
+              ? principal.userEntityRef
+              : undefined;
+            const subject = principal && 'subject' in principal &&
+              typeof principal.subject === 'string'
+              ? principal.subject
               : undefined;
             return resolveIngress(
               {
-                principal: principal?.userEntityRef
-                  ? { type: 'user', userEntityRef: principal.userEntityRef }
+                principal: userEntityRef
+                  ? { type: 'user', userEntityRef }
                   : undefined,
                 token: 'token' in credentials ? String(credentials.token) : undefined,
               },
               tenantResolver,
               {
-                ...(principal?.type === 'service' && principal.subject
-                  ? { servicePrincipalId: principal.subject }
+                ...(principalType === 'service' && subject
+                  ? { servicePrincipalId: subject }
                   : {}),
               },
             );
@@ -399,10 +500,10 @@ export default createBackendPlugin({
             return verifyHmacWebhook(req, binding);
           },
           auditAction: async (ingress, eventType, payload) => {
-            const actor = ingress.principalRef.kind === 'user'
-              ? { kind: 'user' as const, entityRef: ingress.principalRef.entityRef }
+            const actor: PrincipalRef = ingress.principalRef.kind === 'user'
+              ? { kind: 'user', entityRef: ingress.principalRef.entityRef }
               : {
-                  kind: 'service' as const,
+                  kind: 'service',
                   servicePrincipalId: ingress.principalRef.servicePrincipalId,
                 };
             await auditSink.append(createAuditLogEntry({
@@ -463,7 +564,7 @@ export default createBackendPlugin({
           authorizeReauth: async (input, req) => {
             const credentials = await httpAuth.credentials(req, {
               allow: ['service'],
-            } as never);
+            });
             const [decision] = await permissions.authorize(
               [{
                 permission: {

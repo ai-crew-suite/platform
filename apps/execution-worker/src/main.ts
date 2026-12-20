@@ -43,6 +43,7 @@ import {
 import type {
   AgentContext,
   AgentContextPorts,
+  AgentStreamEventType,
   DefinitionManifest,
   EmbeddingProvider,
   JsonObject,
@@ -54,6 +55,7 @@ import type {
   RunStore,
   ReconcileGoalIterationInput,
   GoalContract,
+  JsonSchema,
   GoalReconciliationSpec,
   SlashPromptDeclaration,
   StreamingStepDeclaration,
@@ -61,7 +63,6 @@ import type {
 } from '@ai-crew-suite/workflow-core';
 import { buildAgentSystemPrompt } from '@ai-crew-suite/reasoning-core';
 import type {
-  AgentPromptMode,
   PromptSection,
 } from '@ai-crew-suite/reasoning-core';
 import type {
@@ -81,6 +82,10 @@ import type {
   RunSourceProvenanceRecord,
   RunSourceStage,
 } from '@ai-crew-suite/storage-postgres';
+import type {
+  ExternalBrokerBundleV1,
+  TokenBroker,
+} from '@ai-crew-suite/token-broker-client';
 import {
   validateTemporalConnectionConfig,
   toNativeConnectionOptions,
@@ -258,6 +263,7 @@ export interface ReauthVerificationService {
 export interface WorkerRuntimePorts {
   readonly inferenceReadiness?: InferenceReadinessProbe;
   readonly reauthVerification?: ReauthVerificationService;
+  readonly tokenBroker?: TokenBroker | ExternalBrokerBundleV1;
   readonly runStore?: RunStore;
   readonly agentContext?: Partial<AgentContextPorts>;
   readonly promptProvenanceObserver?: (
@@ -286,6 +292,71 @@ export interface WorkerRuntimePorts {
     ) => PgVectorScope;
     readonly artifactSink?: Pick<PostgresArtifactSink, 'put' | 'publish'>;
   };
+}
+
+function isExternalBrokerBundle(
+  value: TokenBroker | ExternalBrokerBundleV1,
+): value is ExternalBrokerBundleV1 {
+  return 'protocolVersion' in value;
+}
+
+/** Validates a worker token broker composition value before any worker startup. */
+export function validateWorkerTokenBroker(
+  value: TokenBroker | ExternalBrokerBundleV1 | undefined,
+): void {
+  if (value === undefined) return;
+  if (!isExternalBrokerBundle(value)) {
+    if (typeof value.acquire !== 'function') {
+      throw new TypeError('TOKEN_BROKER_ACQUIRE_UNAVAILABLE');
+    }
+    return;
+  }
+  if (
+    value.protocolVersion !== 1 ||
+    typeof value.acquire?.acquire !== 'function' ||
+    typeof value.acquire?.resolve !== 'function' ||
+    (
+      value.binding !== undefined &&
+      (
+        typeof value.binding.lookupConnection !== 'function' ||
+        typeof value.binding.verifyReauth !== 'function'
+      )
+    )
+  ) {
+    throw new TypeError('TOKEN_BROKER_PROTOCOL_MISMATCH');
+  }
+}
+
+/** Resolves the optional bundle binding for reauth composition. */
+export function resolveWorkerBrokerBinding(
+  value: TokenBroker | ExternalBrokerBundleV1 | undefined,
+) {
+  validateWorkerTokenBroker(value);
+  if (value === undefined || !isExternalBrokerBundle(value)) {
+    return undefined;
+  }
+  if (value.binding === undefined) {
+    throw new TypeError('TOKEN_BROKER_BINDING_UNAVAILABLE');
+  }
+  return value.binding;
+}
+
+/** Merges the lazy factory broker option with explicitly supplied runtime ports. */
+export function mergeWorkerRuntimePorts(
+  factoryTokenBroker: TokenBroker | ExternalBrokerBundleV1 | undefined,
+  ports: WorkerRuntimePorts,
+): WorkerRuntimePorts {
+  if (factoryTokenBroker !== undefined && ports.tokenBroker !== undefined) {
+    throw new TypeError('TOKEN_BROKER_COMPOSITION_CONFLICT');
+  }
+  const tokenBroker = factoryTokenBroker ?? ports.tokenBroker;
+  validateWorkerTokenBroker(tokenBroker);
+  return tokenBroker === undefined
+    ? ports
+    : {
+        ...ports,
+        tokenBroker,
+      };
 }
 
 const DEFAULT_PROMPT_CONTEXT_MAX_CHARS = 16_000;
@@ -373,7 +444,10 @@ export function resolvePromptContextSources(
             omitted = true;
             return '';
           }
-          value = (value as Readonly<Record<string, unknown>>)[segment];
+          if (!isUnknownRecord(value)) {
+            throw new TypeError(`PROMPT_CONTEXT_PLACEHOLDER_MISSING:${path}`);
+          }
+          value = value[segment];
         }
         if (typeof value !== 'string' || value.trim().length === 0) {
           throw new TypeError(`PROMPT_CONTEXT_PLACEHOLDER_NON_STRING:${path}`);
@@ -464,10 +538,11 @@ export function validateWorkerRuntimeConfig(
   if (!config.revisionRegisterUrl?.trim() || !config.internalServiceToken?.trim()) {
     throw new TypeError('revision registration URL and service token are required');
   }
-  for (const [name, endpoint] of [
+  const endpointPairs: ReadonlyArray<readonly [string, string]> = [
     ['tokenBrokerVerificationUrl', config.tokenBrokerVerificationUrl],
     ['authorizationEvaluateUrl', config.authorizationEvaluateUrl],
-  ] as const) {
+  ];
+  for (const [name, endpoint] of endpointPairs) {
     let parsed: URL;
     try {
       parsed = new URL(endpoint);
@@ -818,10 +893,13 @@ export function createWorkerActivities(
   return Object.freeze({
     executeStepActivity: createStepActivity(
       fixture.manifest.handlersDigest,
-      fixture.handlers.stepHandlers as unknown as Record<
-        string,
-        (input: unknown, secondary?: unknown) => unknown | Promise<unknown>
-      >,
+      Object.fromEntries(
+        Object.entries(fixture.handlers.stepHandlers).map(([name, handler]) => [
+          name,
+          (...args: readonly unknown[]) =>
+            Reflect.apply(handler, undefined, args),
+        ]),
+      ),
       {
         executionHooks: fixture.handlers.executionHooks,
         provenanceSink: provenance =>
@@ -838,10 +916,13 @@ export function createWorkerActivities(
     ),
     evaluateChoiceActivity: createChoiceActivity(
       fixture.manifest.handlersDigest,
-      fixture.handlers.branchHandlers as unknown as Record<
-        string,
-        (state: unknown) => boolean | Promise<boolean>
-      >,
+      Object.fromEntries(
+        Object.entries(fixture.handlers.branchHandlers).map(([name, handler]) => [
+          name,
+          (...args: readonly unknown[]) =>
+            Reflect.apply(handler, undefined, args),
+        ]),
+      ),
     ),
     migrateStateActivity: createMigrationActivity(
       fixture.manifest.handlersDigest,
@@ -967,7 +1048,7 @@ async function invokeReasoningStep(
       context: [],
       toolDescriptions: [],
     },
-    mode: mode as AgentPromptMode,
+    mode,
     mandatoryIdentity: stringOrDefault(
       reasoning,
       'mandatoryIdentity',
@@ -995,14 +1076,20 @@ async function invokeReasoningStep(
       nextId: () => `${input.operationRef.replace(/[^A-Za-z0-9_-]/g, '-')}-${boundarySequence++}`,
     },
   });
+  if (!isJsonValue(args)) {
+    throw new TypeError('REASONING_STATE_INVALID');
+  }
+  if (!isJsonValue(rendered.messages)) {
+    throw new TypeError('REASONING_MESSAGES_INVALID');
+  }
   return context.model.invoke({
     ...reasoning,
-    state: args as JsonValue,
+    state: args,
     systemPrompt: rendered.cachePrefix,
     prompt: rendered.volatileSuffix,
     cachePrefix: rendered.cachePrefix,
     volatileSuffix: rendered.volatileSuffix,
-    messages: rendered.messages as unknown as JsonValue,
+    messages: rendered.messages,
   });
 }
 
@@ -1077,7 +1164,14 @@ function stringMap(
   ) {
     throw new TypeError('REASONING_TEMPLATE_VALUES_INVALID');
   }
-  return Object.freeze({ ...value } as Readonly<Record<string, string>>);
+  const result: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry !== 'string') {
+      throw new TypeError('REASONING_TEMPLATE_VALUES_INVALID');
+    }
+    result[key] = entry;
+  }
+  return Object.freeze(result);
 }
 
 function stringArray(value: JsonValue | undefined): readonly string[] {
@@ -1085,7 +1179,14 @@ function stringArray(value: JsonValue | undefined): readonly string[] {
   if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
     throw new TypeError('REASONING_RECOVERY_PATHS_INVALID');
   }
-  return Object.freeze([...value] as string[]);
+  const result: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') {
+      throw new TypeError('REASONING_RECOVERY_PATHS_INVALID');
+    }
+    result.push(entry);
+  }
+  return Object.freeze(result);
 }
 
 /** Inspects bounded inline bytes or delegates exact published-artifact ranges. */
@@ -1389,21 +1490,28 @@ function executeGoalWorkerStep(
     throw new TypeError('GOAL_REVISION_REQUIRED');
   }
   const compiled = compileGoalRevision({
-    contract: contract as unknown as GoalContract,
+    contract: requireGoalContract(contract),
     repairEntry,
     approval: {
       goalId: String(projection?.['goalId'] ?? ''),
       revision,
       contractDigest,
-      canonicalContract: contract as unknown as GoalContract,
+      canonicalContract: requireGoalContract(contract),
     },
   } satisfies GoalReconciliationSpec);
-  const result = reconcileGoalIteration({
+  const reconciliationInput = {
     ...payload,
     revision: compiled,
-  } as unknown as ReconcileGoalIterationInput);
+  };
+  if (!isReconcileGoalIterationInput(reconciliationInput)) {
+    throw new TypeError('GOAL_RECONCILIATION_INPUT_INVALID');
+  }
+  const result = reconcileGoalIteration(reconciliationInput);
   return Object.freeze({
-    [input.nodeId]: result.state as unknown as JsonValue,
+    [input.nodeId]: jsonValueOrThrow(
+      result.state,
+      'GOAL_RECONCILIATION_RESULT_INVALID',
+    ),
   });
 }
 
@@ -1414,17 +1522,18 @@ function bindWorkerHelpers(
   let enhanced: AgentContext & { readonly helpers: Readonly<Record<string, unknown>> };
   const helpers = Object.fromEntries(Object.entries(rawHelpers).map(([name, raw]) => [
     name,
-    (...args: readonly unknown[]) =>
-      (raw as (context: AgentContext, ...values: readonly unknown[]) => unknown)(
-        enhanced,
-        ...args,
-      ),
+    (...args: readonly unknown[]) => Reflect.apply(
+      raw,
+      undefined,
+      [enhanced, ...args],
+    ),
   ]));
-  enhanced = Object.freeze({
+  const withHelpers = Object.freeze({
     ...context,
     helpers: Object.freeze(helpers),
-  }) as AgentContext & { readonly helpers: Readonly<Record<string, unknown>> };
-  return enhanced;
+  });
+  enhanced = withHelpers;
+  return withHelpers;
 }
 
 async function executeStreamingWorkerStep(
@@ -1440,7 +1549,9 @@ async function executeStreamingWorkerStep(
   if (serialized === null || typeof serialized !== 'object' || Array.isArray(serialized)) {
     throw new TypeError('STREAMING_DECLARATION_REQUIRED');
   }
-  const declaration = deserializeStreamingDeclaration(serialized as JsonObject);
+  const declaration = deserializeStreamingDeclaration(
+    asJsonObject(serialized),
+  );
   if (input.handlersDigest !== fixture.manifest.handlersDigest) {
     throw new TypeError('REVISION_UNAVAILABLE');
   }
@@ -1448,14 +1559,16 @@ async function executeStreamingWorkerStep(
   const signal = ports.streaming?.signal ?? cancellationSignal();
   const execution = await executeStreamingStep(
     args,
-    (state, stream) =>
-      handler(state, context, stream) as unknown,
+    (state, stream) => handler(state, context, stream),
     {
       attempt,
       stepId: input.nodeId,
       declaration,
       signal,
-      redact: delta => redaction.redact(delta).value as JsonValue,
+      redact: delta => jsonValueOrThrow(
+        redaction.redact(delta).value,
+        'STREAMING_DELTA_INVALID',
+      ),
       validateFinal: result => {
         const merged = validateAndMergeStateDelta(
           args,
@@ -1517,7 +1630,7 @@ async function appendWorkerStreamingEvent(
   if (input.runId === undefined) return;
   const { seq: _seq, ...appendable } = event;
   await ports.runStore!.appendNextEvent!(
-    appendable as unknown as Omit<RunEventEnvelope, 'seq'>,
+    requireRunEventWithoutSeq(appendable),
   );
 }
 
@@ -1680,7 +1793,7 @@ function deserializeStreamingDeclaration(
   return Object.freeze({
     delivery,
     partialOnFailure,
-    finalResultSchema: finalResultSchema as StreamingStepDeclaration['finalResultSchema'],
+    finalResultSchema: requireJsonSchema(finalResultSchema),
     handlerRef,
     attempt: Number(attempt),
     seq: Number(seq),
@@ -1729,7 +1842,7 @@ function filterVectorResults(
   ]);
   return results.filter(result => Object.entries(filter).every(([key, expected]) => {
     if (!supported.has(key)) throw new TypeError(`VECTOR_FILTER_FIELD_UNSUPPORTED:${key}`);
-    const actual = result[key as keyof typeof result];
+    const actual = vectorFilterField(result, key);
     return actual === expected;
   }));
 }
@@ -1776,10 +1889,199 @@ function parseVectorChunkValue(
 }
 
 function asJsonObject(value: unknown): JsonObject {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isJsonObjectValue(value)) {
     throw new TypeError('Expected JSON object');
   }
-  return value as JsonObject;
+  return jsonObjectCopy(value);
+}
+
+function isUnknownRecord(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value);
+}
+
+function isJsonValue(value: unknown, seen = new Set<unknown>()): value is JsonValue {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  ) {
+    return true;
+  }
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    seen.has(value)
+  ) {
+    return false;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.every(entry => isJsonValue(entry, seen));
+  }
+  if (
+    Reflect.ownKeys(value).some(key => typeof key !== 'string') ||
+    !isUnknownRecord(value)
+  ) {
+    return false;
+  }
+  return Object.values(value).every(entry => isJsonValue(entry, seen));
+}
+
+function isJsonObjectValue(value: unknown): value is JsonObject {
+  return isUnknownRecord(value) && isJsonValue(value);
+}
+
+function jsonValueOrThrow(value: unknown, code: string): JsonValue {
+  if (!isJsonValue(value)) {
+    throw new TypeError(code);
+  }
+  return jsonValueCopy(value);
+}
+
+function jsonValueCopy(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(jsonValueCopy));
+  }
+  if (isJsonObjectValue(value)) {
+    return jsonObjectCopy(value);
+  }
+  return value;
+}
+
+function jsonObjectCopy(value: JsonObject): JsonObject {
+  const result: Record<string, JsonValue> = {};
+  for (const [key, child] of Object.entries(value)) {
+    result[key] = jsonValueCopy(child);
+  }
+  return Object.freeze(result);
+}
+
+function requireJsonSchema(value: unknown): JsonSchema {
+  if (!isUnknownRecord(value) || !isJsonValue(value)) {
+    throw new TypeError('INVALID_STREAMING_RESULT_SCHEMA');
+  }
+  return jsonObjectCopy(value);
+}
+
+function requireGoalContract(value: unknown): GoalContract {
+  if (!isGoalContract(value)) {
+    throw new TypeError('GOAL_CONTRACT_INVALID');
+  }
+  return value;
+}
+
+function isGoalContract(value: unknown): value is GoalContract {
+  if (!isUnknownRecord(value)) return false;
+  return value['schemaVersion'] === 1 &&
+    typeof value['goalId'] === 'string' &&
+    typeof value['tenantId'] === 'string' &&
+    typeof value['title'] === 'string' &&
+    typeof value['desiredOutcome'] === 'string' &&
+    isUnknownRecord(value['target']) &&
+    Array.isArray(value['predicates']) &&
+    Array.isArray(value['verifierPins']) &&
+    isUnknownRecord(value['environmentProfile']) &&
+    isUnknownRecord(value['budgets']);
+}
+
+function isReconcileGoalIterationInput(
+  value: unknown,
+): value is ReconcileGoalIterationInput {
+  if (!isUnknownRecord(value)) return false;
+  return isUnknownRecord(value['revision']) &&
+    isUnknownRecord(value['state']) &&
+    typeof value['candidateDigest'] === 'string' &&
+    isUnknownRecord(value['observation']);
+}
+
+function requireRunEventWithoutSeq(
+  value: unknown,
+): Omit<RunEventEnvelope, 'seq'> {
+  if (!isUnknownRecord(value)) {
+    throw new TypeError('STREAMING_EVENT_INVALID');
+  }
+  if (
+    value['eventVersion'] !== 1 ||
+    typeof value['tenantRef'] !== 'string' ||
+    typeof value['runId'] !== 'string' ||
+    typeof value['logicalRunId'] !== 'string' ||
+    typeof value['eventId'] !== 'string' ||
+    typeof value['timestampIso'] !== 'string' ||
+    !isRunEventCategory(value['category']) ||
+    !isAgentStreamEventType(value['type'])
+  ) {
+    throw new TypeError('STREAMING_EVENT_INVALID');
+  }
+  return Object.freeze({
+    eventVersion: 1,
+    tenantRef: value['tenantRef'],
+    runId: value['runId'],
+    logicalRunId: value['logicalRunId'],
+    eventId: value['eventId'],
+    timestampIso: value['timestampIso'],
+    category: value['category'],
+    type: value['type'],
+    payload: value['payload'],
+    ...(typeof value['occurrenceId'] === 'string'
+      ? { occurrenceId: value['occurrenceId'] }
+      : {}),
+    ...(typeof value['stepId'] === 'string'
+      ? { stepId: value['stepId'] }
+      : {}),
+  });
+}
+
+function isRunEventCategory(
+  value: unknown,
+): value is RunEventEnvelope['category'] {
+  return value === 'run' ||
+    value === 'step' ||
+    value === 'agent' ||
+    value === 'approval' ||
+    value === 'budget' ||
+    value === 'author' ||
+    value === 'sequence';
+}
+
+function isAgentStreamEventType(
+  value: unknown,
+): value is AgentStreamEventType {
+  return value === 'run.started' ||
+    value === 'run.completed' ||
+    value === 'run.failed' ||
+    value === 'run.cancelled' ||
+    value === 'run.error' ||
+    value === 'run.terminal' ||
+    value === 'step.started' ||
+    value === 'step.completed' ||
+    value === 'step.failed' ||
+    value === 'agent.text_delta' ||
+    value === 'agent.tool_call' ||
+    value === 'agent.tool_result' ||
+    value === 'approval.requested' ||
+    value === 'approval.resolved' ||
+    value === 'budget.warning' ||
+    value === 'budget.exceeded' ||
+    value === 'budget.usage_recorded' ||
+    value === 'author.message' ||
+    value === 'author.annotation' ||
+    value === 'sequence_abandoned';
+}
+
+function vectorFilterField(
+  result: Awaited<ReturnType<PgVectorStore['search']>>[number],
+  key: string,
+): unknown {
+  if (key === 'chunkId') return result.chunkId;
+  if (key === 'sourceId') return result.sourceId;
+  if (key === 'sourceRevision') return result.sourceRevision;
+  if (key === 'ordinality') return result.ordinality;
+  return undefined;
 }
 
 function stringField(value: JsonObject, field: string): string {
@@ -1816,6 +2118,7 @@ export async function startExecutionWorker(
   rawConfig: WorkerRuntimeConfig,
   ports: WorkerRuntimePorts = {},
 ): Promise<{ readonly worker: Worker; readonly workers: readonly Worker[]; readonly health: WorkerHealth }> {
+  validateWorkerTokenBroker(ports.tokenBroker);
   const config = validateWorkerRuntimeConfig(rawConfig);
   if (!config.tenantRef?.trim()) {
     throw new TypeError('tenantRef is required for manifest registration');
@@ -1837,11 +2140,12 @@ export async function startExecutionWorker(
   try {
     const temporal = validateTemporalConnectionConfig(config.temporal);
     connection = await NativeConnection.connect(
-      toNativeConnectionOptions(temporal) as Parameters<typeof NativeConnection.connect>[0],
+      toNativeConnectionOptions(temporal),
     );
     const workflowBundle = await bundleWorkflowCode({
       workflowsPath: fileURLToPath(import.meta.resolve('@ai-crew-suite/temporal-adapter/workflow')),
     });
+    const brokerBinding = resolveWorkerBrokerBinding(ports.tokenBroker);
     const verifyReauthActivity = ports.reauthVerification
       ? ports.reauthVerification.verify.bind(ports.reauthVerification)
       : createReauthVerificationActivity({
@@ -1849,6 +2153,14 @@ export async function startExecutionWorker(
         authorizationEvaluateUrl: config.authorizationEvaluateUrl,
         internalServiceToken: config.internalServiceToken,
         tokenBrokerInternalServiceToken: config.tokenBrokerInternalServiceToken,
+        ...(brokerBinding
+          ? {
+              verifyBroker: input => brokerBinding.verifyReauth(
+                input,
+                new AbortController().signal,
+              ),
+            }
+          : {}),
       });
     const activities = {
       ...createWorkerActivities(fixture, ports),
@@ -1872,6 +2184,7 @@ export async function startExecutionWorker(
         },
       }));
     }
+
     const worker = workers[config.taskQueues.indexOf('interpreter')];
     if (!worker) {
       throw new TypeError('An interpreter task queue worker is required');
@@ -1941,4 +2254,20 @@ export async function startExecutionWorker(
     }
     throw error;
   }
+}
+
+/** Creates a lazy worker starter that carries one optional token broker binding. */
+export function createExecutionWorker(
+  options: {
+    readonly tokenBroker?: TokenBroker | ExternalBrokerBundleV1;
+  } = {},
+): (
+  rawConfig: WorkerRuntimeConfig,
+  ports?: WorkerRuntimePorts,
+) => ReturnType<typeof startExecutionWorker> {
+  validateWorkerTokenBroker(options.tokenBroker);
+  return (rawConfig, ports = {}) => startExecutionWorker(
+    rawConfig,
+    mergeWorkerRuntimePorts(options.tokenBroker, ports),
+  );
 }

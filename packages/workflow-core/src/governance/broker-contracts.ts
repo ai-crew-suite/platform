@@ -67,7 +67,8 @@ export type CredentialLease =
         | 'tenant_mismatch'
         | 'binding_mismatch'
         | 'standing_not_permitted'
-        | 'destination_not_bound';
+        | 'destination_not_bound'
+        | 'connection_unavailable';
     };
 
 /** Isolated credential exchange service port. */
@@ -201,7 +202,9 @@ function copyEnvelopeSecret(secret: SecretEnvelopeSecret): SecretEnvelopeSecret 
   } satisfies SecretEnvelopeSecret;
 }
 
-/** Creates a validated redacted envelope with optional P0 compatibility custody. */
+/**
+ * Creates a validated redacted envelope with optional P0 compatibility custody.
+ */
 export function createSecretEnvelope(
   referenceId: string,
   boundOrigin: string,
@@ -209,7 +212,7 @@ export function createSecretEnvelope(
   secret?: SecretEnvelopeSecret,
 ): SecretEnvelope;
 /**
- * @deprecated P0 string compatibility is limited to un-moved synthetic legacy code; remove in Phase P11.
+ * @deprecated P0 string-only compatibility is limited to synthetic legacy callers. Remove the overload in Phase P11 after those callers migrate.
  */
 export function createSecretEnvelope(
   referenceId: string,

@@ -13,51 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type {
-  CredentialIntent,
-  CredentialLease,
-  TokenBroker,
-} from '@ai-crew-suite/workflow-core';
-
-/** HTTP configuration for the isolated Token Broker. */
-export interface TokenBrokerClientConfig {
-  readonly baseUrl: string;
-  readonly internalServiceToken: string;
-  readonly timeoutMs?: number;
-}
-
-/** Minimal provider-agnostic HTTP client for B2 token exchange. */
-export class HttpTokenBrokerClient implements TokenBroker {
-  public constructor(private readonly config: TokenBrokerClientConfig) {}
-
-  /** Exchanges an intent for a short-lived envelope through the broker. */
-  public async acquire(intent: CredentialIntent, signal: AbortSignal): Promise<CredentialLease> {
-    const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      this.config.timeoutMs ?? 10_000,
-    );
-    const combined = AbortSignal.any([signal, controller.signal]);
-    try {
-      const response = await fetch(`${this.config.baseUrl}/internal/v1/tokens/exchange`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${this.config.internalServiceToken}`,
-        },
-        body: JSON.stringify(intent),
-        signal: combined,
-      });
-      if (response.status === 503) {
-        throw new Error('TOKEN_BROKER_UNAVAILABLE');
-      }
-      if (!response.ok) {
-        throw new Error(`TOKEN_BROKER_HTTP_${response.status}`);
-      }
-      const lease = await response.json() as CredentialLease;
-      return lease;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-}
+/**
+ * P1 compatibility entrypoint; import from @ai-crew-suite/token-broker-client.
+ * Remove in P11.
+ *
+ * @deprecated Import from @ai-crew-suite/token-broker-client.
+ */
+export {
+  HttpTokenBrokerClient,
+  type TokenBrokerClientConfig,
+} from '@ai-crew-suite/token-broker-client';

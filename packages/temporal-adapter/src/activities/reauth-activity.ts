@@ -34,11 +34,25 @@ export interface VerifyReauthActivityInput {
 
 /** Configuration for the worker's broker and Backstage verification calls. */
 export interface ReauthVerificationActivityOptions {
-  readonly tokenBrokerVerificationUrl: string;
+  /**
+   * Direct broker URL retained for P1 startup compatibility.
+   * @deprecated Remove in P11 when every worker caller injects verifyBroker.
+   */
+  readonly tokenBrokerVerificationUrl?: string;
   readonly authorizationEvaluateUrl: string;
   readonly internalServiceToken: string;
   readonly tokenBrokerInternalServiceToken?: string;
   readonly fetchImpl?: typeof fetch;
+  readonly verifyBroker?: (
+    input: {
+      readonly runId: string;
+      readonly tenantRef: RunIdentity['tenantRef'];
+      readonly principal: RunIdentity['initiator'];
+      readonly connectionId: string;
+      readonly consentRef: string;
+      readonly providerInstanceId: string;
+    },
+  ) => Promise<{ readonly outcome: ReauthVerificationOutcome }>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -88,33 +102,54 @@ export function createReauthVerificationActivity(
       'content-type': 'application/json',
       'x-ai-crew-service-token': token,
     });
-    const brokerResponse = await fetchImpl(options.tokenBrokerVerificationUrl, {
-      method: 'POST',
-      headers: headers(options.tokenBrokerInternalServiceToken ?? options.internalServiceToken),
-      redirect: 'error',
-      body: JSON.stringify({
+    let brokerOutcome: ReauthVerificationOutcome;
+    if (options.verifyBroker) {
+      brokerOutcome = (await options.verifyBroker({
         runId: input.runId,
         tenantRef: input.identity.tenantRef,
         principal: input.identity.initiator,
         connectionId: input.connectionId,
         consentRef: input.consentRef,
         providerInstanceId: binding.providerInstanceId,
-      }),
-    });
-    if (brokerResponse.status === 403) return { outcome: 'access_revoked' };
-    if (!brokerResponse.ok) return { outcome: 'not_completed' };
+      })).outcome;
+    } else {
+      if (!options.tokenBrokerVerificationUrl) {
+        return { outcome: 'not_completed' };
+      }
+      const brokerResponse = await fetchImpl(
+        options.tokenBrokerVerificationUrl,
+        {
+          method: 'POST',
+          headers: headers(
+            options.tokenBrokerInternalServiceToken ?? options.internalServiceToken,
+          ),
+          redirect: 'error',
+          body: JSON.stringify({
+            runId: input.runId,
+            tenantRef: input.identity.tenantRef,
+            principal: input.identity.initiator,
+            connectionId: input.connectionId,
+            consentRef: input.consentRef,
+            providerInstanceId: binding.providerInstanceId,
+          }),
+        },
+      );
+      if (brokerResponse.status === 403) return { outcome: 'access_revoked' };
+      if (!brokerResponse.ok) return { outcome: 'not_completed' };
 
-    let brokerResult: unknown;
-    try {
-      brokerResult = await brokerResponse.json();
-    } catch {
-      return { outcome: 'not_completed' };
+      let brokerResult: unknown;
+      try {
+        brokerResult = await brokerResponse.json();
+      } catch {
+        return { outcome: 'not_completed' };
+      }
+      if (!isRecord(brokerResult) || !isOutcome(brokerResult['outcome'])) {
+        return { outcome: 'not_completed' };
+      }
+      brokerOutcome = brokerResult['outcome'];
     }
-    if (!isRecord(brokerResult) || !isOutcome(brokerResult['outcome'])) {
-      return { outcome: 'not_completed' };
-    }
-    if (brokerResult['outcome'] !== 'verified') {
-      return { outcome: brokerResult['outcome'] };
+    if (brokerOutcome !== 'verified') {
+      return { outcome: brokerOutcome };
     }
 
     const principal = principalId(input.identity);
