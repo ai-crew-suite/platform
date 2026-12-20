@@ -1051,6 +1051,29 @@ The 126-item migration inventory is partitioned as follows:
     centralized `connection_unavailable` mapper for nonexistent, cross-tenant,
     cross-principal, and DEK/KEK unavailable cases, returning identical status,
     body, and bounded behavior without key, SQL, or provider diagnostics.
+  - [ ] Enforce a common minimum response-time floor in the central typed error
+    mapper for lookup, exchange, verify-reauth, and revoke denials (for example,
+    15–25 ms of jitter-bounded delay) so missing `connectionId` and unauthorized
+    `connectionId` paths cannot leak existence through response timing
+    (ADR-021, REQ-053). Apply the floor to the complete denial path, not only
+    the response body, and add timing-bound tests that compare missing,
+    cross-tenant/cross-principal, and unavailable-key outcomes within the
+    configured bound.
+  - [ ] Require the central typed error mapper to handle every unexpected or
+    unclassified error as a redacted, correlation-bound diagnostic: emit a
+    redacted root-cause entry with a correlation `errorRef` to the structured
+    audit/error sink, then return a stable `500` response containing
+    `INTERNAL_ERROR` and the same `errorRef`, never logging or discarding the
+    root cause outside the sink. The response must not expose secrets, stack
+    traces, provider/key/SQL details, or raw exception text (ADR-008,
+    ADR-021).
+  - [ ] Require every mandatory audit event (exchange, refresh, unwrap, revoke,
+    callback exchange, and route denial) to fail closed if `AuditLogSink`
+    intake fails: never complete a durable mutation or return a `2xx` response
+    unless mandatory audit recording is durably accepted, and never silently
+    downgrade audit failure to success (ADR-008, ADR-021). Back this with an
+    audit-intake fault-injection test that proves the sink failure returns a
+    sanitized failure and no `2xx` durable completion.
   - [ ] Add route integration plus SQL/crypto tests for all four route mappings;
     prove identical non-enumerating output and verify only granular redacted
     reasons reach audit.
@@ -1131,7 +1154,8 @@ The 126-item migration inventory is partitioned as follows:
   - `yarn workspace @ai-crew-suite/token-broker lint`
   - `yarn workspace @ai-crew-suite/token-broker test:unit`
   - Route, SQL, crypto, callback-exchange, non-enumeration, and partial-revocation
-    tests pass.
+    tests pass, including timing-bound denial and audit-intake fault-injection
+    coverage.
   - `yarn depcruise`
 
 ### Phase P8: Harden Broker Administration and Regulated Lifecycle
@@ -1283,6 +1307,16 @@ The 126-item migration inventory is partitioned as follows:
     exchange, route denial, and idle sweep; distinguish durable intake from
     WORM-protected acknowledgement and govern WORM/SIEM behavior under the
     correct ADR-008/RFC-004/REQ-012/013 audit authority.
+  - [ ] Require every `/internal/v1/admin/*` mutation and every `offboard` /
+    `sweep-idle` lifecycle operation to write its mandatory audit record
+    transactionally or through a transactional outbox before the mutation is
+    committed and before any `2xx` completion is returned (ADR-008, ADR-021).
+    If audit intake fails, fail closed with `503 Service Unavailable` and
+    `AUDIT_INTAKE_UNAVAILABLE`; do not commit or return a success response,
+    and do not silently retry or downgrade the durable audit requirement.
+    Add fault-injection coverage for every admin mutation class and lifecycle
+    path proving transaction/outbox rollback or durable delayed intake leaves
+    no `2xx` success and no silently committed state.
   - [ ] Validate `CustodyMode` in Backstage, worker, and broker startup; reject
     broker boot in `external-broker`, reject production `ephemeral` under the
     settled governing mode spelling, and reject invalid combinations before
@@ -1540,6 +1574,15 @@ The 126-item migration inventory is partitioned as follows:
   - [ ] Integrate the P6 tests for raw state omission, state-hash-only lookup,
     RLS, and percentile-bounded mismatch behavior into the OAuth route
     acceptance suite.
+  - [ ] Require `platform-backend` OAuth and connections route error mapping to
+    emit a redacted structured diagnostic with a correlation `errorRef` to the
+    configured audit/error sink for unexpected `500` failures (ADR-008,
+    ADR-021). Never silently discard the underlying error or return a raw
+    exception, stack, secret, or provider/key/SQL diagnostic; return a stable
+    `INTERNAL_ERROR` response correlated by `errorRef`. Add route tests for
+    unexpected callback/list/connect/disconnect failures proving the sink
+    receives the redacted diagnostic and the client response never exposes the
+    root cause.
 
 - **Exit Verification Gate:**
   - `yarn workspace @ai-crew-suite/plugin-platform-backend typecheck`
