@@ -161,6 +161,16 @@ The 126-item migration inventory is partitioned as follows:
     (including forbidden subpath imports). Add negative fixtures proving that
     declaring a forbidden dependency in `package.json` or importing a forbidden
     package subpath fails both `yarn depcruise` and `yarn lint`.
+  - [ ] Configure `.dependency-cruiser.cjs` and `eslint-plugin-boundaries`
+    rules, including any scoped ESLint overrides, to govern both production
+    files under `src/**` and test files under `tests/**` or `__tests__/**`
+    across packages. Do not categorically exclude test files or `tests/**`
+    directories; exclusions for architecture enforcement may contain only
+    explicitly named negative architecture fixture files whose sole purpose is
+    to prove that forbidden imports/dependencies fail `yarn lint` and
+    `yarn depcruise`. Document every such exact fixture path in the boundary
+    configuration or a nearby explicit allowlist so normal test coverage
+    remains enforced.
 
 - **Exit Verification Gate:**
   - `yarn lint --force`
@@ -170,6 +180,13 @@ The 126-item migration inventory is partitioned as follows:
     declarations, transitive dependency edges, and package `exports` subpaths;
     negative fixtures prove that a forbidden manifest declaration or forbidden
     subpath import fails `yarn depcruise` / `yarn lint`.
+  - `.dependency-cruiser.cjs` and `eslint-plugin-boundaries` apply the package
+    boundary rules to production (`src/**`) and test (`tests/**` /
+    `__tests__/**`) files across packages. Test directories are not
+    categorically excluded; only exact, explicitly named negative architecture
+    fixture files whose sole purpose is to exercise forbidden
+    imports/dependencies may be excluded, and those exclusions must be
+    documented in the configuration or an adjacent allowlist.
   - Negative architecture fixtures for every forbidden edge pass.
   - `git diff --check`
   - The protocol implementation document and golden fixtures are reviewed and
