@@ -773,6 +773,17 @@ The 126-item migration inventory is partitioned as follows:
     `generation`; changing any field must change the canonical AAD bytes and
     fail wrap/unwrap across the adapter conformance matrix.
   - [ ] Add a broker startup KEK health and deprecation probe before readiness;
+    explicitly configure `TOKEN_BROKER_PITR_RETENTION_DAYS` with a default of
+    `35` and startup validation requiring an integer of at least `1`; freeze the
+    validated value for startup and runtime PITR/deletion decisions. Verify both
+    the configured active wrapping key from `TOKEN_BROKER_KEY_ID` and every
+    distinct `(kek_id, kek_version)` pair present in `credential_payloads`;
+    this set is required even for a fresh or empty database, so startup always
+    validates active KEK health and that no configured active or historical KEK
+    is scheduled for deletion sooner than `now + PITR retention`. Check
+    `scheduledDeletionAtUtc` from provider metadata and, where applicable, the
+    KMS deletion waiting period; fail closed when it is shorter than the
+    configured PITR horizon.
     bound it to at most `TOKEN_BROKER_MAX_STARTUP_KEK_PROBES` distinct
     `(kek_id, kek_version)` pairs (default `32`, validated as an integer from
     `1..128` at startup). Query distinct KEK references with `LIMIT max + 1`.
@@ -1247,8 +1258,19 @@ The 126-item migration inventory is partitioned as follows:
     deployment scope ceiling.
   - [ ] Make credential rewrap idempotent and convergent; count only successful
     deprecated payload rewraps, report all remaining deprecated references,
-    derive PITR-safe deletion evidence from actual retention/provider metadata,
-    and never permit repeated or false-safe completion. Load
+    and derive `safeToDeleteAfterUtc` only from actual persisted last-reference
+    or last-rewrap timestamps for that `(kek_id, kek_version)`: use
+    `MAX(rewrapped_at_utc)` / `MAX(updated_at_utc)` as the evidence basis and
+    add `TOKEN_BROKER_PITR_RETENTION_DAYS`; never infer safety from rotation
+    state or the current time alone. For
+    `POST /internal/v1/admin/credentials/rewrap`, return
+    `safeToDeleteAfterUtc: null` when any live row still references that KEK
+    version or when the persisted last-reference evidence is missing. Only
+    return a timestamp when no live reference remains and actual persisted
+    evidence is available. Derive this deletion evidence from actual
+    retention/provider metadata plus the persisted timestamps and never permit
+    repeated or false-safe completion.
+    Load
     `TOKEN_BROKER_REWRAP_BATCH_SIZE` with a default of `100` and validate it at
     startup as an integer from `1..1000` before readiness. Cap every rewrap call
     at the startup-frozen batch size and enforce a strict absolute per-call
@@ -1879,9 +1901,11 @@ The 126-item migration inventory is partitioned as follows:
     **"Designed-For Regulated Deployments"**; never claim the self-hosted
     software is SOC-2, HIPAA, or FINRA certified.
   - [ ] Include the shared-responsibility matrix covering RLS, HSM/KMS custody,
+    FIPS-capable HSM/KMS operation, key administration, and key availability,
     regulated mode, workload identity, redaction, non-PII audit, scope ceilings,
     offboarding, vendor revocation, BAAs/DPAs, retention, WORM/SIEM, PITR, and
-    regional deployment.
+    regional deployment. Clearly assign FIPS-capable HSM/KMS operation, key
+    administration, and key availability as operator responsibilities.
   - [ ] Add startup validation tests for `TOKEN_BROKER_EXPIRY_SKEW_SECONDS`,
     including default 30, accepted values through 300, and rejection above 300
     before readiness.
