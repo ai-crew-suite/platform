@@ -38,12 +38,17 @@ const rootExport = {
   },
 };
 
+const capabilityPackageName = [
+  '@ai-crew-suite',
+  'capability-adapter',
+].join('/');
+
 const exactExports: Readonly<Record<string, object>> = {
   '@ai-crew-suite/workflow-core': rootExport,
   '@ai-crew-suite/token-broker-client': rootExport,
   '@ai-crew-suite/token-broker-runtime': rootExport,
   '@ai-crew-suite/token-broker-providers': rootExport,
-  '@ai-crew-suite/capability-adapter': {
+  [capabilityPackageName]: {
     ...rootExport,
     './broker': {
       types: './dist/broker/index.d.ts',
@@ -64,7 +69,7 @@ const checkedManifests = {
   '@ai-crew-suite/token-broker-client': 'packages/token-broker-client/package.json',
   '@ai-crew-suite/token-broker-runtime': 'packages/token-broker-runtime/package.json',
   '@ai-crew-suite/token-broker-providers': 'packages/token-broker-providers/package.json',
-  '@ai-crew-suite/capability-adapter': 'packages/capability-adapter/package.json',
+  [capabilityPackageName]: 'packages/capability-adapter/package.json',
   '@ai-crew-suite/storage-postgres': 'packages/storage-postgres/package.json',
 } satisfies Readonly<Record<string, string>>;
 

@@ -18,7 +18,11 @@ import type {
   CapabilityDescriptor,
   CapabilityInvocationIntent,
   CapabilityReceipt,
+  CredentialIntent,
+  CredentialLease,
   StagedCapabilityPreview,
+  SecretEnvelope,
+  TokenBroker,
   RunStore,
   RunRecord,
   TenantRef,
@@ -26,7 +30,10 @@ import type {
   JsonSchema,
 } from '@ai-crew-suite/workflow-core';
 import {
+  assertCredentialFreePayload,
+  assertValidCredentialIntent,
   canonicalJsonStringify,
+  PlatformError,
   sha256Hex,
   standingKind,
 } from '@ai-crew-suite/workflow-core';
@@ -40,6 +47,7 @@ function deepFreeze<T>(value: T): T {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
     return value;
   }
+
   for (const child of Object.values(value)) {
     deepFreeze(child);
   }
@@ -146,7 +154,7 @@ function validateJsonSchema(
       !Array.isArray(schema.additionalProperties)
     ) {
       validateJsonSchema(
-        schema.additionalProperties as JsonSchema,
+        schema.additionalProperties,
         child,
         `${path}/${key}`,
         diagnostics,
@@ -237,6 +245,57 @@ export interface CapabilityGatewayOptions {
   readonly now?: () => number;
   readonly stageTtlMs?: number;
   readonly effectLedgerStore?: EffectLedgerStore;
+  readonly tokenBroker?: TokenBroker;
+  readonly resolveDriverKind?: (
+    descriptor: CapabilityDescriptor,
+    intent: CapabilityInvocationIntent,
+    args: unknown,
+  ) => CapabilityDriverKind;
+  readonly resolveCredentialIntent?: (
+    descriptor: CapabilityDescriptor,
+    intent: CapabilityInvocationIntent,
+    args: unknown,
+    destinationOrigin: string,
+  ) => CredentialIntent;
+  readonly authenticatedHttpInvoker?: AuthenticatedHttpCapabilityInvoker;
+  readonly operationAbortSignal?: (
+    intent: CapabilityInvocationIntent,
+  ) => AbortSignal;
+}
+
+/** Worker-local execution mechanism selected from frozen boot configuration. */
+export type CapabilityDriverKind = 'http' | 'subprocess' | 'in-process';
+
+/** Authenticated HTTP driver boundary that receives no raw token projection. */
+export type AuthenticatedHttpCapabilityInvoker = (
+  descriptor: CapabilityDescriptor,
+  intent: CapabilityInvocationIntent,
+  args: unknown,
+  context: {
+    readonly origin: string;
+    readonly credential: SecretEnvelope;
+    readonly signal: AbortSignal;
+  },
+) => Promise<unknown>;
+
+/** Closed credential denial reasons exposed at the capability boundary. */
+export type CapabilityCredentialDenialReason =
+  | 'connection_unavailable'
+  | 'tenant_mismatch'
+  | 'binding_mismatch'
+  | 'standing_not_permitted'
+  | 'destination_not_bound';
+
+/** Sanitized capability denial that carries no broker or provider detail. */
+export class CapabilityCredentialDeniedError extends Error {
+  public readonly code = 'CAPABILITY_CREDENTIAL_DENIED';
+
+  public constructor(
+    public readonly reason: CapabilityCredentialDenialReason,
+  ) {
+    super('CAPABILITY_CREDENTIAL_DENIED');
+    this.name = 'CapabilityCredentialDeniedError';
+  }
 }
 
 /** Durable external-effect outcome contract used across worker replicas. */
@@ -281,8 +340,8 @@ interface StagedOperation {
 export class CapabilityEffectOutcomeUnknownError extends Error {
   public readonly code = 'EFFECT_OUTCOME_UNKNOWN';
 
-  public constructor(cause: unknown) {
-    super('External write outcome is unknown; reconcile before retrying', { cause });
+  public constructor() {
+    super('External write outcome is unknown; reconcile before retrying');
     this.name = 'CapabilityEffectOutcomeUnknownError';
   }
 }
@@ -349,6 +408,55 @@ export type CapabilityInvoker = (
   intent: CapabilityInvocationIntent,
   args: unknown,
 ) => Promise<unknown>;
+
+const ACCESS_LOSS_REASONS = new Set([
+  'expired_no_refresh',
+  'refresh_rejected',
+  'grant_revoked',
+  'consent_expired',
+  'provider_account_mismatch',
+  'upstream_revoked',
+  'scopes_downgraded',
+  'insufficient_permission',
+  'user_disconnected',
+  'admin_revoked',
+  'security_revoked',
+]);
+
+const SAFE_CAPABILITY_ERRORS = new Set([
+  'CAPABILITY_HTTP_WIRING_UNAVAILABLE',
+  'CAPABILITY_CREDENTIAL_INTENT_MISMATCH',
+  'CAPABILITY_CREDENTIAL_LEASE_MISMATCH',
+  'TOKEN_BROKER_PROTOCOL_MISMATCH',
+  'CAPABILITY_REGISTRATION_MISMATCH',
+  'DESTINATION_ORIGIN_NOT_ALLOWED',
+]);
+
+function isCapabilityCredentialDenialReason(
+  value: unknown,
+): value is CapabilityCredentialDenialReason {
+  return value === 'connection_unavailable' ||
+    value === 'tenant_mismatch' ||
+    value === 'binding_mismatch' ||
+    value === 'standing_not_permitted' ||
+    value === 'destination_not_bound';
+}
+
+function sanitizeCapabilityExecutionError(error: unknown): Error {
+  if (
+    error instanceof PlatformError ||
+    error instanceof CapabilityCredentialDeniedError
+  ) {
+    return error;
+  }
+  if (
+    error instanceof TypeError &&
+    SAFE_CAPABILITY_ERRORS.has(error.message)
+  ) {
+    return new TypeError(error.message);
+  }
+  return new PlatformError('INTERNAL_ERROR');
+}
 
 /** Governed stage/invoke/commit gateway. */
 export class CapabilityGateway {
@@ -485,7 +593,7 @@ export class CapabilityGateway {
         });
       }
       if (persisted?.status === 'effect_outcome_unknown') {
-        throw new CapabilityEffectOutcomeUnknownError('prior attempt has unknown outcome');
+        throw new CapabilityEffectOutcomeUnknownError();
       }
     }
     const prior = this.committed.get(key);
@@ -493,7 +601,7 @@ export class CapabilityGateway {
       return Object.freeze({ ...prior, outcome: 'already_committed' });
     }
     if (this.uncertain.has(key)) {
-      throw new CapabilityEffectOutcomeUnknownError('prior attempt has unknown outcome');
+      throw new CapabilityEffectOutcomeUnknownError();
     }
     const pending = this.inFlight.get(key);
     if (pending) {
@@ -514,12 +622,24 @@ export class CapabilityGateway {
           expectedVersion: pendingVersion,
         });
       }
+      let externalDispatchStarted = false;
       try {
-        await this.invoker(descriptor, intent, args);
+        const invokeDriver = await this.prepareDriverInvocation(
+          descriptor,
+          intent,
+          args,
+          origin,
+        );
+        externalDispatchStarted = true;
+        const result = await invokeDriver();
+        assertCredentialFreePayload(result, 'capability driver result');
       } catch (error) {
+        const safeError = sanitizeCapabilityExecutionError(error);
         if (descriptor.effectClass !== 'read') {
-          this.uncertain.add(key);
-          if (ledger) {
+          if (externalDispatchStarted) {
+            this.uncertain.add(key);
+          }
+          if (ledger && externalDispatchStarted) {
             await ledger.settle({
               ...ledgerKey,
               status: 'effect_outcome_unknown',
@@ -530,9 +650,22 @@ export class CapabilityGateway {
               expectedVersion: pendingVersion + 1,
             });
           }
-          throw new CapabilityEffectOutcomeUnknownError(error);
+          if (ledger && !externalDispatchStarted) {
+            await ledger.settle({
+              ...ledgerKey,
+              status: 'failed',
+              payloadDigest,
+              outcome: { failed: true },
+              attempt: intent.attempt,
+              version: pendingVersion + 2,
+              expectedVersion: pendingVersion + 1,
+            });
+          }
+          if (externalDispatchStarted) {
+            throw new CapabilityEffectOutcomeUnknownError();
+          }
         }
-        throw error;
+        throw safeError;
       }
       const receipt: CapabilityReceipt = Object.freeze({
         receiptId: `receipt-${intent.operationKey}`,
@@ -562,6 +695,128 @@ export class CapabilityGateway {
       return await dispatchPromise;
     } finally {
       this.inFlight.delete(key);
+    }
+  }
+
+  private async prepareDriverInvocation(
+    descriptor: CapabilityDescriptor,
+    intent: CapabilityInvocationIntent,
+    args: unknown,
+    origin: string,
+  ): Promise<() => Promise<unknown>> {
+    const driverKind = this.options?.resolveDriverKind?.(
+      descriptor,
+      intent,
+      args,
+    ) ?? 'in-process';
+    if (driverKind !== 'http') {
+      if (this.options?.resolveCredentialIntent !== undefined) {
+        this.options.resolveCredentialIntent(descriptor, intent, args, origin);
+        throw new TypeError('CAPABILITY_CREDENTIAL_INTENT_MISMATCH');
+      }
+      return () => this.invoker(descriptor, intent, args);
+    }
+    const broker = this.options?.tokenBroker;
+    const resolveCredentialIntent = this.options?.resolveCredentialIntent;
+    const authenticatedHttpInvoker = this.options?.authenticatedHttpInvoker;
+    if (!broker || !resolveCredentialIntent || !authenticatedHttpInvoker) {
+      throw new TypeError('CAPABILITY_HTTP_WIRING_UNAVAILABLE');
+    }
+    const credentialIntent = resolveCredentialIntent(
+      descriptor,
+      intent,
+      args,
+      origin,
+    );
+    this.assertCredentialIntentBinding(
+      descriptor,
+      intent,
+      origin,
+      credentialIntent,
+    );
+    const signal = this.options?.operationAbortSignal?.(intent) ??
+      new AbortController().signal;
+    const lease = await broker.acquire(credentialIntent, signal);
+    this.assertLeaseOutcome(lease, origin);
+    return () => authenticatedHttpInvoker(
+      descriptor,
+      intent,
+      args,
+      {
+        origin,
+        credential: lease.credential,
+        signal,
+      },
+    );
+  }
+
+  private assertCredentialIntentBinding(
+    descriptor: CapabilityDescriptor,
+    intent: CapabilityInvocationIntent,
+    origin: string,
+    credentialIntent: CredentialIntent,
+  ): void {
+    try {
+      assertValidCredentialIntent(credentialIntent, {
+        boundOrigin: origin,
+      });
+    } catch {
+      throw new TypeError('CAPABILITY_CREDENTIAL_INTENT_MISMATCH');
+    }
+    const bound =
+      credentialIntent.capabilityId === descriptor.capabilityId &&
+      credentialIntent.tenantRef === intent.tenantRef &&
+      samePrincipal(credentialIntent.principal, intent.principal) &&
+      canonicalJsonStringify(credentialIntent.standing) ===
+        canonicalJsonStringify(intent.standing) &&
+      credentialIntent.runId === intent.runId &&
+      credentialIntent.operationKey === intent.operationKey &&
+      credentialIntent.attempt === intent.attempt &&
+      credentialIntent.destination.origin === origin &&
+      descriptor.allowedOrigins.includes(origin) &&
+      (
+        credentialIntent.allowedOrigins === undefined ||
+        (
+          credentialIntent.allowedOrigins.includes(origin) &&
+          credentialIntent.allowedOrigins.every(candidate =>
+            descriptor.allowedOrigins.includes(candidate),
+          )
+        )
+      );
+    if (!bound) {
+      throw new TypeError('CAPABILITY_CREDENTIAL_INTENT_MISMATCH');
+    }
+  }
+
+  private assertLeaseOutcome(
+    lease: CredentialLease,
+    origin: string,
+  ): asserts lease is Extract<CredentialLease, { readonly status: 'granted' }> {
+    if (lease.status === 'access_lost') {
+      if (!ACCESS_LOSS_REASONS.has(lease.reason)) {
+        throw new TypeError('TOKEN_BROKER_PROTOCOL_MISMATCH');
+      }
+      throw new PlatformError('AWAITING_REAUTH');
+    }
+    if (lease.status === 'denied') {
+      if (!isCapabilityCredentialDenialReason(lease.reason)) {
+        throw new TypeError('TOKEN_BROKER_PROTOCOL_MISMATCH');
+      }
+      throw new CapabilityCredentialDeniedError(lease.reason);
+    }
+    if (lease.status !== 'granted') {
+      throw new TypeError('TOKEN_BROKER_PROTOCOL_MISMATCH');
+    }
+    const credentialExpiresAt = lease.credential.expiresAt.getTime();
+    const leaseExpiresAt = lease.expiresAt.getTime();
+    if (
+      lease.credential.boundOrigin !== origin ||
+      !Number.isFinite(credentialExpiresAt) ||
+      !Number.isFinite(leaseExpiresAt) ||
+      credentialExpiresAt !== leaseExpiresAt ||
+      credentialExpiresAt <= Date.now()
+    ) {
+      throw new TypeError('CAPABILITY_CREDENTIAL_LEASE_MISMATCH');
     }
   }
 

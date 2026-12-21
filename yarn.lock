@@ -192,6 +192,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/execution-worker@workspace:apps/execution-worker"
   dependencies:
+    "@ai-crew-suite/capability-adapter": "workspace:*"
     "@ai-crew-suite/memory-manager": "workspace:*"
     "@ai-crew-suite/plugin-prompt-context-common": "workspace:*"
     "@ai-crew-suite/reasoning-core": "workspace:*"

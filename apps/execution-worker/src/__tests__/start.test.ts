@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HttpTokenBrokerClient } from '@ai-crew-suite/token-broker-client';
 
 const { start } = vi.hoisted(() => ({ start: vi.fn() }));
 vi.mock('../main.js', () => ({ startExecutionWorker: start }));
@@ -46,6 +47,7 @@ describe('local execution worker bootstrap', () => {
       tokenBrokerInternalServiceToken: 'broker-token',
       telemetry: { enabled: false },
     }), expect.objectContaining({
+      tokenBroker: expect.any(HttpTokenBrokerClient),
       runStore: expect.anything(),
       artifactInspection: expect.anything(),
       promptContext: expect.anything(),

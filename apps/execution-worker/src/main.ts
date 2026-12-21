@@ -27,6 +27,7 @@ import {
   cancellationSignal,
 } from '@temporalio/activity';
 import {
+  PlatformError,
   RedactionEngine,
   assertCredentialFreePayload,
   compileGoalRevision,
@@ -39,6 +40,7 @@ import {
   reconcileGoalIteration,
   promptProvenanceTelemetry,
   validateAndMergeStateDelta,
+  toNodeErrorEnvelope,
 } from '@ai-crew-suite/workflow-core';
 import type {
   AgentContext,
@@ -60,7 +62,19 @@ import type {
   SlashPromptDeclaration,
   StreamingStepDeclaration,
   WorkflowCompileResult,
+  CapabilityInvocationIntent,
 } from '@ai-crew-suite/workflow-core';
+import {
+  CapabilityCredentialDeniedError,
+  CapabilityGateway,
+} from '@ai-crew-suite/capability-adapter';
+import type {
+  AuthenticatedHttpCapabilityInvoker,
+  CapabilityGatewayOptions,
+  CapabilityInvoker,
+  CapabilityRegistry,
+  RunBindingStore,
+} from '@ai-crew-suite/capability-adapter';
 import { buildAgentSystemPrompt } from '@ai-crew-suite/reasoning-core';
 import type {
   PromptSection,
@@ -274,6 +288,13 @@ export interface WorkerRuntimePorts {
     assemble(request: PromptContextRequest): Promise<AssembledPromptContext>;
   };
   readonly sourceProvenance?: RunSourceProvenancePort;
+  readonly capabilityGateway?: {
+    readonly registry: CapabilityRegistry;
+    readonly runStore: RunStore & Partial<RunBindingStore>;
+    readonly invoker: CapabilityInvoker;
+    readonly authenticatedHttpInvoker: AuthenticatedHttpCapabilityInvoker;
+    readonly options: Omit<CapabilityGatewayOptions, 'tokenBroker'>;
+  };
   readonly capabilityRegistry?: readonly string[];
   readonly slashPromptRegistry?: readonly SlashPromptDeclaration[];
   readonly streaming?: {
@@ -339,6 +360,57 @@ export function resolveWorkerBrokerBinding(
     throw new TypeError('TOKEN_BROKER_BINDING_UNAVAILABLE');
   }
   return value.binding;
+}
+
+/** Resolves the effective acquisition port used by capability dispatch. */
+export function resolveWorkerTokenBroker(
+  value: TokenBroker | ExternalBrokerBundleV1 | undefined,
+): TokenBroker | undefined {
+  validateWorkerTokenBroker(value);
+  if (value === undefined) return undefined;
+  return isExternalBrokerBundle(value) ? value.acquire : value;
+}
+
+/** Worker-process capability runtime constructed before Activity registration. */
+export interface WorkerCapabilityRuntime {
+  readonly gateway: CapabilityGateway;
+}
+
+/** Builds one gateway and binds the effective broker before worker pollers start. */
+export function resolveWorkerCapabilityRuntime(
+  ports: WorkerRuntimePorts,
+): WorkerCapabilityRuntime | undefined {
+  const composition = ports.capabilityGateway;
+  if (composition === undefined) return undefined;
+  const broker = resolveWorkerTokenBroker(ports.tokenBroker);
+  if (
+    broker === undefined ||
+    typeof composition.authenticatedHttpInvoker !== 'function' ||
+    typeof composition.invoker !== 'function' ||
+    (
+      typeof composition.runStore.findRun !== 'function' &&
+      typeof composition.runStore.getRun !== 'function'
+    ) ||
+    composition.options.resolveCredentialIntent === undefined ||
+    composition.options.resolveDriverKind === undefined
+  ) {
+    throw new TypeError('CAPABILITY_HTTP_WIRING_UNAVAILABLE');
+  }
+  return {
+    gateway: new CapabilityGateway(
+      composition.registry,
+      composition.runStore,
+      composition.invoker,
+      {
+        ...composition.options,
+        tokenBroker: broker,
+        authenticatedHttpInvoker: composition.authenticatedHttpInvoker,
+        operationAbortSignal:
+          composition.options.operationAbortSignal ??
+          (() => ports.streaming?.signal ?? cancellationSignal()),
+      },
+    ),
+  };
 }
 
 /** Merges the lazy factory broker option with explicitly supplied runtime ports. */
@@ -834,12 +906,17 @@ export function emitPromptProvenanceTelemetry(
 export function createWorkerActivities(
   fixture: WorkflowCompileResult,
   ports: WorkerRuntimePorts = {},
+  capabilityRuntime?: WorkerCapabilityRuntime,
 ): Readonly<Record<string, unknown>> {
   const vectorReceipts = new Map<string, Promise<JsonObject>>();
   const redaction = new RedactionEngine();
   type WorkerStepInput = Parameters<ReturnType<typeof createStepActivity>>[0];
   const stepAdapter = {
     matches: (input: WorkerStepInput) =>
+      (
+        input['kind'] === 'capability' &&
+        capabilityRuntime !== undefined
+      ) ||
       input['kind'] === 'streaming' ||
       input['kind'] === 'vector_search' ||
       input['kind'] === 'vector_upsert' ||
@@ -855,6 +932,14 @@ export function createWorkerActivities(
       context: AgentContext | undefined,
     ) => {
       const promptContext = await assembleStepPromptContext(input, args, ports);
+      if (input.kind === 'capability') {
+        return executeCapabilityWorkerStep(
+          ports,
+          capabilityRuntime,
+          input,
+          args,
+        );
+      }
       if (input.kind === 'streaming') {
         if (!handler) throw new TypeError('STREAMING_HANDLER_UNAVAILABLE');
         return executeStreamingWorkerStep(
@@ -941,6 +1026,71 @@ export function createWorkerActivities(
       recordPromptContextCitations(input, ports.sourceProvenance),
     activityInfo,
   });
+}
+
+async function executeCapabilityWorkerStep(
+  ports: WorkerRuntimePorts,
+  runtime: WorkerCapabilityRuntime | undefined,
+  input: Parameters<ReturnType<typeof createStepActivity>>[0],
+  args: unknown,
+): Promise<unknown> {
+  const registry = ports.capabilityGateway?.registry;
+  if (
+    runtime === undefined ||
+    registry === undefined ||
+    input.capability === undefined ||
+    input.runId === undefined
+  ) {
+    throw ApplicationFailure.nonRetryable(
+      'CAPABILITY_RUNTIME_UNAVAILABLE',
+      'ActivityPortUnbound',
+    );
+  }
+  const descriptor = registry.get(input.capability);
+  if (descriptor === undefined) {
+    throw new TypeError('CAPABILITY_REGISTRATION_MISMATCH');
+  }
+  const invocation: CapabilityInvocationIntent = {
+    runId: input.runId,
+    operationKey: input.operationRef,
+    attempt: ports.streaming?.attempt ?? temporalActivityInfo().attempt,
+    tenantRef: input.identity.tenantRef,
+    principal: input.identity.initiator,
+    standing: input.identity.initiator.kind === 'user'
+      ? 'user'
+      : input.identity.attributedActor === undefined
+        ? 'service'
+        : 'service+actor',
+  };
+  try {
+    const receipt = await runtime.gateway.invoke(
+      descriptor,
+      invocation,
+      args,
+    );
+    assertCredentialFreePayload(receipt, 'capability activity result');
+    return receipt;
+  } catch (error) {
+    const context = {
+      stepId: input.nodeId,
+      attempt: invocation.attempt,
+    };
+    if (
+      error instanceof PlatformError &&
+      error.code === 'AWAITING_REAUTH'
+    ) {
+      return toNodeErrorEnvelope(error, context);
+    }
+    if (error instanceof CapabilityCredentialDeniedError) {
+      return toNodeErrorEnvelope(
+        new PlatformError('POLICY_DENIED', {
+          params: { reason: error.reason },
+        }),
+        context,
+      );
+    }
+    return toNodeErrorEnvelope(error, context);
+  }
 }
 
 async function assembleStepPromptContext(
@@ -2127,6 +2277,7 @@ export async function startExecutionWorker(
   const fixture = createWalkingSkeletonFixture();
   await verifyWorkerBundle(fixture);
   await verifyInferenceReadiness(config, ports.inferenceReadiness);
+  const capabilityRuntime = resolveWorkerCapabilityRuntime(ports);
 
   const missingQueues = [...requiredQueuesForManifest(fixture.manifest)]
     .filter(queue => !config.taskQueues.includes(queue));
@@ -2163,7 +2314,7 @@ export async function startExecutionWorker(
           : {}),
       });
     const activities = {
-      ...createWorkerActivities(fixture, ports),
+      ...createWorkerActivities(fixture, ports, capabilityRuntime),
       verifyReauthActivity,
     };
     for (const taskQueue of config.taskQueues) {

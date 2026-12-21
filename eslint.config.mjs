@@ -231,6 +231,8 @@ const zoneRules = {
                     'workflow-core',
                     'reasoning-core',
                     'adapter',
+                    'capability-adapter',
+                    'token-broker-client',
                     'prompt-context-common',
                   ],
                 },
@@ -398,6 +400,7 @@ const tokenBrokerFixtureBoundaryRule = [
             source: [
               '@ai-crew-suite/token-broker-runtime',
               '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/capability-adapter',
               '@ai-crew-suite/token-broker',
             ],
           },
@@ -433,6 +436,18 @@ const tokenBrokerFixtureBoundaryRule = [
             source: [
               '@ai-crew-suite/token-broker-runtime',
               '@ai-crew-suite/token-broker-providers',
+            ],
+          },
+        },
+      },
+      {
+        from: { file: { categories: 'worker-root' } },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/token-broker',
             ],
           },
         },
@@ -529,6 +544,7 @@ const tokenBrokerClientRules = {
             group: [
               '@ai-crew-suite/token-broker-runtime',
               '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/capability-adapter',
               '@ai-crew-suite/capability-adapter/broker',
               'node:crypto',
               'crypto',
@@ -707,6 +723,37 @@ const capabilityAdapterLegacyP0Allowlist = {
   },
 };
 
+const secretEnvelopeConsumerRestrictions = [
+  {
+    name: '@ai-crew-suite/workflow-core',
+    importNames: ['consumeSecretEnvelope'],
+    message:
+      'SecretEnvelope consumption is isolated to capability-adapter safe-execution.ts.',
+  },
+  {
+    name: '@ai-crew-suite/token-broker-client',
+    importNames: ['consumeSecretEnvelope'],
+    message:
+      'SecretEnvelope consumption is isolated to capability-adapter safe-execution.ts.',
+  },
+];
+
+const secretEnvelopeConsumerIsolation = {
+  files: [
+    'packages/capability-adapter/src/**/*.{ts,tsx}',
+    'apps/execution-worker/src/**/*.{ts,tsx}',
+  ],
+  ignores: ['packages/capability-adapter/src/safe-execution.ts'],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        paths: secretEnvelopeConsumerRestrictions,
+      },
+    ],
+  },
+};
+
 const storagePostgresRules = {
   files: [
     'packages/storage-postgres/src/**/*.{ts,tsx}',
@@ -749,6 +796,33 @@ const storageBrokerConsumerRules = {
       'error',
       {
         patterns: [storageBrokerRestriction, deepSubpathRestriction],
+      },
+    ],
+  },
+};
+
+const executionWorkerBrokerRules = {
+  files: [
+    'apps/execution-worker/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/execution-worker-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          storageBrokerRestriction,
+          deepSubpathRestriction,
+          {
+            group: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/token-broker',
+            ],
+            message:
+              'Execution-worker capability composition cannot import broker implementations.',
+          },
+        ],
       },
     ],
   },
@@ -806,9 +880,11 @@ export default [
   tokenBrokerProvidersRules,
   capabilityAdapterRules,
   capabilityAdapterLegacyP0Allowlist,
+  secretEnvelopeConsumerIsolation,
   storagePostgresRules,
   storagePostgresLegacyP0Allowlist,
   tokenBrokerBoundaryTests,
   storageBrokerConsumerRules,
+  executionWorkerBrokerRules,
   otherPackageDeepPathRules,
 ];

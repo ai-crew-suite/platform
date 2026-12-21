@@ -42,6 +42,9 @@ export interface CredentialIntent {
 export type AccessLossReason =
   | 'expired_no_refresh'
   | 'refresh_rejected'
+  | 'grant_revoked'
+  | 'consent_expired'
+  | 'provider_account_mismatch'
   | 'upstream_revoked'
   | 'scopes_downgraded'
   | 'insufficient_permission'

@@ -23,27 +23,12 @@ import {
 
 declare const wireLease: TokenBrokerWireLease;
 declare const runtimeEnvelope: SecretEnvelope;
-declare const envelopeRequest: {
-  readonly url: string;
-  readonly init: RequestInit;
-};
-
-declare function fetchWithEnvelope<T>(
-  envelope: SecretEnvelope,
-  input: {
-    readonly url: string;
-    readonly init: RequestInit;
-  },
-): Promise<T>;
 
 // @ts-expect-error wire JSON must be rehydrated before runtime lease use.
 const runtimeLease: CredentialLease = wireLease;
 
-// @ts-expect-error wire JSON cannot be used as an in-memory envelope.
+// @ts-expect-error wire JSON cannot become an in-memory envelope.
 void consumeSecretEnvelope(wireLease, wireLease.destinationOrigin, () => true);
-
-// @ts-expect-error wire JSON cannot reach privileged HTTP egress directly.
-void fetchWithEnvelope(wireLease, envelopeRequest);
 
 // @ts-expect-error protocol runtime envelopes do not expose token carriers.
 void runtimeEnvelope.accessToken;
@@ -54,7 +39,6 @@ executeWithGateway(hydratedLease);
 if (hydratedLease.status !== 'granted') {
   throw new Error('P1 rehydration must produce a granted lease');
 }
-void fetchWithEnvelope(hydratedLease.credential, envelopeRequest);
 
 void runtimeLease;
 void hydratedLease;

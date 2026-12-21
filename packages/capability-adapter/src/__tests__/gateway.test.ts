@@ -14,21 +14,40 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
-import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import {
+  PlatformError,
+  createSecretEnvelope,
+  createTenantRef,
+} from '@ai-crew-suite/workflow-core';
 import type {
+  AccessLossReason,
   CapabilityDescriptor,
   CapabilityInvocationIntent,
+  CredentialIntent,
+  CredentialLease,
+  PrincipalRef,
   RunRecord,
   RunStore,
+  TokenBroker,
 } from '@ai-crew-suite/workflow-core';
 import {
+  CapabilityCredentialDeniedError,
   CapabilityEffectOutcomeUnknownError,
   CapabilityGateway,
   CapabilityRegistry,
 } from '../index.js';
+import type {
+  AuthenticatedHttpCapabilityInvoker,
+  CapabilityCredentialDenialReason,
+  CapabilityGatewayOptions,
+  CapabilityInvoker,
+} from '../index.js';
 
 const tenantRef = createTenantRef('tenant-a');
-const principal = { kind: 'user', entityRef: 'user:alice' } as const;
+const principal = {
+  kind: 'user',
+  entityRef: 'user:alice',
+} satisfies PrincipalRef;
 
 function descriptor(effectClass: CapabilityDescriptor['effectClass']): CapabilityDescriptor {
   return {
@@ -139,7 +158,7 @@ describe('CapabilityGateway', () => {
         readonly attempt: number;
         readonly version: number;
         readonly expectedVersion: number;
-      }) => {
+      }): Promise<'ok' | 'conflict'> => {
         const key = `${input.tenantId}:${input.logicalRunId}:${input.operationKey}`;
         const compact = {
           status: input.status,
@@ -150,7 +169,7 @@ describe('CapabilityGateway', () => {
           version: input.version,
         };
         records.set(key, compact);
-        return 'ok' as const;
+        return 'ok';
       },
     };
     let calls = 0;
@@ -273,5 +292,374 @@ describe('CapabilityGateway', () => {
     expect(calls).toBe(1);
     expect(firstReceipt.outcome).toBe('committed');
     expect(retryReceipt.outcome).toBe('committed');
+  });
+});
+
+function credentialIntent(invocation: CapabilityInvocationIntent): CredentialIntent {
+  return {
+    runId: invocation.runId,
+    operationKey: invocation.operationKey,
+    attempt: invocation.attempt,
+    tenantRef: invocation.tenantRef,
+    principal: invocation.principal,
+    capabilityId: 'example.action',
+    standing: invocation.standing,
+    connectionId: 'connection-1',
+    providerAccountId: 'provider-account-1',
+    destination: {
+      providerInstanceId: 'example-provider',
+      origin: 'https://api.example.test',
+    },
+    requiredPermissions: ['example:read'],
+    allowedOrigins: ['https://api.example.test'],
+  };
+}
+
+function grantedLease(
+  boundOrigin = 'https://api.example.test',
+  expiresAt = new Date('2035-01-01T00:00:00.000Z'),
+  leaseExpiresAt = expiresAt,
+): Extract<CredentialLease, { readonly status: 'granted' }> {
+  return {
+    status: 'granted',
+    credential: createSecretEnvelope(
+      'lease-p2',
+      boundOrigin,
+      expiresAt,
+      'TOKEN-CANARY',
+    ),
+    expiresAt: leaseExpiresAt,
+  };
+}
+
+function authenticatedOptions(
+  broker: TokenBroker,
+  httpInvoker: AuthenticatedHttpCapabilityInvoker,
+  resolveCredentialIntent: CapabilityGatewayOptions['resolveCredentialIntent'] =
+    (_descriptor, invocation, _args, _origin) => credentialIntent(invocation),
+): CapabilityGatewayOptions {
+  return {
+    ...options(),
+    tokenBroker: broker,
+    resolveDriverKind: () => 'http',
+    resolveCredentialIntent,
+    authenticatedHttpInvoker: httpInvoker,
+    operationAbortSignal: () => new AbortController().signal,
+  };
+}
+
+describe('CapabilityGateway authenticated HTTP', () => {
+  it.each([
+    'refresh_rejected',
+    'grant_revoked',
+    'consent_expired',
+    'provider_account_mismatch',
+  ] satisfies readonly AccessLossReason[])(
+    'maps %s to awaiting reauthentication',
+    async reason => {
+    const broker = {
+      acquire: async () => ({
+        status: 'access_lost',
+        reason,
+        connectionId: 'connection-1',
+      }),
+    } satisfies TokenBroker;
+    const httpInvoker = async () => {
+      throw new Error('HTTP driver must not execute');
+    };
+    const read = descriptor('read');
+    const gateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, httpInvoker),
+    );
+
+    await expect(gateway.invoke(read, intent(), { query: 'x' }))
+      .rejects.toMatchObject({ code: 'AWAITING_REAUTH' });
+    },
+  );
+
+  it.each([
+    'connection_unavailable',
+    'tenant_mismatch',
+    'binding_mismatch',
+    'standing_not_permitted',
+    'destination_not_bound',
+  ] satisfies readonly CapabilityCredentialDenialReason[])(
+    'maps %s to one capability denial',
+    async reason => {
+    const broker = {
+      acquire: async () => ({
+        status: 'denied',
+        reason,
+      }),
+    } satisfies TokenBroker;
+    let invocations = 0;
+    const read = descriptor('read');
+    const gateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, async () => {
+        invocations += 1;
+      }),
+    );
+
+    let caught: unknown;
+    try {
+      await gateway.invoke(read, intent(), { query: 'x' });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(CapabilityCredentialDeniedError);
+    if (!(caught instanceof CapabilityCredentialDeniedError)) {
+      throw new Error('Expected capability denial');
+    }
+    expect(caught).toMatchObject({
+      code: 'CAPABILITY_CREDENTIAL_DENIED',
+      reason,
+      },
+    );
+    expect(invocations).toBe(0);
+  });
+
+  it('acquires again after a failed retry and preserves the attempt', async () => {
+    const attempts: number[] = [];
+    const broker = {
+      acquire: async acquisition => {
+        attempts.push(acquisition.attempt);
+        return grantedLease();
+      },
+    } satisfies TokenBroker;
+    const read = descriptor('read');
+    const gateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, async () => {
+        throw new Error('transport failed after request');
+      }),
+    );
+
+    await expect(gateway.invoke(read, intent(), { query: 'x' }))
+      .rejects.toBeInstanceOf(PlatformError);
+    await expect(gateway.invoke(
+      read,
+      intent({ attempt: 2 }),
+      { query: 'x' },
+    )).rejects.toBeInstanceOf(PlatformError);
+    expect(attempts).toEqual([1, 2]);
+  });
+
+  it('shares one acquisition across concurrent in-flight calls', async () => {
+    let acquisitions = 0;
+    let invocations = 0;
+    let release: (() => void) | undefined;
+    const pause = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const broker = {
+      acquire: async () => {
+        acquisitions += 1;
+        return grantedLease();
+      },
+    } satisfies TokenBroker;
+    const read = descriptor('read');
+    const gateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, async () => {
+        invocations += 1;
+        await pause;
+      }),
+    );
+
+    const first = gateway.invoke(read, intent(), { query: 'x' });
+    const retry = gateway.invoke(read, intent({ attempt: 2 }), { query: 'x' });
+    if (release) release();
+    await Promise.all([first, retry]);
+    expect(acquisitions).toBe(1);
+    expect(invocations).toBe(1);
+  });
+
+  it('does not acquire for staged or already committed operations', async () => {
+    let acquisitions = 0;
+    const broker = {
+      acquire: async () => {
+        acquisitions += 1;
+        return grantedLease();
+      },
+    } satisfies TokenBroker;
+    const write = descriptor('write');
+    const writeGateway = new CapabilityGateway(
+      CapabilityRegistry.boot([write]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, async () => undefined),
+    );
+    await writeGateway.stage(write, intent(), { resourceId: 'resource-1' });
+    expect(acquisitions).toBe(0);
+
+    const read = descriptor('read');
+    const readGateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, async () => undefined),
+    );
+    await readGateway.invoke(read, intent(), { query: 'x' });
+    await readGateway.invoke(read, intent(), { query: 'x' });
+    expect(acquisitions).toBe(1);
+  });
+
+  it('never passes a fourth argument to the generic invoker', async () => {
+    const argumentCounts: number[] = [];
+    const genericInvoker: CapabilityInvoker = async (...values) => {
+      argumentCounts.push(values.length);
+    };
+    const read = descriptor('read');
+    const gateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      genericInvoker,
+      options(),
+    );
+    await gateway.invoke(read, intent(), { query: 'x' });
+    expect(argumentCounts).toEqual([3]);
+  });
+
+  it.each([
+    ['run ID', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      runId: 'different-run',
+    })],
+    ['operation key', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      operationKey: 'different-operation',
+    })],
+    ['attempt', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      attempt: 2,
+    })],
+    ['capability ID', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      capabilityId: 'different.capability',
+    })],
+    ['tenant', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      tenantRef: createTenantRef('tenant-b'),
+    })],
+    ['principal', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      principal: { kind: 'user', entityRef: 'user:bob' },
+    })],
+    ['standing', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      standing: 'service',
+    })],
+    ['destination origin', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      destination: {
+        ...value.destination,
+        origin: 'https://other.example.test',
+      },
+      allowedOrigins: ['https://other.example.test'],
+    })],
+    ['provider origin', (value: CredentialIntent): CredentialIntent => ({
+      ...value,
+      allowedOrigins: [
+        'https://api.example.test',
+        'https://other.example.test',
+      ],
+    })],
+  ])('rejects a mismatched %s before acquisition', async (_name, mutate) => {
+    let acquisitions = 0;
+    const broker = {
+      acquire: async () => {
+        acquisitions += 1;
+        return grantedLease();
+      },
+    } satisfies TokenBroker;
+    const read = descriptor('read');
+    const gateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(
+        broker,
+        async () => undefined,
+        (_descriptor, invocation) => mutate(credentialIntent(invocation)),
+      ),
+    );
+
+    await expect(gateway.invoke(read, intent(), { query: 'x' }))
+      .rejects.toThrow('CAPABILITY_CREDENTIAL_INTENT_MISMATCH');
+    expect(acquisitions).toBe(0);
+  });
+
+  it.each([
+    ['bound origin', grantedLease('https://other.example.test')],
+    [
+      'lease expiration',
+      grantedLease(
+        'https://api.example.test',
+        new Date('2035-01-01T00:00:00.000Z'),
+        new Date('2035-01-02T00:00:00.000Z'),
+      ),
+    ],
+  ])('rejects a granted lease with a mismatched %s', async (_name, lease) => {
+    const broker = {
+      acquire: async () => lease,
+    } satisfies TokenBroker;
+    let invocations = 0;
+    const read = descriptor('read');
+    const gateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, async () => {
+        invocations += 1;
+      }),
+    );
+
+    await expect(gateway.invoke(read, intent(), { query: 'x' }))
+      .rejects.toThrow('CAPABILITY_CREDENTIAL_LEASE_MISMATCH');
+    expect(invocations).toBe(0);
+  });
+
+  it('rejects envelope results and redacts thrown token canaries', async () => {
+    const broker = {
+      acquire: async () => grantedLease(),
+    } satisfies TokenBroker;
+    const read = descriptor('read');
+    const resultGateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, async (_d, _i, _a, context) =>
+        context.credential,
+      ),
+    );
+    await expect(resultGateway.invoke(read, intent(), { query: 'x' }))
+      .rejects.toBeInstanceOf(PlatformError);
+
+    const errorGateway = new CapabilityGateway(
+      CapabilityRegistry.boot([read]),
+      runStore(),
+      async () => undefined,
+      authenticatedOptions(broker, async () => {
+        throw new Error('Authorization: Bearer TOKEN-CANARY');
+      }),
+    );
+    let text = '';
+    try {
+      await errorGateway.invoke(read, intent(), { query: 'x' });
+    } catch (error) {
+      text = String(error);
+    }
+    expect(text).not.toContain('TOKEN-CANARY');
+    expect(text).not.toContain('Authorization');
   });
 });

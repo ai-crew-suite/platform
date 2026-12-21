@@ -120,7 +120,7 @@ module.exports = {
         path: '^(packages/token-broker-client/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/(client-|token-client-))',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?token-broker-(runtime|providers)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|^(@ai-crew-suite/storage-postgres/broker|node:crypto$)|(^|/)node_modules/(express|pg)(/|$)',
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-(runtime|providers)|capability-adapter)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|^(@ai-crew-suite/storage-postgres/broker|node:crypto$)|(^|/)node_modules/(express|pg)(/|$)',
       },
     },
     {
@@ -171,6 +171,46 @@ module.exports = {
       },
       to: {
         path: '^@ai-crew-suite/workflow-core$',
+      },
+    },
+    {
+      name: 'execution-worker-broker-private',
+      severity: 'error',
+      comment:
+        'The execution worker is a capability composition root and cannot depend on broker runtime, provider, or application implementations.',
+      from: {
+        path: '^(apps/execution-worker/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/execution-worker-)',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?token-broker-(runtime|providers)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)',
+      },
+    },
+    {
+      name: 'p2-public-package-roots',
+      severity: 'error',
+      comment:
+        'P2 worker composition may use public package roots, never package implementation paths.',
+      from: {
+        path: '^(apps/execution-worker/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths)/execution-worker-)',
+      },
+      to: {
+        path: '^packages/(capability-adapter|token-broker-client|workflow-core)/src/',
+        pathNot:
+          '^packages/(?:capability-adapter|token-broker-client|workflow-core)/src/index\\.ts$',
+      },
+    },
+    {
+      name: 'capability-adapter-public-package-roots',
+      severity: 'error',
+      comment:
+        'Capability adapter egress may use public client and workflow-core roots, never their implementation paths.',
+      from: {
+        path: '^(packages/capability-adapter/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths)/capability-)',
+      },
+      to: {
+        path: '^packages/(token-broker-client|workflow-core)/src/',
+        pathNot:
+          '^packages/(?:token-broker-client|workflow-core)/src/index\\.ts$',
       },
     },
     {

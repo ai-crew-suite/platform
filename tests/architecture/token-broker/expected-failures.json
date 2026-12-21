@@ -6,6 +6,11 @@
       "dependencyRules": ["token-broker-client-dag"]
     },
     {
+      "path": "forbidden-imports/client-imports-capability-adapter.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-client-dag"]
+    },
+    {
       "path": "forbidden-imports/client-imports-providers.ts",
       "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
       "dependencyRules": ["token-broker-client-dag"]
@@ -71,6 +76,11 @@
       "dependencyRules": ["broker-storage-subpath-allowlist"]
     },
     {
+      "path": "forbidden-imports/execution-worker-imports-broker-runtime.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["execution-worker-broker-private"]
+    },
+    {
       "path": "forbidden-imports/capability-adapter-imports-storage-broker.ts",
       "eslintRules": ["no-restricted-imports"],
       "dependencyRules": ["broker-storage-subpath-allowlist"]
@@ -114,6 +124,16 @@
       "path": "forbidden-deep-paths/app-imports-token-broker-private-route.ts",
       "eslintRules": ["no-restricted-imports"],
       "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/execution-worker-imports-capability-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["p2-public-package-roots"]
+    },
+    {
+      "path": "forbidden-deep-paths/execution-worker-imports-workflow-broker-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["p2-public-package-roots"]
     },
     {
       "path": "forbidden-manifests/token-broker-client-forbidden-runtime/package.json",

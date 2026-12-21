@@ -58,7 +58,7 @@ const lease: CredentialLease = wireLease;
 // @ts-expect-error raw wire DTO must be rehydrated before gateway use.
 void executeCredentialLease(gateway, wireLease);
 
-// @ts-expect-error raw wire DTO cannot be consumed as an envelope.
+// @ts-expect-error raw wire DTO cannot become an envelope.
 void fetchWithEnvelope(wireLease, request);
 
 // @ts-expect-error SecretEnvelope has no public accessToken property.
@@ -117,6 +117,29 @@ const modes = [
   'ephemeral-interactive',
 ] satisfies readonly CustodyMode[];
 
+const accessLossLeases = [
+  {
+    status: 'access_lost',
+    reason: 'refresh_rejected',
+    connectionId: 'connection-p2',
+  },
+  {
+    status: 'access_lost',
+    reason: 'grant_revoked',
+    connectionId: 'connection-p2',
+  },
+  {
+    status: 'access_lost',
+    reason: 'consent_expired',
+    connectionId: 'connection-p2',
+  },
+  {
+    status: 'access_lost',
+    reason: 'provider_account_mismatch',
+    connectionId: 'connection-p2',
+  },
+] satisfies readonly CredentialLease[];
+
 void fullContext;
 void lease;
 void partialContext;
@@ -124,3 +147,4 @@ void legacyMode;
 void hydratedLease;
 void externalBundle;
 void modes;
+void accessLossLeases;

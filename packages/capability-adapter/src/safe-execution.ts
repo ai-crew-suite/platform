@@ -16,18 +16,20 @@
 import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
+import { request as httpRequest } from 'node:http';
 import { spawn } from 'node:child_process';
-import type { OutgoingHttpHeaders } from 'node:http';
+import type { ClientRequest, OutgoingHttpHeaders } from 'node:http';
 import { isIP } from 'node:net';
 import type { LookupFunction } from 'node:net';
 import type { ArtifactRef, ArtifactSink } from '@ai-crew-suite/workflow-core';
+import type { SecretEnvelope } from '@ai-crew-suite/token-broker-client';
+import { consumeSecretEnvelope } from '@ai-crew-suite/token-broker-client';
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const SENSITIVE_HEADERS = new Set([
+const CREDENTIAL_HEADERS = new Set([
   'authorization',
   'proxy-authorization',
   'cookie',
-  'set-cookie',
 ]);
 const ALLOWED_PROCESS_ENVIRONMENT = new Set([
   'PATH',
@@ -59,14 +61,30 @@ export interface GovernedHttpConnectorOptions {
   readonly allowedOrigins: readonly string[];
   readonly strictRedact: (body: string) => string;
   readonly maxResponseBytes?: number;
-  readonly maxRedirects?: number;
+  readonly permittedPrivateOrigins?: readonly string[];
+  readonly lookup?: typeof lookup;
 }
+
+interface PinnedAddress {
+  readonly address: string;
+  readonly family: number;
+}
+
+const STABLE_EGRESS_ERRORS = new Set([
+  'EGRESS_INVALID_URL',
+  'EGRESS_DESTINATION_NOT_ALLOWED',
+  'EGRESS_USERINFO_NOT_ALLOWED',
+  'EGRESS_REDIRECT_BLOCKED',
+  'EGRESS_PRIVATE_ADDRESS_BLOCKED',
+  'EGRESS_REQUEST_FAILED',
+  'EGRESS_RESPONSE_TOO_LARGE',
+  'EGRESS_RESPONSE_DECODE_FAILED',
+]);
 
 function isPrivateAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) {
-    const octets = address.split('.').map(Number);
-    const [a, b, c] = octets as [number, number, number, number];
+    const [a = 0, b = 0, c = 0] = address.split('.').map(Number);
     return a === 0 || a === 10 || a === 127 || a >= 224 ||
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
@@ -89,41 +107,81 @@ function isPrivateAddress(address: string): boolean {
     normalized.startsWith('fe9') ||
     normalized.startsWith('fea') ||
     normalized.startsWith('feb') ||
+    normalized.startsWith('ff') ||
     normalized.startsWith('::ffff:');
 }
 
-function validateHttpsUrl(rawUrl: string, allowedOrigins: ReadonlySet<string>): URL {
+function validateUrl(rawUrl: string): URL {
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
     throw new TypeError('EGRESS_INVALID_URL');
   }
+  const authority = rawUrl.match(/^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/)?.[1];
   if (
-    url.protocol !== 'https:' ||
+    authority?.includes('@') ||
     url.username.length > 0 ||
-    url.password.length > 0 ||
-    !allowedOrigins.has(url.origin)
+    url.password.length > 0
   ) {
-    throw new TypeError('EGRESS_DESTINATION_NOT_ALLOWED');
+    throw new TypeError('EGRESS_USERINFO_NOT_ALLOWED');
   }
   return url;
 }
 
-async function resolvePublicAddress(hostname: string): Promise<{ address: string; family: number }> {
-  const records = await lookup(hostname, { all: true, verbatim: true });
-  if (records.length === 0 || records.some(record => isPrivateAddress(record.address))) {
+function normalizeOrigin(origin: string, allowLoopbackHttp: boolean): string {
+  const url = validateUrl(origin);
+  if (
+    url.origin !== origin ||
+    (url.protocol !== 'https:' &&
+      !(allowLoopbackHttp && url.protocol === 'http:' && isLoopbackHost(url.hostname)))
+  ) {
+    throw new TypeError('EGRESS_DESTINATION_NOT_ALLOWED');
+  }
+  return url.origin;
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const normalized = hostname.startsWith('[') && hostname.endsWith(']')
+    ? hostname.slice(1, -1)
+    : hostname;
+  if (normalized === 'localhost') return true;
+  const family = isIP(normalized);
+  if (family === 4) return normalized.split('.')[0] === '127';
+  return family === 6 && normalized.toLowerCase() === '::1';
+}
+
+async function resolvePinnedAddress(
+  hostname: string,
+  origin: string,
+  permittedPrivateOrigins: ReadonlySet<string>,
+  lookupImpl: typeof lookup,
+): Promise<PinnedAddress> {
+  const normalizedHostname = hostname.startsWith('[') && hostname.endsWith(']')
+    ? hostname.slice(1, -1)
+    : hostname;
+  const records = await lookupImpl(
+    normalizedHostname,
+    { all: true, verbatim: true },
+  );
+  if (records.length === 0) {
+    throw new TypeError('EGRESS_PRIVATE_ADDRESS_BLOCKED');
+  }
+  const containsPrivateAddress = records.some(record =>
+    isPrivateAddress(record.address),
+  );
+  if (containsPrivateAddress && !permittedPrivateOrigins.has(origin)) {
     throw new TypeError('EGRESS_PRIVATE_ADDRESS_BLOCKED');
   }
   const selected = records[0];
   if (!selected) {
-    throw new TypeError('EGRESS_DNS_RESOLUTION_FAILED');
+    throw new TypeError('EGRESS_PRIVATE_ADDRESS_BLOCKED');
   }
   return { address: selected.address, family: selected.family };
 }
 
 function readResponse(
-  request: ReturnType<typeof httpsRequest>,
+  request: ClientRequest,
   options: {
     readonly maxResponseBytes: number;
     readonly signal: AbortSignal;
@@ -134,6 +192,17 @@ function readResponse(
     request.once('response', response => {
       const chunks: Buffer[] = [];
       let totalBytes = 0;
+      const statusCode = response.statusCode ?? 0;
+      const headers = Object.fromEntries(
+        Object.entries(response.headers).filter(
+          ([name]) => name.toLowerCase() !== 'set-cookie',
+        ),
+      );
+      if (REDIRECT_STATUSES.has(statusCode)) {
+        response.resume();
+        resolve({ statusCode, headers, body: Buffer.alloc(0) });
+        return;
+      }
       response.on('data', (chunk: Buffer | string) => {
         const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         totalBytes += bytes.byteLength;
@@ -150,12 +219,8 @@ function readResponse(
           return;
         }
         resolve({
-          statusCode: response.statusCode ?? 0,
-          headers: Object.fromEntries(
-            Object.entries(response.headers).filter(
-              ([name]) => name.toLowerCase() !== 'set-cookie',
-            ),
-          ),
+          statusCode,
+          headers,
           body: Buffer.concat(chunks),
         });
       });
@@ -163,9 +228,27 @@ function readResponse(
   });
 }
 
-/** Performs bounded HTTPS requests with DNS/IP, redirect and credential-origin checks. */
+function sanitizedEgressError(
+  error: unknown,
+  fallback: string,
+): Error {
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    return error;
+  }
+  if (
+    error instanceof Error &&
+    STABLE_EGRESS_ERRORS.has(error.message)
+  ) {
+    return new TypeError(error.message);
+  }
+  return new TypeError(fallback);
+}
+
+/** Performs bounded HTTP requests with DNS/IP pinning and permanent redirect denial. */
 export class GovernedHttpConnector {
   private readonly allowedOrigins: ReadonlySet<string>;
+  private readonly permittedPrivateOrigins: ReadonlySet<string>;
+  private readonly lookup: typeof lookup;
 
   public constructor(private readonly options: GovernedHttpConnectorOptions) {
     if (options.allowedOrigins.length === 0) {
@@ -180,53 +263,96 @@ export class GovernedHttpConnector {
     ) {
       throw new RangeError('maxResponseBytes must be a positive safe integer');
     }
-    if (
-      options.maxRedirects !== undefined &&
-      (!Number.isSafeInteger(options.maxRedirects) ||
-        options.maxRedirects < 0 ||
-        options.maxRedirects > 10)
-    ) {
-      throw new RangeError('maxRedirects must be between zero and ten');
-    }
+    this.permittedPrivateOrigins = new Set(
+      (options.permittedPrivateOrigins ?? []).map(origin =>
+        normalizeOrigin(origin, true),
+      ),
+    );
     this.allowedOrigins = new Set(options.allowedOrigins.map(origin => {
-      const normalized = new URL(origin);
-      if (normalized.protocol !== 'https:' || normalized.origin !== origin) {
-        throw new TypeError('Governed origins must be canonical HTTPS origins');
-      }
-      return normalized.origin;
+      const normalized = normalizeOrigin(
+        origin,
+        this.permittedPrivateOrigins.has(origin),
+      );
+      return normalized;
     }));
+    this.lookup = options.lookup ?? lookup;
   }
 
-  /** Executes a request, checking every redirect before dispatch and scrubbing its body. */
-  public async request(input: GovernedHttpRequest): Promise<GovernedHttpResponse> {
+  /**
+   * Executes one request after all destination checks and scrubs its response.
+   * @param authorizationFactory Runs only after DNS pinning, immediately before socket dispatch.
+   */
+  public async request(
+    input: GovernedHttpRequest,
+    authorizationFactory?: () => string,
+  ): Promise<GovernedHttpResponse> {
+    try {
+      return await this.dispatch(input, authorizationFactory);
+    } catch (error) {
+      throw sanitizedEgressError(error, 'EGRESS_REQUEST_FAILED');
+    }
+  }
+
+  private async dispatch(
+    input: GovernedHttpRequest,
+    authorizationFactory?: () => string,
+  ): Promise<GovernedHttpResponse> {
     if (!(input.signal instanceof AbortSignal)) {
       throw new TypeError('A non-null AbortSignal is required');
     }
-    let url = validateHttpsUrl(input.url, this.allowedOrigins);
-    if (input.credentialOrigin !== undefined && input.credentialOrigin !== url.origin) {
-      throw new TypeError('EGRESS_CREDENTIAL_DESTINATION_MISMATCH');
+    const url = validateUrl(input.url);
+    if (
+      !this.allowedOrigins.has(url.origin) ||
+      (url.protocol === 'http:' &&
+        (!this.permittedPrivateOrigins.has(url.origin) ||
+          !isLoopbackHost(url.hostname))) ||
+      (url.protocol !== 'https:' && url.protocol !== 'http:')
+    ) {
+      throw new TypeError('EGRESS_DESTINATION_NOT_ALLOWED');
     }
-    const maxRedirects = this.options.maxRedirects ?? 5;
-    const headers: OutgoingHttpHeaders = { ...input.headers };
+    if (
+      input.credentialOrigin !== undefined &&
+      input.credentialOrigin !== url.origin
+    ) {
+      throw new TypeError('EGRESS_DESTINATION_NOT_ALLOWED');
+    }
+    const headers: OutgoingHttpHeaders = { ...(input.headers ?? {}) };
     if (Object.keys(headers).some(name =>
       name.toLowerCase() === 'host' || name.toLowerCase() === ':authority',
     )) {
-      throw new TypeError('EGRESS_HOST_HEADER_OVERRIDE');
+      throw new TypeError('EGRESS_DESTINATION_NOT_ALLOWED');
     }
-
-    for (let redirects = 0; ; redirects += 1) {
-      if (input.signal.aborted) {
-        throw new DOMException('The operation was aborted', 'AbortError');
+    if (input.signal.aborted) {
+      throw new DOMException('The operation was aborted', 'AbortError');
+    }
+    const address = await resolvePinnedAddress(
+      url.hostname,
+      url.origin,
+      this.permittedPrivateOrigins,
+      this.lookup,
+    );
+    const pinnedLookup: LookupFunction = (
+      _hostname,
+      lookupOptions,
+      callback,
+    ) => {
+      if (lookupOptions?.all) {
+        callback(null, [address]);
+      } else {
+        callback(null, address.address, address.family);
       }
-      const address = await resolvePublicAddress(url.hostname);
-      const pinnedLookup: LookupFunction = (_hostname, lookupOptions, callback) => {
-        if (lookupOptions?.all) {
-          callback(null, [address]);
-        } else {
-          callback(null, address.address, address.family);
-        }
-      };
-      const req = httpsRequest(url, {
+    };
+    let request: ClientRequest | undefined;
+    let authorizationAttached = false;
+    try {
+      if (authorizationFactory) {
+        headers['Authorization'] = authorizationFactory();
+        authorizationAttached = true;
+      }
+      const requestImpl = url.protocol === 'http:'
+        ? httpRequest
+        : httpsRequest;
+      request = requestImpl(url, {
         method: input.method ?? 'GET',
         headers,
         lookup: pinnedLookup,
@@ -235,64 +361,157 @@ export class GovernedHttpConnector {
       if (input.body !== undefined) {
         const redactedBody = this.options.strictRedact(input.body);
         if (typeof redactedBody !== 'string') {
-          throw new TypeError('STRICT_REDACT must return a string');
+          throw new TypeError('EGRESS_REQUEST_FAILED');
         }
-        req.write(redactedBody);
+        request.write(redactedBody);
       }
-      req.end();
-      const response = await readResponse(req, {
-        maxResponseBytes: this.options.maxResponseBytes ?? 2 * 1024 * 1024,
-        signal: input.signal,
-      });
-      const location = response.headers['location'];
-      if (REDIRECT_STATUSES.has(response.statusCode) && typeof location === 'string') {
-        if (!['GET', 'HEAD'].includes((input.method ?? 'GET').toUpperCase())) {
-          throw new TypeError('EGRESS_REDIRECT_MUTATION_BLOCKED');
-        }
-        if (redirects >= maxRedirects) {
-          throw new TypeError('EGRESS_TOO_MANY_REDIRECTS');
-        }
-        const nextUrl = validateHttpsUrl(new URL(location, url).toString(), this.allowedOrigins);
-        if (input.credentialOrigin !== undefined && nextUrl.origin !== input.credentialOrigin) {
-          throw new TypeError('EGRESS_CREDENTIAL_ORIGIN_REDIRECT');
-        }
-        if (nextUrl.origin !== url.origin) {
-          for (const headerName of Object.keys(headers)) {
-            if (SENSITIVE_HEADERS.has(headerName.toLowerCase())) {
-              delete headers[headerName];
-            }
-          }
-        }
-        url = nextUrl;
-        continue;
+      request.end();
+    } finally {
+      if (authorizationAttached) {
+        delete headers['Authorization'];
+        delete headers['authorization'];
       }
-      const contentType = response.headers['content-type'];
-      const normalizedContentType = typeof contentType === 'string'
-        ? contentType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
-        : '';
-      if (
-        !normalizedContentType.startsWith('text/') &&
-        normalizedContentType !== 'application/json' &&
-        !normalizedContentType.endsWith('+json') &&
-        normalizedContentType !== 'application/xml' &&
-        !normalizedContentType.endsWith('+xml')
-      ) {
-        throw new TypeError('EGRESS_UNSUPPORTED_CONTENT_TYPE');
-      }
-      const unsanitized = new TextDecoder('utf-8', { fatal: true }).decode(response.body);
-      const body = this.options.strictRedact(unsanitized);
-      if (typeof body !== 'string') {
-        throw new TypeError('STRICT_REDACT must return a string');
-      }
-      return {
-        statusCode: response.statusCode,
-        headers: response.headers['content-type'] === undefined
-          ? {}
-          : { 'content-type': response.headers['content-type'] },
-        body,
-        finalOrigin: url.origin,
-      };
     }
+    const response = await readResponse(request, {
+      maxResponseBytes: this.options.maxResponseBytes ?? 2 * 1024 * 1024,
+      signal: input.signal,
+    });
+    if (REDIRECT_STATUSES.has(response.statusCode)) {
+      throw new TypeError('EGRESS_REDIRECT_BLOCKED');
+    }
+    const contentType = response.headers['content-type'];
+    const normalizedContentType = typeof contentType === 'string'
+      ? contentType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+      : '';
+    if (
+      !normalizedContentType.startsWith('text/') &&
+      normalizedContentType !== 'application/json' &&
+      !normalizedContentType.endsWith('+json') &&
+      normalizedContentType !== 'application/xml' &&
+      !normalizedContentType.endsWith('+xml')
+    ) {
+      throw new TypeError('EGRESS_REQUEST_FAILED');
+    }
+    let unsanitized: string;
+    try {
+      unsanitized = new TextDecoder('utf-8', { fatal: true }).decode(response.body);
+    } catch {
+      throw new TypeError('EGRESS_RESPONSE_DECODE_FAILED');
+    }
+    const body = this.options.strictRedact(unsanitized);
+    if (typeof body !== 'string') {
+      throw new TypeError('EGRESS_REQUEST_FAILED');
+    }
+    return {
+      statusCode: response.statusCode,
+      headers: response.headers['content-type'] === undefined
+        ? {}
+        : { 'content-type': response.headers['content-type'] },
+      body,
+      finalOrigin: url.origin,
+    };
+  }
+}
+
+/** Typed authenticated response boundary for envelope-protected HTTP. */
+export interface EnvelopeFetchInput<T> {
+  readonly url: string;
+  readonly init: RequestInit;
+  readonly decode: (response: Response) => Promise<T>;
+}
+
+function requestHeaders(init: RequestInit): Readonly<Record<string, string>> {
+  const headers = new Headers(init.headers);
+  const result: Record<string, string> = {};
+  for (const [name, value] of headers) {
+    if (CREDENTIAL_HEADERS.has(name.toLowerCase())) {
+      throw new TypeError('EGRESS_DESTINATION_NOT_ALLOWED');
+    }
+    result[name] = value;
+  }
+  return result;
+}
+
+function constructAuthorizationHeader(
+  projection: { readonly accessToken: string; readonly tokenType: string },
+): string {
+  if (
+    projection.accessToken.length === 0 ||
+    /[\r\n]/.test(projection.accessToken) ||
+    !/^[A-Za-z][A-Za-z0-9!#$%&'*+.^_`|~-]*$/.test(projection.tokenType)
+  ) {
+    throw new TypeError('EGRESS_REQUEST_FAILED');
+  }
+  return `${projection.tokenType} ${projection.accessToken}`;
+}
+
+/**
+ * Executes one authenticated request while keeping the envelope secret inside
+ * the sole privileged consumption boundary.
+ */
+export async function fetchWithEnvelope<T>(
+  envelope: SecretEnvelope,
+  input: EnvelopeFetchInput<T>,
+): Promise<T> {
+  const requestUrl = validateUrl(input.url);
+  if (
+    input.init.redirect !== undefined &&
+    input.init.redirect !== 'error'
+  ) {
+    throw new TypeError('EGRESS_REDIRECT_BLOCKED');
+  }
+  if (
+    requestUrl.origin !== envelope.boundOrigin ||
+    envelope.expiresAt.getTime() !== envelope.expiresAt.getTime() ||
+    envelope.expiresAt.getTime() <= Date.now() ||
+    requestUrl.protocol !== 'https:'
+  ) {
+    throw new TypeError('EGRESS_DESTINATION_NOT_ALLOWED');
+  }
+  const requestBody = typeof input.init.body === 'string'
+    ? input.init.body
+    : input.init.body === undefined
+      ? undefined
+      : null;
+  if (requestBody === null) {
+    throw new TypeError('EGRESS_REQUEST_FAILED');
+  }
+  const signal = input.init.signal instanceof AbortSignal
+    ? input.init.signal
+    : new AbortController().signal;
+  const connector = new GovernedHttpConnector({
+    allowedOrigins: [requestUrl.origin],
+    strictRedact: body => body,
+  });
+  const governed = await connector.request({
+    url: requestUrl.toString(),
+    method: input.init.method,
+    headers: requestHeaders(input.init),
+    ...(requestBody === undefined ? {} : { body: requestBody }),
+    credentialOrigin: envelope.boundOrigin,
+    signal,
+  }, () => consumeSecretEnvelope(
+    envelope,
+    requestUrl.origin,
+    constructAuthorizationHeader,
+  ));
+  const responseHeaders = new Headers();
+  const contentType = governed.headers['content-type'];
+  if (typeof contentType === 'string') {
+    responseHeaders.set('content-type', contentType);
+  }
+  const responseBody = governed.statusCode === 204 ||
+    governed.statusCode === 205 ||
+    governed.statusCode === 304
+    ? null
+    : governed.body;
+  try {
+    return await input.decode(new Response(responseBody, {
+      status: governed.statusCode,
+      headers: responseHeaders,
+    }));
+  } catch {
+    throw new TypeError('EGRESS_RESPONSE_DECODE_FAILED');
   }
 }
 
@@ -366,6 +585,18 @@ class BoundedByteCapture {
   }
 }
 
+function hasCredentialMarker(value: string): boolean {
+  return /(?:^|\s)(?:authorization:|bearer)\s+\S+/i.test(value) ||
+    /(?:access[_-]?token|refresh[_-]?token|api[_-]?key)\s*[=:]\s*\S+/i.test(value);
+}
+
+function normalizeCapturedChunk(value: unknown): Buffer | undefined {
+  if (Buffer.isBuffer(value)) return value;
+  if (typeof value === 'string') return Buffer.from(value);
+  if (value instanceof Uint8Array) return Buffer.from(value);
+  return undefined;
+}
+
 /** Safe process-group runner with non-interactive defaults and bounded teardown. */
 export class SafeProcessGroupRunner {
   public constructor(
@@ -393,7 +624,20 @@ export class SafeProcessGroupRunner {
     if (request.signal.aborted) {
       throw new DOMException('Process execution was cancelled', 'AbortError');
     }
-    if (Object.keys(request.env ?? {}).some(key => !ALLOWED_PROCESS_ENVIRONMENT.has(key))) {
+    if (typeof request.command !== 'string' ||
+        typeof request.cwd !== 'string' ||
+        request.args.some(arg => typeof arg !== 'string' || hasCredentialMarker(arg)) ||
+        hasCredentialMarker(request.command)) {
+      throw new TypeError('Process request contains credential material');
+    }
+    if (
+      Object.keys(request.env ?? {}).some(key =>
+        !ALLOWED_PROCESS_ENVIRONMENT.has(key),
+      ) ||
+      Object.values(request.env ?? {}).some(value =>
+        typeof value !== 'string' || hasCredentialMarker(value),
+      )
+    ) {
       throw new TypeError('Process environment contains an unapproved variable');
     }
     const child = spawn(request.command, [...request.args], {
@@ -416,16 +660,26 @@ export class SafeProcessGroupRunner {
     });
     const stdout = new BoundedByteCapture(this.maxCapturedLogBytes);
     const stderr = new BoundedByteCapture(this.maxCapturedLogBytes);
-    child.stdout.on('data', chunk => stdout.append(chunk as Buffer | string));
-    child.stderr.on('data', chunk => stderr.append(chunk as Buffer | string));
+    child.stdout.on('data', chunk => {
+      const normalized = normalizeCapturedChunk(chunk);
+      if (normalized !== undefined) stdout.append(normalized);
+    });
+    child.stderr.on('data', chunk => {
+      const normalized = normalizeCapturedChunk(chunk);
+      if (normalized !== undefined) stderr.append(normalized);
+    });
 
     const killGroup = (signal: NodeJS.Signals): void => {
       if (child.pid !== undefined) {
         try {
           process.kill(-child.pid, signal);
         } catch (error) {
-          if (typeof error !== 'object' || error === null || !('code' in error) ||
-              (error as NodeJS.ErrnoException).code !== 'ESRCH') {
+          if (
+            typeof error !== 'object' ||
+            error === null ||
+            !('code' in error) ||
+            error['code'] !== 'ESRCH'
+          ) {
             terminationError = error;
           }
         }

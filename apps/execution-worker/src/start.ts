@@ -22,6 +22,7 @@ import {
   PostgresRunStore,
 } from '@ai-crew-suite/storage-postgres';
 import { startExecutionWorker } from './main.js';
+import { HttpTokenBrokerClient } from '@ai-crew-suite/token-broker-client';
 import { PromptContextClient } from './prompt-context-client.js';
 
 function required(name: string): string {
@@ -54,6 +55,14 @@ const promptContext = new PromptContextClient({
   baseUrl: required('AI_CREW_SUITE_PROMPT_CONTEXT_URL'),
   serviceToken: required('AI_CREW_SUITE_BACKSTAGE_SERVICE_TOKEN'),
 });
+const tokenBrokerInternalServiceToken = required(
+  'TOKEN_BROKER_INTERNAL_SERVICE_TOKEN',
+);
+const tokenBroker = new HttpTokenBrokerClient({
+  baseUrl: `http://127.0.0.1:${brokerPort}`,
+  internalServiceToken: tokenBrokerInternalServiceToken,
+  allowInsecureHttpInDev: true,
+});
 
 await startExecutionWorker({
   temporal: { address: temporalAddress, tls: false, allowInsecurePlaintext: true },
@@ -67,10 +76,11 @@ await startExecutionWorker({
   revisionRegisterUrl: `${platformUrl}/revisions/register`,
   internalServiceToken: required('AI_CREW_SUITE_INTERNAL_SERVICE_TOKEN'),
   tokenBrokerVerificationUrl: `http://127.0.0.1:${brokerPort}/internal/v1/connections/verify-reauth`,
-  tokenBrokerInternalServiceToken: required('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN'),
+  tokenBrokerInternalServiceToken,
   authorizationEvaluateUrl: `${platformUrl}/authorize/evaluate`,
   telemetry: { enabled: false },
 }, {
+  tokenBroker,
   runStore,
   artifactInspection: new ArtifactInspectionService(
     artifactSink,

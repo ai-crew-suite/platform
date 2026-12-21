@@ -115,6 +115,67 @@ describe('HttpTokenBrokerClient', () => {
     )).resolves.toEqual(fixture('access-lost.response.json'));
   });
 
+  it.each([
+    'refresh_rejected',
+    'grant_revoked',
+    'consent_expired',
+    'provider_account_mismatch',
+  ])('accepts the %s access-loss reason', async reason => {
+    const broker = client(vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({
+        status: 'access_lost',
+        reason,
+        connectionId: 'connection-p2',
+      }), { status: 409 }),
+    ));
+    await expect(broker.acquire(
+      intent(),
+      new AbortController().signal,
+    )).resolves.toEqual({
+      status: 'access_lost',
+      reason,
+      connectionId: 'connection-p2',
+    });
+  });
+
+  it.each([
+    'connection_unavailable',
+    'tenant_mismatch',
+    'binding_mismatch',
+    'standing_not_permitted',
+    'destination_not_bound',
+  ])('accepts the %s denial reason', async reason => {
+    const broker = client(vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({
+        status: 'denied',
+        reason,
+      }), { status: 404 }),
+    ));
+    await expect(broker.acquire(
+      intent(),
+      new AbortController().signal,
+    )).resolves.toEqual({
+      status: 'denied',
+      reason,
+    });
+  });
+
+  it('rejects an unknown broker reason', async () => {
+    const broker = client(vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({
+        status: 'access_lost',
+        reason: 'plausible_future_reason',
+        connectionId: 'connection-p2',
+      }), { status: 409 }),
+    ));
+    await expect(broker.acquire(
+      intent(),
+      new AbortController().signal,
+    )).rejects.toMatchObject({
+      code: 'TOKEN_BROKER_PROTOCOL_MISMATCH',
+    });
+  });
+
   it('fails closed for the legacy response and malformed status combinations', async () => {
     const legacy = client(vi.fn<typeof fetch>(
       async () => new Response(JSON.stringify({
@@ -127,7 +188,7 @@ describe('HttpTokenBrokerClient', () => {
       intent(),
       new AbortController().signal,
     )).rejects.toMatchObject({
-      code: 'TOKEN_BROKER_PROTOCOL_INVALID',
+      code: 'TOKEN_BROKER_PROTOCOL_MISMATCH',
     });
 
     const mismatch = client(vi.fn<typeof fetch>(

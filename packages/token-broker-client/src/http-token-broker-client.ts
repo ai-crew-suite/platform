@@ -25,7 +25,6 @@ import type {
   TokenBrokerWireLease,
 } from './contracts.js';
 import {
-  protocolError,
   TokenBrokerClientError,
   unavailableError,
 } from './errors.js';
@@ -42,9 +41,12 @@ import {
 /** Backward-compatible name for the shared hardened transport configuration. */
 export type TokenBrokerClientConfig = HardenedHttpClientConfig;
 
-const ACCESS_LOSS_REASONS = [
+const ACCESS_LOSS_REASONS: readonly AccessLossReason[] = [
   'expired_no_refresh',
   'refresh_rejected',
+  'grant_revoked',
+  'consent_expired',
+  'provider_account_mismatch',
   'upstream_revoked',
   'scopes_downgraded',
   'insufficient_permission',
@@ -53,10 +55,31 @@ const ACCESS_LOSS_REASONS = [
   'security_revoked',
 ];
 
+type CredentialDenialReason = Extract<
+  CredentialLease,
+  { readonly status: 'denied' }
+>['reason'];
+
+const DENIAL_REASONS: readonly CredentialDenialReason[] = [
+  'connection_unavailable',
+  'tenant_mismatch',
+  'binding_mismatch',
+  'standing_not_permitted',
+  'destination_not_bound',
+];
+
 function isAccessLossReason(
   value: unknown,
 ): value is AccessLossReason {
-  return typeof value === 'string' && ACCESS_LOSS_REASONS.includes(value);
+  if (typeof value !== 'string') return false;
+  return ACCESS_LOSS_REASONS.some(reason => reason === value);
+}
+
+function isDenialReason(
+  value: unknown,
+): value is CredentialDenialReason {
+  if (typeof value !== 'string') return false;
+  return DENIAL_REASONS.some(reason => reason === value);
 }
 
 function parseWireLease(value: unknown): TokenBrokerWireLease | undefined {
@@ -116,13 +139,13 @@ function parseDenied(value: unknown): CredentialLease | undefined {
   if (
     !response ||
     response['status'] !== 'denied' ||
-    response['reason'] !== 'connection_unavailable'
+    !isDenialReason(response['reason'])
   ) {
     return undefined;
   }
   return {
     status: 'denied',
-    reason: 'connection_unavailable',
+    reason: response['reason'],
   };
 }
 
@@ -171,17 +194,26 @@ export class HttpTokenBrokerClient implements TokenBroker, ExternalSecretResolve
     if (response.status === 200) {
       const result = parseGrant(response.value);
       if (result) return result;
-      throw protocolError(200);
+      throw new TokenBrokerClientError(
+        'TOKEN_BROKER_PROTOCOL_MISMATCH',
+        200,
+      );
     }
     if (response.status === 404) {
       const result = parseDenied(response.value);
       if (result) return result;
-      throw protocolError(404);
+      throw new TokenBrokerClientError(
+        'TOKEN_BROKER_PROTOCOL_MISMATCH',
+        404,
+      );
     }
     if (response.status === 409) {
       const result = parseAccessLoss(response.value);
       if (result) return result;
-      throw protocolError(409);
+      throw new TokenBrokerClientError(
+        'TOKEN_BROKER_PROTOCOL_MISMATCH',
+        409,
+      );
     }
     if (response.status >= 500) {
       throw unavailableError(response.status);

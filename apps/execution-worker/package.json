@@ -10,6 +10,7 @@
     }
   },
   "dependencies": {
+    "@ai-crew-suite/capability-adapter": "workspace:*",
     "@ai-crew-suite/memory-manager": "workspace:*",
     "@ai-crew-suite/plugin-prompt-context-common": "workspace:*",
     "@ai-crew-suite/reasoning-core": "workspace:*",
