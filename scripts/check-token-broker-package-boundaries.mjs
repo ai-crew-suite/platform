@@ -22,6 +22,10 @@ const defaultManifestPaths = [
   'packages/token-broker-client/package.json',
   'packages/token-broker-runtime/package.json',
   'packages/token-broker-providers/package.json',
+  'packages/token-broker-kms-testkit/package.json',
+  'packages/token-broker-kms-aws/package.json',
+  'packages/token-broker-kms-gcp/package.json',
+  'packages/token-broker-kms-azure/package.json',
   'packages/capability-adapter/package.json',
   'packages/storage-postgres/package.json',
   'apps/token-broker/package.json',
@@ -39,6 +43,10 @@ const expectedExports = {
   '@ai-crew-suite/token-broker-client': rootExport,
   '@ai-crew-suite/token-broker-runtime': rootExport,
   '@ai-crew-suite/token-broker-providers': rootExport,
+  '@ai-crew-suite/token-broker-kms-testkit': rootExport,
+  '@ai-crew-suite/token-broker-kms-aws': rootExport,
+  '@ai-crew-suite/token-broker-kms-gcp': rootExport,
+  '@ai-crew-suite/token-broker-kms-azure': rootExport,
   '@ai-crew-suite/capability-adapter': {
     ...rootExport,
     './broker': {
@@ -68,6 +76,18 @@ const allowedInternalDependencies = {
     '@ai-crew-suite/token-broker-runtime',
     '@ai-crew-suite/workflow-core',
   ]),
+  '@ai-crew-suite/token-broker-kms-testkit': new Set([
+    '@ai-crew-suite/token-broker-runtime',
+  ]),
+  '@ai-crew-suite/token-broker-kms-aws': new Set([
+    '@ai-crew-suite/token-broker-runtime',
+  ]),
+  '@ai-crew-suite/token-broker-kms-gcp': new Set([
+    '@ai-crew-suite/token-broker-runtime',
+  ]),
+  '@ai-crew-suite/token-broker-kms-azure': new Set([
+    '@ai-crew-suite/token-broker-runtime',
+  ]),
   '@ai-crew-suite/capability-adapter': new Set([
     '@ai-crew-suite/token-broker-client',
     '@ai-crew-suite/token-broker-providers',
@@ -81,6 +101,9 @@ const allowedInternalDependencies = {
   '@ai-crew-suite/token-broker': new Set([
     '@ai-crew-suite/storage-postgres',
     '@ai-crew-suite/token-broker-runtime',
+    '@ai-crew-suite/token-broker-kms-aws',
+    '@ai-crew-suite/token-broker-kms-gcp',
+    '@ai-crew-suite/token-broker-kms-azure',
     '@ai-crew-suite/workflow-core',
   ]),
 };
@@ -207,6 +230,21 @@ function checkManifestPolicy(manifest, label, errors) {
           `${label}: ${manifest.name} forbidden vendor SDK ${dependency}`,
         );
       }
+    }
+  }
+  for (const dependency of declared) {
+    const vendorOwner =
+      dependency.startsWith('@aws-sdk/')
+        ? '@ai-crew-suite/token-broker-kms-aws'
+        : dependency.startsWith('@google-cloud/')
+          ? '@ai-crew-suite/token-broker-kms-gcp'
+          : dependency.startsWith('@azure/')
+            ? '@ai-crew-suite/token-broker-kms-azure'
+            : undefined;
+    if (vendorOwner !== undefined && manifest.name !== vendorOwner) {
+      errors.push(
+        `${label}: ${manifest.name} forbidden vendor SDK ${dependency}`,
+      );
     }
   }
 }

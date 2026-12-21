@@ -8,6 +8,7 @@ const zoneFiles = [
   'packages/token-broker-client/src/**/*.{ts,tsx}',
   'packages/token-broker-runtime/src/**/*.{ts,tsx}',
   'packages/token-broker-providers/src/**/*.{ts,tsx}',
+  'packages/token-broker-kms-*/src/**/*.{ts,tsx}',
   'plugins/*/src/**/*.{ts,tsx}',
   'apps/*/src/**/*.{ts,tsx}',
 ];
@@ -97,6 +98,14 @@ const zoneRules = {
       { type: 'token-broker-runtime', pattern: 'packages/token-broker-runtime/dist/**' },
       { type: 'token-broker-providers', pattern: 'packages/token-broker-providers/src/**' },
       { type: 'token-broker-providers', pattern: 'packages/token-broker-providers/dist/**' },
+      { type: 'token-broker-kms-testkit', pattern: 'packages/token-broker-kms-testkit/src/**' },
+      { type: 'token-broker-kms-testkit', pattern: 'packages/token-broker-kms-testkit/dist/**' },
+      { type: 'token-broker-kms-aws', pattern: 'packages/token-broker-kms-aws/src/**' },
+      { type: 'token-broker-kms-aws', pattern: 'packages/token-broker-kms-aws/dist/**' },
+      { type: 'token-broker-kms-gcp', pattern: 'packages/token-broker-kms-gcp/src/**' },
+      { type: 'token-broker-kms-gcp', pattern: 'packages/token-broker-kms-gcp/dist/**' },
+      { type: 'token-broker-kms-azure', pattern: 'packages/token-broker-kms-azure/src/**' },
+      { type: 'token-broker-kms-azure', pattern: 'packages/token-broker-kms-azure/dist/**' },
       { type: 'storage-postgres', pattern: 'packages/storage-postgres/src/**' },
       { type: 'storage-postgres', pattern: 'packages/storage-postgres/dist/**' },
       { type: 'capability-adapter', pattern: 'packages/capability-adapter/src/**' },
@@ -137,6 +146,22 @@ const zoneRules = {
             allow: { to: { element: { types: ['workflow-core', 'token-broker-runtime'] } } },
           },
           {
+            from: { element: { type: 'token-broker-kms-testkit' } },
+            allow: { to: { element: { type: 'token-broker-runtime' } } },
+          },
+          {
+            from: { element: { type: 'token-broker-kms-aws' } },
+            allow: { to: { element: { type: 'token-broker-runtime' } } },
+          },
+          {
+            from: { element: { type: 'token-broker-kms-gcp' } },
+            allow: { to: { element: { type: 'token-broker-runtime' } } },
+          },
+          {
+            from: { element: { type: 'token-broker-kms-azure' } },
+            allow: { to: { element: { type: 'token-broker-runtime' } } },
+          },
+          {
             from: { element: { type: 'capability-broker-shim' } },
             allow: {
               to: {
@@ -144,6 +169,9 @@ const zoneRules = {
                   types: [
                     'token-broker-runtime',
                     'token-broker-providers',
+                    'token-broker-kms-aws',
+                    'token-broker-kms-gcp',
+                    'token-broker-kms-azure',
                   ],
                 },
               },
@@ -438,6 +466,9 @@ const tokenBrokerFixtureBoundaryRule = [
               '@ai-crew-suite/token-broker-providers',
               '@ai-crew-suite/capability-adapter',
               '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
             ],
           },
         },
@@ -450,6 +481,9 @@ const tokenBrokerFixtureBoundaryRule = [
               '@ai-crew-suite/token-broker-client',
               '@ai-crew-suite/token-broker-providers',
               '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
               '@aws-sdk/client-kms',
               '@google-cloud/kms',
               '@azure/keyvault-keys',
@@ -464,6 +498,9 @@ const tokenBrokerFixtureBoundaryRule = [
             source: [
               '@ai-crew-suite/token-broker-client',
               '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
             ],
           },
         },
@@ -495,7 +532,51 @@ const tokenBrokerFixtureBoundaryRule = [
         from: { file: { categories: 'workflow-core' } },
         disallow: {
           dependency: {
-            source: '@ai-crew-suite/token-broker-runtime',
+            source: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
+            ],
+          },
+        },
+      },
+      {
+        from: { file: { categories: 'token-broker-kms-aws' } },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/storage-postgres',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
+            ],
+          },
+        },
+      },
+      {
+        from: { file: { categories: 'token-broker-kms-gcp' } },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/storage-postgres',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-azure',
+            ],
+          },
+        },
+      },
+      {
+        from: { file: { categories: 'token-broker-kms-azure' } },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/storage-postgres',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+            ],
           },
         },
       },
@@ -510,6 +591,9 @@ const tokenBrokerFixtureFiles = [
   { pattern: 'tests/architecture/token-broker/*/runtime-*', category: 'token-broker-runtime' },
   { pattern: 'tests/architecture/token-broker/*/providers-*', category: 'token-broker-providers' },
   { pattern: 'tests/architecture/token-broker/*/token-providers-*', category: 'token-broker-providers' },
+  { pattern: 'tests/architecture/token-broker/*/kms-aws-*', category: 'token-broker-kms-aws' },
+  { pattern: 'tests/architecture/token-broker/*/kms-gcp-*', category: 'token-broker-kms-gcp' },
+  { pattern: 'tests/architecture/token-broker/*/kms-azure-*', category: 'token-broker-kms-azure' },
   { pattern: 'tests/architecture/token-broker/*/workflow-core-*', category: 'workflow-core' },
   { pattern: 'tests/architecture/token-broker/*/capability-*', category: 'capability-adapter' },
   { pattern: 'tests/architecture/token-broker/*/storage-*', category: 'storage-postgres' },
@@ -584,6 +668,9 @@ const tokenBrokerClientRules = {
             group: [
               '@ai-crew-suite/token-broker-runtime',
               '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
               '@ai-crew-suite/capability-adapter',
               '@ai-crew-suite/capability-adapter/broker',
               'node:crypto',
@@ -597,6 +684,9 @@ const tokenBrokerClientRules = {
           {
             group: [
               '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
               'apps/token-broker',
             ],
             message: 'The token broker client cannot import its server composition root.',
@@ -636,6 +726,9 @@ const tokenBrokerRuntimeRules = {
               'express',
               'pg',
               '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
               'apps/token-broker',
               '@ai-crew-suite/plugin-platform-backend',
               '@ai-crew-suite/execution-worker',
@@ -673,8 +766,48 @@ const tokenBrokerProvidersRules = {
               'pg',
               '@ai-crew-suite/token-broker',
               'apps/token-broker',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
             ],
             message: 'Token broker providers may depend only on runtime and workflow-core.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const tokenBrokerKmsPackageRules = {
+  files: [
+    'packages/token-broker-kms-aws/src/**/*.{ts,tsx}',
+    'packages/token-broker-kms-gcp/src/**/*.{ts,tsx}',
+    'packages/token-broker-kms-azure/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/kms-aws-*.ts',
+    'tests/architecture/token-broker/**/kms-gcp-*.ts',
+    'tests/architecture/token-broker/**/kms-azure-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          deepSubpathRestriction,
+          storageBrokerRestriction,
+          {
+            group: [
+              '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/storage-postgres',
+              '@ai-crew-suite/token-broker-client',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
+              'express',
+              'pg',
+            ],
+            message:
+              'KMS packages may depend on runtime only and cannot import another adapter or composition concern.',
           },
         ],
       },
@@ -690,7 +823,7 @@ const brokerPrivateWorkflowImports = [
   'CredentialStore',
   'CredentialExchangeAdapter',
   'KeyContext',
-  'WrappedKey',
+  'KeyReference',
   'KeyProtectionProvider',
 ];
 
@@ -902,6 +1035,7 @@ export default [
   tokenBrokerClientRules,
   tokenBrokerRuntimeRules,
   tokenBrokerProvidersRules,
+  tokenBrokerKmsPackageRules,
   capabilityAdapterRules,
   capabilityBrokerP11ShimRules,
   secretEnvelopeConsumerIsolation,

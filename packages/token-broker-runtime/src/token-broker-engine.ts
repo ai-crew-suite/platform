@@ -56,6 +56,7 @@ import {
   type BrokerInternalDiagnostic,
   type ConnectionUnavailableResult,
 } from './failures.js';
+import { CredentialEnvelopeValidationError } from './credential-envelope.js';
 import type { ResolvedProviderInstanceConfig } from './provider-instance/config.js';
 import {
   assertProviderDispatch,
@@ -67,6 +68,9 @@ import {
   UpstreamConcurrencyLimitedError,
   UpstreamRequestSemaphore,
 } from './provider-instance/upstream-semaphore.js';
+import {
+  KmsQueueSaturatedError,
+} from './key-protection/bounded-key-protection-provider.js';
 
 /** Run lookup extension used by the broker without importing its compatibility adapter. */
 export interface BrokerRunBindingStore {
@@ -426,10 +430,24 @@ export class TokenBrokerEngine implements TokenBroker {
     if (terminal) {
       return terminal;
     }
-    const stored = await this.options.credentialStore.readSecret(
-      intent.tenantRef,
-      intent.connectionId,
-    );
+    let stored;
+    try {
+      stored = await this.options.credentialStore.readSecret(
+        intent.tenantRef,
+        intent.connectionId,
+      );
+    } catch (error) {
+      return await this.unavailable(
+        intent,
+        error instanceof CredentialEnvelopeValidationError
+          ? error.diagnostic
+          : error instanceof SanitizedBrokerError &&
+              error.diagnostic !== undefined
+            ? error.diagnostic
+            : 'envelope_identity_invalid',
+        metadata.generation,
+      );
+    }
     if (!stored) {
       return await this.unavailable(intent, 'secret_record_missing');
     }
@@ -445,10 +463,25 @@ export class TokenBrokerEngine implements TokenBroker {
         providerInstanceId: instance.providerInstanceId,
         generation: metadata.generation,
       }, this.options.keyProtectionProvider);
-    } catch {
+    } catch (error) {
+      if (error instanceof KmsQueueSaturatedError) {
+        await appendBrokerDiagnostic({
+          auditLogSink: this.options.auditLogSink,
+          clock: this.options.clock,
+          tenantRef: intent.tenantRef,
+          connectionId: intent.connectionId,
+          providerInstanceId: instance.providerInstanceId,
+          generation: metadata.generation,
+          diagnostic: 'kms_queue_saturated',
+        });
+        throw error;
+      }
       return await this.unavailable(
         intent,
-        'dek_unwrap_failed',
+        error instanceof SanitizedBrokerError &&
+          error.diagnostic !== undefined
+          ? error.diagnostic
+          : 'dek_unwrap_failed',
         metadata.generation,
       );
     }

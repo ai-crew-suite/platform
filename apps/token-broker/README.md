@@ -5,16 +5,27 @@
 
 `@ai-crew-suite/token-broker` is the isolated **Token Broker** service executable for **AI Crew Suite** (`ADR-015` / `ADR-021` Q5). It serves as the sole workload authorized to hold OAuth client secrets, Key Encryption Key (KEK) unwrap privileges, and optional encrypted user refresh-token custody—ensuring long-lived credentials and decryption rights never enter general capability-execution worker pods or the Backstage control plane.
 
-## Local bootstrap
+## Bootstrap and KMS selection
 
-The local-only `yarn workspace @ai-crew-suite/token-broker start` command requires
-`NODE_ENV=development`, `TOKEN_BROKER_DATABASE_URL`,
-`TOKEN_BROKER_INTERNAL_SERVICE_TOKEN`, and a distinct
-`TOKEN_BROKER_BREAK_GLASS_TOKEN`. The development bootstrap also requires
-`TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64`, which must decode to exactly 32 bytes.
+`yarn workspace @ai-crew-suite/token-broker start` requires
+`TOKEN_BROKER_DATABASE_URL`, `TOKEN_BROKER_INTERNAL_SERVICE_TOKEN`, a distinct
+`TOKEN_BROKER_BREAK_GLASS_TOKEN`, and `TOKEN_BROKER_KEY_ID`. Development and
+test select `local-node` only when `TOKEN_BROKER_KMS_PROVIDER` is omitted or
+explicitly set and require `TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64` to decode to
+exactly 32 bytes. Production and regulated deployments must explicitly select
+`vault-transit`, `aws-kms`, `gcp-kms`, or `azure-keyvault`; they cannot select
+the local provider.
 It listens on `127.0.0.1:7010` by default;
 set `TOKEN_BROKER_PORT` to choose another port. The database must already be
-migrated and the broker role must have access to its required tables.
+migrated and the broker role must have access to its required tables. Startup
+uses `TOKEN_BROKER_MAX_CONCURRENT_KMS_OPS=16`,
+`TOKEN_BROKER_MAX_KMS_QUEUE_DEPTH=64`,
+`TOKEN_BROKER_MAX_STARTUP_KEK_PROBES=32`, and
+`TOKEN_BROKER_PITR_RETENTION_DAYS=35` by default and fails before listening
+if those ceilings or the active and historical KEK probes are invalid.
+When `TOKEN_BROKER_ALLOWED_KEK_IDS` contains historical IDs,
+`TOKEN_BROKER_KNOWN_KEK_VERSIONS` must declare exact per-ID values as
+`kek-active=v2;kek-legacy=v1|v0`; versions are never inferred across KEK IDs.
 The connection must use the non-superuser `token_broker` PostgreSQL role
 without row-level-security bypass; an owner connection is not accepted.
 
@@ -33,7 +44,7 @@ credentials.
   - Confirms the run/principal binding, current connection status and provider account, completed consent flow, connector revision digest, and requested scopes against broker-owned metadata. Revoked access, account changes, missing flows, or pin mismatches fail closed.
 - **Layered Custody Modes & Zero-External-KMS Default (`ADR-015` / `ADR-021` Q5):**
   - Supports `ephemeral-interactive` (default when server-side refresh storage is disabled; suspends runs to `AWAITING_REAUTH` on expiry), `external-broker` (enterprise OIDC / RFC 8693 token exchange), and opt-in `kms-envelope-custody` (`M4`).
-  - Ships with the built-in zero-dependency **`LocalNodeCryptoKeyProvider`** (`node:crypto` AES-256-GCM + HKDF, enabled by default in `development`/`test` and gated behind `allowLocalMasterKeyInProduction: true` in production) plus optional cloud KMS / Vault Transit infrastructure adapters—requiring zero external KMS product dependencies out of the box.
+  - Ships with a zero-SDK **`LocalNodeCryptoKeyProvider`** for `development` and `test` only. Production and regulated deployments must compose Vault Transit or an independently installable AWS, GCP, or Azure KMS adapter; the local provider has no production opt-in.
   - Emits secret-free `AuditLogSink` events (`token.dek.unwrapped`, `TOKEN_CONNECT`, `TOKEN_USE`, `TOKEN_REFRESH_FAILED`, `TOKEN_GRANT_REVOKED`) on every custody operation (`ADR-008` / `ADR-015`).
 - **OAuth Exchange, Account Pinning, Coordinated Refresh & Revocation (`ADR-015` / `ADR-021` §2.9-§2.10):**
   - Composes `@ai-crew-suite/token-broker-runtime` lifecycle providers through the frozen provider-instance registry. P3 retains deprecated P11 compatibility providers for **GitHub** and **Atlassian (Jira/Confluence)**, but the canonical P5 OAuth2 implementation remains a later phase.

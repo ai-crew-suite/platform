@@ -65,6 +65,7 @@ describe('local broker bootstrap', () => {
     vi.stubEnv('TOKEN_BROKER_DATABASE_URL', 'postgres://localhost/broker');
     vi.stubEnv('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN', 'internal-token');
     vi.stubEnv('TOKEN_BROKER_BREAK_GLASS_TOKEN', 'admin-token');
+    vi.stubEnv('TOKEN_BROKER_KEY_ID', 'development-kek');
     vi.stubEnv(
       'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
       Buffer.alloc(32, 9).toString('base64'),
@@ -75,17 +76,25 @@ describe('local broker bootstrap', () => {
       Buffer.alloc(32, 7).toString('base64'),
     );
     vi.stubEnv('TOKEN_BROKER_EXPIRY_SKEW_SECONDS', '45');
-    mocks.query.mockResolvedValue({
-      rows: [{
-        broker_role: true,
-        runs: true,
-        audit: true,
-        consent: true,
-        connections: true,
-        credentials: true,
-        fences: true,
-        leases: true,
-      }],
+    mocks.query.mockImplementation(async (query: string) => {
+      if (
+        query.includes('probe_token_broker_kek_references')
+      ) {
+        return { rows: [], rowCount: 0 };
+      }
+      return {
+        rows: [{
+          broker_role: true,
+          runs: true,
+          audit: true,
+          consent: true,
+          connections: true,
+          credentials: true,
+          fences: true,
+          leases: true,
+        }],
+        rowCount: 1,
+      };
     });
     mocks.start.mockResolvedValue({ close: vi.fn() });
     vi.spyOn(console, 'info').mockImplementation(() => undefined);
@@ -131,6 +140,7 @@ describe('local broker bootstrap', () => {
     vi.stubEnv('TOKEN_BROKER_DATABASE_URL', 'postgres://localhost/broker');
     vi.stubEnv('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN', 'internal-token');
     vi.stubEnv('TOKEN_BROKER_BREAK_GLASS_TOKEN', 'admin-token');
+    vi.stubEnv('TOKEN_BROKER_KEY_ID', 'development-kek');
     vi.stubEnv(
       'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
       Buffer.alloc(32, 9).toString('base64'),

@@ -29,7 +29,7 @@ module.exports = {
         path: '^(packages/workflow-core/src|tests/architecture/token-broker/forbidden-imports/workflow-core-)',
       },
       to: {
-        path: '^(packages/reasoning-core|packages/[^/]+-adapter|packages/token-broker-(client|runtime|providers)|@ai-crew-suite/token-broker-(client|runtime|providers)$|plugins/|apps/)',
+        path: '^(packages/reasoning-core|packages/[^/]+-adapter|packages/token-broker-(client|runtime|providers|kms-(aws|gcp|azure))|@ai-crew-suite/token-broker-(client|runtime|providers|kms-(aws|gcp|azure))$|plugins/|apps/)',
       },
     },
     {
@@ -120,7 +120,7 @@ module.exports = {
         path: '^(packages/token-broker-client/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/(client-|token-client-))',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?(token-broker-(runtime|providers)|capability-adapter)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|^(@ai-crew-suite/storage-postgres/broker|node:crypto$)|(^|/)node_modules/(express|pg)(/|$)',
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-(runtime|providers|kms-(aws|gcp|azure))|capability-adapter)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|^(@ai-crew-suite/storage-postgres/broker|node:crypto$)|(^|/)node_modules/(express|pg)(/|$)',
       },
     },
     {
@@ -132,7 +132,7 @@ module.exports = {
         path: '^(packages/token-broker-runtime/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/runtime-)',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-providers|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)(apps/token-broker|plugins/platform-backend|apps/execution-worker)(/|$)|(^|/)node_modules/(express|pg)(/|$)|^(@aws-sdk|@google-cloud|@azure)/',
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-providers|token-broker-kms-(aws|gcp|azure)|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)(apps/token-broker|plugins/platform-backend|apps/execution-worker)(/|$)|(^|/)node_modules/(express|pg)(/|$)|(@aws-sdk|@google-cloud|@azure|aws-sdk-client-kms|google-cloud-kms|azure-keyvault-keys)',
       },
     },
     {
@@ -144,7 +144,57 @@ module.exports = {
         path: '^(packages/token-broker-providers/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/(providers-|token-providers-))',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)',
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-kms-(aws|gcp|azure)|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)',
+      },
+    },
+    {
+      name: 'token-broker-kms-aws-dag',
+      severity: 'error',
+      comment:
+        'The AWS adapter may depend on runtime and its AWS SDK ecosystem only.',
+      from: {
+        path: '^(packages/token-broker-kms-aws/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/kms-aws-)',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-providers|storage-postgres|token-broker-kms-(gcp|azure)|token-broker)(/|$)|^apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)|^(@google-cloud|@azure)/',
+      },
+    },
+    {
+      name: 'token-broker-kms-gcp-dag',
+      severity: 'error',
+      comment:
+        'The GCP adapter may depend on runtime and its GCP SDK ecosystem only.',
+      from: {
+        path: '^(packages/token-broker-kms-gcp/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/kms-gcp-)',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-providers|storage-postgres|token-broker-kms-(aws|azure)|token-broker)(/|$)|^apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)|^(@aws-sdk|@azure)/',
+      },
+    },
+    {
+      name: 'token-broker-kms-azure-dag',
+      severity: 'error',
+      comment:
+        'The Azure adapter may depend on runtime and its Azure SDK ecosystem only.',
+      from: {
+        path: '^(packages/token-broker-kms-azure/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/kms-azure-)',
+      },
+      to: {
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-providers|storage-postgres|token-broker-kms-(aws|gcp)|token-broker)(/|$)|^apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)|^(@aws-sdk|@google-cloud)/',
+      },
+    },
+    {
+      name: 'token-broker-kms-composition-root-only',
+      severity: 'error',
+      comment:
+        'Only apps/token-broker may compose vendor KMS adapter package roots.',
+      from: {
+        path: '^(packages|plugins|apps|tests/architecture/token-broker)',
+        pathNot:
+          '^(apps/token-broker/src|packages/token-broker-kms-(aws|gcp|azure)/src|tests/architecture/token-broker/valid/token-broker-app-)',
+      },
+      to: {
+        path: '^(@ai-crew-suite/token-broker-kms-(aws|gcp|azure)|packages/token-broker-kms-(aws|gcp|azure)/src/index\\.ts)(/|$)',
       },
     },
     {
@@ -208,7 +258,7 @@ module.exports = {
       from: {
         path: '^(packages|plugins|apps|tests/architecture/token-broker)',
         pathNot:
-          '^(apps/token-broker/src|tests/architecture/token-broker/valid/token-broker-app-)',
+          '^(apps/token-broker/src|packages/storage-postgres/src/__tests__|tests/architecture/token-broker/valid/token-broker-app-)',
       },
       to: {
         path: '^(@ai-crew-suite/storage-postgres/broker|packages/storage-postgres/src/broker\\.ts)$',
@@ -223,7 +273,7 @@ module.exports = {
         path: '^tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?token-broker-(client|runtime|providers)/(src|dist|private|routes|migrations)(/|$)|^(@ai-crew-suite/storage-postgres/(migrations|private|routes)|@ai-crew-suite/capability-adapter/broker/private)(/|$)|(^|/)apps/token-broker/src/(private|routes)(/|$)|(^|/)apps/token-broker/src/main\\.(ts|js)$',
+        path: '(^|/)(@ai-crew-suite/)?token-broker-(client|runtime|providers|kms-aws|kms-gcp|kms-azure)/(src|dist|private|routes|migrations)(/|$)|^(@ai-crew-suite/storage-postgres/(migrations|private|routes)|@ai-crew-suite/capability-adapter/broker/private)(/|$)|(^|/)apps/token-broker/src/(private|routes)(/|$)|(^|/)apps/token-broker/src/main\\.(ts|js)$',
       },
     },
     {

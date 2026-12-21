@@ -350,9 +350,8 @@ export interface ConnectionMetadata {
 export interface EncryptedCredentialRecord {
   readonly connectionId: string;
   readonly tenantRef: TenantRef;
-  readonly ciphertext: string;
+  readonly envelope: string;
   readonly generation: number;
-  readonly wrappedKeyRef: string;
 }
 
 /**
@@ -423,19 +422,17 @@ export interface CredentialExchangeAdapter {
  * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
  */
 export interface KeyContext {
-  readonly tenantRef: TenantRef;
-  readonly tenantId?: string;
-  readonly connectionId?: string;
-  readonly principalKind?: 'user' | 'service';
-  readonly principalId?: string;
-  readonly principal?: string;
-  readonly providerInstanceId?: string;
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly principalKind: 'user' | 'service';
+  readonly principalId: string;
+  readonly providerInstanceId: string;
   readonly purpose:
     | 'provider-credential'
     | 'workflow-payload'
     | 'checkpoint'
     | 'oauth-pkce-verifier';
-  readonly generation?: number;
+  readonly generation: number;
 }
 
 /**
@@ -443,9 +440,84 @@ export interface KeyContext {
  *
  * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
  */
-export interface WrappedKey {
-  readonly keyId: string;
-  readonly ciphertext: string;
+export type KekWrapAlgorithm =
+  | 'AES-256-GCM'
+  | 'RSA-OAEP-256'
+  | 'HMAC-SHA256-KDF'
+  | 'KMS-MANAGED';
+
+/**
+ * Exact wrapping metadata retained for one protected data-encryption key.
+ *
+ * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
+ */
+export interface KeyReference {
+  readonly kekId: string;
+  readonly kekVersion: string;
+  readonly kekProvider: string;
+  readonly kekWrapAlgorithm: KekWrapAlgorithm;
+  readonly wrappedDek: string;
+}
+
+/**
+ * Inputs for wrapping a caller-owned 32-byte DEK.
+ *
+ * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
+ */
+export interface WrapKeyInput {
+  readonly plaintextDek: Uint8Array;
+  readonly context: KeyContext;
+  readonly canonicalAad: Uint8Array;
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Inputs for exact historical unwrapping.
+ *
+ * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
+ */
+export interface UnwrapKeyInput {
+  readonly wrappedKey: KeyReference;
+  readonly context: KeyContext;
+  readonly canonicalAad: Uint8Array;
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Inputs for exact historical rewrapping.
+ *
+ * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
+ */
+export interface RewrapKeyInput {
+  readonly wrappedKey: KeyReference;
+  readonly context: KeyContext;
+  readonly canonicalAad: Uint8Array;
+  readonly targetKekVersion?: string;
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Exact historical or active key health query.
+ *
+ * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
+ */
+export interface KeyHealthRequest {
+  readonly kekId: string;
+  readonly kekVersion?: string;
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Secret-free KEK availability and deletion-window result.
+ *
+ * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
+ */
+export interface KeyHealth {
+  readonly kekId: string;
+  readonly kekVersion: string;
+  readonly enabled: boolean;
+  readonly scheduledDeletionAtUtc?: string;
+  readonly deletionWindowEndsAtUtc?: string;
 }
 
 /**
@@ -455,11 +527,10 @@ export interface WrappedKey {
  */
 export interface KeyProtectionProvider {
   readonly providerId: string;
-  generateDataKey(
-    ctx: KeyContext,
-  ): Promise<{ readonly plaintextDek: Uint8Array; readonly wrapped: WrappedKey }>;
-  unwrapDataKey(wrapped: WrappedKey, ctx: KeyContext): Promise<Uint8Array>;
-  rewrap(wrapped: WrappedKey, ctx: KeyContext): Promise<WrappedKey>;
+  wrapKey(input: WrapKeyInput): Promise<KeyReference>;
+  unwrapKey(input: UnwrapKeyInput): Promise<Uint8Array>;
+  rewrapKey(input: RewrapKeyInput): Promise<KeyReference>;
+  getKeyHealth(input: KeyHealthRequest): Promise<KeyHealth>;
 }
 
 /** A non-enumerating denial for connection lookup and management operations. */

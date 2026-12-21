@@ -47,9 +47,8 @@ export interface ConnectionMetadata extends ConnectionBindingMetadata {
 export interface EncryptedCredentialRecord {
   readonly connectionId: string;
   readonly tenantRef: TenantRef;
-  readonly ciphertext: string;
+  readonly envelope: string;
   readonly generation: number;
-  readonly wrappedKeyRef: string;
 }
 
 /** Connector generation fence persisted independently from credential records. */

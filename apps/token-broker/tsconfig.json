@@ -8,7 +8,10 @@
   "references": [
     { "path": "../../packages/workflow-core" },
     { "path": "../../packages/storage-postgres" },
-    { "path": "../../packages/token-broker-runtime" }
+    { "path": "../../packages/token-broker-runtime" },
+    { "path": "../../packages/token-broker-kms-aws" },
+    { "path": "../../packages/token-broker-kms-gcp" },
+    { "path": "../../packages/token-broker-kms-azure" }
   ],
   "include": ["src/**/*.ts"]
 }

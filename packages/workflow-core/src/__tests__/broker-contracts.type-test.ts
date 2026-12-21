@@ -27,7 +27,6 @@ import {
   type TokenBroker,
   type TokenBrokerWireLease,
 } from '../governance/broker-contracts.js';
-import { createTenantRef } from '../identity/contracts.js';
 
 declare const wireLease: TokenBrokerWireLease;
 declare const envelope: SecretEnvelope;
@@ -74,7 +73,6 @@ const partialContext: KeyContext = {
 };
 
 const fullContext = {
-  tenantRef: createTenantRef('tenant-p0'),
   tenantId: 'tenant-p0',
   connectionId: 'connection-p0-github',
   principalKind: 'user',

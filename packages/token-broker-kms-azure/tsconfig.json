@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
+  },
+  "references": [
+    { "path": "../token-broker-runtime" },
+    { "path": "../token-broker-kms-testkit" }
+  ],
+  "include": ["src/**/*.ts"]
+}

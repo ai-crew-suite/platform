@@ -109,6 +109,33 @@ describe('TokenBrokerEngine', () => {
     expect(harness.provider.serviceCalls).toBe(0);
   });
 
+  it('maps pre-crypto envelope rejection to one secret-free denial', async () => {
+    const harness = await userHarness();
+    const malformed: Record<string, unknown> =
+      JSON.parse(harness.store.secret?.envelope ?? '{}');
+    malformed['kekVersion'] = 'unknown-version';
+    harness.store.secret = harness.store.secret === undefined
+      ? undefined
+      : {
+          ...harness.store.secret,
+          envelope: JSON.stringify(malformed),
+        };
+    await expect(harness.runtime.engine.acquire(
+      harness.intent,
+      new AbortController().signal,
+    )).resolves.toEqual({
+      status: 'denied',
+      reason: 'connection_unavailable',
+    });
+    expect(harness.keyProvider.unwrapCount).toBe(0);
+    expect(harness.audit.entries.at(-1)?.payload).toMatchObject({
+      diagnostic: 'envelope_kek_invalid',
+    });
+    expect(JSON.stringify(harness.audit.entries)).not.toContain(
+      'unknown-version',
+    );
+  });
+
   it('persists and audits revocation before returning', async () => {
     const harness = await userHarness();
     await harness.runtime.engine.revokeConnection({
@@ -149,5 +176,6 @@ async function userHarness() {
     store,
     provider,
     audit,
+    keyProvider: encrypted.keyProvider,
   };
 }

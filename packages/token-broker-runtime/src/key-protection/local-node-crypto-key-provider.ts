@@ -24,12 +24,35 @@ import {
   createAuditLogEntry,
   type AuditLogSink,
 } from '@ai-crew-suite/workflow-core';
+import {
+  assertCanonicalEnvelopeAad,
+} from '../canonical-envelope-aad.js';
 import type { BrokerClock } from '../contracts/clock.js';
 import type {
   KeyContext,
+  KeyHealthRequest,
+  KeyHealth,
   KeyProtectionProvider,
-  WrappedKey,
+  KeyReference,
+  RewrapKeyInput,
+  UnwrapKeyInput,
+  WrapKeyInput,
 } from '../contracts/key-protection.js';
+import {
+  decodeCanonicalBase64Url,
+  encodeCanonicalBase64Url,
+  type KekWrapAlgorithm,
+} from '../credential-envelope.js';
+import {
+  appendKeyProtectionDiagnostic,
+} from '../failures.js';
+import type {
+  BrokerInternalDiagnostic,
+} from '../failures.js';
+import {
+  registerKeyProtectionPolicy,
+  validateWrappingMetadata,
+} from './key-protection-policy.js';
 
 interface WrappedDekEnvelope {
   readonly salt: string;
@@ -38,189 +61,302 @@ interface WrappedDekEnvelope {
   readonly authTag: string;
 }
 
-/** Configuration for the development/test or explicitly opted-in local provider. */
+/** Configuration for development/test-only local AES-256-GCM/HKDF protection. */
 export interface LocalNodeCryptoKeyProviderOptions {
-  readonly environment: 'development' | 'test' | 'production';
+  readonly environment: 'development' | 'test' | 'production' | 'regulated';
   readonly masterKey: Uint8Array;
+  readonly kekId: string;
   readonly keyVersion: string;
   readonly previousMasterKeys?: Readonly<Record<string, Uint8Array>>;
-  readonly allowLocalMasterKeyInProduction?: boolean;
   readonly auditLogSink: AuditLogSink;
   readonly clock: BrokerClock;
+}
+
+function invalid(message: string): never {
+  throw new TypeError(`TOKEN_BROKER_LOCAL_KEY_INVALID:${message}`);
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function envelopeFrom(wrapped: WrappedKey): WrappedDekEnvelope {
-  let value: unknown;
+function exactCanonicalString(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !value || value !== value.trim()) {
+    invalid(field);
+  }
+  return value;
+}
+
+function envelopeFrom(wrappedDek: string): WrappedDekEnvelope {
+  let decoded: Uint8Array | undefined;
   try {
-    value = JSON.parse(wrapped.ciphertext);
-  } catch {
-    throw new TypeError('TOKEN_BROKER_WRAPPED_DEK_INVALID');
-  }
-  if (
-    !isRecord(value) ||
-    typeof value['salt'] !== 'string' ||
-    typeof value['nonce'] !== 'string' ||
-    typeof value['ciphertext'] !== 'string' ||
-    typeof value['authTag'] !== 'string'
-  ) {
-    throw new TypeError('TOKEN_BROKER_WRAPPED_DEK_INVALID');
-  }
-  return {
-    salt: value['salt'],
-    nonce: value['nonce'],
-    ciphertext: value['ciphertext'],
-    authTag: value['authTag'],
-  };
-}
-
-function validateContext(context: KeyContext): void {
-  if (
-    !context.tenantId.trim() ||
-    !context.connectionId.trim() ||
-    !context.principalId.trim() ||
-    !context.providerInstanceId.trim() ||
-    !Number.isSafeInteger(context.generation) ||
-    context.generation < 0
-  ) {
-    throw new TypeError('TOKEN_BROKER_KEY_CONTEXT_INVALID');
+    decoded = decodeCanonicalBase64Url(wrappedDek, 1, 4096);
+    const parsed: unknown = JSON.parse(Buffer.from(decoded).toString('utf8'));
+    if (
+      !isRecord(parsed) ||
+      Object.keys(parsed).length !== 4 ||
+      !Object.hasOwn(parsed, 'salt') ||
+      !Object.hasOwn(parsed, 'nonce') ||
+      !Object.hasOwn(parsed, 'ciphertext') ||
+      !Object.hasOwn(parsed, 'authTag')
+    ) {
+      return invalid('wrapped DEK');
+    }
+    return Object.freeze({
+      salt: exactCanonicalString(parsed['salt'], 'salt'),
+      nonce: exactCanonicalString(parsed['nonce'], 'nonce'),
+      ciphertext: exactCanonicalString(parsed['ciphertext'], 'ciphertext'),
+      authTag: exactCanonicalString(parsed['authTag'], 'authTag'),
+    });
+  } catch (error) {
+    if (error instanceof TypeError &&
+        error.message.startsWith('TOKEN_BROKER_LOCAL_KEY_INVALID:')) {
+      throw error;
+    }
+    return invalid('wrapped DEK');
+  } finally {
+    decoded?.fill(0);
   }
 }
 
-/** AES-256-GCM/HKDF local key protection for non-cloud environments. */
+/** AES-256-GCM/HKDF key protection available only in development and test. */
 export class LocalNodeCryptoKeyProvider implements KeyProtectionProvider {
   public readonly providerId = 'local-node-crypto';
   private readonly keys: ReadonlyMap<string, Uint8Array>;
+  private readonly policy;
 
-  public constructor(private readonly options: LocalNodeCryptoKeyProviderOptions) {
+  public constructor(
+    private readonly options: LocalNodeCryptoKeyProviderOptions,
+  ) {
     if (
-      options.environment === 'production' &&
-      options.allowLocalMasterKeyInProduction !== true
+      options.environment === 'production' ||
+      options.environment === 'regulated'
     ) {
       throw new TypeError(
-        'LocalNodeCryptoKeyProvider in production requires allowLocalMasterKeyInProduction',
+        'TOKEN_BROKER_LOCAL_KEY_PROVIDER_ENVIRONMENT_FORBIDDEN',
       );
     }
-    if (options.masterKey.byteLength !== 32 || !options.keyVersion.trim()) {
-      throw new TypeError('TOKEN_BROKER_LOCAL_MASTER_KEY_INVALID');
+    const activeVersion = exactCanonicalString(
+      options.keyVersion,
+      'active version',
+    );
+    const kekId = exactCanonicalString(options.kekId, 'KEK ID');
+    if (options.masterKey.byteLength !== 32) {
+      invalid('master key length');
     }
     const keys = new Map<string, Uint8Array>([
-      [options.keyVersion, new Uint8Array(options.masterKey)],
+      [activeVersion, new Uint8Array(options.masterKey)],
     ]);
-    for (const [version, key] of Object.entries(options.previousMasterKeys ?? {})) {
-      if (!version.trim() || key.byteLength !== 32) {
-        throw new TypeError('TOKEN_BROKER_LOCAL_MASTER_KEY_INVALID');
-      }
+    for (const [version, key] of Object.entries(
+      options.previousMasterKeys ?? {},
+    )) {
+      exactCanonicalString(version, 'historical version');
+      if (key.byteLength !== 32) invalid('historical master key length');
       keys.set(version, new Uint8Array(key));
     }
     this.keys = keys;
+    this.policy = Object.freeze({
+      activeProviderId: this.providerId,
+      allowedKekIds: new Set([kekId]),
+      knownKekVersions: new Map([
+        [kekId, new Set(keys.keys())],
+      ]),
+      approvedKekWrapAlgorithms: new Set<KekWrapAlgorithm>([
+        'HMAC-SHA256-KDF',
+      ]),
+    });
+    registerKeyProtectionPolicy(this, this.policy);
   }
 
-  /** Generates one CSPRNG-backed 32-byte DEK and its wrapped form. */
-  public async generateDataKey(
-    context: KeyContext,
-  ): Promise<{ readonly plaintextDek: Uint8Array; readonly wrapped: WrappedKey }> {
-    validateContext(context);
-    const dek = new Uint8Array(randomBytes(32));
-    return {
-      plaintextDek: dek,
-      wrapped: this.wrap(dek, context, this.options.keyVersion),
-    };
-  }
-
-  /** Unwraps a DEK and durably audits the operation without secret material. */
-  public async unwrapDataKey(
-    wrapped: WrappedKey,
-    context: KeyContext,
-  ): Promise<Uint8Array> {
-    validateContext(context);
-    const version = this.versionFromKeyId(wrapped.keyId);
-    const masterKey = this.keys.get(version);
-    if (!masterKey) {
-      throw new TypeError('TOKEN_BROKER_KEY_VERSION_UNAVAILABLE');
+  /** Wraps one caller-owned DEK under the configured active local version. */
+  public async wrapKey(input: WrapKeyInput): Promise<KeyReference> {
+    try {
+      try {
+        assertCanonicalEnvelopeAad(input.context, input.canonicalAad);
+        this.assertNotAborted(input.signal);
+        if (input.plaintextDek.byteLength !== 32) {
+          invalid('DEK length');
+        }
+      } catch (error) {
+        await this.auditValidation(
+          input.context,
+          'envelope_binary_invalid',
+        );
+        throw error;
+      }
+      return this.wrap(
+        input.plaintextDek,
+        input.canonicalAad,
+        this.options.keyVersion,
+      );
+    } finally {
+      input.plaintextDek.fill(0);
     }
-    const envelope = envelopeFrom(wrapped);
-    const derived = this.deriveKey(masterKey, Buffer.from(envelope.salt, 'base64'));
-    const decipher = createDecipheriv(
-      'aes-256-gcm',
-      derived,
-      Buffer.from(envelope.nonce, 'base64'),
+  }
+
+  /** Unwraps one exact historical local key version and durably audits it. */
+  public async unwrapKey(input: UnwrapKeyInput): Promise<Uint8Array> {
+    try {
+      assertCanonicalEnvelopeAad(input.context, input.canonicalAad);
+      this.assertNotAborted(input.signal);
+      validateWrappingMetadata(input.wrappedKey, this.policy);
+    } catch (error) {
+      await this.auditValidation(
+        input.context,
+        'envelope_kek_invalid',
+      );
+      throw error;
+    }
+    const masterKey = this.keys.get(input.wrappedKey.kekVersion);
+    if (masterKey === undefined) {
+      invalid('unavailable key version');
+    }
+    const envelope = envelopeFrom(input.wrappedKey.wrappedDek);
+    const salt = decodeCanonicalBase64Url(envelope.salt, 32, 32, 32);
+    const nonce = decodeCanonicalBase64Url(envelope.nonce, 12, 12, 12);
+    const authTag = decodeCanonicalBase64Url(envelope.authTag, 16, 16, 16);
+    const ciphertext = decodeCanonicalBase64Url(
+      envelope.ciphertext,
+      32,
+      32,
+      32,
     );
-    decipher.setAAD(this.aad(context));
-    decipher.setAuthTag(Buffer.from(envelope.authTag, 'base64'));
-    const plaintext = Buffer.concat([
-      decipher.update(Buffer.from(envelope.ciphertext, 'base64')),
-      decipher.final(),
-    ]);
+    const derived = this.deriveKey(masterKey, salt);
+    let plaintext: Buffer | undefined;
     try {
-      await this.options.auditLogSink.append(createAuditLogEntry({
-        tenantRef: context.tenantId,
-        eventId: randomUUID(),
-        eventType: 'token.dek.unwrapped',
-        occurredAt: this.options.clock.now().toISOString(),
-        actor: {
-          kind: 'service',
-          servicePrincipalId: 'ai-crew-suite:token-broker',
-        },
-        payload: {
-          purpose: context.purpose,
-          keyVersion: version,
-          connectionId: context.connectionId,
-          providerInstanceId: context.providerInstanceId,
-          generation: context.generation,
-        },
-      }));
+      const decipher = createDecipheriv('aes-256-gcm', derived, nonce);
+      decipher.setAAD(input.canonicalAad);
+      decipher.setAuthTag(authTag);
+      plaintext = Buffer.concat([
+        decipher.update(ciphertext),
+        decipher.final(),
+      ]);
+      if (plaintext.byteLength !== 32) invalid('DEK length');
+      try {
+        await this.options.auditLogSink.append(createAuditLogEntry({
+          tenantRef: input.context.tenantId,
+          eventId: randomUUID(),
+          eventType: 'token.dek.unwrapped',
+          occurredAt: this.options.clock.now().toISOString(),
+          actor: {
+            kind: 'service',
+            servicePrincipalId: 'ai-crew-suite:token-broker',
+          },
+          payload: {
+            purpose: input.context.purpose,
+            connectionId: input.context.connectionId,
+            providerInstanceId: input.context.providerInstanceId,
+            generation: input.context.generation,
+          },
+        }));
+      } catch {
+        plaintext.fill(0);
+        throw new TypeError('TOKEN_BROKER_UNWRAP_AUDIT_UNAVAILABLE');
+      }
       return plaintext;
-    } catch {
-      plaintext.fill(0);
-      throw new TypeError('TOKEN_BROKER_UNWRAP_AUDIT_UNAVAILABLE');
+    } finally {
+      salt.fill(0);
+      nonce.fill(0);
+      authTag.fill(0);
+      ciphertext.fill(0);
+      derived.fill(0);
+      if (plaintext !== undefined && plaintext.byteLength !== 32) {
+        plaintext.fill(0);
+      }
     }
   }
 
-  /** Rewraps a DEK under the active key version using unchanged AAD. */
-  public async rewrap(
-    wrapped: WrappedKey,
-    context: KeyContext,
-  ): Promise<WrappedKey> {
-    const plaintext = await this.unwrapDataKey(wrapped, context);
+  /** Rewraps an exact historical DEK under the configured active version. */
+  public async rewrapKey(input: RewrapKeyInput): Promise<KeyReference> {
     try {
-      return this.wrap(plaintext, context, this.options.keyVersion);
+      assertCanonicalEnvelopeAad(input.context, input.canonicalAad);
+      validateWrappingMetadata(input.wrappedKey, this.policy);
+    } catch (error) {
+      await this.auditValidation(
+        input.context,
+        'envelope_kek_invalid',
+      );
+      throw error;
+    }
+    const plaintext = await this.unwrapKey({
+      wrappedKey: input.wrappedKey,
+      context: input.context,
+      canonicalAad: input.canonicalAad,
+      signal: input.signal,
+    });
+    try {
+      if (
+        input.targetKekVersion !== undefined &&
+        input.targetKekVersion !== this.options.keyVersion
+      ) {
+        invalid('target version');
+      }
+      return this.wrap(
+        plaintext,
+        input.canonicalAad,
+        this.options.keyVersion,
+      );
     } finally {
       plaintext.fill(0);
     }
   }
 
+  /** Reports the enabled state for the active or exact historical local key. */
+  public async getKeyHealth(input: KeyHealthRequest): Promise<KeyHealth> {
+    this.assertNotAborted(input.signal);
+    const version = input.kekVersion ?? this.options.keyVersion;
+    if (
+      input.kekId !== this.options.kekId ||
+      !this.keys.has(version)
+    ) {
+      invalid('health reference');
+    }
+    return Object.freeze({
+      kekId: this.options.kekId,
+      kekVersion: version,
+      enabled: true,
+    });
+  }
+
   private wrap(
     dek: Uint8Array,
-    context: KeyContext,
+    canonicalAad: Uint8Array,
     version: string,
-  ): WrappedKey {
+  ): KeyReference {
     const masterKey = this.keys.get(version);
-    if (!masterKey) {
-      throw new TypeError('TOKEN_BROKER_KEY_VERSION_UNAVAILABLE');
-    }
+    if (masterKey === undefined) invalid('unavailable key version');
     const salt = randomBytes(32);
     const nonce = randomBytes(12);
-    const cipher = createCipheriv(
-      'aes-256-gcm',
-      this.deriveKey(masterKey, salt),
-      nonce,
-    );
-    cipher.setAAD(this.aad(context));
-    const ciphertext = Buffer.concat([cipher.update(dek), cipher.final()]);
-    const envelope: WrappedDekEnvelope = {
-      salt: salt.toString('base64'),
-      nonce: nonce.toString('base64'),
-      ciphertext: ciphertext.toString('base64'),
-      authTag: cipher.getAuthTag().toString('base64'),
-    };
-    return {
-      keyId: `local-node-crypto:${version}`,
-      ciphertext: JSON.stringify(envelope),
-    };
+    const derived = this.deriveKey(masterKey, salt);
+    try {
+      const cipher = createCipheriv('aes-256-gcm', derived, nonce);
+      cipher.setAAD(canonicalAad);
+      const ciphertext = Buffer.concat([cipher.update(dek), cipher.final()]);
+      const authTag = cipher.getAuthTag();
+      const serialized = Buffer.from(JSON.stringify({
+        salt: encodeCanonicalBase64Url(salt),
+        nonce: encodeCanonicalBase64Url(nonce),
+        ciphertext: encodeCanonicalBase64Url(ciphertext),
+        authTag: encodeCanonicalBase64Url(authTag),
+      }), 'utf8');
+      try {
+        return Object.freeze({
+          kekId: this.options.kekId,
+          kekVersion: version,
+          kekProvider: this.providerId,
+          kekWrapAlgorithm: 'HMAC-SHA256-KDF',
+          wrappedDek: encodeCanonicalBase64Url(serialized),
+        });
+      } finally {
+        ciphertext.fill(0);
+        authTag.fill(0);
+        serialized.fill(0);
+      }
+    } finally {
+      salt.fill(0);
+      nonce.fill(0);
+      derived.fill(0);
+    }
   }
 
   private deriveKey(masterKey: Uint8Array, salt: Uint8Array): Buffer {
@@ -233,24 +369,24 @@ export class LocalNodeCryptoKeyProvider implements KeyProtectionProvider {
     ));
   }
 
-  private aad(context: KeyContext): Buffer {
-    validateContext(context);
-    return Buffer.from(JSON.stringify({
-      tenantId: context.tenantId,
-      connectionId: context.connectionId,
-      principalKind: context.principalKind,
-      principalId: context.principalId,
-      providerInstanceId: context.providerInstanceId,
-      purpose: context.purpose,
-      generation: context.generation,
-    }));
+  private assertNotAborted(signal: AbortSignal | undefined): void {
+    if (signal?.aborted) {
+      throw new DOMException('KMS operation aborted', 'AbortError');
+    }
   }
 
-  private versionFromKeyId(keyId: string): string {
-    const prefix = 'local-node-crypto:';
-    if (!keyId.startsWith(prefix) || keyId.length === prefix.length) {
-      throw new TypeError('TOKEN_BROKER_WRAPPED_DEK_INVALID');
-    }
-    return keyId.slice(prefix.length);
+  private async auditValidation(
+    context: KeyContext,
+    diagnostic: BrokerInternalDiagnostic,
+  ): Promise<void> {
+    await appendKeyProtectionDiagnostic({
+      auditLogSink: this.options.auditLogSink,
+      clock: this.options.clock,
+      tenantId: context.tenantId,
+      connectionId: context.connectionId,
+      providerInstanceId: context.providerInstanceId,
+      generation: context.generation,
+      diagnostic,
+    });
   }
 }

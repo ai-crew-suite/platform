@@ -14,73 +14,158 @@
  * limitations under the License.
  */
 import type {
+  BrokerClock,
   ConnectionBindingMetadata,
   ConnectionMetadata,
   ConnectionStatus,
+  CredentialEnvelopeValidationPolicy,
   CredentialStore,
   EncryptedCredentialRecord,
   KeyProtectionProvider,
   KeyContext,
 } from '@ai-crew-suite/token-broker-runtime';
-import type {
-  PrincipalRef,
-} from '@ai-crew-suite/workflow-core';
+import {
+  appendBrokerDiagnostic,
+  KmsQueueSaturatedError,
+  SanitizedBrokerError,
+  encodeCanonicalEnvelopeAad,
+  parseAndValidateCredentialEnvelopeV1,
+  validateCredentialEnvelopeForProvider,
+} from '@ai-crew-suite/token-broker-runtime';
+import type { PrincipalRef } from '@ai-crew-suite/workflow-core';
+import type { AuditLogSink } from '@ai-crew-suite/workflow-core';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
-import { fromJson, inTenantTransaction, toJson } from './database.js';
+import {
+  fromJson,
+  inTenantTransaction,
+} from './database.js';
 import type { PgPool } from './database.js';
-
-interface CiphertextEnvelope {
-  readonly ciphertext: string;
-  readonly nonce: string;
-  readonly authTag: string;
-}
-
-interface WrappedDekEnvelope {
-  readonly wrappedDek: string;
-  readonly kekId: string;
-  readonly kekVersion: string;
-}
 
 class GenerationConflict extends Error {}
 
-function decodeEnvelope<T extends object>(
-  serialized: string,
-  fields: readonly string[],
-): T {
-  const parsed = fromJson<Record<string, unknown>>(serialized);
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    fields.some(field => typeof parsed[field] !== 'string')
-  ) {
-    throw new TypeError('Credential ciphertext envelope is malformed');
-  }
-  return parsed as T;
+function invalid(message: string): never {
+  throw new TypeError(`TOKEN_BROKER_STORAGE_ENVELOPE_INVALID:${message}`);
 }
 
-function connectionMetadata(row: Record<string, unknown>): ConnectionMetadata {
-  const principalId = String(row['principal_id']);
+function bytes(row: Readonly<Record<string, unknown>>, key: string): Buffer {
+  const value = row[key];
+  if (!(value instanceof Uint8Array)) invalid(key);
+  return Buffer.from(value);
+}
+
+function text(row: Readonly<Record<string, unknown>>, key: string): string {
+  const value = row[key];
+  if (typeof value !== 'string') invalid(key);
+  return value;
+}
+
+function number(row: Readonly<Record<string, unknown>>, key: string): number {
+  const value = row[key];
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) invalid(key);
+  return parsed;
+}
+
+function canonicalBase64Url(value: Uint8Array): string {
+  return Buffer.from(value)
+    .toString('base64')
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/u, '');
+}
+
+function status(value: unknown): ConnectionStatus {
+  if (
+    value === 'connected' ||
+    value === 'insufficient_permission' ||
+    value === 'expired' ||
+    value === 'revoked' ||
+    value === 'reconnect_required'
+  ) {
+    return value;
+  }
+  return invalid('status');
+}
+
+function principalFromRow(
+  row: Readonly<Record<string, unknown>>,
+): PrincipalRef {
+  const principalId = text(row, 'principal_id');
+  if (row['principal_kind'] === 'service') {
+    return { kind: 'service', servicePrincipalId: principalId };
+  }
+  if (row['principal_kind'] === 'user') {
+    return { kind: 'user', entityRef: principalId };
+  }
+  return invalid('principal kind');
+}
+
+function connectionMetadata(
+  row: Readonly<Record<string, unknown>>,
+): ConnectionMetadata {
   return {
-    connectionId: String(row['connection_id']),
-    tenantRef: createTenantRef(String(row['tenant_id'])),
-    principal:
-      row['principal_kind'] === 'service'
-        ? { kind: 'service', servicePrincipalId: principalId }
-        : { kind: 'user', entityRef: principalId },
-    providerInstanceId: String(row['provider_instance_id']),
-    providerAccountId: String(row['provider_account_id']),
-    status: row['status'] as ConnectionStatus,
-    generation: Number(row['generation']),
-    grantedPermissions: fromJson<readonly string[]>(row['granted_permissions']),
+    connectionId: text(row, 'connection_id'),
+    tenantRef: createTenantRef(text(row, 'tenant_id')),
+    principal: principalFromRow(row),
+    providerInstanceId: text(row, 'provider_instance_id'),
+    providerAccountId: text(row, 'provider_account_id'),
+    status: status(row['status']),
+    generation: number(row, 'generation'),
+    grantedPermissions:
+      fromJson<readonly string[]>(row['granted_permissions']),
+  };
+}
+
+function serializedEnvelopeFromRow(
+  row: Readonly<Record<string, unknown>>,
+): string {
+  return JSON.stringify({
+    envelopeVersion: number(row, 'envelope_version'),
+    kekProvider: text(row, 'kek_provider'),
+    kekId: text(row, 'kek_id'),
+    kekVersion: text(row, 'kek_version'),
+    kekWrapAlgorithm: text(row, 'kek_wrap_algorithm'),
+    wrappedDek: canonicalBase64Url(bytes(row, 'wrapped_dek')),
+    payloadAlgorithm: text(row, 'payload_algorithm'),
+    payloadIv: canonicalBase64Url(bytes(row, 'nonce')),
+    payloadAuthTag: canonicalBase64Url(bytes(row, 'auth_tag')),
+    payloadCiphertext: canonicalBase64Url(bytes(row, 'ciphertext')),
+  });
+}
+
+function contextFromRow(
+  row: Readonly<Record<string, unknown>>,
+  tenantRef: string,
+  connectionId: string,
+): KeyContext {
+  const principalKind = row['principal_kind'];
+  if (principalKind !== 'user' && principalKind !== 'service') {
+    invalid('principal kind');
+  }
+  return {
+    tenantId: tenantRef,
+    connectionId,
+    principalKind,
+    principalId: text(row, 'principal_id'),
+    providerInstanceId: text(row, 'provider_instance_id'),
+    purpose: 'provider-credential',
+    generation: number(row, 'generation'),
   };
 }
 
 /** Broker-only PostgreSQL implementation of credential custody. */
 export class PostgresCredentialStore implements CredentialStore {
-  constructor(private readonly pool: PgPool) {}
+  public constructor(
+    private readonly pool: PgPool,
+    private readonly envelopePolicy?: CredentialEnvelopeValidationPolicy,
+    private readonly diagnostics?: {
+      readonly auditLogSink: AuditLogSink;
+      readonly clock: BrokerClock;
+    },
+  ) {}
 
   /** Lists only non-secret binding fields for connections owned by one principal. */
-  async listBindingMetadata(
+  public async listBindingMetadata(
     tenantRef: string,
     principal: PrincipalRef,
   ): Promise<readonly ConnectionBindingMetadata[]> {
@@ -98,19 +183,17 @@ export class PostgresCredentialStore implements CredentialStore {
         [tenantRef, principalKind, principalId],
       );
       return result.rows.map(row => ({
-        connectionId: String(row['connection_id']),
-        tenantRef: createTenantRef(String(row['tenant_id'])),
-        principal: principalKind === 'user'
-          ? { kind: 'user' as const, entityRef: String(row['principal_id']) }
-          : { kind: 'service' as const, servicePrincipalId: String(row['principal_id']) },
-        providerInstanceId: String(row['provider_instance_id']),
-        status: row['status'] as ConnectionStatus,
+        connectionId: text(row, 'connection_id'),
+        tenantRef: createTenantRef(text(row, 'tenant_id')),
+        principal: principalFromRow(row),
+        providerInstanceId: text(row, 'provider_instance_id'),
+        status: status(row['status']),
       }));
     });
   }
 
   /** Acquires a cross-replica refresh lease or reports an active holder. */
-  async acquireRefreshLease(
+  public async acquireRefreshLease(
     tenantRef: string,
     connectionId: string,
     holderId: string,
@@ -126,8 +209,8 @@ export class PostgresCredentialStore implements CredentialStore {
            SET holder_id = EXCLUDED.holder_id,
                expires_at = EXCLUDED.expires_at,
                generation = EXCLUDED.generation
-           WHERE public.credential_refresh_lease.expires_at <= clock_timestamp()
-             AND public.credential_refresh_lease.generation <= EXCLUDED.generation
+         WHERE public.credential_refresh_lease.expires_at <= clock_timestamp()
+           AND public.credential_refresh_lease.generation <= EXCLUDED.generation
          RETURNING holder_id`,
         [tenantRef, connectionId, holderId, leaseMs, generation],
       );
@@ -143,7 +226,7 @@ export class PostgresCredentialStore implements CredentialStore {
   }
 
   /** Releases a refresh lease only when the same replica still owns it. */
-  async releaseRefreshLease(
+  public async releaseRefreshLease(
     tenantRef: string,
     connectionId: string,
     holderId: string,
@@ -157,68 +240,67 @@ export class PostgresCredentialStore implements CredentialStore {
     });
   }
 
-  async getMetadata(
+  public async getMetadata(
     tenantRef: string,
     connectionId: string,
   ): Promise<ConnectionMetadata | undefined> {
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
-        `SELECT connection_id, tenant_id, principal_kind, principal_id, provider_instance_id,
-                provider_account_id, status, granted_permissions, generation
+        `SELECT connection_id, tenant_id, principal_kind, principal_id,
+                provider_instance_id, provider_account_id, status,
+                granted_permissions, generation
          FROM public.connections
          WHERE tenant_id = $1 AND connection_id = $2`,
         [tenantRef, connectionId],
       );
-      return result.rows[0] === undefined
-        ? undefined
-        : connectionMetadata(result.rows[0]);
+      const row = result.rows[0];
+      return row === undefined ? undefined : connectionMetadata(row);
     });
   }
 
-  async readSecret(
+  public async readSecret(
     tenantRef: string,
     connectionId: string,
   ): Promise<EncryptedCredentialRecord | undefined> {
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
-        `SELECT ciphertext, nonce, auth_tag, wrapped_dek, kek_id, kek_version, generation
+        `SELECT envelope_version, kek_provider, kek_wrap_algorithm,
+                payload_algorithm, ciphertext, nonce, auth_tag, wrapped_dek,
+                kek_id, kek_version, generation
          FROM public.credential_payloads
          WHERE tenant_id = $1 AND connection_id = $2`,
         [tenantRef, connectionId],
       );
       const row = result.rows[0];
-      if (row === undefined) {
-        return undefined;
+      if (row === undefined) return undefined;
+      const policy = this.envelopePolicy;
+      if (policy === undefined) {
+        invalid('missing validation policy');
       }
-      const ciphertext: CiphertextEnvelope = {
-        ciphertext: Buffer.from(row['ciphertext'] as Uint8Array).toString('base64'),
-        nonce: Buffer.from(row['nonce'] as Uint8Array).toString('base64'),
-        authTag: Buffer.from(row['auth_tag'] as Uint8Array).toString('base64'),
-      };
-      const wrapped: WrappedDekEnvelope = {
-        wrappedDek: Buffer.from(row['wrapped_dek'] as Uint8Array).toString('base64'),
-        kekId: String(row['kek_id']),
-        kekVersion: String(row['kek_version']),
-      };
+      const validated = parseAndValidateCredentialEnvelopeV1(
+        serializedEnvelopeFromRow(row),
+        policy,
+      );
       return {
         connectionId,
         tenantRef: createTenantRef(tenantRef),
-        ciphertext: toJson(ciphertext),
-        generation: Number(row['generation']),
-        wrappedKeyRef: toJson(wrapped),
+        envelope: JSON.stringify(validated.envelope),
+        generation: number(row, 'generation'),
       };
     });
   }
 
-  /** Re-wraps a persisted credential DEK without changing payload ciphertext or AEAD context. */
-  async rewrapSecret(
+  /** Rewraps only historical key metadata and leaves payload bytes unchanged. */
+  public async rewrapSecret(
     tenantRef: string,
     connectionId: string,
     keyProvider: KeyProtectionProvider,
   ): Promise<'ok' | 'not_found'> {
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
-        `SELECT payload.ciphertext, payload.nonce, payload.auth_tag,
+        `SELECT payload.envelope_version, payload.kek_provider,
+                payload.kek_wrap_algorithm, payload.payload_algorithm,
+                payload.ciphertext, payload.nonce, payload.auth_tag,
                 payload.wrapped_dek, payload.kek_id, payload.kek_version,
                 payload.generation, connection.principal_kind,
                 connection.principal_id, connection.provider_instance_id
@@ -231,43 +313,72 @@ export class PostgresCredentialStore implements CredentialStore {
         [tenantRef, connectionId],
       );
       const row = result.rows[0];
-      if (!row) return 'not_found';
-      const wrapped: WrappedDekEnvelope = {
-        wrappedDek: Buffer.from(row['wrapped_dek'] as Uint8Array).toString('base64'),
-        kekId: String(row['kek_id']),
-        kekVersion: String(row['kek_version']),
-      };
-      const principalKind = row['principal_kind'] === 'service'
-        ? 'service'
-        : 'user';
-      const context: KeyContext = {
-        tenantId: String(tenantRef),
-        connectionId,
-        principalKind,
-        principalId: String(row['principal_id']),
-        providerInstanceId: String(row['provider_instance_id']),
-        purpose: 'provider-credential',
-        generation: Number(row['generation']),
-      };
-      const rewrapped = await keyProvider.rewrap(
-        {
-          keyId: wrapped.kekId,
-          ciphertext: wrapped.wrappedDek,
-        },
-        context,
-      );
+      if (row === undefined) return 'not_found';
+      let validated;
+      let rewrapped;
+      try {
+        validated = validateCredentialEnvelopeForProvider(
+          serializedEnvelopeFromRow(row),
+          keyProvider,
+        );
+        const context = contextFromRow(row, tenantRef, connectionId);
+        const canonicalAad = encodeCanonicalEnvelopeAad(context);
+        rewrapped = await keyProvider.rewrapKey({
+          wrappedKey: {
+            kekProvider: validated.envelope.kekProvider,
+            kekId: validated.envelope.kekId,
+            kekVersion: validated.envelope.kekVersion,
+            kekWrapAlgorithm: validated.envelope.kekWrapAlgorithm,
+            wrappedDek: validated.envelope.wrappedDek,
+          },
+          context,
+          canonicalAad,
+        });
+      } catch (error) {
+        if (this.diagnostics !== undefined) {
+          await appendBrokerDiagnostic({
+            ...this.diagnostics,
+            tenantRef: createTenantRef(tenantRef),
+            connectionId,
+            diagnostic: error instanceof KmsQueueSaturatedError
+              ? 'kms_queue_saturated'
+              : 'envelope_kek_invalid',
+          });
+        }
+        if (error instanceof KmsQueueSaturatedError) {
+          throw error;
+        }
+        throw new SanitizedBrokerError(
+          'TOKEN_BROKER_CONNECTION_UNAVAILABLE',
+          'envelope_kek_invalid',
+        );
+      }
+      const nextEnvelope = parseAndValidateCredentialEnvelopeV1(JSON.stringify({
+        ...validated.envelope,
+        kekProvider: rewrapped.kekProvider,
+        kekId: rewrapped.kekId,
+        kekVersion: rewrapped.kekVersion,
+        kekWrapAlgorithm: rewrapped.kekWrapAlgorithm,
+        wrappedDek: rewrapped.wrappedDek,
+      }), this.requireEnvelopePolicy());
       const updated = await client.query(
         `UPDATE public.credential_payloads
-         SET wrapped_dek = $3, kek_id = $4, kek_version = $5,
+         SET wrapped_dek = $3,
+             kek_id = $4,
+             kek_version = $5,
+             kek_provider = $6,
+             kek_wrap_algorithm = $7,
              updated_at_utc = clock_timestamp()
          WHERE tenant_id = $1 AND connection_id = $2
          RETURNING generation`,
         [
           tenantRef,
           connectionId,
-          Buffer.from(rewrapped.ciphertext, 'base64'),
-          rewrapped.keyId,
-          rewrapped.keyId,
+          Buffer.from(nextEnvelope.wrappedDek),
+          nextEnvelope.envelope.kekId,
+          nextEnvelope.envelope.kekVersion,
+          nextEnvelope.envelope.kekProvider,
+          nextEnvelope.envelope.kekWrapAlgorithm,
         ],
       );
       return updated.rowCount === 1 ? 'ok' : 'not_found';
@@ -275,7 +386,7 @@ export class PostgresCredentialStore implements CredentialStore {
   }
 
   /** Alias for composition roots that describe the operation as KEK rewrap. */
-  async rewrapCredentialSecret(
+  public async rewrapCredentialSecret(
     tenantRef: string,
     connectionId: string,
     keyProvider: KeyProtectionProvider,
@@ -283,22 +394,19 @@ export class PostgresCredentialStore implements CredentialStore {
     return this.rewrapSecret(tenantRef, connectionId, keyProvider);
   }
 
-  async compareAndSwapSecret(
+  public async compareAndSwapSecret(
     record: EncryptedCredentialRecord,
     expectedGeneration: number,
   ): Promise<'ok' | 'conflict'> {
-    const ciphertext = decodeEnvelope<CiphertextEnvelope>(
-      record.ciphertext,
-      ['ciphertext', 'nonce', 'authTag'],
-    );
-    const wrapped = decodeEnvelope<WrappedDekEnvelope>(
-      record.wrappedKeyRef,
-      ['wrappedDek', 'kekId', 'kekVersion'],
+    const validated = parseAndValidateCredentialEnvelopeV1(
+      record.envelope,
+      this.requireEnvelopePolicy(),
     );
     if (record.generation !== expectedGeneration + 1) {
-      throw new TypeError('Credential generation must advance by exactly one');
+      throw new TypeError(
+        'Credential generation must advance by exactly one',
+      );
     }
-
     try {
       await inTenantTransaction(this.pool, record.tenantRef, async client => {
         const connection = await client.query(
@@ -312,52 +420,49 @@ export class PostgresCredentialStore implements CredentialStore {
         ) {
           throw new GenerationConflict();
         }
-
+        const values = [
+          record.tenantRef,
+          record.connectionId,
+          Buffer.from(validated.payloadCiphertext),
+          Buffer.from(validated.payloadIv),
+          Buffer.from(validated.payloadAuthTag),
+          Buffer.from(validated.wrappedDek),
+          validated.envelope.kekId,
+          validated.envelope.kekVersion,
+          validated.envelope.kekProvider,
+          validated.envelope.kekWrapAlgorithm,
+          validated.envelope.payloadAlgorithm,
+          validated.envelope.envelopeVersion,
+          record.generation,
+          expectedGeneration,
+        ];
         const updated = await client.query(
           `UPDATE public.credential_payloads
-           SET ciphertext = $3, nonce = $4, auth_tag = $5, wrapped_dek = $6,
-               kek_id = $7, kek_version = $8, generation = $9,
-               updated_at_utc = clock_timestamp()
-           WHERE tenant_id = $1 AND connection_id = $2 AND generation = $10`,
-          [
-            record.tenantRef,
-            record.connectionId,
-            Buffer.from(ciphertext.ciphertext, 'base64'),
-            Buffer.from(ciphertext.nonce, 'base64'),
-            Buffer.from(ciphertext.authTag, 'base64'),
-            Buffer.from(wrapped.wrappedDek, 'base64'),
-            wrapped.kekId,
-            wrapped.kekVersion,
-            record.generation,
-            expectedGeneration,
-          ],
+           SET ciphertext = $3, nonce = $4, auth_tag = $5,
+               wrapped_dek = $6, kek_id = $7, kek_version = $8,
+               kek_provider = $9, kek_wrap_algorithm = $10,
+               payload_algorithm = $11, envelope_version = $12,
+               generation = $13, updated_at_utc = clock_timestamp()
+           WHERE tenant_id = $1 AND connection_id = $2 AND generation = $14`,
+          values,
         );
         if (updated.rowCount === 0 && expectedGeneration === 0) {
           const inserted = await client.query(
             `INSERT INTO public.credential_payloads (
-               tenant_id, connection_id, ciphertext, nonce, auth_tag, wrapped_dek,
-               kek_id, kek_version, generation
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+               tenant_id, connection_id, ciphertext, nonce, auth_tag,
+               wrapped_dek, kek_id, kek_version, kek_provider,
+               kek_wrap_algorithm, payload_algorithm, envelope_version,
+               generation
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+             )
              ON CONFLICT (tenant_id, connection_id) DO NOTHING`,
-            [
-              record.tenantRef,
-              record.connectionId,
-              Buffer.from(ciphertext.ciphertext, 'base64'),
-              Buffer.from(ciphertext.nonce, 'base64'),
-              Buffer.from(ciphertext.authTag, 'base64'),
-              Buffer.from(wrapped.wrappedDek, 'base64'),
-              wrapped.kekId,
-              wrapped.kekVersion,
-              record.generation,
-            ],
+            values.slice(0, 13),
           );
-          if (inserted.rowCount !== 1) {
-            throw new GenerationConflict();
-          }
+          if (inserted.rowCount !== 1) throw new GenerationConflict();
         } else if (updated.rowCount !== 1) {
           throw new GenerationConflict();
         }
-
         const advanced = await client.query(
           `UPDATE public.connections
            SET generation = $3, updated_at_utc = clock_timestamp()
@@ -369,60 +474,60 @@ export class PostgresCredentialStore implements CredentialStore {
             expectedGeneration,
           ],
         );
-        if (advanced.rowCount !== 1) {
-          throw new GenerationConflict();
-        }
+        if (advanced.rowCount !== 1) throw new GenerationConflict();
       });
       return 'ok';
     } catch (error) {
-      if (error instanceof GenerationConflict) {
-        return 'conflict';
-      }
+      if (error instanceof GenerationConflict) return 'conflict';
       throw error;
     }
   }
 
-  async advanceCredentialGenerationFence(
+  public async advanceCredentialGenerationFence(
     tenantRef: string,
     connectorId: string,
     fenceGeneration: number,
   ): Promise<'ok' | 'conflict'> {
-    const updated = await inTenantTransaction(this.pool, tenantRef, async client => {
-      const result = await client.query(
-        `INSERT INTO public.connector_generation_fences (
-           tenant_id, connector_id, fence_generation
-         ) VALUES ($1, $2, $3)
-         ON CONFLICT (tenant_id, connector_id) DO UPDATE
-           SET fence_generation = EXCLUDED.fence_generation,
-               updated_at_utc = clock_timestamp()
-           WHERE public.connector_generation_fences.fence_generation < EXCLUDED.fence_generation
-         RETURNING fence_generation`,
-        [tenantRef, connectorId, fenceGeneration],
-      );
-      if (result.rowCount === 1) {
-        return true;
-      }
-      const existing = await client.query(
-        `SELECT fence_generation FROM public.connector_generation_fences
-         WHERE tenant_id = $1 AND connector_id = $2`,
-        [tenantRef, connectorId],
-      );
-      return Number(existing.rows[0]?.['fence_generation']) === fenceGeneration;
-    });
+    const updated = await inTenantTransaction(
+      this.pool,
+      tenantRef,
+      async client => {
+        const result = await client.query(
+          `INSERT INTO public.connector_generation_fences (
+             tenant_id, connector_id, fence_generation
+           ) VALUES ($1, $2, $3)
+           ON CONFLICT (tenant_id, connector_id) DO UPDATE
+             SET fence_generation = EXCLUDED.fence_generation,
+                 updated_at_utc = clock_timestamp()
+             WHERE public.connector_generation_fences.fence_generation
+                   < EXCLUDED.fence_generation
+           RETURNING fence_generation`,
+          [tenantRef, connectorId, fenceGeneration],
+        );
+        if (result.rowCount === 1) return true;
+        const existing = await client.query(
+          `SELECT fence_generation FROM public.connector_generation_fences
+           WHERE tenant_id = $1 AND connector_id = $2`,
+          [tenantRef, connectorId],
+        );
+        return Number(existing.rows[0]?.['fence_generation']) ===
+          fenceGeneration;
+      },
+    );
     return updated ? 'ok' : 'conflict';
   }
 
-  async setStatus(
+  public async setStatus(
     tenantRef: string,
     connectionId: string,
-    status: ConnectionStatus,
+    nextStatus: ConnectionStatus,
   ): Promise<void> {
     await inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
         `UPDATE public.connections
          SET status = $3, updated_at_utc = clock_timestamp()
          WHERE tenant_id = $1 AND connection_id = $2`,
-        [tenantRef, connectionId, status],
+        [tenantRef, connectionId, nextStatus],
       );
       if (result.rowCount !== 1) {
         throw new Error('Cannot update status for a missing connection');
@@ -430,7 +535,7 @@ export class PostgresCredentialStore implements CredentialStore {
     });
   }
 
-  async purge(tenantRef: string, connectionId: string): Promise<void> {
+  public async purge(tenantRef: string, connectionId: string): Promise<void> {
     await inTenantTransaction(this.pool, tenantRef, async client => {
       await client.query(
         `DELETE FROM public.credential_payloads
@@ -443,5 +548,12 @@ export class PostgresCredentialStore implements CredentialStore {
         [tenantRef, connectionId],
       );
     });
+  }
+
+  private requireEnvelopePolicy(): CredentialEnvelopeValidationPolicy {
+    if (this.envelopePolicy === undefined) {
+      invalid('missing validation policy');
+    }
+    return this.envelopePolicy;
   }
 }

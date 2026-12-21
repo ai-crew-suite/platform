@@ -179,6 +179,81 @@
       "path": "forbidden-manifests/missing-closed-exports/package.json",
       "eslintRules": [],
       "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-imports/runtime-imports-kms-adapters.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-runtime-dag", "token-broker-kms-composition-root-only"]
+    },
+    {
+      "path": "forbidden-imports/client-imports-kms-adapters.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-client-dag", "token-broker-kms-composition-root-only"]
+    },
+    {
+      "path": "forbidden-imports/providers-imports-kms-adapters.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-providers-dag", "token-broker-kms-composition-root-only"]
+    },
+    {
+      "path": "forbidden-imports/workflow-core-imports-kms-adapters.ts",
+      "eslintRules": ["boundaries/dependencies"],
+      "dependencyRules": ["zone-a-no-upward-imports", "token-broker-kms-composition-root-only"]
+    },
+    {
+      "path": "forbidden-imports/kms-aws-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-kms-aws-dag"]
+    },
+    {
+      "path": "forbidden-imports/kms-gcp-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-kms-gcp-dag"]
+    },
+    {
+      "path": "forbidden-imports/kms-azure-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-kms-azure-dag"]
+    },
+    {
+      "path": "forbidden-deep-paths/kms-aws-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/kms-gcp-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/kms-azure-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-kms-aws-wrong-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-kms-gcp-wrong-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-kms-azure-wrong-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-kms-aws-forbidden-app/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-kms-azure-missing-exports/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
     }
   ]
 }

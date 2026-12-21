@@ -17,10 +17,13 @@ import express, { type Request, type Response } from 'express';
 import type { Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import {
+  BoundedKeyProtectionProvider,
+  KmsQueueSaturatedError,
+  SanitizedBrokerError,
   createBrokerRuntime,
+  type CredentialStore,
   type BrokerRuntime,
   type BrokerRuntimeOptions,
-  type CredentialStore,
   type KeyProtectionProvider,
 } from '@ai-crew-suite/token-broker-runtime';
 import type {
@@ -57,13 +60,44 @@ export interface TokenBrokerRuntimeConfig {
 /** Workload authentication hook for mTLS or short-lived signed service JWTs. */
 export type TokenBrokerWorkloadAuthenticator = (request: Request) => Promise<boolean>;
 
+/** Closed HTTP classification for secret-free broker route failures. */
+export function classifyTokenBrokerRouteFailure(error: unknown): Readonly<{
+  status: number;
+  body: Readonly<Record<string, unknown>>;
+  retryAfterSeconds?: number;
+}> {
+  if (error instanceof KmsQueueSaturatedError) {
+    return Object.freeze({
+      status: 503,
+      body: Object.freeze({ code: 'KMS_QUEUE_SATURATED' }),
+      retryAfterSeconds: error.retryAfterSeconds,
+    });
+  }
+  if (error instanceof SanitizedBrokerError) {
+    return Object.freeze({
+      status: 503,
+      body: Object.freeze({
+        status: 'denied',
+        reason: 'connection_unavailable',
+      }),
+    });
+  }
+  return Object.freeze({
+    status: 500,
+    body: Object.freeze({ code: 'TOKEN_BROKER_FAILURE' }),
+  });
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function isPrincipalRef(value: unknown): value is PrincipalRef {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const principal = value as Record<string, unknown>;
-  return principal['kind'] === 'user' &&
-      typeof principal['entityRef'] === 'string' ||
-    principal['kind'] === 'service' &&
-      typeof principal['servicePrincipalId'] === 'string';
+  if (!isRecord(value)) return false;
+  return value['kind'] === 'user' &&
+      typeof value['entityRef'] === 'string' ||
+    value['kind'] === 'service' &&
+      typeof value['servicePrincipalId'] === 'string';
 }
 
 function samePrincipal(left: PrincipalRef, right: PrincipalRef): boolean {
@@ -139,6 +173,15 @@ export function createTokenBrokerApp(options: {
   const engine = runtime.engine;
   const keyProtectionProvider = options.keyProtectionProvider ??
     options.runtimeOptions?.keyProtectionProvider;
+  if (
+    keyProtectionProvider !== undefined &&
+    credentialStore.rewrapSecret !== undefined &&
+    !(keyProtectionProvider instanceof BoundedKeyProtectionProvider)
+  ) {
+    throw new TypeError(
+      'A bounded KeyProtectionProvider is required for credential rewrap',
+    );
+  }
   const oauthConsentFlowStore = options.oauthConsentFlowStore ??
     (options.pool ? new PostgresOAuthConsentFlowStore(options.pool) : undefined);
   const app = express();
@@ -182,7 +225,7 @@ export function createTokenBrokerApp(options: {
       response.status(401).json({ code: 'UNAUTHENTICATED' });
       return;
     }
-    const intent = request.body as CredentialIntent;
+    const intent: CredentialIntent = request.body;
     try {
       assertValidCredentialIntent(intent);
     } catch {
@@ -211,28 +254,28 @@ export function createTokenBrokerApp(options: {
       response.status(401).json({ code: 'UNAUTHENTICATED' });
       return;
     }
-    const body = request.body as {
-      readonly tenantRef?: unknown;
-      readonly principal?: unknown;
-      readonly connectionIds?: unknown;
-    };
-    const principal = body?.principal;
+    const body: unknown = request.body;
+    if (!isRecord(body)) {
+      response.status(400).json({ code: 'INVALID_CONNECTION_LOOKUP' });
+      return;
+    }
+    const principal = body['principal'];
     if (
-      typeof body?.tenantRef !== 'string' ||
+      typeof body['tenantRef'] !== 'string' ||
       !isPrincipalRef(principal) ||
-      (body.connectionIds !== undefined &&
-        (!Array.isArray(body.connectionIds) ||
-          !body.connectionIds.every(id =>
+      (body['connectionIds'] !== undefined &&
+        (!Array.isArray(body['connectionIds']) ||
+          !body['connectionIds'].every(id =>
             typeof id === 'string' && id.trim().length > 0,
           ) ||
-          new Set(body.connectionIds).size !== body.connectionIds.length))
+          new Set(body['connectionIds']).size !== body['connectionIds'].length))
     ) {
       response.status(400).json({ code: 'INVALID_CONNECTION_LOOKUP' });
       return;
     }
     let tenantRef: ReturnType<typeof createTenantRef>;
     try {
-      tenantRef = createTenantRef(body.tenantRef);
+      tenantRef = createTenantRef(body['tenantRef']);
     } catch {
       response.status(400).json({ code: 'INVALID_CONNECTION_LOOKUP' });
       return;
@@ -249,7 +292,10 @@ export function createTokenBrokerApp(options: {
       response.status(503).json({ code: 'CONNECTION_LOOKUP_UNAVAILABLE' });
       return;
     }
-    const requestedIds = body.connectionIds as string[] | undefined;
+    const requestedIds = Array.isArray(body['connectionIds']) &&
+      body['connectionIds'].every(id => typeof id === 'string')
+      ? body['connectionIds']
+      : undefined;
     const connections = requestedIds
       ? owned.filter(connection => requestedIds.includes(connection.connectionId))
       : owned;
@@ -268,25 +314,22 @@ export function createTokenBrokerApp(options: {
       response.status(503).json({ code: 'REAUTH_VERIFICATION_UNAVAILABLE' });
       return;
     }
-    const body = request.body as {
-      readonly runId?: unknown;
-      readonly tenantRef?: unknown;
-      readonly principal?: unknown;
-      readonly connectionId?: unknown;
-      readonly consentRef?: unknown;
-      readonly providerInstanceId?: unknown;
-    };
+    const body: unknown = request.body;
+    if (!isRecord(body)) {
+      response.status(400).json({ code: 'INVALID_REAUTH_REQUEST' });
+      return;
+    }
     if (
-      typeof body?.runId !== 'string' ||
-      body.runId.trim().length === 0 ||
-      typeof body.tenantRef !== 'string' ||
-      !isPrincipalRef(body.principal) ||
-      typeof body.connectionId !== 'string' ||
-      body.connectionId.trim().length === 0 ||
-      typeof body.consentRef !== 'string' ||
-      body.consentRef.trim().length === 0 ||
-      typeof body.providerInstanceId !== 'string' ||
-      body.providerInstanceId.trim().length === 0
+      typeof body['runId'] !== 'string' ||
+      body['runId'].trim().length === 0 ||
+      typeof body['tenantRef'] !== 'string' ||
+      !isPrincipalRef(body['principal']) ||
+      typeof body['connectionId'] !== 'string' ||
+      body['connectionId'].trim().length === 0 ||
+      typeof body['consentRef'] !== 'string' ||
+      body['consentRef'].trim().length === 0 ||
+      typeof body['providerInstanceId'] !== 'string' ||
+      body['providerInstanceId'].trim().length === 0
     ) {
       response.status(400).json({ code: 'INVALID_REAUTH_REQUEST' });
       return;
@@ -294,22 +337,22 @@ export function createTokenBrokerApp(options: {
 
     let tenantRef: ReturnType<typeof createTenantRef>;
     try {
-      tenantRef = createTenantRef(body.tenantRef);
+      tenantRef = createTenantRef(body['tenantRef']);
     } catch {
       response.status(400).json({ code: 'INVALID_REAUTH_REQUEST' });
       return;
     }
-    const principal = body.principal;
+    const principal = body['principal'];
     const expectedPrincipalId = principal.kind === 'user'
       ? `user:${principal.entityRef}`
       : `service:${principal.servicePrincipalId}`;
     const currentRun = options.runStore.getRun
-      ? await options.runStore.getRun(body.tenantRef, body.runId)
+      ? await options.runStore.getRun(body['tenantRef'], body['runId'])
       : undefined;
     if (
       !currentRun ||
-      currentRun.applicationOwned.runId !== body.runId ||
-      currentRun.applicationOwned.tenantRef !== body.tenantRef ||
+      currentRun.applicationOwned.runId !== body['runId'] ||
+      currentRun.applicationOwned.tenantRef !== body['tenantRef'] ||
       currentRun.applicationOwned.principalRef !== expectedPrincipalId
     ) {
       response.status(404).json({ outcome: 'not_completed' });
@@ -317,18 +360,21 @@ export function createTokenBrokerApp(options: {
     }
 
     const binding = currentRun.applicationOwned.runIdentity.connectionBindings.find(
-      candidate => candidate.connectionId === body.connectionId,
+      candidate => candidate.connectionId === body['connectionId'],
     );
     if (
       !binding ||
-      binding.providerInstanceId !== body.providerInstanceId ||
+      binding.providerInstanceId !== body['providerInstanceId'] ||
       standingKind(binding.standing) !== 'user'
     ) {
       response.json({ outcome: 'not_completed' });
       return;
     }
 
-    const metadata = await credentialStore.getMetadata(tenantRef, body.connectionId);
+    const metadata = await credentialStore.getMetadata(
+      tenantRef,
+      body['connectionId'],
+    );
     if (!metadata) {
       response.json({ outcome: 'not_completed' });
       return;
@@ -339,22 +385,22 @@ export function createTokenBrokerApp(options: {
     }
     if (
       metadata.status !== 'connected' ||
-      metadata.providerInstanceId !== body.providerInstanceId ||
+      metadata.providerInstanceId !== body['providerInstanceId'] ||
       !samePrincipal(metadata.principal, principal)
     ) {
       response.json({ outcome: 'not_completed' });
       return;
     }
     const flow = await oauthConsentFlowStore.get(
-      body.tenantRef,
+      body['tenantRef'],
       expectedPrincipalId,
-      body.consentRef,
+      body['consentRef'],
     );
     if (
       !flow ||
       flow.status !== 'completed' ||
       Date.parse(flow.expiresAt) <= Date.now() ||
-      flow.tenantId !== body.tenantRef ||
+      flow.tenantId !== body['tenantRef'] ||
       flow.principalId !== expectedPrincipalId
     ) {
       response.json({ outcome: 'not_completed' });
@@ -375,30 +421,31 @@ export function createTokenBrokerApp(options: {
       response.status(401).json({ code: 'UNAUTHENTICATED' });
       return;
     }
-    const body = request.body as {
-      readonly tenantRef?: unknown;
-      readonly connectionId?: unknown;
-      readonly reason?: unknown;
-    };
+    const body: unknown = request.body;
+    if (!isRecord(body)) {
+      response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
+      return;
+    }
     if (
-      typeof body?.tenantRef !== 'string' ||
-      typeof body.connectionId !== 'string' ||
-      (body.reason !== 'security_revoked' && body.reason !== 'admin_revoked')
+      typeof body['tenantRef'] !== 'string' ||
+      typeof body['connectionId'] !== 'string' ||
+      (body['reason'] !== 'security_revoked' &&
+        body['reason'] !== 'admin_revoked')
     ) {
       response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
       return;
     }
     let tenantRef: ReturnType<typeof createTenantRef>;
     try {
-      tenantRef = createTenantRef(body.tenantRef);
+      tenantRef = createTenantRef(body['tenantRef']);
     } catch {
       response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
       return;
     }
     await engine.revokeConnection({
       tenantRef,
-      connectionId: body.connectionId,
-      reason: body.reason,
+      connectionId: body['connectionId'],
+      reason: body['reason'],
     });
     response.status(200).json({ status: 'revoked' });
   }));
@@ -407,13 +454,14 @@ export function createTokenBrokerApp(options: {
       response.status(401).json({ code: 'UNAUTHENTICATED' });
       return;
     }
-    const body = request.body as {
-      readonly tenantRef?: unknown;
-      readonly connectionId?: unknown;
-    };
+    const body: unknown = request.body;
+    if (!isRecord(body)) {
+      response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
+      return;
+    }
     if (
-      typeof body?.tenantRef !== 'string' ||
-      typeof body.connectionId !== 'string' ||
+      typeof body['tenantRef'] !== 'string' ||
+      typeof body['connectionId'] !== 'string' ||
       !keyProtectionProvider ||
       !credentialStore.rewrapSecret
     ) {
@@ -422,14 +470,14 @@ export function createTokenBrokerApp(options: {
     }
     let tenantRef: ReturnType<typeof createTenantRef>;
     try {
-      tenantRef = createTenantRef(body.tenantRef);
+      tenantRef = createTenantRef(body['tenantRef']);
     } catch {
       response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
       return;
     }
     const result = await credentialStore.rewrapSecret(
       tenantRef,
-      body.connectionId,
+      body['connectionId'],
       keyProtectionProvider,
     );
     response.status(result === 'ok' ? 200 : 404).json({ status: result });
@@ -440,8 +488,14 @@ export function createTokenBrokerApp(options: {
     response: Response,
     _next: express.NextFunction,
   ) => {
-    response.status(500).json({ code: 'TOKEN_BROKER_FAILURE' });
-    void error;
+    const classified = classifyTokenBrokerRouteFailure(error);
+    if (classified.retryAfterSeconds !== undefined) {
+      response.setHeader(
+        'Retry-After',
+        String(classified.retryAfterSeconds),
+      );
+    }
+    response.status(classified.status).json(classified.body);
   });
   return app;
 }

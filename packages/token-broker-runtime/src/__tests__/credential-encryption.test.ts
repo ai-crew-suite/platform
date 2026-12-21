@@ -15,6 +15,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  parseAndValidateCredentialEnvelopeV1,
+} from '../credential-envelope.js';
+import {
+  decryptCredentialPayload,
   encryptCredentialPayload,
   validatePayloadIv,
 } from '../credential-encryption.js';
@@ -44,29 +48,60 @@ function encryptionInput() {
 }
 
 describe('credential encryption', () => {
+  it('denies malformed envelopes before KMS unwrap dispatch', async () => {
+    const provider = new TestKeyProtectionProvider();
+    const record = await encryptCredentialPayload(encryptionInput(), provider);
+    const envelope: Record<string, unknown> =
+      JSON.parse(record.envelope);
+    envelope['kekVersion'] = 'unknown-version';
+    await expect(decryptCredentialPayload({
+      ...record,
+      envelope: JSON.stringify(envelope),
+    }, {
+      tenantRef: encryptionInput().tenantRef,
+      connectionId: 'connection-1',
+      principal: encryptionInput().principal,
+      providerInstanceId: 'provider-1',
+      generation: 1,
+    }, provider)).rejects.toMatchObject({
+      code: 'TOKEN_BROKER_CREDENTIAL_ENVELOPE_INVALID',
+    });
+    expect(provider.unwrapCount).toBe(0);
+  });
+
   it('uses distinct 32-byte DEKs and 12-byte IVs for consecutive records', async () => {
     const provider = new TestKeyProtectionProvider();
     const first = await encryptCredentialPayload(encryptionInput(), provider);
     const firstDek = Buffer.from(provider.dekFingerprints[0] ?? []);
-    const firstIv = JSON.parse(first.ciphertext)['nonce'];
+    const firstIv = parseAndValidateCredentialEnvelopeV1(first.envelope, {
+      activeProviderId: provider.providerId,
+      allowedKekIds: new Set(['test-kek']),
+      knownKekVersions: new Map([['test-kek', new Set(['v1'])]]),
+      approvedKekWrapAlgorithms: new Set(['KMS-MANAGED']),
+    }).payloadIv;
     const second = await encryptCredentialPayload(encryptionInput(), provider);
     const secondDek = Buffer.from(provider.dekFingerprints[1] ?? []);
-    const secondIv = JSON.parse(second.ciphertext)['nonce'];
+    const secondIv = parseAndValidateCredentialEnvelopeV1(second.envelope, {
+      activeProviderId: provider.providerId,
+      allowedKekIds: new Set(['test-kek']),
+      knownKekVersions: new Map([['test-kek', new Set(['v1'])]]),
+      approvedKekWrapAlgorithms: new Set(['KMS-MANAGED']),
+    }).payloadIv;
     expect(firstDek.byteLength).toBe(32);
     expect(secondDek.byteLength).toBe(32);
     expect(firstDek).not.toEqual(secondDek);
     expect(provider.lastDek?.every(byte => byte === 0)).toBe(true);
-    expect(Buffer.from(firstIv, 'base64').byteLength).toBe(12);
-    expect(Buffer.from(secondIv, 'base64').byteLength).toBe(12);
+    expect(firstIv.byteLength).toBe(12);
+    expect(secondIv.byteLength).toBe(12);
     expect(firstIv).not.toBe(secondIv);
   });
 
-  it.each([31, 33])('rejects a %s byte DEK and zeroes it', async length => {
+  it('zeroes the generated DEK if wrapping fails', async () => {
     const provider = new TestKeyProtectionProvider();
-    provider.invalidDekLength = length;
+    provider.invalidDekLength = 31;
     await expect(
       encryptCredentialPayload(encryptionInput(), provider),
-    ).rejects.toThrow('DEK must contain exactly 32 bytes');
+    ).rejects.toThrow('wrap-canary');
     expect(provider.lastDek?.every(byte => byte === 0)).toBe(true);
   });
 

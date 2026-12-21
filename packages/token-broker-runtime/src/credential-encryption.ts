@@ -22,24 +22,28 @@ import type {
   PrincipalRef,
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
-import type { KeyContext, KeyProtectionProvider } from './contracts/key-protection.js';
+import {
+  encodeCanonicalEnvelopeAad,
+} from './canonical-envelope-aad.js';
+import type {
+  KeyContext,
+  KeyProtectionProvider,
+} from './contracts/key-protection.js';
 import type {
   ProviderGrant,
   ProviderGrantRefreshResult,
 } from './contracts/provider.js';
 import type { EncryptedCredentialRecord } from './contracts/storage.js';
-
-interface CiphertextEnvelope {
-  readonly ciphertext: string;
-  readonly nonce: string;
-  readonly authTag: string;
-}
-
-interface WrappedKeyEnvelope {
-  readonly wrappedDek: string;
-  readonly kekId: string;
-  readonly kekVersion: string;
-}
+import {
+  encodeCanonicalBase64Url,
+  CredentialEnvelopeValidationError,
+  type CredentialEnvelopeV1,
+} from './credential-envelope.js';
+import { SanitizedBrokerError } from './failures.js';
+import {
+  keyProtectionPolicyFor,
+  validateCredentialEnvelopeForProvider,
+} from './key-protection/key-protection-policy.js';
 
 /** Exact production input for credential payload encryption. */
 export interface CredentialEncryptionInput {
@@ -59,8 +63,17 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function keyContext(input: CredentialEncryptionInput): KeyContext {
-  if (!Number.isSafeInteger(input.generation) || input.generation < 0) {
+function keyContext(input: {
+  readonly tenantRef: TenantRef;
+  readonly connectionId: string;
+  readonly principal: PrincipalRef;
+  readonly providerInstanceId: string;
+  readonly generation: number;
+}): KeyContext {
+  if (
+    !Number.isSafeInteger(input.generation) ||
+    input.generation < 0
+  ) {
     invalid('generation');
   }
   return {
@@ -76,58 +89,19 @@ function keyContext(input: CredentialEncryptionInput): KeyContext {
   };
 }
 
-function aad(context: KeyContext): Buffer {
-  return Buffer.from(JSON.stringify({
-    tenantId: context.tenantId,
-    connectionId: context.connectionId,
-    principalKind: context.principalKind,
-    principalId: context.principalId,
-    providerInstanceId: context.providerInstanceId,
-    purpose: context.purpose,
-    generation: context.generation,
-  }));
-}
-
-function parseEnvelope(
-  serialized: string,
-  fields: readonly string[],
-): Readonly<Record<string, string>> {
-  let value: unknown;
-  try {
-    value = JSON.parse(serialized);
-  } catch {
-    invalid('envelope');
-  }
-  if (!isRecord(value) || fields.some(field => typeof value[field] !== 'string')) {
-    invalid('envelope fields');
-  }
-  return Object.freeze(Object.fromEntries(
-    fields.map(field => [field, String(value[field])]),
-  ));
-}
-
-function requiredField(
-  envelope: Readonly<Record<string, string>>,
-  field: string,
-): string {
-  const value = envelope[field];
-  if (value === undefined) {
-    invalid(`missing ${field}`);
-  }
-  return value;
-}
-
 function validateGrantPayload(value: unknown): ProviderGrant {
-  if (!isRecord(value) ||
-      typeof value['accessToken'] !== 'string' ||
-      (value['refreshToken'] !== undefined &&
-        typeof value['refreshToken'] !== 'string') ||
-      typeof value['tokenType'] !== 'string' ||
-      typeof value['providerAccountId'] !== 'string' ||
-      typeof value['issuedAt'] !== 'string' ||
-      typeof value['expiresAt'] !== 'string' ||
-      !Array.isArray(value['grantedScopes']) ||
-      !value['grantedScopes'].every(scope => typeof scope === 'string')) {
+  if (
+    !isRecord(value) ||
+    typeof value['accessToken'] !== 'string' ||
+    (value['refreshToken'] !== undefined &&
+      typeof value['refreshToken'] !== 'string') ||
+    typeof value['tokenType'] !== 'string' ||
+    typeof value['providerAccountId'] !== 'string' ||
+    typeof value['issuedAt'] !== 'string' ||
+    typeof value['expiresAt'] !== 'string' ||
+    !Array.isArray(value['grantedScopes']) ||
+    !value['grantedScopes'].every(scope => typeof scope === 'string')
+  ) {
     invalid('plaintext grant');
   }
   const issuedAt = new Date(value['issuedAt']);
@@ -175,38 +149,42 @@ export async function encryptCredentialPayload(
   keyProvider: KeyProtectionProvider,
 ): Promise<EncryptedCredentialRecord> {
   const context = keyContext(input);
-  const generated = await keyProvider.generateDataKey(context);
-  if (generated.plaintextDek.byteLength !== 32) {
-    generated.plaintextDek.fill(0);
-    invalid('DEK must contain exactly 32 bytes');
-  }
-  const plaintext = Buffer.from(encodeGrant(input.payload), 'utf8');
+  const canonicalAad = encodeCanonicalEnvelopeAad(context);
+  const dek = randomBytes(32);
   const iv = randomBytes(12);
+  const plaintext = Buffer.from(encodeGrant(input.payload), 'utf8');
   try {
     validatePayloadIv(iv);
-    const cipher = createCipheriv('aes-256-gcm', generated.plaintextDek, iv);
-    cipher.setAAD(aad(context));
+    const cipher = createCipheriv('aes-256-gcm', dek, iv);
+    cipher.setAAD(canonicalAad);
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    const payload: CiphertextEnvelope = {
-      ciphertext: ciphertext.toString('base64'),
-      nonce: iv.toString('base64'),
-      authTag: cipher.getAuthTag().toString('base64'),
-    };
-    const wrapped: WrappedKeyEnvelope = {
-      wrappedDek: generated.wrapped.ciphertext,
-      kekId: generated.wrapped.keyId,
-      kekVersion: generated.wrapped.keyId,
+    const authTag = cipher.getAuthTag();
+    const wrappedKey = await keyProvider.wrapKey({
+      plaintextDek: dek,
+      context,
+      canonicalAad,
+    });
+    const envelope: CredentialEnvelopeV1 = {
+      envelopeVersion: 1,
+      kekProvider: wrappedKey.kekProvider,
+      kekId: wrappedKey.kekId,
+      kekVersion: wrappedKey.kekVersion,
+      kekWrapAlgorithm: wrappedKey.kekWrapAlgorithm,
+      wrappedDek: wrappedKey.wrappedDek,
+      payloadAlgorithm: 'AES-256-GCM',
+      payloadIv: encodeCanonicalBase64Url(iv),
+      payloadAuthTag: encodeCanonicalBase64Url(authTag),
+      payloadCiphertext: encodeCanonicalBase64Url(ciphertext),
     };
     return Object.freeze({
       connectionId: input.connectionId,
       tenantRef: input.tenantRef,
-      ciphertext: JSON.stringify(payload),
+      envelope: JSON.stringify(Object.freeze(envelope)),
       generation: input.generation,
-      wrappedKeyRef: JSON.stringify(wrapped),
     });
   } finally {
     plaintext.fill(0);
-    generated.plaintextDek.fill(0);
+    dek.fill(0);
     iv.fill(0);
   }
 }
@@ -219,53 +197,68 @@ export async function decryptCredentialPayload(
   },
   keyProvider: KeyProtectionProvider,
 ): Promise<ProviderGrant> {
-  if (record.connectionId !== input.connectionId ||
-      record.tenantRef !== input.tenantRef ||
-      record.generation !== input.generation) {
+  if (
+    record.connectionId !== input.connectionId ||
+    record.tenantRef !== input.tenantRef ||
+    record.generation !== input.generation
+  ) {
     invalid('record binding');
   }
-  const context = keyContext({ ...input, payload: {
-    accessToken: '',
-    tokenType: '',
-    providerAccountId: '',
-    issuedAt: new Date(0),
-    expiresAt: new Date(0),
-    grantedScopes: [],
-  } });
-  const ciphertext = parseEnvelope(
-    record.ciphertext,
-    ['ciphertext', 'nonce', 'authTag'],
-  );
-  const wrapped = parseEnvelope(
-    record.wrappedKeyRef,
-    ['wrappedDek', 'kekId', 'kekVersion'],
-  );
-  if (wrapped['kekId'] !== wrapped['kekVersion']) {
-    invalid('wrapped key identity');
+  const context = keyContext(input);
+  const policy = keyProtectionPolicyFor(keyProvider);
+  if (policy === undefined) {
+    throw new SanitizedBrokerError('TOKEN_BROKER_KEY_POLICY_UNAVAILABLE');
   }
-  const dek = await keyProvider.unwrapDataKey({
-    keyId: requiredField(wrapped, 'kekId'),
-    ciphertext: requiredField(wrapped, 'wrappedDek'),
-  }, context);
-  if (dek.byteLength !== 32) {
-    dek.fill(0);
-    invalid('DEK must contain exactly 32 bytes');
+  let validated;
+  try {
+    validated = validateCredentialEnvelopeForProvider(record.envelope, keyProvider);
+  } catch (error) {
+    if (error instanceof CredentialEnvelopeValidationError) {
+      throw new SanitizedBrokerError(
+        'TOKEN_BROKER_CREDENTIAL_ENVELOPE_INVALID',
+        error.diagnostic,
+      );
+    }
+    throw new SanitizedBrokerError(
+      'TOKEN_BROKER_CREDENTIAL_ENVELOPE_INVALID',
+      'envelope_identity_invalid',
+    );
   }
+  const canonicalAad = encodeCanonicalEnvelopeAad(context);
+  const dek = await keyProvider.unwrapKey({
+    wrappedKey: {
+      kekProvider: validated.envelope.kekProvider,
+      kekId: validated.envelope.kekId,
+      kekVersion: validated.envelope.kekVersion,
+      kekWrapAlgorithm: validated.envelope.kekWrapAlgorithm,
+      wrappedDek: validated.envelope.wrappedDek,
+    },
+    context,
+    canonicalAad,
+  });
   let plaintext: Buffer | undefined;
   try {
-    const iv = Buffer.from(requiredField(ciphertext, 'nonce'), 'base64');
-    validatePayloadIv(iv);
-    const decipher = createDecipheriv('aes-256-gcm', dek, iv);
-    decipher.setAAD(aad(context));
-    decipher.setAuthTag(Buffer.from(requiredField(ciphertext, 'authTag'), 'base64'));
+    if (dek.byteLength !== 32) invalid('DEK must contain exactly 32 bytes');
+    const decipher = createDecipheriv(
+      'aes-256-gcm',
+      dek,
+      validated.payloadIv,
+    );
+    decipher.setAAD(canonicalAad);
+    decipher.setAuthTag(validated.payloadAuthTag);
     plaintext = Buffer.concat([
-      decipher.update(Buffer.from(requiredField(ciphertext, 'ciphertext'), 'base64')),
+      decipher.update(validated.payloadCiphertext),
       decipher.final(),
     ]);
-    return validateGrantPayload(JSON.parse(plaintext.toString('utf8')));
+    const parsed: unknown = JSON.parse(plaintext.toString('utf8'));
+    return validateGrantPayload(parsed);
   } finally {
     plaintext?.fill(0);
     dek.fill(0);
+    validated.wrappedDek.fill(0);
+    validated.payloadIv.fill(0);
+    validated.payloadAuthTag.fill(0);
+    validated.payloadCiphertext.fill(0);
   }
 }
 

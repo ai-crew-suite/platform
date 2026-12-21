@@ -33,8 +33,8 @@ export {
   type EncryptedCredentialRecord,
   type KeyContext,
   type KeyProtectionProvider,
+  type KeyReference,
   type TokenBrokerEngineOptions,
-  type WrappedKey,
 } from '@ai-crew-suite/token-broker-runtime';
 export {
   AtlassianCredentialExchangeAdapter,

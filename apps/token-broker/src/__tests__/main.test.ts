@@ -20,6 +20,7 @@ import type {
 } from '@ai-crew-suite/storage-postgres';
 import {
   InMemoryBrokerCredentialProviderRegistry,
+  KmsQueueSaturatedError,
   ProviderInstanceRegistry,
   createBrokerRuntime,
   type ConnectionStatus,
@@ -33,9 +34,23 @@ import {
   type RunRecord,
   type RunStore,
 } from '@ai-crew-suite/workflow-core';
-import { createTokenBrokerApp, validateTokenBrokerRuntimeConfig } from '../main.js';
+import {
+  classifyTokenBrokerRouteFailure,
+  createTokenBrokerApp,
+  validateTokenBrokerRuntimeConfig,
+} from '../main.js';
 
 describe('token broker runtime configuration', () => {
+  it('maps bounded KMS saturation to a bounded 503 retry', () => {
+    expect(classifyTokenBrokerRouteFailure(
+      new KmsQueueSaturatedError(),
+    )).toEqual({
+      status: 503,
+      body: { code: 'KMS_QUEUE_SATURATED' },
+      retryAfterSeconds: 1,
+    });
+  });
+
   it('requires a separate break-glass token and an authenticator when mTLS is required', () => {
     expect(() => validateTokenBrokerRuntimeConfig({
       port: 8080,
@@ -144,13 +159,16 @@ describe('token broker reauthentication verification', () => {
     };
     const keyProtectionProvider: KeyProtectionProvider = {
       providerId: 'test-key-provider',
-      generateDataKey: async () => {
+      wrapKey: async () => {
         throw new Error('unused');
       },
-      unwrapDataKey: async () => {
+      unwrapKey: async () => {
         throw new Error('unused');
       },
-      rewrap: async () => {
+      rewrapKey: async () => {
+        throw new Error('unused');
+      },
+      getKeyHealth: async () => {
         throw new Error('unused');
       },
     };

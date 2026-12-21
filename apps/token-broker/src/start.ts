@@ -22,11 +22,17 @@ import {
   PostgresCredentialStore,
 } from '@ai-crew-suite/storage-postgres/broker';
 import {
+  BoundedKeyProtectionProvider,
   createBrokerRuntime,
   InMemoryBrokerCredentialProviderRegistry,
-  LocalNodeCryptoKeyProvider,
   ProviderInstanceRegistry,
 } from '@ai-crew-suite/token-broker-runtime';
+import { probeTokenBrokerKekHealth } from './kms-startup-probe.js';
+import {
+  credentialEnvelopePolicyFromStartupConfig,
+  parseTokenBrokerKmsStartupConfig,
+} from './kms-startup-config.js';
+import { selectTokenBrokerKmsProvider } from './kms-provider-selection.js';
 import { startTokenBroker, validateTokenBrokerRuntimeConfig } from './main.js';
 
 function required(name: string): string {
@@ -35,13 +41,10 @@ function required(name: string): string {
   return value;
 }
 
-if (process.env['NODE_ENV'] !== 'development') {
-  throw new Error('The local broker bootstrap requires NODE_ENV=development');
-}
 const databaseUrl = required('TOKEN_BROKER_DATABASE_URL');
 const internalServiceToken = required('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN');
 const breakGlassToken = required('TOKEN_BROKER_BREAK_GLASS_TOKEN');
-const localMasterKeyBase64 = required('TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64');
+const kmsConfig = parseTokenBrokerKmsStartupConfig();
 const port = Number(process.env['TOKEN_BROKER_PORT'] ?? '7010');
 const expirySkewSeconds = Number(
   process.env['TOKEN_BROKER_EXPIRY_SKEW_SECONDS'] ?? '30',
@@ -61,10 +64,6 @@ const config = validateTokenBrokerRuntimeConfig({
 const pool = new pg.Pool({ connectionString: databaseUrl });
 
 try {
-  const localMasterKey = Buffer.from(localMasterKeyBase64, 'base64');
-  if (localMasterKey.byteLength !== 32) {
-    throw new TypeError('TOKEN_BROKER_LOCAL_MASTER_KEY must decode to 32 bytes');
-  }
   const permissions = await pool.query<{
     broker_role: boolean;
     runs: boolean;
@@ -107,20 +106,43 @@ try {
   if (!permissions.rows[0] || Object.values(permissions.rows[0]).some(value => !value)) {
     throw new Error('Token Broker database role is missing required table privileges');
   }
-  const credentialStore = new PostgresCredentialStore(pool);
   const auditLogSink = new PostgresAuditLogSink(pool);
   const clock = { now: () => new Date() };
   const runStore = new PostgresRunStore(pool);
   const providerInstances = new ProviderInstanceRegistry([]);
   const providers =
     new InMemoryBrokerCredentialProviderRegistry([]);
-  const keyProtectionProvider = new LocalNodeCryptoKeyProvider({
-    environment: 'development',
-    masterKey: localMasterKey,
-    keyVersion: 'development-v1',
+  const rawKeyProtectionProvider = selectTokenBrokerKmsProvider({
+    config: kmsConfig,
+    environment: process.env,
     auditLogSink,
     clock,
   });
+  const keyProtectionProvider = new BoundedKeyProtectionProvider(
+    rawKeyProtectionProvider,
+    {
+      maxConcurrentKmsOps: kmsConfig.maxConcurrentKmsOps,
+      maxKmsQueueDepth: kmsConfig.maxKmsQueueDepth,
+    },
+  );
+  await probeTokenBrokerKekHealth({
+    pool,
+    keyProvider: keyProtectionProvider,
+    activeKekId: kmsConfig.activeKekId,
+    allowedKekIds: kmsConfig.allowedKekIds,
+    maxStartupKekProbes: kmsConfig.maxStartupKekProbes,
+    pitrRetentionDays: kmsConfig.pitrRetentionDays,
+    clock,
+    auditLogSink,
+  });
+  const credentialStore = new PostgresCredentialStore(
+    pool,
+    credentialEnvelopePolicyFromStartupConfig(
+      kmsConfig,
+      rawKeyProtectionProvider.providerId,
+    ),
+    { auditLogSink, clock },
+  );
   const runtime = createBrokerRuntime({
     runStore,
     credentialStore,
@@ -141,7 +163,7 @@ try {
     keyProtectionProvider,
     runtime,
   });
-  console.warn('Local broker started without a credential exchange provider');
+  console.warn('Token broker started without a credential exchange provider');
   console.info(`Token Broker listening on 127.0.0.1:${port}`);
   const shutdown = () => {
     server.close(error => {

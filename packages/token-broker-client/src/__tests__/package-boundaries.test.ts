@@ -48,6 +48,10 @@ const exactExports: Readonly<Record<string, object>> = {
   '@ai-crew-suite/token-broker-client': rootExport,
   '@ai-crew-suite/token-broker-runtime': rootExport,
   '@ai-crew-suite/token-broker-providers': rootExport,
+  '@ai-crew-suite/token-broker-kms-testkit': rootExport,
+  '@ai-crew-suite/token-broker-kms-aws': rootExport,
+  '@ai-crew-suite/token-broker-kms-gcp': rootExport,
+  '@ai-crew-suite/token-broker-kms-azure': rootExport,
   [capabilityPackageName]: {
     ...rootExport,
     './broker': {
@@ -62,6 +66,7 @@ const exactExports: Readonly<Record<string, object>> = {
       import: './dist/broker.js',
     },
   },
+  '@ai-crew-suite/token-broker': rootExport,
 };
 
 const checkedManifests = {
@@ -71,6 +76,15 @@ const checkedManifests = {
   '@ai-crew-suite/token-broker-providers': 'packages/token-broker-providers/package.json',
   [capabilityPackageName]: 'packages/capability-adapter/package.json',
   '@ai-crew-suite/storage-postgres': 'packages/storage-postgres/package.json',
+  '@ai-crew-suite/token-broker-kms-testkit':
+    'packages/token-broker-kms-testkit/package.json',
+  '@ai-crew-suite/token-broker-kms-aws':
+    'packages/token-broker-kms-aws/package.json',
+  '@ai-crew-suite/token-broker-kms-gcp':
+    'packages/token-broker-kms-gcp/package.json',
+  '@ai-crew-suite/token-broker-kms-azure':
+    'packages/token-broker-kms-azure/package.json',
+  '@ai-crew-suite/token-broker': 'apps/token-broker/package.json',
 } satisfies Readonly<Record<string, string>>;
 
 function runNode(args: readonly string[]) {
@@ -136,7 +150,7 @@ describe('token broker package boundaries', () => {
     ]);
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(result.stdout).toContain('6 manifest(s) passed');
+    expect(result.stdout).toContain('11 manifest(s) passed');
   });
 
   it('keeps the storage broker entrypoint exclusive to the broker app', () => {
@@ -156,7 +170,10 @@ describe('token broker package boundaries', () => {
       }
     }
 
-    expect(consumers.sort()).toEqual(['apps/token-broker/src/main.ts']);
+    expect(consumers.sort()).toEqual([
+      'apps/token-broker/src/main.ts',
+      'apps/token-broker/src/start.ts',
+    ]);
   });
 
   it(
@@ -177,7 +194,20 @@ describe('token broker package boundaries', () => {
                 'EncryptedCredentialRecord',
                 'KeyContext',
                 'KeyProtectionProvider',
-                'WrappedKey',
+                'KeyReference',
+              ],
+            },
+            {
+              name: '@ai-crew-suite/token-broker-runtime',
+              importNames: [
+                'ConnectionBindingMetadata',
+                'ConnectionMetadata',
+                'ConnectionStatus',
+                'CredentialStore',
+                'EncryptedCredentialRecord',
+                'KeyContext',
+                'KeyProtectionProvider',
+                'KeyReference',
               ],
             },
           ],
@@ -185,8 +215,6 @@ describe('token broker package boundaries', () => {
       ]);
       for (const path of [
         'packages/capability-adapter/src/broker/index.ts',
-        'packages/capability-adapter/src/broker/adapters.ts',
-        'packages/capability-adapter/src/broker/local-node-crypto-key-provider.ts',
         'packages/storage-postgres/src/broker.ts',
       ]) {
         const result = runNode([

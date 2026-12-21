@@ -15,6 +15,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
+  createTenantRef,
   createAuditLogEntry,
   type AuditLogSink,
   type TenantRef,
@@ -37,7 +38,18 @@ export type BrokerInternalDiagnostic =
   | 'refresh_provider_failed'
   | 'refresh_audit_failed'
   | 'status_transition_failed'
-  | 'upstream_concurrency_limited';
+  | 'upstream_concurrency_limited'
+  | 'envelope_identity_invalid'
+  | 'envelope_kek_invalid'
+  | 'envelope_algorithm_invalid'
+  | 'envelope_binary_invalid'
+  | 'aad_invalid'
+  | 'kms_endpoint_invalid'
+  | 'kms_sovereignty_mismatch'
+  | 'kms_health_invalid'
+  | 'kms_deletion_window_invalid'
+  | 'kms_queue_saturated'
+  | 'kms_operation_aborted';
 
 /** Public non-enumerating connection denial. */
 export interface ConnectionUnavailableResult {
@@ -48,11 +60,16 @@ export interface ConnectionUnavailableResult {
 /** A secret-free error whose standard serialization is safe for composition roots. */
 export class SanitizedBrokerError extends Error {
   public readonly code: string;
+  public readonly diagnostic?: BrokerInternalDiagnostic;
 
-  public constructor(code = 'TOKEN_BROKER_FAILURE') {
+  public constructor(
+    code = 'TOKEN_BROKER_FAILURE',
+    diagnostic?: BrokerInternalDiagnostic,
+  ) {
     super(code);
     this.name = 'SanitizedBrokerError';
     this.code = code;
+    this.diagnostic = diagnostic;
   }
 
   /** Serializes only a closed failure code. */
@@ -110,4 +127,20 @@ export async function appendBrokerDiagnostic(options: {
   } catch {
     throw new SanitizedBrokerError('TOKEN_BROKER_AUDIT_UNAVAILABLE');
   }
+}
+
+/** Appends one pre-crypto KMS diagnostic through a provider-owned audit sink. */
+export async function appendKeyProtectionDiagnostic(options: {
+  readonly auditLogSink: AuditLogSink;
+  readonly clock: BrokerClock;
+  readonly tenantId: string;
+  readonly diagnostic: BrokerInternalDiagnostic;
+  readonly connectionId?: string;
+  readonly providerInstanceId?: string;
+  readonly generation?: number;
+}): Promise<void> {
+  await appendBrokerDiagnostic({
+    ...options,
+    tenantRef: createTenantRef(options.tenantId),
+  });
 }

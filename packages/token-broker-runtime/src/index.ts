@@ -21,8 +21,21 @@ export {
 export {
   encryptCredentialPayload,
   decryptCredentialPayload,
+  validatePayloadIv,
   type CredentialEncryptionInput,
 } from './credential-encryption.js';
+export {
+  parseAndValidateCredentialEnvelopeV1,
+  type CredentialEnvelopeV1,
+  type CredentialEnvelopeValidationPolicy,
+  type KekWrapAlgorithm,
+  type ValidatedCredentialEnvelopeV1,
+} from './credential-envelope.js';
+export {
+  registerKeyProtectionPolicy,
+  validateCredentialEnvelopeForProvider,
+} from './key-protection/key-protection-policy.js';
+export { encodeCanonicalEnvelopeAad } from './canonical-envelope-aad.js';
 export type { BrokerClock } from './contracts/clock.js';
 export type {
   ConnectionBindingMetadata,
@@ -34,9 +47,14 @@ export type {
   EncryptedCredentialRecord,
 } from './contracts/storage.js';
 export type {
+  KeyHealth,
+  KeyHealthRequest,
   KeyContext,
   KeyProtectionProvider,
-  WrappedKey,
+  KeyReference,
+  RewrapKeyInput,
+  UnwrapKeyInput,
+  WrapKeyInput,
 } from './contracts/key-protection.js';
 export {
   InMemoryBrokerCredentialProviderRegistry,
@@ -52,11 +70,14 @@ export {
   type ServiceCredentialRequest,
 } from './contracts/provider.js';
 export {
+  appendBrokerDiagnostic,
+  appendKeyProtectionDiagnostic,
   connectionUnavailable,
   SanitizedBrokerError,
   type BrokerInternalDiagnostic,
   type ConnectionUnavailableResult,
 } from './failures.js';
+export type { AuditLogSink } from '@ai-crew-suite/workflow-core';
 export type {
   BrokerAccountDiscoveryConfig,
   BrokerCustomProviderInstanceConfig,
@@ -82,9 +103,18 @@ export {
   type UpstreamRequestPermit,
 } from './provider-instance/upstream-semaphore.js';
 export {
+  BoundedKeyProtectionProvider,
+  KmsQueueSaturatedError,
+  type BoundedKeyProtectionProviderOptions,
+} from './key-protection/bounded-key-protection-provider.js';
+export {
   LocalNodeCryptoKeyProvider,
   type LocalNodeCryptoKeyProviderOptions,
 } from './key-protection/local-node-crypto-key-provider.js';
+export {
+  VaultTransitKeyProtectionProvider,
+  type VaultTransitKeyProtectionProviderOptions,
+} from './key-protection/vault-transit-key-protection-provider.js';
 export {
   TokenBrokerEngine,
   type BrokerRunBindingStore,

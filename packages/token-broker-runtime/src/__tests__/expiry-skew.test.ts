@@ -36,13 +36,16 @@ describe('deterministic expiry skew', () => {
       credentialStore: new TestCredentialStore(),
       keyProtectionProvider: {
         providerId: 'key',
-        generateDataKey: async () => {
+        wrapKey: async () => {
           throw new Error('unused');
         },
-        unwrapDataKey: async () => {
+        unwrapKey: async () => {
           throw new Error('unused');
         },
-        rewrap: async () => {
+        rewrapKey: async () => {
+          throw new Error('unused');
+        },
+        getKeyHealth: async () => {
           throw new Error('unused');
         },
       },

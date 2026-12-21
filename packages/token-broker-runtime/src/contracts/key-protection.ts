@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import type { KekWrapAlgorithm } from '../credential-envelope.js';
 
 /** Exact authenticated context for broker DEK generation and unwrapping. */
 export interface KeyContext {
@@ -29,18 +30,61 @@ export interface KeyContext {
   readonly generation: number;
 }
 
-/** Opaque wrapped data-encryption key returned by a protection provider. */
-export interface WrappedKey {
-  readonly keyId: string;
-  readonly ciphertext: string;
+/** Exact historical identity and ciphertext for one wrapped data-encryption key. */
+export interface KeyReference {
+  readonly kekId: string;
+  readonly kekVersion: string;
+  readonly kekProvider: string;
+  readonly kekWrapAlgorithm: KekWrapAlgorithm;
+  readonly wrappedDek: string;
 }
 
-/** Broker-private envelope-key protection port. */
+/** Inputs for wrapping a caller-owned 32-byte data-encryption key. */
+export interface WrapKeyInput {
+  readonly plaintextDek: Uint8Array;
+  readonly context: KeyContext;
+  readonly canonicalAad: Uint8Array;
+  readonly signal?: AbortSignal;
+}
+
+/** Inputs for exact historical DEK unwrapping. */
+export interface UnwrapKeyInput {
+  readonly wrappedKey: KeyReference;
+  readonly context: KeyContext;
+  readonly canonicalAad: Uint8Array;
+  readonly signal?: AbortSignal;
+}
+
+/** Inputs for historical unwrap followed by wrapping under the active KEK. */
+export interface RewrapKeyInput {
+  readonly wrappedKey: KeyReference;
+  readonly context: KeyContext;
+  readonly canonicalAad: Uint8Array;
+  readonly targetKekVersion?: string;
+  readonly signal?: AbortSignal;
+}
+
+/** Exact historical or active KEK health query. */
+export interface KeyHealthRequest {
+  readonly kekId: string;
+  readonly kekVersion?: string;
+  readonly signal?: AbortSignal;
+}
+
+/** Secret-free KEK availability and deletion-window result. */
+export interface KeyHealth {
+  readonly kekId: string;
+  readonly kekVersion: string;
+  readonly enabled: boolean;
+  readonly scheduledDeletionAtUtc?: string;
+  readonly deletionWindowEndsAtUtc?: string;
+}
+
+/** Fixed broker envelope-key protection port. */
 export interface KeyProtectionProvider {
   readonly providerId: string;
-  generateDataKey(
-    ctx: KeyContext,
-  ): Promise<{ readonly plaintextDek: Uint8Array; readonly wrapped: WrappedKey }>;
-  unwrapDataKey(wrapped: WrappedKey, ctx: KeyContext): Promise<Uint8Array>;
-  rewrap(wrapped: WrappedKey, ctx: KeyContext): Promise<WrappedKey>;
+  wrapKey(input: WrapKeyInput): Promise<KeyReference>;
+  unwrapKey(input: UnwrapKeyInput): Promise<Uint8Array>;
+  rewrapKey(input: RewrapKeyInput): Promise<KeyReference>;
+  getKeyHealth(input: KeyHealthRequest): Promise<KeyHealth>;
 }

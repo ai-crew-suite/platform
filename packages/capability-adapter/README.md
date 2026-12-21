@@ -19,7 +19,7 @@ It ensures that every external tool, API call, or side-effecting action invoked 
   - **Non-Interactive Subprocess Runner (`CDF1`):** Executes sandboxed local commands with closed `stdin`, non-interactive environment guards (`CI=true`, `GIT_EDITOR=true`, `DEBIAN_FRONTEND=noninteractive`), middle-out stdout/stderr truncation (`ArtifactSink` offload), and OS process-group termination (`SIGTERM` → `SIGKILL` after `5s`) on timeout.
 - **Token Broker Client & Broker-Only Custody Subpath (`ADR-015` / `ADR-021`):**
   - **Worker-facing client (`src/broker-client.ts`):** Calls the isolated `B2` Token Broker (`POST /internal/v1/tokens/exchange`) with a destination-bound `CredentialIntent` and unwraps short-lived, in-memory `SecretEnvelope`s strictly at egress—never exposing raw tokens to workflow state, logs, or LLM context.
-  - **Broker-only entrypoint (`src/broker/`):** Implements `TokenBroker`, `CredentialExchangeAdapter` (GitHub and Atlassian `user`-standing adapters at launch), and `KeyProtectionProvider` (built-in zero-dependency `LocalNodeCryptoKeyProvider` plus optional cloud KMS / Vault Transit adapters).
+  - **Broker-only compatibility entrypoint (`src/broker/`):** Re-exports the broker runtime and neutral provider compatibility surface. It owns no KMS implementation; vendor adapters are composed only by the token-broker application.
 
 ## Package Entrypoints & Boundary Rules
 

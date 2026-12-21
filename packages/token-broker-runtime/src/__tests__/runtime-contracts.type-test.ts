@@ -23,9 +23,12 @@ import type { CredentialExchangeAdapter } from '../index.js';
 import type {
   BrokerOAuth2ProviderInstanceConfig,
   BrokerRuntimeOptions,
+  CredentialEnvelopeV1,
   CredentialEncryptionInput,
   KeyContext,
   PublicOAuth2ProviderInstanceProjection,
+  KeyProtectionProvider,
+  KeyReference,
 } from '../index.js';
 
 const completeContext: KeyContext = {
@@ -128,3 +131,47 @@ declare const rawGrant: {
 // @ts-expect-error Raw provider material is not a public credential lease.
 const rawLease: CredentialLease = rawGrant;
 void rawLease;
+
+const legacyReference: KeyReference = {
+  kekId: 'kek-1',
+  kekVersion: 'v1',
+  kekProvider: 'aws-kms',
+  kekWrapAlgorithm: 'KMS-MANAGED',
+  wrappedDek: 'AQ',
+};
+void legacyReference;
+
+const forbiddenEnvelope: CredentialEnvelopeV1 = {
+  envelopeVersion: 1,
+  kekProvider: 'aws-kms',
+  kekId: 'kek-1',
+  kekVersion: 'v1',
+  kekWrapAlgorithm: 'KMS-MANAGED',
+  wrappedDek: 'AQ',
+  payloadAlgorithm: 'AES-256-GCM',
+  payloadIv: 'AAAAAAAAAAAAAAAA',
+  payloadAuthTag: 'AAAAAAAAAAAAAAAAAAAAAA',
+  payloadCiphertext: 'AQ',
+  // @ts-expect-error Envelope v1 rejects caller extension fields.
+  custom: true,
+};
+void forbiddenEnvelope;
+
+const wrongAlgorithm: KeyReference = {
+  kekId: 'kek-1',
+  kekVersion: 'v1',
+  kekProvider: 'aws-kms',
+  // @ts-expect-error Legacy provider algorithm aliases are closed out.
+  kekWrapAlgorithm: 'AWS-KMS-SYMMETRIC-DEFAULT',
+  wrappedDek: 'AQ',
+};
+void wrongAlgorithm;
+
+const obsoleteProvider: KeyProtectionProvider = {
+  providerId: 'obsolete',
+  // @ts-expect-error The obsolete provider vocabulary is no longer accepted.
+  generateDataKey: async () => {
+    throw new Error('obsolete');
+  },
+};
+void obsoleteProvider;

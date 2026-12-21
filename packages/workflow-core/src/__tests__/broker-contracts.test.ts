@@ -257,7 +257,7 @@ describe('token broker compatibility contracts', () => {
       'CredentialStore',
       'CredentialExchangeAdapter',
       'KeyContext',
-      'WrappedKey',
+      'KeyReference',
       'KeyProtectionProvider',
     ];
 

@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { randomBytes } from 'node:crypto';
 import type {
   AuditLogSink,
   CredentialIntent,
@@ -26,10 +25,21 @@ import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import { encryptCredentialPayload } from '../credential-encryption.js';
 import type { BrokerClock } from '../contracts/clock.js';
 import type {
-  KeyContext,
+  KeyHealth,
+  KeyHealthRequest,
   KeyProtectionProvider,
-  WrappedKey,
+  KeyReference,
+  RewrapKeyInput,
+  UnwrapKeyInput,
+  WrapKeyInput,
 } from '../contracts/key-protection.js';
+import {
+  decodeCanonicalBase64Url,
+  encodeCanonicalBase64Url,
+} from '../credential-envelope.js';
+import {
+  registerKeyProtectionPolicy,
+} from '../key-protection/key-protection-policy.js';
 import type {
   AuthorizationCodeExchangeRequest,
   BrokerCredentialProvider,
@@ -303,38 +313,50 @@ export class TestKeyProtectionProvider implements KeyProtectionProvider {
   public readonly dekFingerprints: Uint8Array[] = [];
   public failUnwrap = false;
 
-  public async generateDataKey(
-    _context: KeyContext,
-  ): Promise<{ readonly plaintextDek: Uint8Array; readonly wrapped: WrappedKey }> {
-    const length = this.invalidDekLength ?? 32;
-    const plaintextDek = randomBytes(length);
-    this.lastDek = plaintextDek;
-    this.dekFingerprints.push(new Uint8Array(plaintextDek));
-    return {
-      plaintextDek,
-      wrapped: {
-        keyId: 'test-kek',
-        ciphertext: plaintextDek.toString('base64'),
-      },
-    };
+  public constructor() {
+    registerKeyProtectionPolicy(this, {
+      activeProviderId: this.providerId,
+      allowedKekIds: new Set(['test-kek']),
+      knownKekVersions: new Map([
+        ['test-kek', new Set(['v1'])],
+      ]),
+      approvedKekWrapAlgorithms: new Set(['KMS-MANAGED']),
+    });
   }
 
-  public async unwrapDataKey(
-    wrapped: WrappedKey,
-    _context: KeyContext,
-  ): Promise<Uint8Array> {
+  public async wrapKey(input: WrapKeyInput): Promise<KeyReference> {
+    this.lastDek = input.plaintextDek;
+    this.dekFingerprints.push(new Uint8Array(input.plaintextDek));
+    if (this.invalidDekLength !== undefined) {
+      throw new TypeError('wrap-canary');
+    }
+    return Object.freeze({
+      kekId: 'test-kek',
+      kekVersion: 'v1',
+      kekProvider: this.providerId,
+      kekWrapAlgorithm: 'KMS-MANAGED',
+      wrappedDek: encodeCanonicalBase64Url(input.plaintextDek),
+    });
+  }
+
+  public async unwrapKey(input: UnwrapKeyInput): Promise<Uint8Array> {
     this.unwrapCount += 1;
     if (this.failUnwrap) {
       throw new Error('unwrap-canary');
     }
-    return new Uint8Array(Buffer.from(wrapped.ciphertext, 'base64'));
+    return decodeCanonicalBase64Url(input.wrappedKey.wrappedDek, 32, 32, 32);
   }
 
-  public async rewrap(
-    wrapped: WrappedKey,
-    _context: KeyContext,
-  ): Promise<WrappedKey> {
-    return wrapped;
+  public async rewrapKey(input: RewrapKeyInput): Promise<KeyReference> {
+    return Object.freeze({ ...input.wrappedKey });
+  }
+
+  public async getKeyHealth(_input: KeyHealthRequest): Promise<KeyHealth> {
+    return Object.freeze({
+      kekId: 'test-kek',
+      kekVersion: 'v1',
+      enabled: true,
+    });
   }
 }
 
