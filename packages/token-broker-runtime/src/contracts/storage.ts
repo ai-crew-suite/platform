@@ -51,6 +51,23 @@ export interface EncryptedCredentialRecord {
   readonly generation: number;
 }
 
+/** Validated broker-owned connection identity and reconnect metadata. */
+export interface UpsertConnectionInput {
+  readonly tenantRef: TenantRef;
+  readonly principal: PrincipalRef;
+  readonly providerInstanceId: string;
+  readonly providerAccountId?: string;
+  readonly status: ConnectionStatus;
+  readonly grantedPermissions: readonly string[];
+  readonly expectedGeneration?: number;
+}
+
+/** Stable connection identity returned by an insert or reconnect. */
+export interface UpsertConnectionResult {
+  readonly connectionId: string;
+  readonly generation: number;
+}
+
 /** Connector generation fence persisted independently from credential records. */
 export interface ConnectorGenerationFenceRecord {
   readonly tenantRef: TenantRef;
@@ -69,6 +86,9 @@ export interface CredentialRefreshLeaseRecord {
 
 /** Persistence port for broker credential custody and generation fencing. */
 export interface CredentialStore {
+  upsertConnection(
+    input: UpsertConnectionInput,
+  ): Promise<UpsertConnectionResult>;
   getMetadata(
     tenantRef: TenantRef,
     connectionId: string,

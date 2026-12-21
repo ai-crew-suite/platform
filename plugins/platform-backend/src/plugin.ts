@@ -80,6 +80,7 @@ import {
   RateLimiter,
   readRateLimitConfig,
 } from './auth/rate-limit.js';
+import { verifyPlatformBackendDatabasePrivileges } from './database-privileges.js';
 
 /** Runtime store registrations exposed by the fixed Backstage store extension point. */
 export interface RuntimeStoreExtensionPoint {
@@ -249,6 +250,7 @@ export default createBackendPlugin({
         const pg = await import('pg');
         const pool = new pg.Pool({ connectionString: pgConnectionString });
         lifecycle.addShutdownHook(async () => pool.end());
+        await verifyPlatformBackendDatabasePrivileges(pool);
 
         const artifactEncryption =
           new EnvironmentArtifactEncryptionKeyProvider();

@@ -509,6 +509,7 @@ export async function startTokenBroker(options: {
     readonly findRun?: (tenantRef: TenantRef, runId: string) => Promise<RunRecord | undefined>;
   };
   readonly credentialStore?: CredentialStore;
+  readonly oauthConsentFlowStore?: OAuthConsentFlowStore;
   readonly keyProtectionProvider?: KeyProtectionProvider;
   readonly runtime?: BrokerRuntime;
   readonly runtimeOptions?: BrokerRuntimeOptions;

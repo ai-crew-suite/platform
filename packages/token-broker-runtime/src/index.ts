@@ -45,6 +45,8 @@ export type {
   CredentialRefreshLeaseRecord,
   CredentialStore,
   EncryptedCredentialRecord,
+  UpsertConnectionInput,
+  UpsertConnectionResult,
 } from './contracts/storage.js';
 export type {
   KeyHealth,

@@ -149,8 +149,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.vector_collections,
   public.vector_chunks, public.history_search, public.erasure_requests TO app_runtime;
 GRANT SELECT, INSERT ON public.legal_holds TO app_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.audit_archive_outbox
-  TO app_runtime, token_broker;
+  TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE public.audit_archive_outbox_outbox_seq_seq
-  TO app_runtime, token_broker;
+  TO app_runtime;
 GRANT UPDATE, DELETE ON public.artifacts TO app_runtime;
 GRANT SELECT ON public.retention_policies TO app_runtime;

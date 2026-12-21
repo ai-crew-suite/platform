@@ -16,6 +16,7 @@
 import pg from 'pg';
 import {
   PostgresAuditLogSink,
+  PostgresOAuthConsentFlowStore,
   PostgresRunStore,
 } from '@ai-crew-suite/storage-postgres';
 import {
@@ -35,6 +36,8 @@ import {
 } from './kms-startup-config.js';
 import { selectTokenBrokerKmsProvider } from './kms-provider-selection.js';
 import { startTokenBroker, validateTokenBrokerRuntimeConfig } from './main.js';
+import { parseTokenBrokerDatabaseStartupConfig } from './database-startup-config.js';
+import { verifyTokenBrokerDatabasePrivileges } from './database-privileges.js';
 import {
   parseTokenBrokerProviderStartupConfig,
 } from './provider-startup-config.js';
@@ -50,6 +53,7 @@ const internalServiceToken = required('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN');
 const breakGlassToken = required('TOKEN_BROKER_BREAK_GLASS_TOKEN');
 const kmsConfig = parseTokenBrokerKmsStartupConfig();
 const providerConfig = parseTokenBrokerProviderStartupConfig(process.env);
+const databaseConfig = parseTokenBrokerDatabaseStartupConfig(process.env);
 const providerInstances = new ProviderInstanceRegistry(
   providerConfig.providerInstances,
 );
@@ -82,48 +86,7 @@ const config = validateTokenBrokerRuntimeConfig({
 const pool = new pg.Pool({ connectionString: databaseUrl });
 
 try {
-  const permissions = await pool.query<{
-    broker_role: boolean;
-    runs: boolean;
-    audit: boolean;
-    consent: boolean;
-    connections: boolean;
-    credentials: boolean;
-    fences: boolean;
-    leases: boolean;
-  }>(`
-    SELECT
-      (current_user = 'token_broker' AND NOT rol.rolsuper AND NOT rol.rolbypassrls) AS broker_role,
-      has_table_privilege(current_user, 'public.runs', 'SELECT') AS runs,
-      (has_table_privilege(current_user, 'public.audit_log', 'SELECT')
-       AND has_table_privilege(current_user, 'public.audit_log', 'INSERT')) AS audit,
-      has_table_privilege(current_user, 'public.oauth_consents', 'SELECT') AS consent,
-      NOT EXISTS (
-        SELECT 1
-        FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS privilege
-        WHERE NOT has_table_privilege(current_user, 'public.connections', privilege)
-      ) AS connections,
-      NOT EXISTS (
-        SELECT 1
-        FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS privilege
-        WHERE NOT has_table_privilege(current_user, 'public.credential_payloads', privilege)
-      ) AS credentials,
-      NOT EXISTS (
-        SELECT 1
-        FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS privilege
-        WHERE NOT has_table_privilege(current_user, 'public.connector_generation_fences', privilege)
-      ) AS fences,
-      NOT EXISTS (
-        SELECT 1
-        FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS privilege
-        WHERE NOT has_table_privilege(current_user, 'public.credential_refresh_lease', privilege)
-      ) AS leases
-    FROM pg_roles AS rol
-    WHERE rol.rolname = current_user
-  `);
-  if (!permissions.rows[0] || Object.values(permissions.rows[0]).some(value => !value)) {
-    throw new Error('Token Broker database role is missing required table privileges');
-  }
+  await verifyTokenBrokerDatabasePrivileges(pool);
   const auditLogSink = new PostgresAuditLogSink(pool);
   const runStore = new PostgresRunStore(pool);
   const rawKeyProtectionProvider = selectTokenBrokerKmsProvider({
@@ -156,6 +119,11 @@ try {
       rawKeyProtectionProvider.providerId,
     ),
     { auditLogSink, clock },
+    databaseConfig,
+  );
+  const oauthConsentFlowStore = new PostgresOAuthConsentFlowStore(
+    pool,
+    databaseConfig,
   );
   const runtime = createBrokerRuntime({
     runStore,
@@ -174,6 +142,7 @@ try {
     pool,
     runStore,
     credentialStore,
+    oauthConsentFlowStore,
     keyProtectionProvider,
     runtime,
   });

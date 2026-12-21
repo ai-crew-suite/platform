@@ -2398,4 +2398,10 @@ export class PostgresErasureStore {
 export { migrate } from './migrate.js';
 export type { MigrationOptions } from './migrate.js';
 export { fromJson, inTenantTransaction, toJson } from './database.js';
-export type { PgClient, PgPool, PgQueryable, PgQueryResult } from './database.js';
+export type {
+  PgClient,
+  PgPool,
+  PgQueryable,
+  PgQueryResult,
+  TenantTransactionOptions,
+} from './database.js';

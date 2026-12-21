@@ -38,15 +38,45 @@ export interface PgPool extends PgQueryable {
   connect(): Promise<PgClient>;
 }
 
+/** Transaction-local PostgreSQL timeouts applied to broker tenant work. */
+export interface TenantTransactionOptions {
+  readonly lockTimeoutMs?: number;
+  readonly statementTimeoutMs?: number;
+}
+
+function timeoutMilliseconds(
+  name: string,
+  value: number | undefined,
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !Number.isSafeInteger(value) ||
+    value <= 0 ||
+    value > 600_000
+  ) {
+    throw new TypeError(`${name} must be an integer from 1 to 600000`);
+  }
+  return `${value}ms`;
+}
+
 /** Runs work with transaction-local tenant scope and explicit rollback. */
 export async function inTenantTransaction<T>(
   pool: PgPool,
   tenantRef: string,
   work: (client: PgClient) => Promise<T>,
+  options: TenantTransactionOptions = {},
 ): Promise<T> {
   if (tenantRef.trim().length === 0) {
     throw new TypeError('tenantRef must be a non-empty string');
   }
+  const lockTimeout = timeoutMilliseconds(
+    'lockTimeoutMs',
+    options.lockTimeoutMs,
+  );
+  const statementTimeout = timeoutMilliseconds(
+    'statementTimeoutMs',
+    options.statementTimeoutMs,
+  );
 
   const client = await pool.connect();
   let transactionOpen = false;
@@ -57,6 +87,18 @@ export async function inTenantTransaction<T>(
       "SELECT set_config('app.tenant_id', $1, true)",
       [tenantRef],
     );
+    if (lockTimeout !== undefined) {
+      await client.query(
+        "SELECT set_config('lock_timeout', $1, true)",
+        [lockTimeout],
+      );
+    }
+    if (statementTimeout !== undefined) {
+      await client.query(
+        "SELECT set_config('statement_timeout', $1, true)",
+        [statementTimeout],
+      );
+    }
     const result = await work(client);
     await client.query('COMMIT');
     transactionOpen = false;

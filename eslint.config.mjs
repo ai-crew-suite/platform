@@ -657,6 +657,11 @@ const storageBrokerRestriction = {
   message: 'Only apps/token-broker may import the broker-only storage entrypoint.',
 };
 
+const storageBrokerSourceRestriction = {
+  regex: '(^|/)packages/storage-postgres/src/broker\\.ts$',
+  message: 'Import the storage broker implementation only from the app-owned package entrypoint.',
+};
+
 const tokenBrokerClientRules = {
   files: [
     'packages/token-broker-client/src/**/*.{ts,tsx}',
@@ -848,13 +853,6 @@ const capabilityBrokerPrivateRestriction = {
     'Broker-private workflow contracts are P0 compatibility imports limited to exact P3 legacy files.',
 };
 
-const storageBrokerPrivateRestriction = {
-  name: '@ai-crew-suite/workflow-core',
-  importNames: brokerPrivateWorkflowImports,
-  message:
-    'Storage broker compatibility imports are limited to the exact P6 legacy file.',
-};
-
 const capabilityAdapterRules = {
   files: [
     'packages/capability-adapter/src/**/*.{ts,tsx}',
@@ -907,14 +905,19 @@ const capabilityBrokerP11ShimRules = {
   },
 };
 
-const p5TestTypeSafetyRules = {
+const p6TestTypeSafetyRules = {
   files: [
     'packages/token-broker-providers/src/__tests__/**/*.ts',
     'packages/token-broker-runtime/src/__tests__/provider-instance-registry.test.ts',
     'packages/token-broker-runtime/src/__tests__/provider-dispatch-guards.test.ts',
     'packages/token-broker-runtime/src/__tests__/operation-timeout.test.ts',
     'packages/token-broker-runtime/src/__tests__/runtime-contracts.type-test.ts',
+    'packages/storage-postgres/src/__tests__/**/*.ts',
+    'packages/storage-postgres/src/tests/__tests__/**/*.ts',
     'apps/token-broker/src/__tests__/start.test.ts',
+    'apps/token-broker/src/__tests__/database-*.test.ts',
+    'plugins/platform-backend/src/__tests__/startup.test.ts',
+    'tests/architecture/token-broker/**/*.{ts,tsx}',
   ],
   rules: {
     '@typescript-eslint/no-explicit-any': 'error',
@@ -922,11 +925,11 @@ const p5TestTypeSafetyRules = {
       'error',
       {
         selector: 'TSAsExpression',
-        message: 'P5 conformance tests must use explicit types without assertions.',
+        message: 'Token broker P6 tests must use explicit types without assertions.',
       },
       {
         selector: 'TSTypeAssertion',
-        message: 'P5 conformance tests must use explicit types without assertions.',
+        message: 'Token broker P6 tests must use explicit types without assertions.',
       },
     ],
   },
@@ -972,7 +975,6 @@ const storagePostgresRules = {
     'no-restricted-imports': [
       'error',
       {
-        paths: [storageBrokerPrivateRestriction],
         patterns: [deepSubpathRestriction],
       },
     ],
@@ -1018,6 +1020,30 @@ const executionWorkerBrokerRules = {
             message:
               'Execution-worker capability composition cannot import broker implementations.',
           },
+        ],
+      },
+    ],
+  },
+};
+
+const brokerStorageBoundaryRules = {
+  files: [
+    'packages/**/src/**/*.{ts,tsx}',
+    'plugins/**/src/**/*.{ts,tsx}',
+    'apps/**/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/*.{ts,tsx}',
+  ],
+  ignores: [
+    'apps/token-broker/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/valid/token-broker-app-imports-storage-broker.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          storageBrokerRestriction,
+          storageBrokerSourceRestriction,
         ],
       },
     ],
@@ -1080,8 +1106,9 @@ export default [
   secretEnvelopeConsumerIsolation,
   storagePostgresRules,
   tokenBrokerBoundaryTests,
-  p5TestTypeSafetyRules,
+  p6TestTypeSafetyRules,
   storageBrokerConsumerRules,
   executionWorkerBrokerRules,
+  brokerStorageBoundaryRules,
   otherPackageDeepPathRules,
 ];

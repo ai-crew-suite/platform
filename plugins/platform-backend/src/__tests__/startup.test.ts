@@ -15,13 +15,61 @@
  */
 import { randomBytes } from 'node:crypto';
 import { ConfigReader } from '@backstage/config';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import platformPlugin from '../plugin.js';
 
-const registrations = Reflect.get(platformPlugin, 'getRegistrations')() as Array<{
-  init: { func: (services: object) => Promise<void> };
-}>;
-const init = registrations[0]?.init.func;
+const mocks = vi.hoisted(() => ({
+  boot: vi.fn(),
+  end: vi.fn(),
+  verify: vi.fn(),
+}));
+
+vi.mock('pg', () => ({
+  Pool: class {
+    public end = mocks.end;
+
+    public async query<Row extends Record<string, unknown>>(): Promise<{
+      readonly rows: Row[];
+      readonly rowCount: number;
+    }> {
+      const rows: Row[] = JSON.parse('[{"valid":true}]');
+      return { rows, rowCount: 1 };
+    }
+  },
+}));
+
+vi.mock('../database-privileges.js', () => ({
+  verifyPlatformBackendDatabasePrivileges: mocks.verify,
+}));
+
+interface PluginRegistration {
+  readonly init: {
+    readonly func: (services: object) => Promise<void>;
+  };
+}
+
+function registrations(plugin: unknown): readonly PluginRegistration[] {
+  if (typeof plugin !== 'object' || plugin === null) {
+    throw new Error('Platform plugin is invalid');
+  }
+  const getRegistrations = Reflect.get(plugin, 'getRegistrations');
+  if (typeof getRegistrations !== 'function') {
+    throw new Error('Platform plugin registrations are unavailable');
+  }
+  const registrationsResult: unknown = getRegistrations();
+  if (!Array.isArray(registrationsResult)) {
+    throw new Error('Platform plugin registrations are invalid');
+  }
+  return registrationsResult.every(entry =>
+    typeof entry === 'object' &&
+    entry !== null &&
+    typeof Reflect.get(entry, 'init') === 'object' &&
+    Reflect.get(entry, 'init') !== null
+  ) ? registrationsResult : [];
+}
+
+const platformRegistrations = registrations(platformPlugin);
+const init = platformRegistrations[0]?.init.func;
 if (!init) throw new Error('Platform plugin initialization is missing');
 
 describe('platform plugin startup', () => {
@@ -33,6 +81,13 @@ describe('platform plugin startup', () => {
     logger: {},
     lifecycle: {},
   };
+
+  beforeEach(() => {
+    mocks.verify.mockReset();
+    mocks.verify.mockResolvedValue(undefined);
+    mocks.boot.mockReset();
+    mocks.end.mockReset();
+  });
 
   it('fails before opening connections when tenant, auth or internal credentials are missing or unsafe', async () => {
     const config = (tenantId: string | undefined, internalServiceToken: string | undefined, enabled = true) =>
@@ -79,5 +134,31 @@ describe('platform plugin startup', () => {
     await expect(init({ ...services, config })).rejects.toThrow(
       'aiCrewSuite.rateLimit.windowSeconds must be a positive integer',
     );
+  });
+
+  it('rejects invalid custody grants before store boot', async () => {
+    const config = new ConfigReader({
+      aiCrewSuite: {
+        tenantId: 'tenant-a',
+        internalServiceToken: token,
+        temporal: {
+          address: 'localhost:7233',
+          allowInsecurePlaintext: true,
+        },
+        postgres: { connectionString: 'postgres://localhost/platform' },
+      },
+      permission: { enabled: true },
+    });
+    mocks.verify.mockRejectedValue(
+      new Error('PLATFORM_BACKEND_DATABASE_PRIVILEGES_INVALID'),
+    );
+
+    await expect(init({
+      ...services,
+      lifecycle: { addShutdownHook: vi.fn() },
+      config,
+    })).rejects.toThrow('PLATFORM_BACKEND_DATABASE_PRIVILEGES_INVALID');
+    expect(mocks.verify).toHaveBeenCalledTimes(1);
+    expect(mocks.boot).not.toHaveBeenCalled();
   });
 });

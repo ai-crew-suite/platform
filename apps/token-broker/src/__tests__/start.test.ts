@@ -120,16 +120,7 @@ describe('local broker bootstrap', () => {
         return { rows: [], rowCount: 0 };
       }
       return {
-        rows: [{
-          broker_role: true,
-          runs: true,
-          audit: true,
-          consent: true,
-          connections: true,
-          credentials: true,
-          fences: true,
-          leases: true,
-        }],
+        rows: [{ valid: true }],
         rowCount: 1,
       };
     });
@@ -139,7 +130,9 @@ describe('local broker bootstrap', () => {
 
     await import('../start.js');
 
-    expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('has_table_privilege'));
+    expect(mocks.query).toHaveBeenCalledWith(
+      expect.stringContaining('has_table_privilege'),
+    );
     expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({
       host: '127.0.0.1',
       config: expect.objectContaining({ port: 7010 }),
@@ -148,6 +141,7 @@ describe('local broker bootstrap', () => {
         tokenBroker: expect.anything(),
       }),
       credentialStore: expect.anything(),
+      oauthConsentFlowStore: expect.anything(),
       keyProtectionProvider: expect.anything(),
     }));
     expect(mocks.compose).toHaveBeenCalledWith(expect.objectContaining({
@@ -184,12 +178,23 @@ describe('local broker bootstrap', () => {
 
   it('refuses to listen when database privileges are missing', async () => {
     stubBaseEnvironment();
-    mocks.query.mockResolvedValue({ rows: [{ runs: false }] });
+    mocks.query.mockResolvedValue({ rows: [{ valid: false }] });
     mocks.end.mockResolvedValue(undefined);
 
-    await expect(import('../start.js')).rejects.toThrow('missing required table privileges');
+    await expect(import('../start.js')).rejects.toThrow(
+      'TOKEN_BROKER_DATABASE_PRIVILEGES_INVALID',
+    );
     expect(mocks.start).not.toHaveBeenCalled();
     expect(mocks.end).toHaveBeenCalled();
+  });
+
+  it('rejects invalid transaction timeouts before database I/O', async () => {
+    stubBaseEnvironment();
+    vi.stubEnv('TOKEN_BROKER_DB_LOCK_TIMEOUT_MS', '2.5');
+    await expect(import('../start.js')).rejects.toThrow(
+      'TOKEN_BROKER_DB_LOCK_TIMEOUT_MS must be a positive integer',
+    );
+    expect(mocks.query).not.toHaveBeenCalled();
   });
 
   it('rejects malformed provider JSON before database I/O', async () => {
@@ -221,16 +226,7 @@ describe('local broker bootstrap', () => {
         return { rows: [], rowCount: 0 };
       }
       return {
-        rows: [{
-          broker_role: true,
-          runs: true,
-          audit: true,
-          consent: true,
-          connections: true,
-          credentials: true,
-          fences: true,
-          leases: true,
-        }],
+        rows: [{ valid: true }],
         rowCount: 1,
       };
     });

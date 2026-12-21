@@ -15,6 +15,7 @@
  */
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type {
@@ -50,7 +51,17 @@ interface PgModule {
 
 const runPgTests = process.env['RUN_PG_TESTS'] === '1';
 const require = createRequire(import.meta.url);
-const { Pool } = require('pg') as PgModule;
+
+const pgModule: unknown = require('pg');
+
+if (
+  typeof pgModule !== 'object' ||
+  pgModule === null ||
+  typeof Reflect.get(pgModule, 'Pool') !== 'function'
+) {
+  throw new Error('pg module Pool constructor is unavailable');
+}
+const Pool = Reflect.get(pgModule, 'Pool');
 
 let ownerPool: InstanceType<PgModule['Pool']>;
 let appPool: InstanceType<PgModule['Pool']>;
@@ -142,6 +153,15 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
       connectionString: requiredConnectionString('PG_TEST_BROKER_URL'),
     });
     await migrate(ownerPool);
+    await migrate(ownerPool);
+    const brokerMigrations = fileURLToPath(
+      new URL(
+        '../../../../../apps/token-broker/migrations/',
+        import.meta.url,
+      ),
+    );
+    await migrate(ownerPool, { migrationsDirectory: brokerMigrations });
+    await migrate(ownerPool, { migrationsDirectory: brokerMigrations });
     await seedRun(tenantA, terminalRun, 'completed', 'temporal-terminal', 10);
     await seedRun(tenantA, staleRun, 'running', 'temporal-old', 10);
     await seedRun(tenantA, lateRun, 'running', 'temporal-late', 10);
@@ -271,10 +291,15 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
 
   it('surfaces terminal, stale-physical, and late-sequence projection conflicts', async () => {
     const store = new PostgresRunStore(appPool);
-    const update = {
+    const update: {
+      readonly tenantRef: string;
+      readonly physicalWorkflowId: string;
+      readonly status: 'running';
+      readonly lastEventSeq: number;
+    } = {
       tenantRef: tenantA,
       physicalWorkflowId: 'workflow',
-      status: 'running' as const,
+      status: 'running',
       lastEventSeq: 10,
     };
     await expect(
@@ -485,10 +510,12 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
       }).put(input),
     ).rejects.toThrow('ARTIFACT_ENCRYPTION_KEY_UNAVAILABLE');
 
-    await expect(sink.put(input)).resolves.toMatchObject({ sha256 });
+    await expect(sink.putSandbox(input)).resolves.toMatchObject({ sha256 });
     await expect(sink.read(tenantA, runId, sha256)).rejects.toThrow(
       'Artifact bytes are unavailable',
     );
+    await expect(sink.capture(tenantA, runId, sha256))
+      .resolves.toMatchObject({ sha256 });
     await expect(sink.publish(tenantA, runId, sha256)).resolves.toMatchObject({ sha256 });
     await expect(sink.read(tenantA, runId, sha256)).resolves.toEqual(bytes);
     await expect(sink.read(tenantB, runId, sha256))
@@ -505,11 +532,15 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
        WHERE tenant_id = $1 AND run_id = $2 AND sha256 = $3`,
       [tenantA, runId, sha256],
     );
+    const artifact = artifactId.rows[0];
+    if (artifact === undefined) {
+      throw new Error('artifact integration seed is missing');
+    }
     await ownerPool.query(
       `UPDATE public.legal_holds
        SET subject_id = $3
        WHERE tenant_id = $1 AND subject_id = $2`,
-      [tenantA, sha256, artifactId.rows[0]!.artifact_id],
+      [tenantA, sha256, artifact.artifact_id],
     );
     await expect(sink.delete(tenantA, runId, sha256))
       .rejects.toThrow('LEGAL_HOLD_BLOCKS_ERASURE');
@@ -517,13 +548,18 @@ describe.skipIf(!runPgTests)('PostgreSQL tenant/RLS integration', () => {
 
   it('rejects unattributed audit writes and persists actor attribution', async () => {
     const sink = new PostgresAuditLogSink(appPool);
-    await expect(sink.append({
+    const unattributed: unknown = {
       tenantRef: tenantA,
       eventId: `audit-${randomUUID()}`,
       eventType: 'test.unattributed',
       occurredAt: new Date().toISOString(),
       payload: {},
-    } as never)).rejects.toThrow('Audit attribution requires');
+    };
+    await expect(Reflect.apply(
+      sink.append.bind(sink),
+      sink,
+      [unattributed],
+    )).rejects.toThrow('Audit attribution requires');
 
     const entry = createAuditLogEntry({
       tenantRef: tenantA,

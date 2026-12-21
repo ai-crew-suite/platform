@@ -284,7 +284,7 @@ module.exports = {
       from: {
         path: '^(packages|plugins|apps|tests/architecture/token-broker)',
         pathNot:
-          '^(apps/token-broker/src|packages/storage-postgres/src/__tests__|tests/architecture/token-broker/valid/token-broker-app-)',
+          '^(apps/token-broker/src|packages/storage-postgres/src/__tests__/.*broker.*\\.ts$|tests/architecture/token-broker/valid/token-broker-app-imports-storage-broker\\.ts$)',
       },
       to: {
         path: '^(@ai-crew-suite/storage-postgres/broker|packages/storage-postgres/src/broker\\.ts)$',

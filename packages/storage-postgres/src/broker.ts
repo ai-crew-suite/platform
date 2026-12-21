@@ -23,6 +23,8 @@ import type {
   EncryptedCredentialRecord,
   KeyProtectionProvider,
   KeyContext,
+   UpsertConnectionInput,
+   UpsertConnectionResult,
 } from '@ai-crew-suite/token-broker-runtime';
 import {
   appendBrokerDiagnostic,
@@ -35,11 +37,16 @@ import {
 import type { PrincipalRef } from '@ai-crew-suite/workflow-core';
 import type { AuditLogSink } from '@ai-crew-suite/workflow-core';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import { randomUUID } from 'node:crypto';
 import {
   fromJson,
   inTenantTransaction,
+  toJson,
 } from './database.js';
-import type { PgPool } from './database.js';
+import type {
+  PgPool,
+  TenantTransactionOptions,
+} from './database.js';
 
 class GenerationConflict extends Error {}
 
@@ -103,12 +110,25 @@ function principalFromRow(
 function connectionMetadata(
   row: Readonly<Record<string, unknown>>,
 ): ConnectionMetadata {
+  const principal = principalFromRow(row);
+  const storedProviderAccountId = row['provider_account_id'];
+  if (
+    principal.kind === 'user' &&
+    typeof storedProviderAccountId !== 'string'
+  ) {
+    invalid('provider account identity');
+  }
+  const providerAccountId = typeof storedProviderAccountId === 'string'
+    ? storedProviderAccountId
+    : principal.kind === 'service'
+      ? principal.servicePrincipalId
+      : invalid('provider account identity');
   return {
     connectionId: text(row, 'connection_id'),
     tenantRef: createTenantRef(text(row, 'tenant_id')),
-    principal: principalFromRow(row),
+    principal,
     providerInstanceId: text(row, 'provider_instance_id'),
-    providerAccountId: text(row, 'provider_account_id'),
+    providerAccountId,
     status: status(row['status']),
     generation: number(row, 'generation'),
     grantedPermissions:
@@ -155,6 +175,8 @@ function contextFromRow(
 
 /** Broker-only PostgreSQL implementation of credential custody. */
 export class PostgresCredentialStore implements CredentialStore {
+  private readonly transactionOptions: Readonly<TenantTransactionOptions>;
+
   public constructor(
     private readonly pool: PgPool,
     private readonly envelopePolicy?: CredentialEnvelopeValidationPolicy,
@@ -162,7 +184,95 @@ export class PostgresCredentialStore implements CredentialStore {
       readonly auditLogSink: AuditLogSink;
       readonly clock: BrokerClock;
     },
-  ) {}
+    transactionOptions: TenantTransactionOptions = {},
+  ) {
+    this.transactionOptions = Object.freeze({ ...transactionOptions });
+  }
+
+  /** Inserts a connection identity or reconnects it in place. */
+  public async upsertConnection(
+    input: UpsertConnectionInput,
+  ): Promise<UpsertConnectionResult> {
+    const providerInstanceId = input.providerInstanceId.trim();
+    if (
+      providerInstanceId.length === 0 ||
+      providerInstanceId !== input.providerInstanceId
+    ) {
+      throw new TypeError('providerInstanceId must be a non-empty trimmed string');
+    }
+    const principalId = input.principal.kind === 'user'
+      ? input.principal.entityRef
+      : input.principal.servicePrincipalId;
+    if (principalId.trim().length === 0 || principalId !== principalId.trim()) {
+      throw new TypeError('principal ID must be a non-empty trimmed string');
+    }
+    const providerAccountId = input.principal.kind === 'user'
+      ? input.providerAccountId
+      : null;
+    if (
+      input.principal.kind === 'user' &&
+      (
+        typeof providerAccountId !== 'string' ||
+        providerAccountId.length === 0 ||
+        providerAccountId !== providerAccountId.trim()
+      )
+    ) {
+      throw new TypeError(
+        'providerAccountId must be a non-empty trimmed string for user principals',
+      );
+    }
+    if (
+      input.expectedGeneration !== undefined &&
+      (
+        !Number.isSafeInteger(input.expectedGeneration) ||
+        input.expectedGeneration < 0
+      )
+    ) {
+      throw new TypeError('expectedGeneration must be a non-negative integer');
+    }
+    const connectionId = randomUUID();
+    return this.transaction(input.tenantRef, async client => {
+      const result = await client.query(
+        `INSERT INTO public.connections (
+           tenant_id, connection_id, principal_kind, principal_id,
+           provider_instance_id, provider_account_id, status,
+           granted_permissions, generation
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,0)
+         ON CONFLICT (
+           tenant_id, principal_kind, principal_id,
+           provider_instance_id, provider_account_id
+         ) DO UPDATE
+           SET status = EXCLUDED.status,
+               granted_permissions = EXCLUDED.granted_permissions,
+               generation = public.connections.generation + 1,
+               updated_at_utc = clock_timestamp()
+         WHERE $9::bigint IS NULL
+            OR public.connections.generation = $9::bigint
+         RETURNING connection_id, generation`,
+        [
+          input.tenantRef,
+          connectionId,
+          input.principal.kind,
+          principalId,
+          providerInstanceId,
+          providerAccountId,
+          status(input.status),
+          toJson(input.grantedPermissions),
+          input.expectedGeneration ?? null,
+        ],
+      );
+      const row = result.rows[0];
+      if (row === undefined) {
+        throw new GenerationConflict(
+          'TOKEN_BROKER_CONNECTION_GENERATION_CONFLICT',
+        );
+      }
+      return {
+        connectionId: text(row, 'connection_id'),
+        generation: number(row, 'generation'),
+      };
+    });
+  }
 
   /** Lists only non-secret binding fields for connections owned by one principal. */
   public async listBindingMetadata(
@@ -173,7 +283,7 @@ export class PostgresCredentialStore implements CredentialStore {
     const principalId = principal.kind === 'user'
       ? principal.entityRef
       : principal.servicePrincipalId;
-    return inTenantTransaction(this.pool, tenantRef, async client => {
+    return this.transaction(tenantRef, async client => {
       const result = await client.query(
         `SELECT connection_id, tenant_id, principal_kind, principal_id,
                 provider_instance_id, status
@@ -200,7 +310,7 @@ export class PostgresCredentialStore implements CredentialStore {
     generation: number,
     leaseMs: number,
   ): Promise<'acquired' | 'held'> {
-    return inTenantTransaction(this.pool, tenantRef, async client => {
+    return this.transaction(tenantRef, async client => {
       const inserted = await client.query(
         `INSERT INTO public.credential_refresh_lease (
            tenant_id, connection_id, holder_id, expires_at, generation
@@ -231,7 +341,7 @@ export class PostgresCredentialStore implements CredentialStore {
     connectionId: string,
     holderId: string,
   ): Promise<void> {
-    await inTenantTransaction(this.pool, tenantRef, async client => {
+    await this.transaction(tenantRef, async client => {
       await client.query(
         `DELETE FROM public.credential_refresh_lease
          WHERE tenant_id = $1 AND connection_id = $2 AND holder_id = $3`,
@@ -244,7 +354,7 @@ export class PostgresCredentialStore implements CredentialStore {
     tenantRef: string,
     connectionId: string,
   ): Promise<ConnectionMetadata | undefined> {
-    return inTenantTransaction(this.pool, tenantRef, async client => {
+    return this.transaction(tenantRef, async client => {
       const result = await client.query(
         `SELECT connection_id, tenant_id, principal_kind, principal_id,
                 provider_instance_id, provider_account_id, status,
@@ -262,7 +372,7 @@ export class PostgresCredentialStore implements CredentialStore {
     tenantRef: string,
     connectionId: string,
   ): Promise<EncryptedCredentialRecord | undefined> {
-    return inTenantTransaction(this.pool, tenantRef, async client => {
+    return this.transaction(tenantRef, async client => {
       const result = await client.query(
         `SELECT envelope_version, kek_provider, kek_wrap_algorithm,
                 payload_algorithm, ciphertext, nonce, auth_tag, wrapped_dek,
@@ -296,7 +406,7 @@ export class PostgresCredentialStore implements CredentialStore {
     connectionId: string,
     keyProvider: KeyProtectionProvider,
   ): Promise<'ok' | 'not_found'> {
-    return inTenantTransaction(this.pool, tenantRef, async client => {
+    return this.transaction(tenantRef, async client => {
       const result = await client.query(
         `SELECT payload.envelope_version, payload.kek_provider,
                 payload.kek_wrap_algorithm, payload.payload_algorithm,
@@ -408,7 +518,7 @@ export class PostgresCredentialStore implements CredentialStore {
       );
     }
     try {
-      await inTenantTransaction(this.pool, record.tenantRef, async client => {
+      await this.transaction(record.tenantRef, async client => {
         const connection = await client.query(
           `SELECT generation FROM public.connections
            WHERE tenant_id = $1 AND connection_id = $2 FOR UPDATE`,
@@ -488,8 +598,7 @@ export class PostgresCredentialStore implements CredentialStore {
     connectorId: string,
     fenceGeneration: number,
   ): Promise<'ok' | 'conflict'> {
-    const updated = await inTenantTransaction(
-      this.pool,
+    const updated = await this.transaction(
       tenantRef,
       async client => {
         const result = await client.query(
@@ -522,7 +631,7 @@ export class PostgresCredentialStore implements CredentialStore {
     connectionId: string,
     nextStatus: ConnectionStatus,
   ): Promise<void> {
-    await inTenantTransaction(this.pool, tenantRef, async client => {
+    await this.transaction(tenantRef, async client => {
       const result = await client.query(
         `UPDATE public.connections
          SET status = $3, updated_at_utc = clock_timestamp()
@@ -536,7 +645,12 @@ export class PostgresCredentialStore implements CredentialStore {
   }
 
   public async purge(tenantRef: string, connectionId: string): Promise<void> {
-    await inTenantTransaction(this.pool, tenantRef, async client => {
+    await this.transaction(tenantRef, async client => {
+      await client.query(
+        `DELETE FROM public.credential_refresh_lease
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [tenantRef, connectionId],
+      );
       await client.query(
         `DELETE FROM public.credential_payloads
          WHERE tenant_id = $1 AND connection_id = $2`,
@@ -555,5 +669,17 @@ export class PostgresCredentialStore implements CredentialStore {
       invalid('missing validation policy');
     }
     return this.envelopePolicy;
+  }
+
+  private transaction<T>(
+    tenantRef: string,
+    work: Parameters<typeof inTenantTransaction<T>>[2],
+  ): Promise<T> {
+    return inTenantTransaction(
+      this.pool,
+      tenantRef,
+      work,
+      this.transactionOptions,
+    );
   }
 }

@@ -132,6 +132,10 @@ describe('token broker reauthentication verification', () => {
       }),
     };
     const credentialStore: CredentialStore = {
+      upsertConnection: async () => ({
+        connectionId: 'connection-1',
+        generation: 1,
+      }),
       getMetadata: async () => ({
         connectionId: 'connection-1',
         tenantRef,
@@ -190,12 +194,14 @@ describe('token broker reauthentication verification', () => {
         connectorId: 'github',
         connectorRevisionDigest: 'sha256:connector-1',
         requestedScopes: ['repo', 'read:user'],
-        callbackNonce: 'consent-1',
+        stateHash: 'a'.repeat(64),
         expiresAt: new Date('2030-01-02T00:00:00.000Z').toISOString(),
         providerAccountId: 'account-1',
         status: 'completed',
       }),
+      claim: async () => 'claimed',
       complete: async () => 'completed',
+      fail: async () => 'failed',
     };
     const app = createTokenBrokerApp({
       config: {

@@ -18,7 +18,10 @@ import type {
   ApprovalRequest,
 } from '@ai-crew-suite/workflow-core';
 import { inTenantTransaction, toJson } from './database.js';
-import type { PgPool } from './database.js';
+import type {
+  PgPool,
+  TenantTransactionOptions,
+} from './database.js';
 
 /** Durable status of an external capability effect. */
 export type EffectLedgerStatus =
@@ -69,10 +72,14 @@ export interface OAuthConsentFlow {
   readonly connectorId: string;
   readonly connectorRevisionDigest: string;
   readonly requestedScopes: readonly string[];
-  readonly callbackNonce: string;
+  readonly stateHash: string;
   readonly expiresAt: string;
   readonly providerAccountId?: string;
-  readonly status: 'pending' | 'completed' | 'expired' | 'mismatch' | 'cancelled';
+  readonly status: 'pending' | 'exchanging' | 'completed' | 'failed';
+  readonly claimLeaseExpiresAt?: string;
+  readonly completedAt?: string;
+  readonly resultingConnectionId?: string;
+  readonly failureCode?: string;
 }
 
 /** Durable OAuth callback and re-consent pin store. */
@@ -81,12 +88,25 @@ export interface OAuthConsentFlowStore {
   get(
     tenantId: string,
     principalId: string,
-    callbackNonce: string,
+    stateHash: string,
   ): Promise<OAuthConsentFlow | undefined>;
+  claim(input: {
+    readonly tenantId: string;
+    readonly principalId: string;
+    readonly stateHash: string;
+    readonly leaseMs: number;
+  }): Promise<'claimed' | 'in_progress' | 'expired' | 'failed' | 'not_found'>;
   complete(
     flow: OAuthConsentFlow,
     providerAccountId: string,
+    resultingConnectionId?: string,
   ): Promise<'completed' | 'flow_mismatch' | 'connector_changed' | 'expired' | 'account_mismatch' | 'conflict'>;
+  fail(input: {
+    readonly tenantId: string;
+    readonly principalId: string;
+    readonly stateHash: string;
+    readonly failureCode: string;
+  }): Promise<'failed' | 'conflict' | 'not_found'>;
 }
 
 /** PostgreSQL effect ledger implementation. */
@@ -292,77 +312,145 @@ export class PostgresApprovalStore implements ApprovalStore {
 
 /** PostgreSQL OAuth flow pinning and callback settlement. */
 export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
-  public constructor(private readonly pool: PgPool) {}
+  private readonly transactionOptions: Readonly<TenantTransactionOptions>;
+
+  public constructor(
+    private readonly pool: PgPool,
+    transactionOptions: TenantTransactionOptions = {},
+  ) {
+    this.transactionOptions = Object.freeze({ ...transactionOptions });
+  }
 
   public async create(flow: OAuthConsentFlow): Promise<void> {
+    assertStateHash(flow.stateHash);
+    if (flow.status !== 'pending') {
+      throw new TypeError('New OAuth consent flows must be pending');
+    }
     await inTenantTransaction(this.pool, flow.tenantId, async client => {
       await client.query(
         `INSERT INTO public.oauth_consents (
            tenant_id, principal_id, connector_id, connector_revision_digest,
-           requested_scopes, callback_nonce, expires_at, provider_account_id,
-           status, flow_json
-         ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10::jsonb)
-         ON CONFLICT (tenant_id, callback_nonce) DO NOTHING`,
+           requested_scopes, state_hash, expires_at_utc, provider_account_id,
+           status
+         ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)
+         ON CONFLICT (tenant_id, state_hash) DO NOTHING`,
         [
           flow.tenantId,
           flow.principalId,
           flow.connectorId,
           flow.connectorRevisionDigest,
           toJson(flow.requestedScopes),
-          flow.callbackNonce,
+          flow.stateHash,
           flow.expiresAt,
           flow.providerAccountId ?? null,
           flow.status,
-          toJson({}),
         ],
       );
-    });
+    }, this.transactionOptions);
   }
 
   public async get(
     tenantId: string,
     principalId: string,
-    callbackNonce: string,
+    stateHash: string,
   ): Promise<OAuthConsentFlow | undefined> {
+    assertStateHash(stateHash);
     return inTenantTransaction(this.pool, tenantId, async client => {
       const result = await client.query(
-        `SELECT * FROM public.oauth_consents
-         WHERE tenant_id = $1 AND principal_id = $2 AND callback_nonce = $3`,
-        [tenantId, principalId, callbackNonce],
+        `SELECT tenant_id, principal_id, connector_id,
+                connector_revision_digest, requested_scopes, state_hash,
+                expires_at_utc, provider_account_id, status,
+                claim_lease_expires_at_utc, completed_at_utc,
+                resulting_connection_id, failure_code
+         FROM public.oauth_consents
+         WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3`,
+        [tenantId, principalId, stateHash],
       );
       const row = result.rows[0];
       if (!row) return undefined;
-      const scopes = typeof row['requested_scopes'] === 'string'
-        ? JSON.parse(row['requested_scopes'] as string)
-        : row['requested_scopes'];
-      return {
-        tenantId: String(row['tenant_id']),
-        principalId: String(row['principal_id']),
-        connectorId: String(row['connector_id']),
-        connectorRevisionDigest: String(row['connector_revision_digest']),
-        requestedScopes: scopes as readonly string[],
-        callbackNonce: String(row['callback_nonce']),
-        expiresAt: new Date(row['expires_at'] as Date | string).toISOString(),
-        ...(row['provider_account_id'] === null
-          ? {}
-          : { providerAccountId: String(row['provider_account_id']) }),
-        status: row['status'] as OAuthConsentFlow['status'],
-      };
-    });
+      return parseOAuthConsentFlow(row);
+    }, this.transactionOptions);
+  }
+
+  public async claim(input: {
+    readonly tenantId: string;
+    readonly principalId: string;
+    readonly stateHash: string;
+    readonly leaseMs: number;
+  }): Promise<'claimed' | 'in_progress' | 'expired' | 'failed' | 'not_found'> {
+    assertStateHash(input.stateHash);
+    if (
+      !Number.isSafeInteger(input.leaseMs) ||
+      input.leaseMs <= 0 ||
+      input.leaseMs > 300_000
+    ) {
+      throw new TypeError('leaseMs must be an integer from 1 to 300000');
+    }
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const claimed = await client.query(
+        `UPDATE public.oauth_consents
+         SET status = 'exchanging',
+             claim_lease_expires_at_utc =
+               LEAST(
+                 expires_at_utc,
+                 clock_timestamp() + ($4::bigint * interval '1 millisecond')
+               )
+         WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3
+           AND expires_at_utc > clock_timestamp()
+           AND (
+             status = 'pending'
+             OR (
+               status = 'exchanging'
+               AND claim_lease_expires_at_utc <= clock_timestamp()
+             )
+           )
+         RETURNING state_hash`,
+        [
+          input.tenantId,
+          input.principalId,
+          input.stateHash,
+          input.leaseMs,
+        ],
+      );
+      if (claimed.rowCount === 1) return 'claimed';
+      const existing = await client.query(
+        `SELECT status, expires_at_utc
+         FROM public.oauth_consents
+         WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3`,
+        [input.tenantId, input.principalId, input.stateHash],
+      );
+      const row = existing.rows[0];
+      if (row === undefined) return 'not_found';
+      if (row['status'] === 'failed' || row['status'] === 'completed') {
+        return 'failed';
+      }
+      if (timestamp(row['expires_at_utc']).getTime() <= Date.now()) {
+        await client.query(
+          `UPDATE public.oauth_consents
+           SET status = 'failed', failure_code = 'expired',
+               claim_lease_expires_at_utc = NULL
+           WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3
+             AND status IN ('pending', 'exchanging')`,
+          [input.tenantId, input.principalId, input.stateHash],
+        );
+        return 'expired';
+      }
+      return 'in_progress';
+    }, this.transactionOptions);
   }
 
   public async complete(
     flow: OAuthConsentFlow,
     providerAccountId: string,
+    resultingConnectionId?: string,
   ): Promise<'completed' | 'flow_mismatch' | 'connector_changed' | 'expired' | 'account_mismatch' | 'conflict'> {
-    const now = Date.now();
-    if (new Date(flow.expiresAt).getTime() <= now) return 'expired';
+    assertStateHash(flow.stateHash);
     return inTenantTransaction(this.pool, flow.tenantId, async client => {
       const result = await client.query(
         `SELECT * FROM public.oauth_consents
-         WHERE tenant_id = $1 AND principal_id = $2 AND callback_nonce = $3
+         WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3
          FOR UPDATE`,
-        [flow.tenantId, flow.principalId, flow.callbackNonce],
+        [flow.tenantId, flow.principalId, flow.stateHash],
       );
       const row = result.rows[0];
       if (!row) return 'flow_mismatch';
@@ -370,39 +458,156 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
         String(row['connector_id']) !== flow.connectorId ||
         String(row['connector_revision_digest']) !== flow.connectorRevisionDigest
       ) return 'connector_changed';
-      const scopes = typeof row['requested_scopes'] === 'string'
-        ? JSON.parse(row['requested_scopes'] as string)
-        : row['requested_scopes'];
+      const scopes = stringArray(row['requested_scopes']);
       if (JSON.stringify(scopes) !== JSON.stringify(flow.requestedScopes)) {
         return 'flow_mismatch';
       }
-      if (new Date(row['expires_at'] as Date | string).getTime() <= now) {
+      if (timestamp(row['expires_at_utc']).getTime() <= Date.now()) {
         await client.query(
-          `UPDATE public.oauth_consents SET status = 'expired'
-           WHERE tenant_id = $1 AND callback_nonce = $2`,
-          [flow.tenantId, flow.callbackNonce],
+          `UPDATE public.oauth_consents
+           SET status = 'failed', failure_code = 'expired',
+               claim_lease_expires_at_utc = NULL
+           WHERE tenant_id = $1 AND state_hash = $2`,
+          [flow.tenantId, flow.stateHash],
         );
         return 'expired';
       }
       if (row['provider_account_id'] !== null &&
           String(row['provider_account_id']) !== providerAccountId) {
         await client.query(
-          `UPDATE public.oauth_consents SET status = 'mismatch'
-           WHERE tenant_id = $1 AND callback_nonce = $2`,
-          [flow.tenantId, flow.callbackNonce],
+          `UPDATE public.oauth_consents
+           SET status = 'failed', failure_code = 'account_mismatch',
+               claim_lease_expires_at_utc = NULL
+           WHERE tenant_id = $1 AND state_hash = $2`,
+          [flow.tenantId, flow.stateHash],
         );
         return 'account_mismatch';
       }
       const updated = await client.query(
         `UPDATE public.oauth_consents
-         SET status = 'completed', provider_account_id = $4
-         WHERE tenant_id = $1 AND principal_id = $2 AND callback_nonce = $3
-           AND status = 'pending'
-         RETURNING callback_nonce`,
-        [flow.tenantId, flow.principalId, flow.callbackNonce, providerAccountId],
+         SET status = 'completed', provider_account_id = $4,
+             resulting_connection_id = $5,
+             completed_at_utc = clock_timestamp(),
+             failure_code = NULL,
+             claim_lease_expires_at_utc = NULL
+         WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3
+           AND status = 'exchanging'
+         RETURNING state_hash`,
+        [
+          flow.tenantId,
+          flow.principalId,
+          flow.stateHash,
+          providerAccountId,
+          resultingConnectionId ?? null,
+        ],
       );
       return updated.rowCount === 1 ? 'completed' : 'conflict';
-    });
+    }, this.transactionOptions);
   }
+
+  public async fail(input: {
+    readonly tenantId: string;
+    readonly principalId: string;
+    readonly stateHash: string;
+    readonly failureCode: string;
+  }): Promise<'failed' | 'conflict' | 'not_found'> {
+    assertStateHash(input.stateHash);
+    const failureCode = input.failureCode.trim();
+    if (
+      failureCode.length === 0 ||
+      failureCode.length > 128 ||
+      failureCode !== input.failureCode
+    ) {
+      throw new TypeError('failureCode must be a trimmed string of 1 to 128 characters');
+    }
+    return inTenantTransaction(this.pool, input.tenantId, async client => {
+      const existing = await client.query(
+        `UPDATE public.oauth_consents
+         SET status = 'failed', failure_code = $4,
+             claim_lease_expires_at_utc = NULL
+         WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3
+           AND status IN ('pending', 'exchanging')
+         RETURNING state_hash`,
+        [input.tenantId, input.principalId, input.stateHash, failureCode],
+      );
+      if (existing.rowCount === 1) return 'failed';
+      const found = await client.query(
+        `SELECT state_hash FROM public.oauth_consents
+         WHERE tenant_id = $1 AND principal_id = $2 AND state_hash = $3`,
+        [input.tenantId, input.principalId, input.stateHash],
+      );
+      return found.rowCount === 1 ? 'conflict' : 'not_found';
+    }, this.transactionOptions);
+  }
+}
+
+function assertStateHash(value: string): void {
+  if (!/^[0-9a-f]{64}$/u.test(value)) {
+    throw new TypeError('stateHash must be a lowercase SHA-256 digest');
+  }
+}
+
+function timestamp(value: unknown): Date {
+  if (typeof value !== 'string' && !(value instanceof Date)) {
+    throw new TypeError('OAuth consent timestamp is invalid');
+  }
+  return new Date(value);
+}
+
+function stringArray(value: unknown): readonly string[] {
+  const parsed = typeof value === 'string'
+    ? JSON.parse(value)
+    : value;
+  if (!Array.isArray(parsed) || !parsed.every(item => typeof item === 'string')) {
+    throw new TypeError('OAuth consent requested scopes are invalid');
+  }
+  return parsed;
+}
+
+function parseOAuthConsentStatus(value: unknown): OAuthConsentFlow['status'] {
+  if (
+    value === 'pending' ||
+    value === 'exchanging' ||
+    value === 'completed' ||
+    value === 'failed'
+  ) {
+    return value;
+  }
+  throw new TypeError('OAuth consent status is invalid');
+}
+
+function parseOAuthConsentFlow(
+  row: Readonly<Record<string, unknown>>,
+): OAuthConsentFlow {
+  const providerAccountId = row['provider_account_id'];
+  const claimLeaseExpiresAt = row['claim_lease_expires_at_utc'];
+  const completedAt = row['completed_at_utc'];
+  const resultingConnectionId = row['resulting_connection_id'];
+  const failureCode = row['failure_code'];
+  return {
+    tenantId: String(row['tenant_id']),
+    principalId: String(row['principal_id']),
+    connectorId: String(row['connector_id']),
+    connectorRevisionDigest: String(row['connector_revision_digest']),
+    requestedScopes: stringArray(row['requested_scopes']),
+    stateHash: String(row['state_hash']).trim(),
+    expiresAt: timestamp(row['expires_at_utc']).toISOString(),
+    status: parseOAuthConsentStatus(row['status']),
+    ...(providerAccountId === null
+      ? {}
+      : { providerAccountId: String(providerAccountId) }),
+    ...(claimLeaseExpiresAt === null
+      ? {}
+      : { claimLeaseExpiresAt: timestamp(claimLeaseExpiresAt).toISOString() }),
+    ...(completedAt === null
+      ? {}
+      : { completedAt: timestamp(completedAt).toISOString() }),
+    ...(resultingConnectionId === null
+      ? {}
+      : { resultingConnectionId: String(resultingConnectionId) }),
+    ...(failureCode === null
+      ? {}
+      : { failureCode: String(failureCode) }),
+  };
 }
 

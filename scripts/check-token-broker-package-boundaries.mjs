@@ -322,6 +322,44 @@ function collectFiles(directory) {
   return files;
 }
 
+function checkProductionStorageBrokerBoundaries(errors) {
+  const roots = [
+    'packages',
+    'plugins',
+    'apps',
+  ];
+  for (const root of roots) {
+    const directory = join(repositoryRoot, root);
+    for (const path of collectFiles(directory)) {
+      const relative = path.slice(repositoryRoot.length + 1);
+      const parts = relative.split('/');
+      if (
+        !parts.includes('src') ||
+        relative.includes('/__tests__/')
+      ) {
+        continue;
+      }
+      const source = readFileSync(path, 'utf8');
+      if (
+        source.includes('@ai-crew-suite/storage-postgres/broker') &&
+        !relative.startsWith('apps/token-broker/src/')
+      ) {
+        errors.push(
+          `${relative}: broker storage subpath is restricted to apps/token-broker/src`,
+        );
+      }
+      if (
+        /(?:packages\/)?storage-postgres\/src\/broker(?:\.ts)?/.test(source) &&
+        !relative.startsWith('packages/storage-postgres/src/')
+      ) {
+        errors.push(
+          `${relative}: direct storage broker source import is forbidden`,
+        );
+      }
+    }
+  }
+}
+
 function checkCapabilityShimBoundary(errors) {
   const sourceRoot = join(
     repositoryRoot,
@@ -375,6 +413,7 @@ for (const path of manifestPaths) {
 }
 
 checkCapabilityShimBoundary(errors);
+checkProductionStorageBrokerBoundaries(errors);
 
 for (const path of manifestPaths) {
   const manifest = readManifest(path);

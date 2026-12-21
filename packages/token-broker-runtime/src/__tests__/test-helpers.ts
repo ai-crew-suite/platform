@@ -56,6 +56,8 @@ import type {
   ConnectionStatus,
   CredentialStore,
   EncryptedCredentialRecord,
+  UpsertConnectionInput,
+  UpsertConnectionResult,
 } from '../contracts/storage.js';
 import type {
   BrokerOAuth2ProviderInstanceConfig,
@@ -209,6 +211,29 @@ export class TestCredentialStore implements CredentialStore {
   ) {
     this.metadata = metadata;
     this.secret = secret;
+  }
+
+  public async upsertConnection(
+    input: UpsertConnectionInput,
+  ): Promise<UpsertConnectionResult> {
+    const connectionId = this.metadata?.connectionId ?? 'connection-test';
+    const generation = this.metadata === undefined
+      ? 0
+      : this.metadata.generation + 1;
+    this.metadata = {
+      connectionId,
+      tenantRef: input.tenantRef,
+      principal: input.principal,
+      providerInstanceId: input.providerInstanceId,
+      providerAccountId: input.providerAccountId ??
+        (input.principal.kind === 'service'
+          ? input.principal.servicePrincipalId
+          : ''),
+      status: input.status,
+      grantedPermissions: input.grantedPermissions,
+      generation,
+    };
+    return { connectionId, generation };
   }
 
   public async getMetadata(

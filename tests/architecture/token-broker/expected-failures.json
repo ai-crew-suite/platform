@@ -1,6 +1,26 @@
 {
   "fixtures": [
     {
+      "path": "forbidden-deep-paths/platform-backend-imports-storage-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-storage-subpath-allowlist"]
+    },
+    {
+      "path": "forbidden-deep-paths/execution-worker-imports-storage-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-storage-subpath-allowlist"]
+    },
+    {
+      "path": "forbidden-deep-paths/capability-imports-storage-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-storage-subpath-allowlist"]
+    },
+    {
+      "path": "forbidden-deep-paths/token-client-imports-storage-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-storage-subpath-allowlist"]
+    },
+    {
       "path": "forbidden-imports/client-imports-runtime.ts",
       "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
       "dependencyRules": ["token-broker-client-dag"]

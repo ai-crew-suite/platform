@@ -30,27 +30,36 @@ import {
 } from '../../index.js';
 import type { ArtifactEncryptionKeyProvider, PgPool } from '../../index.js';
 
+function typedRows<Row extends Record<string, unknown>>(
+  value: unknown,
+): Row[] {
+  return JSON.parse(JSON.stringify(value));
+}
 
 const migrationDirectory = fileURLToPath(new URL('../../../migrations/', import.meta.url));
+const brokerMigrationDirectory = fileURLToPath(
+  new URL('../../../../../apps/token-broker/migrations/', import.meta.url),
+);
 const packageFile = fileURLToPath(new URL('../../../package.json', import.meta.url));
 
-function migrationSql(): string {
-  return readdirSync(migrationDirectory)
+function migrationSql(directory: string): string {
+  return readdirSync(directory)
     .filter(file => /^\d{3}_[a-z0-9_]+\.sql$/.test(file))
     .sort()
-    .map(file => readFileSync(`${migrationDirectory}/${file}`, 'utf8'))
+    .map(file => readFileSync(`${directory}/${file}`, 'utf8'))
     .join('\n');
 }
 
 describe('storage-postgres DDL contracts', () => {
-  const sql = migrationSql();
+  const sql = migrationSql(migrationDirectory);
+  const brokerSql = migrationSql(brokerMigrationDirectory);
 
   it('requires an explicit, non-empty tenant id on every table', () => {
     const tables = [...sql.matchAll(/CREATE TABLE IF NOT EXISTS public\.([a-z_]+)\s*\(([\s\S]*?)\n\);/gi)];
     expect(tables.length).toBeGreaterThanOrEqual(13);
     for (const [, tableName, body] of tables) {
       expect(body, `${tableName} tenant column`).toMatch(
-        /^\s*tenant_id\s+TEXT\s+NOT NULL\s+CHECK\s*\(btrim\(tenant_id\)\s*<>\s*''\)/im,
+        /^\s*tenant_id\s+TEXT\s+NOT NULL\s+CHECK\s*\(\s*btrim\(tenant_id\)\s*<>\s*''/im,
       );
       expect(body, `${tableName} tenant has no default`).not.toMatch(
         /^\s*tenant_id\b[^,\n]*\bDEFAULT\b/im,
@@ -89,25 +98,78 @@ describe('storage-postgres DDL contracts', () => {
   });
 
   it('separates the application and broker package entrypoints and grants', () => {
-    const manifest = JSON.parse(readFileSync(packageFile, 'utf8')) as {
-      exports: Record<string, unknown>;
-    };
-    expect(manifest.exports['.']).toBeDefined();
-    expect(manifest.exports['./broker']).toBeDefined();
-    expect(sql).toMatch(/GRANT SELECT, INSERT, UPDATE, DELETE ON public\.credential_payloads[\s\S]*?TO token_broker/);
-    expect(sql).toMatch(/REVOKE ALL ON public\.credential_payloads FROM app_runtime/);
+    const manifest: unknown = JSON.parse(readFileSync(packageFile, 'utf8'));
+    expect(typeof manifest).toBe('object');
+    expect(manifest).not.toBeNull();
+    if (
+      typeof manifest !== 'object' ||
+      manifest === null ||
+      !('exports' in manifest) ||
+      typeof manifest.exports !== 'object' ||
+      manifest.exports === null
+    ) {
+      throw new Error('storage manifest exports are invalid');
+    }
+    expect(Object.hasOwn(manifest.exports, '.')).toBe(true);
+    expect(Object.hasOwn(manifest.exports, './broker')).toBe(true);
+    expect(Object.hasOwn(manifest.exports, './migrations')).toBe(false);
+    expect(sql).not.toMatch(/GRANT .*TO token_broker/i);
+    expect(brokerSql).toMatch(
+      /GRANT SELECT, INSERT, UPDATE, DELETE ON public\.credential_payloads[\s\S]*?TO token_broker/,
+    );
+    expect(brokerSql).toMatch(
+      /REVOKE ALL ON public\.credential_payloads[\s\S]*?FROM app_runtime/,
+    );
     expect(sql).toMatch(/CREATE ROLE app_runtime LOGIN NOINHERIT .*NOBYPASSRLS/);
     expect(sql).toMatch(/CREATE ROLE token_broker LOGIN NOINHERIT .*NOBYPASSRLS/);
   });
 
-  it('includes durable W04 effect, approval, OAuth and refresh CAS surfaces', () => {
+  it('keeps shared W04 metadata separate from broker custody DDL', () => {
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.capability_effect_ledger/);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.approval_requests/);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.approval_decisions/);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.oauth_consents/);
-    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.credential_refresh_lease/);
+    expect(sql).not.toMatch(
+      /CREATE TABLE IF NOT EXISTS public\.(credential_payloads|connector_generation_fences|credential_refresh_lease)/,
+    );
+    expect(brokerSql).toMatch(
+      /CREATE TABLE IF NOT EXISTS public\.credential_refresh_lease/,
+    );
+    expect(brokerSql).not.toMatch(
+      /CREATE TABLE IF NOT EXISTS public\.(connections|oauth_consents)/,
+    );
     expect(sql).toMatch(/effect_outcome_unknown/);
     expect(sql).toMatch(/approver_principal_id/);
+  });
+
+  it('owns forced RLS, state hashing, and provider account identity in one migration set', () => {
+    for (const table of [
+      'connections',
+      'oauth_consents',
+    ]) {
+      const rlsCall =
+        `enable_tenant_rls('public.${table}'::regclass)`;
+      expect(sql.split(rlsCall)).toHaveLength(2);
+      expect(brokerSql).not.toContain(
+        `enable_tenant_rls('public.${table}'::regclass)`,
+      );
+    }
+    for (const table of [
+      'credential_payloads',
+      'connector_generation_fences',
+      'credential_refresh_lease',
+    ]) {
+      const rlsCall =
+        `enable_tenant_rls('public.${table}'::regclass)`;
+      expect(brokerSql.split(rlsCall)).toHaveLength(2);
+      expect(sql).not.toContain(
+        `enable_tenant_rls('public.${table}'::regclass)`,
+      );
+    }
+    expect(sql).toContain('state_hash CHAR(64)');
+    expect(sql).toMatch(/callback_nonce[\s\S]*DROP COLUMN IF EXISTS callback_nonce/);
+    expect(sql).toContain('connections_provider_account_identity_check');
+    expect(brokerSql).toContain('CREATE OR REPLACE FUNCTION public.probe_token_broker_kek_references');
   });
 
   it('owns control-plane coordination records in PostgreSQL', () => {
@@ -162,7 +224,7 @@ function artifactPool(): PgPool {
         const rowCount = lifecycle === 'sandbox' ? 1 : 0;
         if (rowCount === 1) lifecycle = 'captured';
         return {
-          rows: (rowCount === 1 ? [encryptionRows] : []) as Row[],
+          rows: typedRows<Row>(rowCount === 1 ? [encryptionRows] : []),
           rowCount,
         };
       }
@@ -170,15 +232,15 @@ function artifactPool(): PgPool {
         const rowCount = lifecycle === 'captured' ? 1 : 0;
         if (rowCount === 1) lifecycle = 'published';
         return {
-          rows: (rowCount === 1 ? [encryptionRows] : []) as Row[],
+          rows: typedRows<Row>(rowCount === 1 ? [encryptionRows] : []),
           rowCount,
         };
       }
       if (text.includes('SELECT sha256, byte_length, content_type, lifecycle_state')) {
         return {
-          rows: (lifecycle === 'published'
+          rows: typedRows<Row>(lifecycle === 'published'
             ? [{ ...encryptionRows, lifecycle_state: lifecycle, legal_hold: false }]
-            : []) as unknown as Row[],
+            : []),
           rowCount: lifecycle === 'published' ? 1 : 0,
         };
       }
@@ -187,16 +249,16 @@ function artifactPool(): PgPool {
         text.includes("lifecycle_state = 'published'")
       ) {
         return {
-          rows: (lifecycle === 'published'
+          rows: typedRows<Row>(lifecycle === 'published'
             ? [encryptionRows]
-            : []) as Row[],
+            : []),
           rowCount: lifecycle === 'published' ? 1 : 0,
         };
       }
       if (text.includes('SELECT run_id, sha256, byte_length, content_type')) {
-        return { rows: [encryptionRows] as Row[], rowCount: 1 };
+        return { rows: typedRows<Row>([encryptionRows]), rowCount: 1 };
       }
-      return { rows: [{ connected: 1 }] as unknown as Row[], rowCount: 1 };
+      return { rows: typedRows<Row>([{ connected: 1 }]), rowCount: 1 };
     },
   };
   return {
@@ -420,10 +482,7 @@ describe('Track 5 CAS and provenance contracts', () => {
         return { rows: [], rowCount: 0 };
       },
     };
-    const store = new PostgresSessionStore({
-      ...client,
-      async connect() { return client; },
-    } as unknown as PgPool);
+    const store = new PostgresSessionStore(poolForClient(client));
     await expect(store.appendIdleCompactionCheckpoint(key, {
       tenantRef: key.tenantRef,
       sessionKey: encodeSessionKey(key),
@@ -450,10 +509,7 @@ describe('Track 5 CAS and provenance contracts', () => {
         return { rows: [], rowCount: 0 };
       },
     };
-    const store = new PostgresRunSourceProvenanceStore({
-      ...client,
-      async connect() { return client; },
-    } as unknown as PgPool);
+    const store = new PostgresRunSourceProvenanceStore(poolForClient(client));
     await expect(store.transition({
       tenantId: 'tenant-1',
       runId: 'run-1',
@@ -464,4 +520,41 @@ describe('Track 5 CAS and provenance contracts', () => {
     })).resolves.toBe('conflict');
     expect(updates).toBe(0);
   });
+
+  interface LooseQueryResult {
+    readonly rows: readonly unknown[];
+    readonly rowCount: number;
+  }
+
+  interface LooseClient {
+    query(
+      text: string,
+      values?: readonly unknown[],
+    ): Promise<LooseQueryResult>;
+    release?: () => void;
+  }
+
+  function poolForClient(client: LooseClient): PgPool {
+    const adapter = {
+      release() {
+        client.release?.();
+      },
+      async query<Row extends Record<string, unknown>>(
+        text: string,
+        values: unknown[] = [],
+      ) {
+        const result = await client.query(text, values);
+        return {
+          rows: typedRows<Row>(result.rows),
+          rowCount: result.rowCount,
+        };
+      },
+    };
+    return {
+      async connect() {
+        return adapter;
+      },
+      query: adapter.query,
+    };
+  }
 });
