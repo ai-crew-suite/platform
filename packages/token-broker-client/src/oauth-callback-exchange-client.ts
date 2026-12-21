@@ -48,11 +48,18 @@ export interface OAuthCallbackExchangeRequest {
 function validRequest(input: OAuthCallbackExchangeRequest): boolean {
   const printableCode = /^[\u0020-\u007e]+$/u.test(input.authorizationCode);
   const redirect = parseSafeHttpUrl(input.redirectUri, true, false);
+  const boundedIdentity = (value: string): boolean =>
+    value.length >= 1 &&
+    value.length <= 256 &&
+    value === value.trim() &&
+    !hasControlCharacter(value);
   return Object.keys(input).length === 8 &&
-    input.tenantId.trim().length > 0 &&
-    input.principalId.trim().length > 0 &&
-    input.providerInstanceId.trim().length > 0 &&
-    input.consentId.trim().length > 0 &&
+    boundedIdentity(input.tenantId) &&
+    boundedIdentity(input.principalId) &&
+    (input.principalId.startsWith('user:') ||
+      input.principalId.startsWith('service:')) &&
+    boundedIdentity(input.providerInstanceId) &&
+    boundedIdentity(input.consentId) &&
     input.authorizationCode.length >= 1 &&
     input.authorizationCode.length <= 2_048 &&
     printableCode &&
@@ -60,9 +67,7 @@ function validRequest(input: OAuthCallbackExchangeRequest): boolean {
     input.codeVerifier.length <= 128 &&
     /^[A-Za-z0-9._~-]+$/u.test(input.codeVerifier) &&
     Boolean(redirect) &&
-    input.expectedProviderAccountId.trim().length >= 1 &&
-    input.expectedProviderAccountId.trim().length <= 256 &&
-    !hasControlCharacter(input.expectedProviderAccountId);
+    boundedIdentity(input.expectedProviderAccountId);
 }
 
 function parseCompleted(value: unknown): OAuthCallbackExchangeResult | undefined {

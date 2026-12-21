@@ -14,40 +14,74 @@
  * limitations under the License.
  */
 import express, { type Request, type Response } from 'express';
+import { performance } from 'node:perf_hooks';
 import type { Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import {
   BoundedKeyProtectionProvider,
-  KmsQueueSaturatedError,
   SanitizedBrokerError,
   createBrokerRuntime,
-  type CredentialStore,
+  decryptCredentialPayload,
+  type BrokerClock,
+  type BrokerCredentialProviderRegistry,
   type BrokerRuntime,
   type BrokerRuntimeOptions,
+  type CredentialStore,
   type KeyProtectionProvider,
+  type ProviderInstanceRegistry,
 } from '@ai-crew-suite/token-broker-runtime';
-import type {
-  OAuthConsentFlowStore,
-  PgPool,
-} from '@ai-crew-suite/storage-postgres';
 import {
   PostgresOAuthConsentFlowStore,
+  type OAuthConsentFlowStore,
+  type PgPool,
 } from '@ai-crew-suite/storage-postgres';
 import {
   PostgresCredentialStore,
 } from '@ai-crew-suite/storage-postgres/broker';
-import type {
-  CredentialIntent,
-  PrincipalRef,
-  RunRecord,
-  RunStore,
-  TenantRef,
+import {
+  assertValidCredentialIntent,
+  createTenantRef,
+  standingKind,
+  type AuditLogSink,
+  type CredentialIntent,
+  type PrincipalRef,
+  type RunRecord,
+  type RunStore,
+  type StandingMode,
+  type TenantRef,
 } from '@ai-crew-suite/workflow-core';
 import {
-  createTenantRef,
-  assertValidCredentialIntent,
-  standingKind,
-} from '@ai-crew-suite/workflow-core';
+  appendBrokerPrincipalAudit,
+  canonicalBrokerPrincipalRef,
+  type BrokerAuditHmacConfig,
+} from './audit-attribution.js';
+import {
+  listOwnedConnectionSummaries,
+  parseConnectionListRequest,
+} from './connection-list.js';
+import {
+  parseConnectionRevocationRequest,
+  revokeOwnedConnection,
+} from './connection-revocation.js';
+import {
+  createInternalRouteMiddleware,
+  withInternalRoutePermit,
+  type TokenBrokerWorkloadAuthenticator,
+} from './internal-route-middleware.js';
+import {
+  exchangeOAuthCallback,
+  parseOAuthCallbackExchangeRequest,
+} from './oauth-callback-exchange.js';
+import {
+  classifyTokenBrokerRouteFailure,
+  createTokenBrokerErrorMiddleware,
+  invalidRouteRequest,
+  rejectConnectionUnavailable,
+} from './route-errors.js';
+import { serializeTokenBrokerWireLease } from './wire-lease.js';
+
+export type { TokenBrokerWorkloadAuthenticator };
+export { classifyTokenBrokerRouteFailure };
 
 /** Standalone B2 broker runtime configuration. */
 export interface TokenBrokerRuntimeConfig {
@@ -57,54 +91,202 @@ export interface TokenBrokerRuntimeConfig {
   readonly mtlsRequired?: boolean;
 }
 
-/** Workload authentication hook for mTLS or short-lived signed service JWTs. */
-export type TokenBrokerWorkloadAuthenticator = (request: Request) => Promise<boolean>;
+/** Closed P7 HTTP admission and denial policy. */
+export interface TokenBrokerHttpRoutePolicy {
+  readonly maxConcurrentExchanges: number;
+  readonly uniformDenialFloorMs: number;
+  readonly oauthClaimLeaseMs: number;
+  readonly auditHmac: BrokerAuditHmacConfig;
+  readonly retryAfterSeconds?: number;
+}
 
-/** Closed HTTP classification for secret-free broker route failures. */
-export function classifyTokenBrokerRouteFailure(error: unknown): Readonly<{
-  status: number;
-  body: Readonly<Record<string, unknown>>;
-  retryAfterSeconds?: number;
-}> {
-  if (error instanceof KmsQueueSaturatedError) {
-    return Object.freeze({
-      status: 503,
-      body: Object.freeze({ code: 'KMS_QUEUE_SATURATED' }),
-      retryAfterSeconds: error.retryAfterSeconds,
-    });
-  }
-  if (error instanceof SanitizedBrokerError) {
-    return Object.freeze({
-      status: 503,
-      body: Object.freeze({
-        status: 'denied',
-        reason: 'connection_unavailable',
-      }),
-    });
-  }
-  return Object.freeze({
-    status: 500,
-    body: Object.freeze({ code: 'TOKEN_BROKER_FAILURE' }),
-  });
+type BrokerRunStore = RunStore & {
+  readonly findRun?: (
+    tenantRef: TenantRef,
+    runId: string,
+  ) => Promise<RunRecord | undefined>;
+};
+
+/** Complete isolated HTTP composition graph for the B2 broker. */
+export interface TokenBrokerHttpAppOptions {
+  readonly config: TokenBrokerRuntimeConfig;
+  readonly pool?: PgPool;
+  readonly runStore: BrokerRunStore;
+  readonly credentialStore?: CredentialStore;
+  readonly oauthConsentFlowStore?: OAuthConsentFlowStore;
+  readonly keyProtectionProvider?: KeyProtectionProvider;
+  readonly providers?: BrokerCredentialProviderRegistry;
+  readonly providerInstances?: ProviderInstanceRegistry;
+  readonly auditLogSink?: AuditLogSink;
+  readonly clock?: BrokerClock;
+  readonly runtime?: BrokerRuntime;
+  readonly runtimeOptions?: BrokerRuntimeOptions;
+  readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
+  readonly authenticateBreakGlass?: TokenBrokerWorkloadAuthenticator;
+  readonly routePolicy: TokenBrokerHttpRoutePolicy;
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isPrincipalRef(value: unknown): value is PrincipalRef {
-  if (!isRecord(value)) return false;
-  return value['kind'] === 'user' &&
-      typeof value['entityRef'] === 'string' ||
+function parsePrincipalRef(value: unknown): PrincipalRef | undefined {
+  if (!isRecord(value)) return undefined;
+  const keys = Object.keys(value).sort();
+  if (
+    value['kind'] === 'user' &&
+    keys.length === 2 &&
+    keys[0] === 'entityRef' &&
+    keys[1] === 'kind' &&
+    typeof value['entityRef'] === 'string'
+  ) {
+    return { kind: 'user', entityRef: value['entityRef'] };
+  }
+  if (
     value['kind'] === 'service' &&
-      typeof value['servicePrincipalId'] === 'string';
+    keys.length === 2 &&
+    keys[0] === 'kind' &&
+    keys[1] === 'servicePrincipalId' &&
+    typeof value['servicePrincipalId'] === 'string'
+  ) {
+    return {
+      kind: 'service',
+      servicePrincipalId: value['servicePrincipalId'],
+    };
+  }
+  return undefined;
 }
 
 function samePrincipal(left: PrincipalRef, right: PrincipalRef): boolean {
-  return left.kind === right.kind && (left.kind === 'user'
-    ? right.kind === 'user' && left.entityRef === right.entityRef
-    : right.kind === 'service' &&
-      left.servicePrincipalId === right.servicePrincipalId);
+  return left.kind === right.kind && (
+    left.kind === 'user' && right.kind === 'user'
+      ? left.entityRef === right.entityRef
+      : left.kind === 'service' &&
+        right.kind === 'service' &&
+        left.servicePrincipalId === right.servicePrincipalId
+  );
+}
+
+function principalId(principal: PrincipalRef): string {
+  return principal.kind === 'user'
+    ? principal.entityRef
+    : principal.servicePrincipalId;
+}
+
+function boundedText(value: unknown, maximum = 256): string | undefined {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > maximum ||
+    value !== value.trim() ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
+function stringArray(value: unknown): readonly string[] | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.some(item => typeof item !== 'string' || item.length === 0)
+  ) {
+    return undefined;
+  }
+  return Object.freeze([...value]);
+}
+
+function parseStanding(value: unknown): StandingMode | undefined {
+  if (
+    value === 'user' ||
+    value === 'service' ||
+    value === 'service+actor'
+  ) {
+    return value;
+  }
+  if (!isRecord(value)) return undefined;
+  if (
+    value['kind'] === 'user' &&
+    Object.keys(value).length === 1
+  ) {
+    return { kind: 'user' };
+  }
+  if (
+    (value['kind'] === 'service' || value['kind'] === 'service+actor') &&
+    typeof value['scope'] === 'string' &&
+    Object.keys(value).length === 2
+  ) {
+    return value['kind'] === 'service'
+      ? { kind: 'service', scope: value['scope'] }
+      : { kind: 'service+actor', scope: value['scope'] };
+  }
+  return undefined;
+}
+
+function parseCredentialIntent(value: unknown): CredentialIntent | undefined {
+  if (!isRecord(value)) return undefined;
+  const attempt = value['attempt'];
+  const principal = parsePrincipalRef(value['principal']);
+  const standing = parseStanding(value['standing']);
+  const destination = value['destination'];
+  const requiredPermissions = stringArray(value['requiredPermissions']);
+  const allowedOrigins = value['allowedOrigins'] === undefined
+    ? undefined
+    : stringArray(value['allowedOrigins']);
+  if (
+    typeof value['runId'] !== 'string' ||
+    typeof value['operationKey'] !== 'string' ||
+    typeof attempt !== 'number' ||
+    !Number.isSafeInteger(attempt) ||
+    typeof value['tenantRef'] !== 'string' ||
+    !principal ||
+    typeof value['capabilityId'] !== 'string' ||
+    !standing ||
+    !isRecord(destination) ||
+    typeof destination['providerInstanceId'] !== 'string' ||
+    typeof destination['origin'] !== 'string' ||
+    !requiredPermissions ||
+    (value['allowedOrigins'] !== undefined && !allowedOrigins) ||
+    (value['connectionId'] !== undefined &&
+      typeof value['connectionId'] !== 'string') ||
+    (value['providerAccountId'] !== undefined &&
+      typeof value['providerAccountId'] !== 'string')
+  ) {
+    return undefined;
+  }
+  let tenantRef: TenantRef;
+  try {
+    tenantRef = createTenantRef(value['tenantRef']);
+  } catch {
+    return undefined;
+  }
+  const intent: CredentialIntent = {
+    runId: value['runId'],
+    operationKey: value['operationKey'],
+    attempt,
+    tenantRef,
+    principal,
+    capabilityId: value['capabilityId'],
+    standing,
+    destination: {
+      providerInstanceId: destination['providerInstanceId'],
+      origin: destination['origin'],
+    },
+    requiredPermissions,
+    ...(value['connectionId'] === undefined
+      ? {}
+      : { connectionId: value['connectionId'] }),
+    ...(value['providerAccountId'] === undefined
+      ? {}
+      : { providerAccountId: value['providerAccountId'] }),
+    ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
+  };
+  try {
+    assertValidCredentialIntent(intent);
+  } catch {
+    return undefined;
+  }
+  return intent;
 }
 
 function includesScopes(
@@ -120,7 +302,7 @@ export function validateTokenBrokerRuntimeConfig(
   config: TokenBrokerRuntimeConfig,
   hasWorkloadAuthenticator = false,
 ): Readonly<TokenBrokerRuntimeConfig> {
-  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
+  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65_535) {
     throw new TypeError('TOKEN_BROKER_PORT must be a valid TCP port');
   }
   if (!config.internalServiceToken?.trim()) {
@@ -138,43 +320,176 @@ export function validateTokenBrokerRuntimeConfig(
   return Object.freeze({ ...config });
 }
 
-/** Creates the isolated B2 HTTP service. */
-export function createTokenBrokerApp(options: {
-  readonly config: TokenBrokerRuntimeConfig;
-  readonly pool?: PgPool;
-  readonly runStore: RunStore & {
-    readonly findRun?: (tenantRef: TenantRef, runId: string) => Promise<RunRecord | undefined>;
+function composeStore(options: TokenBrokerHttpAppOptions): CredentialStore {
+  const store = options.credentialStore ??
+    options.runtimeOptions?.credentialStore ??
+    (options.pool ? new PostgresCredentialStore(options.pool) : undefined);
+  if (!store) {
+    throw new TypeError('A broker-only CredentialStore or PostgreSQL pool is required');
+  }
+  return store;
+}
+
+function routePolicy(options: TokenBrokerHttpAppOptions): TokenBrokerHttpRoutePolicy {
+  return options.routePolicy;
+}
+
+function bearerAuthenticator(expected: string): TokenBrokerWorkloadAuthenticator {
+  return async request => {
+    const authorization = request.header('authorization') ?? '';
+    const received = Buffer.from(authorization);
+    const candidate = Buffer.from(`Bearer ${expected}`);
+    return received.byteLength === candidate.byteLength &&
+      timingSafeEqual(received, candidate);
   };
-  readonly credentialStore?: CredentialStore;
-  readonly oauthConsentFlowStore?: OAuthConsentFlowStore;
-  readonly keyProtectionProvider?: KeyProtectionProvider;
-  readonly runtime?: BrokerRuntime;
-  readonly runtimeOptions?: BrokerRuntimeOptions;
-  readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
-  readonly authenticateBreakGlass?: TokenBrokerWorkloadAuthenticator;
-}): express.Express {
+}
+
+function responseAbortSignal(response: Response): AbortSignal {
+  const controller = new AbortController();
+  response.once('close', () => {
+    if (!response.writableEnded) controller.abort();
+  });
+  return controller.signal;
+}
+
+interface LookupRequest {
+  readonly tenantRef: TenantRef;
+  readonly principal: PrincipalRef;
+  readonly connectionId: string;
+}
+
+function parseLookupRequest(value: unknown): LookupRequest {
+  if (!isRecord(value)) throw invalidRouteRequest('INVALID_CONNECTION_LOOKUP');
+  const keys = Object.keys(value).sort();
+  if (
+    keys.length !== 3 ||
+    keys[0] !== 'connectionIds' ||
+    keys[1] !== 'principal' ||
+    keys[2] !== 'tenantRef' ||
+    !Array.isArray(value['connectionIds']) ||
+    value['connectionIds'].length !== 1
+  ) {
+    throw invalidRouteRequest('INVALID_CONNECTION_LOOKUP');
+  }
+  const candidate = value['connectionIds'][0];
+  const connectionId = boundedText(candidate);
+  const tenantValue = boundedText(value['tenantRef']);
+  const principal = parsePrincipalRef(value['principal']);
+  if (!connectionId || !tenantValue || !principal) {
+    throw invalidRouteRequest('INVALID_CONNECTION_LOOKUP');
+  }
+  let tenantRef: TenantRef;
+  try {
+    tenantRef = createTenantRef(tenantValue);
+  } catch {
+    throw invalidRouteRequest('INVALID_CONNECTION_LOOKUP');
+  }
+  return Object.freeze({ tenantRef, principal, connectionId });
+}
+
+interface VerifyReauthRequest {
+  readonly runId: string;
+  readonly tenantRef: TenantRef;
+  readonly tenantId: string;
+  readonly principal: PrincipalRef;
+  readonly connectionId: string;
+  readonly consentRef: string;
+  readonly providerInstanceId: string;
+}
+
+function parseVerifyReauthRequest(value: unknown): VerifyReauthRequest {
+  if (!isRecord(value)) throw invalidRouteRequest('INVALID_REAUTH_REQUEST');
+  const keys = Object.keys(value).sort();
+  if (
+    keys.length !== 6 ||
+    keys.join(',') !== [
+      'connectionId',
+      'consentRef',
+      'principal',
+      'providerInstanceId',
+      'runId',
+      'tenantRef',
+    ].join(',')
+  ) {
+    throw invalidRouteRequest('INVALID_REAUTH_REQUEST');
+  }
+  const runId = boundedText(value['runId']);
+  const tenantId = boundedText(value['tenantRef']);
+  const connectionId = boundedText(value['connectionId']);
+  const consentRef = boundedText(value['consentRef']);
+  const providerInstanceId = boundedText(value['providerInstanceId']);
+  const principal = parsePrincipalRef(value['principal']);
+  if (
+    !runId ||
+    !tenantId ||
+    !connectionId ||
+    !consentRef ||
+    !providerInstanceId ||
+    !principal
+  ) {
+    throw invalidRouteRequest('INVALID_REAUTH_REQUEST');
+  }
+  let tenantRef: TenantRef;
+  try {
+    tenantRef = createTenantRef(tenantId);
+  } catch {
+    throw invalidRouteRequest('INVALID_REAUTH_REQUEST');
+  }
+  return Object.freeze({
+    runId,
+    tenantRef,
+    tenantId,
+    principal,
+    connectionId,
+    consentRef,
+    providerInstanceId,
+  });
+}
+
+/** Creates the canonical isolated B2 HTTP service. */
+export function createTokenBrokerHttpApp(
+  options: TokenBrokerHttpAppOptions,
+): express.Express {
   const config = validateTokenBrokerRuntimeConfig(
     options.config,
     options.authenticateWorkload !== undefined,
   );
-  const credentialStore = options.credentialStore ??
-    options.runtimeOptions?.credentialStore ??
-    (options.pool ? new PostgresCredentialStore(options.pool) : undefined);
-  if (!credentialStore) {
-    throw new TypeError('A broker-only CredentialStore or PostgreSQL pool is required');
+  if (options.runtime && options.runtimeOptions) {
+    throw new TypeError('Broker runtime composition is ambiguous');
+  }
+  const policy = routePolicy(options);
+  const credentialStore = composeStore(options);
+  const oauthConsentFlowStore = options.oauthConsentFlowStore ??
+    (options.pool ? new PostgresOAuthConsentFlowStore(options.pool) : undefined);
+  const keyProtectionProvider = options.keyProtectionProvider ??
+    options.runtimeOptions?.keyProtectionProvider;
+  const providers = options.providers ?? options.runtimeOptions?.providers;
+  const providerInstances = options.providerInstances ??
+    options.runtimeOptions?.providerInstances;
+  const auditLogSink = options.auditLogSink ??
+    options.runtimeOptions?.auditLogSink;
+  const clock = options.clock ??
+    options.runtimeOptions?.clock ??
+    ({ now: () => new Date() } satisfies BrokerClock);
+  if (
+    !oauthConsentFlowStore ||
+    !keyProtectionProvider ||
+    !providers ||
+    !providerInstances ||
+    !auditLogSink
+  ) {
+    throw new TypeError('P7 broker route composition is incomplete');
   }
   const runtime = options.runtime ??
     (options.runtimeOptions
-      ? createBrokerRuntime(options.runtimeOptions)
+      ? createBrokerRuntime({
+          ...options.runtimeOptions,
+          credentialStore,
+        })
       : undefined);
-  if (!runtime) {
-    throw new TypeError('A composed BrokerRuntime is required');
-  }
-  const engine = runtime.engine;
-  const keyProtectionProvider = options.keyProtectionProvider ??
-    options.runtimeOptions?.keyProtectionProvider;
+  if (!runtime) throw new TypeError('A composed BrokerRuntime is required');
   if (
-    keyProtectionProvider !== undefined &&
+    keyProtectionProvider &&
     credentialStore.rewrapSecret !== undefined &&
     !(keyProtectionProvider instanceof BoundedKeyProtectionProvider)
   ) {
@@ -182,341 +497,456 @@ export function createTokenBrokerApp(options: {
       'A bounded KeyProtectionProvider is required for credential rewrap',
     );
   }
-  const oauthConsentFlowStore = options.oauthConsentFlowStore ??
-    (options.pool ? new PostgresOAuthConsentFlowStore(options.pool) : undefined);
+  const authenticateWorkload = options.authenticateWorkload ??
+    bearerAuthenticator(config.internalServiceToken);
+  const authenticateBreakGlass = options.authenticateBreakGlass ??
+    bearerAuthenticator(config.breakGlassToken);
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
-
-  app.get('/healthz', (_request: Request, response: Response) => {
+  app.get('/healthz', (_request, response) => {
     response.status(200).json({ status: 'ok', broker: 'b2', workerPolling: false });
   });
+  app.use('/internal/v1', (request, response, next) => {
+    response.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
+  const internalRouter = express.Router();
+  const internalGuard = createInternalRouteMiddleware({
+    authenticateWorkload,
+    maxConcurrentExchanges: policy.maxConcurrentExchanges,
+    retryAfterSeconds: policy.retryAfterSeconds ?? 1,
+  });
   const route = (
-    handler: (request: Request, response: Response) => Promise<void>,
+    handler: (
+      request: Request,
+      response: Response,
+      startedAtMs: number,
+    ) => Promise<void>,
   ): express.RequestHandler => (request, response, next) => {
-    void handler(request, response).catch(next);
-  };
-  const authenticate = async (request: Request): Promise<boolean> => {
-    if (options.authenticateWorkload) {
-      return options.authenticateWorkload(request);
-    }
-    const authorization = request.header('authorization') ?? '';
-    const expected = `Bearer ${config.internalServiceToken}`;
-    const receivedBytes = Buffer.from(authorization);
-    const expectedBytes = Buffer.from(expected);
-    return receivedBytes.byteLength === expectedBytes.byteLength &&
-      timingSafeEqual(receivedBytes, expectedBytes);
-  };
-  const authenticateBreakGlass = async (request: Request): Promise<boolean> => {
-    if (options.authenticateBreakGlass) {
-      return options.authenticateBreakGlass(request);
-    }
-    const authorization = request.header('authorization') ?? '';
-    const expected = `Bearer ${config.breakGlassToken}`;
-    const receivedBytes = Buffer.from(authorization);
-    const expectedBytes = Buffer.from(expected);
-    return receivedBytes.byteLength === expectedBytes.byteLength &&
-      timingSafeEqual(receivedBytes, expectedBytes);
+    const startedAtMs = performance.now();
+    void withInternalRoutePermit(
+      request,
+      () => handler(request, response, startedAtMs),
+    ).catch(next);
   };
 
-  app.post('/internal/v1/tokens/exchange', route(async (request, response) => {
-    if (!await authenticate(request)) {
-      response.status(401).json({ code: 'UNAUTHENTICATED' });
-      return;
-    }
-    const intent: CredentialIntent = request.body;
-    try {
-      assertValidCredentialIntent(intent);
-    } catch {
-      response.status(400).json({ code: 'INVALID_INTENT' });
-      return;
-    }
-    const controller = new AbortController();
-    response.once('close', () => {
-      if (!response.writableEnded) {
-        controller.abort();
-      }
-    });
-    const lease = await engine.acquire(intent, controller.signal);
+  internalRouter.post('/tokens/exchange', ...internalGuard, route(async (
+    request,
+    response,
+    startedAtMs,
+  ) => {
+    const intent = parseCredentialIntent(request.body);
+    if (!intent) throw invalidRouteRequest('INVALID_INTENT');
+    const lease = await runtime.engine.acquire(
+      intent,
+      responseAbortSignal(response),
+    );
     if (lease.status === 'granted') {
-      response.status(200).json({
-        status: 'granted',
-        credential: lease.credential,
-        expiresAt: lease.expiresAt.toISOString(),
+      await appendBrokerPrincipalAudit({
+        auditLogSink,
+        auditHmac: policy.auditHmac,
+        clock,
+        tenantRef: intent.tenantRef,
+        canonicalPrincipalRef: canonicalBrokerPrincipalRef(intent.principal),
+        eventType: 'token_broker.token_exchange',
+        payload: {
+          operation: 'exchange_granted',
+          providerInstanceId: intent.destination.providerInstanceId,
+          ...(intent.connectionId === undefined
+            ? {}
+            : { connectionId: intent.connectionId }),
+        },
+      });
+      const wireLease = serializeTokenBrokerWireLease(
+        lease,
+        intent.destination.origin,
+        clock.now(),
+      );
+      response.status(200).json({ status: 'granted', lease: wireLease });
+      return;
+    }
+    if (lease.status === 'access_lost') {
+      response.status(409).json({
+        status: 'access_lost',
+        reason: lease.reason,
+        connectionId: lease.connectionId,
       });
       return;
     }
-    response.status(403).json(lease);
+    return rejectConnectionUnavailable({
+      auditLogSink,
+      auditHmac: policy.auditHmac,
+      clock,
+      tenantRef: intent.tenantRef,
+      principal: intent.principal,
+      operation: 'tokens.exchange',
+      startedAtMs,
+      floorMs: policy.uniformDenialFloorMs,
+    });
   }));
-  app.post('/internal/v1/connections/lookup', route(async (request, response) => {
-    if (!await authenticate(request)) {
-      response.status(401).json({ code: 'UNAUTHENTICATED' });
-      return;
-    }
-    const body: unknown = request.body;
-    if (!isRecord(body)) {
-      response.status(400).json({ code: 'INVALID_CONNECTION_LOOKUP' });
-      return;
-    }
-    const principal = body['principal'];
-    if (
-      typeof body['tenantRef'] !== 'string' ||
-      !isPrincipalRef(principal) ||
-      (body['connectionIds'] !== undefined &&
-        (!Array.isArray(body['connectionIds']) ||
-          !body['connectionIds'].every(id =>
-            typeof id === 'string' && id.trim().length > 0,
-          ) ||
-          new Set(body['connectionIds']).size !== body['connectionIds'].length))
-    ) {
-      response.status(400).json({ code: 'INVALID_CONNECTION_LOOKUP' });
-      return;
-    }
-    let tenantRef: ReturnType<typeof createTenantRef>;
-    try {
-      tenantRef = createTenantRef(body['tenantRef']);
-    } catch {
-      response.status(400).json({ code: 'INVALID_CONNECTION_LOOKUP' });
-      return;
-    }
-    if (!credentialStore.listBindingMetadata) {
-      response.status(503).json({ code: 'CONNECTION_LOOKUP_UNAVAILABLE' });
-      return;
-    }
-    const owned = await credentialStore.listBindingMetadata(tenantRef, principal);
-    if (owned.some(connection =>
-      connection.tenantRef !== tenantRef ||
-      !samePrincipal(connection.principal, principal)
-    )) {
-      response.status(503).json({ code: 'CONNECTION_LOOKUP_UNAVAILABLE' });
-      return;
-    }
-    const requestedIds = Array.isArray(body['connectionIds']) &&
-      body['connectionIds'].every(id => typeof id === 'string')
-      ? body['connectionIds']
-      : undefined;
-    const connections = requestedIds
-      ? owned.filter(connection => requestedIds.includes(connection.connectionId))
-      : owned;
-    if (requestedIds && connections.length !== requestedIds.length) {
-      response.status(404).json({ code: 'CONNECTION_NOT_FOUND' });
-      return;
-    }
-    response.status(200).json({ connections });
-  }));
-  app.post('/internal/v1/connections/verify-reauth', route(async (request, response) => {
-    if (!await authenticate(request)) {
-      response.status(401).json({ code: 'UNAUTHENTICATED' });
-      return;
-    }
-    if (!oauthConsentFlowStore) {
-      response.status(503).json({ code: 'REAUTH_VERIFICATION_UNAVAILABLE' });
-      return;
-    }
-    const body: unknown = request.body;
-    if (!isRecord(body)) {
-      response.status(400).json({ code: 'INVALID_REAUTH_REQUEST' });
-      return;
-    }
-    if (
-      typeof body['runId'] !== 'string' ||
-      body['runId'].trim().length === 0 ||
-      typeof body['tenantRef'] !== 'string' ||
-      !isPrincipalRef(body['principal']) ||
-      typeof body['connectionId'] !== 'string' ||
-      body['connectionId'].trim().length === 0 ||
-      typeof body['consentRef'] !== 'string' ||
-      body['consentRef'].trim().length === 0 ||
-      typeof body['providerInstanceId'] !== 'string' ||
-      body['providerInstanceId'].trim().length === 0
-    ) {
-      response.status(400).json({ code: 'INVALID_REAUTH_REQUEST' });
-      return;
-    }
 
-    let tenantRef: ReturnType<typeof createTenantRef>;
-    try {
-      tenantRef = createTenantRef(body['tenantRef']);
-    } catch {
-      response.status(400).json({ code: 'INVALID_REAUTH_REQUEST' });
-      return;
+  internalRouter.post('/connections/lookup', ...internalGuard, route(async (
+    request,
+    response,
+    startedAtMs,
+  ) => {
+    const lookup = parseLookupRequest(request.body);
+    if (!credentialStore.listBindingMetadata) {
+      throw new TypeError('Connection lookup storage is unavailable');
     }
-    const principal = body['principal'];
-    const expectedPrincipalId = principal.kind === 'user'
-      ? `user:${principal.entityRef}`
-      : `service:${principal.servicePrincipalId}`;
+    const owned = await credentialStore.listBindingMetadata(
+      lookup.tenantRef,
+      lookup.principal,
+    );
+    if (owned.some(connection =>
+      connection.tenantRef !== lookup.tenantRef ||
+      !samePrincipal(connection.principal, lookup.principal)
+    )) {
+      throw new TypeError('Connection lookup storage identity mismatch');
+    }
+    const connection = owned.find(candidate =>
+      candidate.connectionId === lookup.connectionId,
+    );
+    if (!connection) {
+      return rejectConnectionUnavailable({
+        auditLogSink,
+        auditHmac: policy.auditHmac,
+        clock,
+        tenantRef: lookup.tenantRef,
+        principal: lookup.principal,
+        operation: 'connections.lookup',
+        startedAtMs,
+        floorMs: policy.uniformDenialFloorMs,
+      });
+    }
+    response.status(200).json({
+      connectionId: connection.connectionId,
+      tenantRef: connection.tenantRef,
+      principal: connection.principal,
+      providerInstanceId: connection.providerInstanceId,
+      status: connection.status,
+    });
+  }));
+
+  internalRouter.post('/connections/verify-reauth', ...internalGuard, route(async (
+    request,
+    response,
+    startedAtMs,
+  ) => {
+    const verify = parseVerifyReauthRequest(request.body);
     const currentRun = options.runStore.getRun
-      ? await options.runStore.getRun(body['tenantRef'], body['runId'])
+      ? await options.runStore.getRun(verify.tenantRef, verify.runId)
       : undefined;
+    const currentPrincipalId = principalId(verify.principal);
+    const durablePrincipalId = currentPrincipalId;
+    const prefixedPrincipalId = verify.principal.kind === 'user'
+      ? `user:${currentPrincipalId}`
+      : `service:${currentPrincipalId}`;
     if (
       !currentRun ||
-      currentRun.applicationOwned.runId !== body['runId'] ||
-      currentRun.applicationOwned.tenantRef !== body['tenantRef'] ||
-      currentRun.applicationOwned.principalRef !== expectedPrincipalId
+      currentRun.applicationOwned.runId !== verify.runId ||
+      currentRun.applicationOwned.tenantRef !== verify.tenantRef ||
+      (
+        currentRun.applicationOwned.principalRef !== durablePrincipalId &&
+        currentRun.applicationOwned.principalRef !== prefixedPrincipalId
+      )
     ) {
-      response.status(404).json({ outcome: 'not_completed' });
-      return;
+      return rejectConnectionUnavailable({
+        auditLogSink,
+        auditHmac: policy.auditHmac,
+        clock,
+        tenantRef: verify.tenantRef,
+        principal: verify.principal,
+        operation: 'connections.verify_reauth',
+        startedAtMs,
+        floorMs: policy.uniformDenialFloorMs,
+      });
     }
-
-    const binding = currentRun.applicationOwned.runIdentity.connectionBindings.find(
-      candidate => candidate.connectionId === body['connectionId'],
+    const metadata = await credentialStore.getMetadata(
+      verify.tenantRef,
+      verify.connectionId,
     );
     if (
-      !binding ||
-      binding.providerInstanceId !== body['providerInstanceId'] ||
-      standingKind(binding.standing) !== 'user'
+      !metadata ||
+      metadata.tenantRef !== verify.tenantRef ||
+      !samePrincipal(metadata.principal, verify.principal)
     ) {
-      response.json({ outcome: 'not_completed' });
-      return;
-    }
-
-    const metadata = await credentialStore.getMetadata(
-      tenantRef,
-      body['connectionId'],
-    );
-    if (!metadata) {
-      response.json({ outcome: 'not_completed' });
-      return;
+      return rejectConnectionUnavailable({
+        auditLogSink,
+        auditHmac: policy.auditHmac,
+        clock,
+        tenantRef: verify.tenantRef,
+        principal: verify.principal,
+        operation: 'connections.verify_reauth',
+        startedAtMs,
+        floorMs: policy.uniformDenialFloorMs,
+      });
     }
     if (metadata.status === 'revoked') {
       response.status(403).json({ outcome: 'access_revoked' });
       return;
     }
+    const secret = await credentialStore.readSecret(
+      verify.tenantRef,
+      verify.connectionId,
+    );
+    if (!secret) {
+      return rejectConnectionUnavailable({
+        auditLogSink,
+        auditHmac: policy.auditHmac,
+        clock,
+        tenantRef: verify.tenantRef,
+        principal: verify.principal,
+        operation: 'connections.verify_reauth',
+        startedAtMs,
+        floorMs: policy.uniformDenialFloorMs,
+      });
+    }
+    try {
+      await decryptCredentialPayload(secret, {
+        tenantRef: verify.tenantRef,
+        connectionId: verify.connectionId,
+        principal: verify.principal,
+        providerInstanceId: metadata.providerInstanceId,
+        generation: metadata.generation,
+      }, keyProtectionProvider);
+    } catch {
+      return rejectConnectionUnavailable({
+        auditLogSink,
+        auditHmac: policy.auditHmac,
+        clock,
+        tenantRef: verify.tenantRef,
+        principal: verify.principal,
+        operation: 'connections.verify_reauth',
+        startedAtMs,
+        floorMs: policy.uniformDenialFloorMs,
+      });
+    }
+    await appendBrokerPrincipalAudit({
+      auditLogSink,
+      auditHmac: policy.auditHmac,
+      clock,
+      tenantRef: verify.tenantRef,
+      canonicalPrincipalRef: canonicalBrokerPrincipalRef(verify.principal),
+      eventType: 'token_broker.custody_unwrapped',
+      payload: {
+        operation: 'verify_reauth',
+        connectionId: verify.connectionId,
+        providerInstanceId: metadata.providerInstanceId,
+        generation: metadata.generation,
+      },
+    });
+    const binding = currentRun.applicationOwned.runIdentity.connectionBindings
+      .find(candidate => candidate.connectionId === verify.connectionId);
     if (
+      !binding ||
+      binding.providerInstanceId !== verify.providerInstanceId ||
+      standingKind(binding.standing) !== 'user' ||
       metadata.status !== 'connected' ||
-      metadata.providerInstanceId !== body['providerInstanceId'] ||
-      !samePrincipal(metadata.principal, principal)
+      metadata.providerInstanceId !== verify.providerInstanceId
     ) {
-      response.json({ outcome: 'not_completed' });
+      response.status(200).json({ outcome: 'not_completed' });
       return;
     }
     const flow = await oauthConsentFlowStore.get(
-      body['tenantRef'],
-      expectedPrincipalId,
-      body['consentRef'],
+      verify.tenantId,
+      durablePrincipalId,
+      verify.consentRef,
     );
     if (
       !flow ||
       flow.status !== 'completed' ||
-      Date.parse(flow.expiresAt) <= Date.now() ||
-      flow.tenantId !== body['tenantRef'] ||
-      flow.principalId !== expectedPrincipalId
+      Date.parse(flow.expiresAt) <= clock.now().getTime() ||
+      flow.tenantId !== verify.tenantId ||
+      flow.principalId !== durablePrincipalId
     ) {
-      response.json({ outcome: 'not_completed' });
+      response.status(200).json({ outcome: 'not_completed' });
       return;
     }
     if (flow.providerAccountId !== metadata.providerAccountId) {
-      response.json({ outcome: 'account_mismatch' });
+      response.status(200).json({ outcome: 'account_mismatch' });
       return;
     }
     if (!includesScopes(metadata.grantedPermissions, flow.requestedScopes)) {
-      response.json({ outcome: 'not_completed' });
+      response.status(200).json({ outcome: 'not_completed' });
       return;
     }
-    response.json({ outcome: 'verified' });
+    response.status(200).json({ outcome: 'verified' });
   }));
-  app.post('/internal/v1/admin/credentials/revoke', route(async (request, response) => {
-    if (!await authenticateBreakGlass(request)) {
-      response.status(401).json({ code: 'UNAUTHENTICATED' });
-      return;
-    }
-    const body: unknown = request.body;
-    if (!isRecord(body)) {
-      response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
-      return;
-    }
-    if (
-      typeof body['tenantRef'] !== 'string' ||
-      typeof body['connectionId'] !== 'string' ||
-      (body['reason'] !== 'security_revoked' &&
-        body['reason'] !== 'admin_revoked')
-    ) {
-      response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
-      return;
-    }
-    let tenantRef: ReturnType<typeof createTenantRef>;
-    try {
-      tenantRef = createTenantRef(body['tenantRef']);
-    } catch {
-      response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
-      return;
-    }
-    await engine.revokeConnection({
-      tenantRef,
-      connectionId: body['connectionId'],
-      reason: body['reason'],
-    });
-    response.status(200).json({ status: 'revoked' });
-  }));
-  app.post('/internal/v1/admin/credentials/rewrap', route(async (request, response) => {
-    if (!await authenticateBreakGlass(request)) {
-      response.status(401).json({ code: 'UNAUTHENTICATED' });
-      return;
-    }
-    const body: unknown = request.body;
-    if (!isRecord(body)) {
-      response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
-      return;
-    }
-    if (
-      typeof body['tenantRef'] !== 'string' ||
-      typeof body['connectionId'] !== 'string' ||
-      !keyProtectionProvider ||
-      !credentialStore.rewrapSecret
-    ) {
-      response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
-      return;
-    }
-    let tenantRef: ReturnType<typeof createTenantRef>;
-    try {
-      tenantRef = createTenantRef(body['tenantRef']);
-    } catch {
-      response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
-      return;
-    }
-    const result = await credentialStore.rewrapSecret(
-      tenantRef,
-      body['connectionId'],
-      keyProtectionProvider,
-    );
-    response.status(result === 'ok' ? 200 : 404).json({ status: result });
-  }));
-  app.use((
-    error: unknown,
-    _request: Request,
-    response: Response,
-    _next: express.NextFunction,
+
+  internalRouter.post('/connections/list', ...internalGuard, route(async (
+    request,
+    response,
+    startedAtMs,
   ) => {
-    const classified = classifyTokenBrokerRouteFailure(error);
-    if (classified.retryAfterSeconds !== undefined) {
-      response.setHeader(
-        'Retry-After',
-        String(classified.retryAfterSeconds),
+    const listRequest = parseConnectionListRequest(request.body);
+    let connections: Awaited<ReturnType<typeof listOwnedConnectionSummaries>>;
+    try {
+      connections = await listOwnedConnectionSummaries(
+        credentialStore,
+        listRequest,
       );
+    } catch (error) {
+      if (
+        error instanceof SanitizedBrokerError &&
+        error.code === 'TOKEN_BROKER_CONNECTION_UNAVAILABLE'
+      ) {
+        return rejectConnectionUnavailable({
+          auditLogSink,
+          auditHmac: policy.auditHmac,
+          clock,
+          tenantRef: listRequest.tenantRef,
+          principal: listRequest.principal,
+          operation: 'connections.list',
+          startedAtMs,
+          floorMs: policy.uniformDenialFloorMs,
+        });
+      }
+      throw error;
     }
-    response.status(classified.status).json(classified.body);
+    response.status(200).json({ connections });
+  }));
+
+  internalRouter.post('/connections/revoke', ...internalGuard, route(async (
+    request,
+    response,
+    startedAtMs,
+  ) => {
+    const revocation = parseConnectionRevocationRequest(request.body);
+    const result = await revokeOwnedConnection(
+      revocation,
+      {
+        store: credentialStore,
+        keyProtectionProvider,
+        providers,
+        providerInstances,
+        auditLogSink,
+        auditHmac: policy.auditHmac,
+        clock,
+        startedAtMs,
+        uniformDenialFloorMs: policy.uniformDenialFloorMs,
+      },
+      responseAbortSignal(response),
+    );
+    response.status(result.status === 'revoked' ? 200 : 202).json(result);
+  }));
+
+  internalRouter.post('/oauth/exchange-callback', ...internalGuard, route(async (
+    request,
+    response,
+  ) => {
+    const callback = parseOAuthCallbackExchangeRequest(request.body);
+    const result = await exchangeOAuthCallback(
+      callback,
+      {
+        store: credentialStore,
+        consentStore: oauthConsentFlowStore,
+        keyProtectionProvider,
+        providers,
+        providerInstances,
+        auditLogSink,
+        auditHmac: policy.auditHmac,
+        clock,
+        claimLeaseMs: policy.oauthClaimLeaseMs,
+      },
+      responseAbortSignal(response),
+    );
+    response.status(200).json(result);
+  }));
+  app.use('/internal/v1', internalRouter);
+
+  const adminRouter = express.Router();
+  adminRouter.use(express.json({ limit: '64kb', type: 'application/json' }));
+  adminRouter.post('/credentials/revoke', (request, response, next) => {
+    void (async () => {
+      if (!await authenticateBreakGlass(request)) {
+        response.status(401).json({ code: 'UNAUTHENTICATED' });
+        return;
+      }
+      const body: unknown = request.body;
+      if (!isRecord(body)) {
+        response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
+        return;
+      }
+      if (
+        typeof body['tenantRef'] !== 'string' ||
+        typeof body['connectionId'] !== 'string' ||
+        (body['reason'] !== 'security_revoked' &&
+          body['reason'] !== 'admin_revoked')
+      ) {
+        response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
+        return;
+      }
+      let tenantRef: TenantRef;
+      try {
+        tenantRef = createTenantRef(body['tenantRef']);
+      } catch {
+        response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
+        return;
+      }
+      await runtime.engine.revokeConnection({
+        tenantRef,
+        connectionId: body['connectionId'],
+        reason: body['reason'],
+      });
+      response.status(200).json({ status: 'revoked' });
+    })().catch(next);
   });
+  adminRouter.post('/credentials/rewrap', (request, response, next) => {
+    void (async () => {
+      if (!await authenticateBreakGlass(request)) {
+        response.status(401).json({ code: 'UNAUTHENTICATED' });
+        return;
+      }
+      const body: unknown = request.body;
+      if (
+        !isRecord(body) ||
+        typeof body['tenantRef'] !== 'string' ||
+        typeof body['connectionId'] !== 'string' ||
+        !credentialStore.rewrapSecret
+      ) {
+        response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
+        return;
+      }
+      let tenantRef: TenantRef;
+      try {
+        tenantRef = createTenantRef(body['tenantRef']);
+      } catch {
+        response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
+        return;
+      }
+      const result = await credentialStore.rewrapSecret(
+        tenantRef,
+        body['connectionId'],
+        keyProtectionProvider,
+      );
+      response.status(result === 'ok' ? 200 : 404).json({ status: result });
+    })().catch(next);
+  });
+  app.use('/internal/v1/admin', adminRouter);
+  app.use(createTokenBrokerErrorMiddleware({
+    auditLogSink,
+    auditHmac: policy.auditHmac,
+    clock,
+  }));
   return app;
 }
 
+/**
+ * @deprecated Use createTokenBrokerHttpApp(...). Remove in Phase P11.
+ */
+export function createTokenBrokerApp(
+  options: TokenBrokerHttpAppOptions,
+): express.Express {
+  return createTokenBrokerHttpApp(options);
+}
+
 /** Starts the B2 broker listener and never initializes a Temporal poller. */
-export async function startTokenBroker(options: {
-  readonly config: TokenBrokerRuntimeConfig;
-  readonly host?: string;
-  readonly pool?: PgPool;
-  readonly runStore: RunStore & {
-    readonly findRun?: (tenantRef: TenantRef, runId: string) => Promise<RunRecord | undefined>;
-  };
-  readonly credentialStore?: CredentialStore;
-  readonly oauthConsentFlowStore?: OAuthConsentFlowStore;
-  readonly keyProtectionProvider?: KeyProtectionProvider;
-  readonly runtime?: BrokerRuntime;
-  readonly runtimeOptions?: BrokerRuntimeOptions;
-  readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
-  readonly authenticateBreakGlass?: TokenBrokerWorkloadAuthenticator;
-}): Promise<Server> {
-  const app = createTokenBrokerApp(options);
+export async function startTokenBroker(
+  options: TokenBrokerHttpAppOptions & { readonly host?: string },
+): Promise<Server> {
+  const app = createTokenBrokerHttpApp(options);
   const config = validateTokenBrokerRuntimeConfig(
     options.config,
     options.authenticateWorkload !== undefined,

@@ -40,6 +40,12 @@ describe('token broker client configuration', () => {
       internalServiceToken: token,
       providerInstances: [],
     });
+    expect(parseTokenBrokerClientConfig(reader({
+      baseUrl: 'http://127.0.0.1:7010',
+      connectionLookupUrl:
+        'http://127.0.0.1:7010/internal/v1/connections/lookup',
+      internalServiceToken: token,
+    }))?.baseUrl).toBe('http://127.0.0.1:7010');
   });
 
   it('accepts public local and external configurations', () => {

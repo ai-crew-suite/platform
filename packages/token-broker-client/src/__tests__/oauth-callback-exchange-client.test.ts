@@ -112,6 +112,27 @@ describe('OAuthCallbackExchangeClient', () => {
       code: 'TOKEN_BROKER_PROTOCOL_INVALID',
     });
   });
+
+  it.each([
+    { tenantId: `t${'x'.repeat(256)}` },
+    { tenantId: ' tenant-p0' },
+    { principalId: 'alice' },
+    { providerInstanceId: `p${'x'.repeat(256)}` },
+    { consentId: ' consent-p0' },
+    { authorizationCode: 'x'.repeat(2_049) },
+    { codeVerifier: 'v'.repeat(42) },
+    { expectedProviderAccountId: 'account\u0000id' },
+    { undocumented: true },
+  ])('rejects out-of-bound exchange request fields before I/O', async invalid => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(client(fetchImpl).exchangeCallback(
+      { ...request, ...invalid },
+      new AbortController().signal,
+    )).rejects.toMatchObject({
+      code: 'TOKEN_BROKER_OAUTH_INPUT_INVALID',
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
 
 describe('validateOAuthCallbackParameters', () => {

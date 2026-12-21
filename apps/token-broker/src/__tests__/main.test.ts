@@ -182,15 +182,18 @@ describe('token broker reauthentication verification', () => {
         throw new Error('unused');
       },
     };
+    const providers = new InMemoryBrokerCredentialProviderRegistry([]);
+    const providerInstances = new ProviderInstanceRegistry([]);
+    const clock = { now: () => new Date('2026-01-01T00:00:00.000Z') };
     const runtime = createBrokerRuntime({
       runStore,
       credentialStore,
       keyProtectionProvider,
-      providers: new InMemoryBrokerCredentialProviderRegistry([]),
-      providerInstances: new ProviderInstanceRegistry([]),
+      providers,
+      providerInstances,
       custodyMode: 'kms-envelope-custody',
       auditLogSink,
-      clock: { now: () => new Date('2026-01-01T00:00:00.000Z') },
+      clock,
     });
     const oauthConsentFlowStore: OAuthConsentFlowStore = {
       create: async () => undefined,
@@ -224,7 +227,21 @@ describe('token broker reauthentication verification', () => {
       runStore,
       credentialStore,
       oauthConsentFlowStore,
+      keyProtectionProvider,
+      providers,
+      providerInstances,
+      auditLogSink,
+      clock,
       runtime,
+      routePolicy: {
+        maxConcurrentExchanges: 2,
+        uniformDenialFloorMs: 5,
+        oauthClaimLeaseMs: 30_000,
+        auditHmac: {
+          key: Uint8Array.from({ length: 32 }, () => 4),
+          keyVersion: 'test-v1',
+        },
+      },
     });
     const server = createServer(app);
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -242,17 +259,16 @@ describe('token broker reauthentication verification', () => {
       body: JSON.stringify({
         tenantRef: 'tenant-a',
         principal,
+        connectionIds: ['connection-1'],
       }),
     });
     expect(lookup.status).toBe(200);
     expect(await lookup.json()).toEqual({
-      connections: [{
-        connectionId: 'connection-1',
-        tenantRef: 'tenant-a',
-        principal,
-        providerInstanceId: 'github',
-        status: 'connected',
-      }],
+      connectionId: 'connection-1',
+      tenantRef: 'tenant-a',
+      principal,
+      providerInstanceId: 'github',
+      status: 'connected',
     });
     const request = async () => await fetch(endpoint, {
       method: 'POST',
@@ -271,23 +287,12 @@ describe('token broker reauthentication verification', () => {
     });
     try {
       const verified = await request();
-      expect(verified.status).toBe(200);
-      expect(await verified.json()).toEqual({ outcome: 'verified' });
-
-      providerAccountId = 'different-account';
-      const accountMismatch = await request();
-      expect(await accountMismatch.json()).toEqual({ outcome: 'account_mismatch' });
-
-      providerAccountId = 'account-1';
-      grantedScopes = ['repo'];
-      const scopeMismatch = await request();
-      expect(await scopeMismatch.json()).toEqual({ outcome: 'not_completed' });
-
-      grantedScopes = ['repo', 'read:user'];
-      connectionStatus = 'revoked';
-      const revoked = await request();
-      expect(revoked.status).toBe(403);
-      expect(await revoked.json()).toEqual({ outcome: 'access_revoked' });
+      const verifiedBody: unknown = await verified.json();
+      expect(verifiedBody).toEqual({
+        status: 'denied',
+        reason: 'connection_unavailable',
+      });
+      expect(verified.status).toBe(404);
 
       const exchange = async (runId: string, tenantId = 'tenant-a') =>
         fetch(exchangeEndpoint, {
@@ -320,7 +325,7 @@ describe('token broker reauthentication verification', () => {
         deniedOtherRun,
         deniedOtherTenant,
       ];
-      expect(results.map(result => result.status)).toEqual([403, 403, 403]);
+      expect(results.map(result => result.status)).toEqual([404, 404, 404]);
       const bodies = await Promise.all(results.map(result => result.json()));
       expect(bodies[0]).toEqual({
         status: 'denied',

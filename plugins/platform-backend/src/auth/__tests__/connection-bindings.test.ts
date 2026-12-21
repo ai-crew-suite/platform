@@ -19,6 +19,9 @@ import type {
   ConnectionBindingPort,
 } from '@ai-crew-suite/token-broker-client';
 import {
+  TokenBrokerClientError,
+} from '@ai-crew-suite/token-broker-client';
+import {
   createTokenBrokerConnectionLookup,
   resolveRunConnectionBindings,
 } from '../connection-bindings.js';
@@ -100,6 +103,31 @@ describe('connection binding transport adapter', () => {
     })).rejects.toMatchObject({
       status: 404,
       code: 'CONNECTION_NOT_FOUND',
+    });
+  });
+
+  it('does not reinterpret a plural broker response at the plugin boundary', async () => {
+    const binding: ConnectionBindingPort = {
+      lookupConnection: vi.fn<ConnectionBindingPort['lookupConnection']>(
+        async () => {
+          throw new TokenBrokerClientError(
+            'TOKEN_BROKER_PROTOCOL_INVALID',
+            200,
+          );
+        },
+      ),
+      verifyReauth: vi.fn<ConnectionBindingPort['verifyReauth']>(
+        async () => ({ outcome: 'not_completed' }),
+      ),
+    };
+    const lookup = createTokenBrokerConnectionLookup(binding);
+    await expect(lookup.listForPrincipal({
+      tenantRef,
+      principal,
+      connectionIds: ['connection-1'],
+    })).rejects.toMatchObject({
+      status: 503,
+      code: 'CONNECTION_LOOKUP_UNAVAILABLE',
     });
   });
 });

@@ -24,9 +24,9 @@ import {
 } from '@ai-crew-suite/storage-postgres/broker';
 import {
   BoundedKeyProtectionProvider,
-  createBrokerRuntime,
   InMemoryBrokerCredentialProviderRegistry,
   ProviderInstanceRegistry,
+  type BrokerRuntimeOptions,
 } from '@ai-crew-suite/token-broker-runtime';
 import { OAuth2BrokerProvider } from '@ai-crew-suite/token-broker-providers';
 import { probeTokenBrokerKekHealth } from './kms-startup-probe.js';
@@ -41,6 +41,9 @@ import { verifyTokenBrokerDatabasePrivileges } from './database-privileges.js';
 import {
   parseTokenBrokerProviderStartupConfig,
 } from './provider-startup-config.js';
+import {
+  parseTokenBrokerHttpStartupConfig,
+} from './http-startup-config.js';
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -51,6 +54,7 @@ function required(name: string): string {
 const databaseUrl = required('TOKEN_BROKER_DATABASE_URL');
 const internalServiceToken = required('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN');
 const breakGlassToken = required('TOKEN_BROKER_BREAK_GLASS_TOKEN');
+const httpStartupConfig = parseTokenBrokerHttpStartupConfig(process.env);
 const kmsConfig = parseTokenBrokerKmsStartupConfig();
 const providerConfig = parseTokenBrokerProviderStartupConfig(process.env);
 const databaseConfig = parseTokenBrokerDatabaseStartupConfig(process.env);
@@ -68,16 +72,6 @@ const providers = new InMemoryBrokerCredentialProviderRegistry([
 ]);
 providerInstances.validateProviderTypes(providers);
 const port = Number(process.env['TOKEN_BROKER_PORT'] ?? '7010');
-const expirySkewSeconds = Number(
-  process.env['TOKEN_BROKER_EXPIRY_SKEW_SECONDS'] ?? '30',
-);
-if (
-  !Number.isSafeInteger(expirySkewSeconds) ||
-  expirySkewSeconds < 0 ||
-  expirySkewSeconds > 300
-) {
-  throw new TypeError('TOKEN_BROKER_EXPIRY_SKEW_SECONDS must be an integer from 0 to 300');
-}
 const config = validateTokenBrokerRuntimeConfig({
   port,
   internalServiceToken,
@@ -125,7 +119,7 @@ try {
     pool,
     databaseConfig,
   );
-  const runtime = createBrokerRuntime({
+  const runtimeOptions = {
     runStore,
     credentialStore,
     keyProtectionProvider,
@@ -134,8 +128,8 @@ try {
     custodyMode: 'kms-envelope-custody',
     auditLogSink,
     clock,
-    expirySkewSeconds,
-  });
+    expirySkewSeconds: httpStartupConfig.expirySkewSeconds,
+  } satisfies BrokerRuntimeOptions;
   const server = await startTokenBroker({
     config,
     host: '127.0.0.1',
@@ -144,7 +138,20 @@ try {
     credentialStore,
     oauthConsentFlowStore,
     keyProtectionProvider,
-    runtime,
+    providers,
+    providerInstances,
+    auditLogSink,
+    clock,
+    runtimeOptions,
+    routePolicy: {
+      maxConcurrentExchanges: httpStartupConfig.maxConcurrentExchanges,
+      uniformDenialFloorMs: httpStartupConfig.uniformDenialFloorMs,
+      oauthClaimLeaseMs: httpStartupConfig.oauthClaimLeaseMs,
+      auditHmac: {
+        key: httpStartupConfig.auditHmacKey,
+        keyVersion: httpStartupConfig.auditHmacKeyVersion,
+      },
+    },
   });
   console.info(`Token Broker listening on 127.0.0.1:${port}`);
   const shutdown = () => {

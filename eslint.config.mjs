@@ -907,7 +907,26 @@ const capabilityBrokerP11ShimRules = {
   },
 };
 
-const p6TestTypeSafetyRules = {
+const p7ProductionTypeSafetyRules = {
+  files: ['apps/token-broker/src/**/*.ts'],
+  ignores: ['apps/token-broker/src/**/__tests__/**'],
+  rules: {
+    '@typescript-eslint/no-explicit-any': 'error',
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector: 'TSAsExpression',
+        message: 'Token broker P7 production must narrow boundaries with guards.',
+      },
+      {
+        selector: 'TSTypeAssertion',
+        message: 'Token broker P7 production must narrow boundaries with guards.',
+      },
+    ],
+  },
+};
+
+const p7TestTypeSafetyRules = {
   files: [
     'packages/token-broker-providers/src/__tests__/**/*.ts',
     'packages/token-broker-runtime/src/__tests__/provider-instance-registry.test.ts',
@@ -916,8 +935,7 @@ const p6TestTypeSafetyRules = {
     'packages/token-broker-runtime/src/__tests__/runtime-contracts.type-test.ts',
     'packages/storage-postgres/src/__tests__/**/*.ts',
     'packages/storage-postgres/src/tests/__tests__/**/*.ts',
-    'apps/token-broker/src/__tests__/start.test.ts',
-    'apps/token-broker/src/__tests__/database-*.test.ts',
+    'apps/token-broker/src/__tests__/**/*.ts',
     'plugins/platform-backend/src/__tests__/startup.test.ts',
     'tests/architecture/token-broker/**/*.{ts,tsx}',
   ],
@@ -927,11 +945,11 @@ const p6TestTypeSafetyRules = {
       'error',
       {
         selector: 'TSAsExpression',
-        message: 'Token broker P6 tests must use explicit types without assertions.',
+        message: 'Token broker P7 tests must use explicit types without assertions.',
       },
       {
         selector: 'TSTypeAssertion',
-        message: 'Token broker P6 tests must use explicit types without assertions.',
+        message: 'Token broker P7 tests must use explicit types without assertions.',
       },
     ],
   },
@@ -1108,7 +1126,8 @@ export default [
   secretEnvelopeConsumerIsolation,
   storagePostgresRules,
   tokenBrokerBoundaryTests,
-  p6TestTypeSafetyRules,
+  p7ProductionTypeSafetyRules,
+  p7TestTypeSafetyRules,
   storageBrokerConsumerRules,
   executionWorkerBrokerRules,
   brokerStorageBoundaryRules,

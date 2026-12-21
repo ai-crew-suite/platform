@@ -68,6 +68,11 @@ function stubBaseEnvironment(): void {
     'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
     Buffer.alloc(32, 7).toString('base64'),
   );
+  vi.stubEnv('TOKEN_BROKER_AUDIT_HMAC_KEY_VERSION', 'startup-v1');
+  vi.stubEnv(
+    'TOKEN_BROKER_AUDIT_HMAC_KEY_BASE64',
+    Buffer.alloc(32, 9).toString('base64'),
+  );
   stubProviderEnvironment();
 }
 
@@ -113,6 +118,9 @@ describe('local broker bootstrap', () => {
     stubBaseEnvironment();
     vi.stubEnv('TOKEN_BROKER_PORT', '7010');
     vi.stubEnv('TOKEN_BROKER_EXPIRY_SKEW_SECONDS', '45');
+    vi.stubEnv('TOKEN_BROKER_MAX_CONCURRENT_EXCHANGES', '7');
+    vi.stubEnv('TOKEN_BROKER_UNIFORM_DENIAL_FLOOR_MS', '19');
+    vi.stubEnv('TOKEN_BROKER_OAUTH_CLAIM_LEASE_MS', '120000');
     mocks.query.mockImplementation(async (query: string) => {
       if (
         query.includes('probe_token_broker_kek_references')
@@ -136,25 +144,23 @@ describe('local broker bootstrap', () => {
     expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({
       host: '127.0.0.1',
       config: expect.objectContaining({ port: 7010 }),
-      runtime: expect.objectContaining({
-        engine: expect.anything(),
-        tokenBroker: expect.anything(),
-      }),
       credentialStore: expect.anything(),
       oauthConsentFlowStore: expect.anything(),
       keyProtectionProvider: expect.anything(),
+      runtimeOptions: expect.objectContaining({
+        expirySkewSeconds: 45,
+        custodyMode: 'kms-envelope-custody',
+      }),
+      routePolicy: expect.objectContaining({
+        maxConcurrentExchanges: 7,
+        uniformDenialFloorMs: 19,
+        oauthClaimLeaseMs: 120000,
+        auditHmac: expect.objectContaining({
+          keyVersion: 'startup-v1',
+        }),
+      }),
     }));
-    expect(mocks.compose).toHaveBeenCalledWith(expect.objectContaining({
-      expirySkewSeconds: 45,
-      custodyMode: 'kms-envelope-custody',
-      providerInstances: expect.anything(),
-      providers: expect.anything(),
-      credentialStore: expect.anything(),
-      auditLogSink: expect.anything(),
-      keyProtectionProvider: expect.anything(),
-      clock: expect.objectContaining({ now: expect.anything() }),
-    }));
-    const composition = mocks.compose.mock.calls[0]?.[0];
+    const composition = mocks.start.mock.calls[0]?.[0]?.runtimeOptions;
     expect(composition).toBeDefined();
     if (composition === undefined) {
       throw new Error('expected broker composition');
@@ -164,6 +170,41 @@ describe('local broker bootstrap', () => {
       providerType: 'oauth2',
       managesUpstreamOperations: true,
     });
+    const routePolicy = mocks.start.mock.calls[0]?.[0]?.routePolicy;
+    expect(routePolicy?.auditHmac.key).toBeInstanceOf(Uint8Array);
+
+  });
+
+  it.each([
+      ['TOKEN_BROKER_MAX_CONCURRENT_EXCHANGES', '0'],
+      ['TOKEN_BROKER_MAX_CONCURRENT_EXCHANGES', '1025'],
+      ['TOKEN_BROKER_MAX_CONCURRENT_EXCHANGES', '+64'],
+      ['TOKEN_BROKER_UNIFORM_DENIAL_FLOOR_MS', '4'],
+      ['TOKEN_BROKER_UNIFORM_DENIAL_FLOOR_MS', '501'],
+      ['TOKEN_BROKER_OAUTH_CLAIM_LEASE_MS', '0'],
+      ['TOKEN_BROKER_OAUTH_CLAIM_LEASE_MS', '300001'],
+  ])('rejects invalid %s before database I/O', async (name, value) => {
+    stubBaseEnvironment();
+    vi.stubEnv(name, value);
+    await expect(import('../start.js')).rejects.toThrow(name);
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it('rejects noncanonical audit key material without echoing it', async () => {
+    stubBaseEnvironment();
+    const canary = `${Buffer.alloc(32, 11).toString('base64')}=`;
+    vi.stubEnv('TOKEN_BROKER_AUDIT_HMAC_KEY_BASE64', canary);
+    let diagnostic = '';
+    try {
+      await import('../start.js');
+    } catch (error) {
+      diagnostic = String(error);
+    }
+    expect(diagnostic).toContain(
+      'TOKEN_BROKER_AUDIT_HMAC_KEY_BASE64',
+    );
+    expect(diagnostic).not.toContain(canary);
+    expect(mocks.query).not.toHaveBeenCalled();
   });
 
   it('rejects missing secrets before connecting to the database', async () => {
