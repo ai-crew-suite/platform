@@ -33,13 +33,21 @@ export async function verifyTokenBrokerDatabasePrivileges(
           ('public.oauth_consents'),
           ('public.credential_payloads'),
           ('public.connector_generation_fences'),
-          ('public.credential_refresh_lease')
+          ('public.credential_refresh_lease'),
+          ('public.pending_connection_revocations')
       ),
       custody_relations (name) AS (
         VALUES
           ('public.credential_payloads'),
           ('public.connector_generation_fences'),
           ('public.credential_refresh_lease')
+      ),
+      application_forbidden_relations (name) AS (
+        VALUES
+          ('public.credential_payloads'),
+          ('public.connector_generation_fences'),
+          ('public.credential_refresh_lease'),
+          ('public.pending_connection_revocations')
       ),
       forbidden_roles (name) AS (
         VALUES
@@ -111,7 +119,7 @@ export async function verifyTokenBrokerDatabasePrivileges(
         AND has_table_privilege(current_user, 'public.connections', 'SELECT')
         AND has_table_privilege(current_user, 'public.connections', 'INSERT')
         AND has_table_privilege(current_user, 'public.connections', 'UPDATE')
-        AND NOT has_table_privilege(
+        AND has_table_privilege(
           current_user, 'public.connections', 'DELETE'
         )
         AND has_table_privilege(current_user, 'public.runs', 'SELECT')
@@ -130,6 +138,72 @@ export async function verifyTokenBrokerDatabasePrivileges(
         AND NOT has_table_privilege(
           current_user, 'public.oauth_consents', 'DELETE'
         )
+        AND has_column_privilege(
+          current_user, 'public.oauth_consents', 'status', 'UPDATE'
+        )
+        AND has_column_privilege(
+          current_user, 'public.oauth_consents',
+          'claim_lease_expires_at_utc', 'UPDATE'
+        )
+        AND has_column_privilege(
+          current_user, 'public.oauth_consents',
+          'completed_at_utc', 'UPDATE'
+        )
+        AND has_column_privilege(
+          current_user, 'public.oauth_consents',
+          'resulting_connection_id', 'UPDATE'
+        )
+        AND has_column_privilege(
+          current_user, 'public.oauth_consents',
+          'failure_code', 'UPDATE'
+        )
+        AND has_column_privilege(
+          current_user, 'public.oauth_consents',
+          'code_verifier_ciphertext', 'UPDATE'
+        )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM (
+            VALUES
+              ('tenant_id'),
+              ('principal_id'),
+              ('consent_id'),
+              ('connector_id'),
+              ('connector_revision_digest'),
+              ('requested_scopes'),
+              ('state_hash'),
+              ('redirect_uri'),
+              ('expires_at_utc'),
+              ('provider_account_id'),
+              ('created_at_utc')
+          ) AS immutable_oauth_columns(name)
+          WHERE has_column_privilege(
+            current_user,
+            'public.oauth_consents',
+            immutable_oauth_columns.name,
+            'UPDATE'
+          )
+        )
+        AND has_table_privilege(
+          current_user,
+          'public.pending_connection_revocations',
+          'INSERT'
+        )
+        AND NOT has_table_privilege(
+          current_user,
+          'public.pending_connection_revocations',
+          'SELECT'
+        )
+        AND NOT has_table_privilege(
+          current_user,
+          'public.pending_connection_revocations',
+          'UPDATE'
+        )
+        AND NOT has_table_privilege(
+          current_user,
+          'public.pending_connection_revocations',
+          'DELETE'
+        )
         AND has_table_privilege(current_user, 'public.audit_log', 'SELECT')
         AND has_table_privilege(current_user, 'public.audit_log', 'INSERT')
         AND NOT has_table_privilege(current_user, 'public.audit_log', 'UPDATE')
@@ -137,20 +211,28 @@ export async function verifyTokenBrokerDatabasePrivileges(
         AND NOT EXISTS (
           SELECT 1
           FROM forbidden_roles
-          CROSS JOIN custody_relations
+          CROSS JOIN application_forbidden_relations
           WHERE to_regrole(forbidden_roles.name) IS NOT NULL
             AND (
               has_table_privilege(
-                forbidden_roles.name, custody_relations.name, 'SELECT'
+                forbidden_roles.name,
+                application_forbidden_relations.name,
+                'SELECT'
               )
               OR has_table_privilege(
-                forbidden_roles.name, custody_relations.name, 'INSERT'
+                forbidden_roles.name,
+                application_forbidden_relations.name,
+                'INSERT'
               )
               OR has_table_privilege(
-                forbidden_roles.name, custody_relations.name, 'UPDATE'
+                forbidden_roles.name,
+                application_forbidden_relations.name,
+                'UPDATE'
               )
               OR has_table_privilege(
-                forbidden_roles.name, custody_relations.name, 'DELETE'
+                forbidden_roles.name,
+                application_forbidden_relations.name,
+                'DELETE'
               )
             )
         )
@@ -159,22 +241,30 @@ export async function verifyTokenBrokerDatabasePrivileges(
           FROM forbidden_roles
           CROSS JOIN pg_roles AS member
           CROSS JOIN pg_roles AS inherited
-          CROSS JOIN custody_relations
+          CROSS JOIN application_forbidden_relations
           WHERE member.rolname = forbidden_roles.name
             AND inherited.rolname <> forbidden_roles.name
             AND pg_has_role(member.oid, inherited.oid, 'MEMBER')
             AND (
               has_table_privilege(
-                inherited.rolname, custody_relations.name, 'SELECT'
+                inherited.rolname,
+                application_forbidden_relations.name,
+                'SELECT'
               )
               OR has_table_privilege(
-                inherited.rolname, custody_relations.name, 'INSERT'
+                inherited.rolname,
+                application_forbidden_relations.name,
+                'INSERT'
               )
               OR has_table_privilege(
-                inherited.rolname, custody_relations.name, 'UPDATE'
+                inherited.rolname,
+                application_forbidden_relations.name,
+                'UPDATE'
               )
               OR has_table_privilege(
-                inherited.rolname, custody_relations.name, 'DELETE'
+                inherited.rolname,
+                application_forbidden_relations.name,
+                'DELETE'
               )
             )
         )

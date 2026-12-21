@@ -318,4 +318,237 @@ describe('PostgresCredentialStore custody CAS', () => {
       1_000,
     )).resolves.toBe('held');
   });
+
+  it('lists only owner-scoped summary metadata and uses updated time', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => {
+      if (!text.includes('FROM public.connections')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return {
+        rows: [{
+          connection_id: 'connection-1',
+          provider_instance_id: 'github',
+          principal_kind: 'user',
+          status: 'connected',
+          provider_account_id: 'raw-account-canary',
+          granted_permissions: ['repo'],
+          updated_at_utc: '2026-02-03T04:05:06.000Z',
+        }],
+        rowCount: 1,
+      };
+    }));
+    const store = new PostgresCredentialStore(pool, policy);
+    await expect(store.listOwnedConnectionSummaries(
+      tenantRef,
+      principal,
+    )).resolves.toEqual([{
+      connectionId: 'connection-1',
+      providerInstanceId: 'github',
+      principalKind: 'user',
+      status: 'connected',
+      providerAccountId: 'raw-account-canary',
+      grantedPermissions: ['repo'],
+      lastUsedAtUtc: '2026-02-03T04:05:06.000Z',
+    }]);
+    const select = pool.client.calls.find(call =>
+      call.text.includes('FROM public.connections'));
+    expect(select?.text).not.toContain('last_used_at_utc');
+    expect(select?.text).toContain('updated_at_utc');
+    expect(select?.text).toContain('principal_id = $3');
+    expect(select?.values).toEqual([
+      tenantRef,
+      'user',
+      principal.entityRef,
+    ]);
+  });
+
+  it('reads exact owner, provider, and account identity without mutation', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => ({
+      rows: text.includes('SELECT connection_id')
+        ? [{
+            connection_id: 'connection-1',
+            tenant_id: tenantRef,
+            principal_kind: 'user',
+            principal_id: principal.entityRef,
+            provider_instance_id: 'github',
+            provider_account_id: 'account-1',
+            status: 'connected',
+            granted_permissions: ['repo'],
+            generation: 2,
+          }]
+        : [],
+      rowCount: text.includes('SELECT connection_id') ? 1 : 0,
+    })));
+    const store = new PostgresCredentialStore(pool, policy);
+    await expect(store.getConnectionMetadataByIdentity({
+      tenantRef,
+      principal,
+      providerInstanceId: 'github',
+      providerAccountId: 'account-1',
+    })).resolves.toMatchObject({
+      connectionId: 'connection-1',
+      providerAccountId: 'account-1',
+      generation: 2,
+    });
+    expect(pool.client.calls.filter(call =>
+      /INSERT|UPDATE|DELETE/u.test(call.text))).toHaveLength(0);
+  });
+
+  it('commits connection, payload, and fence at one next generation', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => {
+      if (text.includes('INSERT INTO public.connections')) {
+        return {
+          rows: [{ connection_id: 'connection-1', generation: 3 }],
+          rowCount: 1,
+        };
+      }
+      if (text.includes('INSERT INTO public.credential_payloads')) {
+        return { rows: [{ generation: 3 }], rowCount: 1 };
+      }
+      if (text.includes('INSERT INTO public.connector_generation_fences')) {
+        return { rows: [{ fence_generation: 3 }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }));
+    const store = new PostgresCredentialStore(pool, policy);
+    await expect(store.commitOAuthCallbackCustody({
+      tenantRef,
+      principal,
+      connectionId: 'connection-1',
+      providerInstanceId: 'github',
+      providerAccountId: 'account-1',
+      grantedPermissions: ['repo'],
+      status: 'connected',
+      expectedGeneration: 2,
+      encryptedCredential: {
+        connectionId: 'connection-1',
+        tenantRef,
+        envelope: envelope(3),
+        generation: 3,
+      },
+    })).resolves.toEqual({ status: 'committed', generation: 3 });
+
+    const connection = pool.client.calls.find(call =>
+      call.text.includes('INSERT INTO public.connections'));
+    const payload = pool.client.calls.find(call =>
+      call.text.includes('INSERT INTO public.credential_payloads'));
+    const fence = pool.client.calls.find(call =>
+      call.text.includes('INSERT INTO public.connector_generation_fences'));
+    expect(connection?.values[8]).toBe(3);
+    expect(connection?.values[9]).toBe(2);
+    expect(payload?.values[12]).toBe(3);
+    expect(payload?.values[13]).toBe(2);
+    expect(fence?.values).toEqual([tenantRef, 'github', 3, 2]);
+    expect(pool.client.calls.filter(call => call.text === 'BEGIN')).toHaveLength(1);
+    expect(pool.client.calls.filter(call => call.text === 'COMMIT')).toHaveLength(1);
+  });
+
+  it('rolls back all callback writes when a custody generation conflicts', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => {
+      if (text.includes('INSERT INTO public.connections')) {
+        return {
+          rows: [{ connection_id: 'connection-1', generation: 3 }],
+          rowCount: 1,
+        };
+      }
+      if (text.includes('INSERT INTO public.credential_payloads')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 0 };
+    }));
+    const store = new PostgresCredentialStore(pool, policy);
+    await expect(store.commitOAuthCallbackCustody({
+      tenantRef,
+      principal,
+      connectionId: 'connection-1',
+      providerInstanceId: 'github',
+      providerAccountId: 'account-1',
+      grantedPermissions: [],
+      status: 'connected',
+      expectedGeneration: 2,
+      encryptedCredential: {
+        connectionId: 'connection-1',
+        tenantRef,
+        envelope: envelope(3),
+        generation: 3,
+      },
+    })).resolves.toEqual({ status: 'conflict' });
+    expect(pool.client.calls.some(call =>
+      call.text.includes('INSERT INTO public.connector_generation_fences'))).toBe(false);
+    expect(pool.client.calls.filter(call => call.text === 'ROLLBACK')).toHaveLength(1);
+    expect(pool.client.calls.filter(call => call.text === 'COMMIT')).toHaveLength(0);
+  });
+
+  it('purges owner custody and stores only non-PII pending evidence', async () => {
+    const pendingInsertValues: unknown[][] = [];
+    const pool = new ScriptedPool(new ScriptedClient((text, values) => {
+      if (text.includes('SELECT principal_kind')) {
+        return {
+          rows: [{
+            principal_kind: 'user',
+            principal_id: principal.entityRef,
+            provider_instance_id: 'github',
+          }],
+          rowCount: 1,
+        };
+      }
+      if (text.includes('DELETE FROM public.connections')) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (text.includes('INSERT INTO public.pending_connection_revocations')) {
+        pendingInsertValues.push([...values]);
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }));
+    const store = new PostgresCredentialStore(pool, policy);
+    await expect(store.purgeOwnedConnectionAfterRevocation({
+      tenantRef,
+      principal,
+      connectionId: 'connection-1',
+      providerInstanceId: 'github',
+      state: {
+        outcome: 'revocation_pending',
+        pendingReason: 'upstream_failed',
+        principalHash: 'a'.repeat(64),
+        auditHmacKeyVersion: 'v7',
+      },
+    })).resolves.toBe('ok');
+    expect(pendingInsertValues).toEqual([[
+      tenantRef,
+      'connection-1',
+      'github',
+      'upstream_failed',
+      'a'.repeat(64),
+      'v7',
+    ]]);
+    expect(pendingInsertValues.flat()).not.toContain(principal.entityRef);
+    expect(pendingInsertValues.flat()).not.toContain('account-1');
+    expect(pool.client.calls.filter(call => call.text === 'BEGIN')).toHaveLength(1);
+    expect(pool.client.calls.filter(call => call.text === 'COMMIT')).toHaveLength(1);
+  });
+
+  it('does no revocation mutation for an owner mismatch', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => ({
+      rows: text.includes('SELECT principal_kind')
+        ? [{
+            principal_kind: 'user',
+            principal_id: 'user:default/mallory',
+            provider_instance_id: 'github',
+          }]
+        : [],
+      rowCount: text.includes('SELECT principal_kind') ? 1 : 0,
+    })));
+    const store = new PostgresCredentialStore(pool, policy);
+    await expect(store.purgeOwnedConnectionAfterRevocation({
+      tenantRef,
+      principal,
+      connectionId: 'connection-1',
+      providerInstanceId: 'github',
+      state: { outcome: 'revoked' },
+    })).resolves.toBe('owner_mismatch');
+    expect(pool.client.calls.some(call =>
+      /DELETE|INSERT INTO public.pending_connection_revocations/u.test(call.text)))
+      .toBe(false);
+  });
 });

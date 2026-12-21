@@ -43,6 +43,17 @@ export interface ConnectionMetadata extends ConnectionBindingMetadata {
   readonly grantedPermissions: readonly string[];
 }
 
+/** Owner-scoped, non-secret metadata used to build connection summaries. */
+export interface OwnedConnectionSummaryMetadata {
+  readonly connectionId: string;
+  readonly providerInstanceId: string;
+  readonly principalKind: 'user' | 'service';
+  readonly status: ConnectionStatus;
+  readonly providerAccountId: string | undefined;
+  readonly grantedPermissions: readonly string[];
+  readonly lastUsedAtUtc: string;
+}
+
 /** Opaque, generation-fenced encrypted credential persistence record. */
 export interface EncryptedCredentialRecord {
   readonly connectionId: string;
@@ -84,15 +95,69 @@ export interface CredentialRefreshLeaseRecord {
   readonly expiresAt: Date;
 }
 
+/** Atomic connection and credential custody commit for an OAuth callback. */
+export interface OAuthCallbackCustodyCommit {
+  readonly tenantRef: TenantRef;
+  readonly principal: PrincipalRef;
+  readonly connectionId: string;
+  readonly providerInstanceId: string;
+  readonly providerAccountId: string;
+  readonly grantedPermissions: readonly string[];
+  readonly status: 'connected';
+  readonly expectedGeneration: number;
+  readonly encryptedCredential: EncryptedCredentialRecord;
+}
+
+/** Verified or pending final state after an upstream grant revocation attempt. */
+export type ConnectionRevocationFinalState =
+  | { readonly outcome: 'revoked' }
+  | {
+      readonly outcome: 'revocation_pending';
+      readonly pendingReason:
+        | 'upstream_failed'
+        | 'upstream_timeout'
+        | 'unsupported';
+      readonly principalHash: string;
+      readonly auditHmacKeyVersion: string;
+    };
+
+/** Inputs for owner-verified, atomic local custody revocation finalization. */
+export interface ConnectionRevocationFinalizationInput {
+  readonly tenantRef: TenantRef;
+  readonly principal: PrincipalRef;
+  readonly connectionId: string;
+  readonly providerInstanceId: string;
+  readonly state: ConnectionRevocationFinalState;
+}
+
 /** Persistence port for broker credential custody and generation fencing. */
 export interface CredentialStore {
   upsertConnection(
     input: UpsertConnectionInput,
   ): Promise<UpsertConnectionResult>;
+  listOwnedConnectionSummaries?(
+    tenantRef: TenantRef,
+    principal: PrincipalRef,
+  ): Promise<readonly OwnedConnectionSummaryMetadata[]>;
   getMetadata(
     tenantRef: TenantRef,
     connectionId: string,
   ): Promise<ConnectionMetadata | undefined>;
+  getConnectionMetadataByIdentity(input: {
+    readonly tenantRef: TenantRef;
+    readonly principal: PrincipalRef;
+    readonly providerInstanceId: string;
+    readonly providerAccountId: string;
+  }): Promise<ConnectionMetadata | undefined>;
+  commitOAuthCallbackCustody(
+    input: OAuthCallbackCustodyCommit,
+  ): Promise<
+    | { readonly status: 'committed'; readonly generation: number }
+    | { readonly status: 'conflict' }
+  >;
+  purgeOwnedConnectionAfterRevocation(
+    input: ConnectionRevocationFinalizationInput,
+  ): Promise<'ok' | 'not_found' | 'owner_mismatch'>;
   listBindingMetadata?(
     tenantRef: TenantRef,
     principal: PrincipalRef,

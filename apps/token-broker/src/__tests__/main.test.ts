@@ -146,6 +146,12 @@ describe('token broker reauthentication verification', () => {
         generation: 1,
         grantedPermissions: grantedScopes,
       }),
+      getConnectionMetadataByIdentity: async () => undefined,
+      commitOAuthCallbackCustody: async () => ({
+        status: 'committed',
+        generation: 2,
+      }),
+      purgeOwnedConnectionAfterRevocation: async () => 'ok',
       listBindingMetadata: async () => [{
         connectionId: 'connection-1',
         tenantRef,
@@ -188,13 +194,19 @@ describe('token broker reauthentication verification', () => {
     });
     const oauthConsentFlowStore: OAuthConsentFlowStore = {
       create: async () => undefined,
+      getByConsentId: async () => undefined,
+      claimByConsentId: async () => 'claimed',
+      completeByConsentId: async () => 'completed',
+      failByConsentId: async () => 'failed',
       get: async () => ({
         tenantId: 'tenant-a',
         principalId: 'user:user:default/alice',
+        consentId: 'consent-1',
         connectorId: 'github',
         connectorRevisionDigest: 'sha256:connector-1',
         requestedScopes: ['repo', 'read:user'],
         stateHash: 'a'.repeat(64),
+        redirectUri: 'https://broker.test/oauth/callback',
         expiresAt: new Date('2030-01-02T00:00:00.000Z').toISOString(),
         providerAccountId: 'account-1',
         status: 'completed',

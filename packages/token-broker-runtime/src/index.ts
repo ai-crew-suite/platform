@@ -40,11 +40,15 @@ export type { BrokerClock } from './contracts/clock.js';
 export type {
   ConnectionBindingMetadata,
   ConnectionMetadata,
+  ConnectionRevocationFinalizationInput,
+  ConnectionRevocationFinalState,
   ConnectionStatus,
   ConnectorGenerationFenceRecord,
   CredentialRefreshLeaseRecord,
   CredentialStore,
   EncryptedCredentialRecord,
+  OAuthCallbackCustodyCommit,
+  OwnedConnectionSummaryMetadata,
   UpsertConnectionInput,
   UpsertConnectionResult,
 } from './contracts/storage.js';

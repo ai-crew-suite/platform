@@ -88,10 +88,12 @@ function flow(): OAuthConsentFlow {
   return {
     tenantId: 'tenant-a',
     principalId: 'user:default/alice',
+    consentId: 'consent-1',
     connectorId: 'github',
     connectorRevisionDigest: 'sha256:revision',
     requestedScopes: ['repo'],
     stateHash,
+    redirectUri: 'https://broker.test/oauth/callback',
     expiresAt: '2030-01-01T00:00:00.000Z',
     status: 'pending',
   };
@@ -131,7 +133,9 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
     expect(insert?.text).toContain('state_hash');
     expect(insert?.text).not.toContain('callback_nonce');
     expect(insert?.values).not.toContain(rawStateCanary);
-    expect(insert?.values[5]).toBe(stateHash);
+    expect(insert?.values[2]).toBe('consent-1');
+    expect(insert?.values[6]).toBe(stateHash);
+    expect(insert?.values[7]).toBe('https://broker.test/oauth/callback');
     const tenantCall = pool.client.calls.findIndex(call =>
       call.text.includes("set_config('app.tenant_id'"));
     const timeoutCall = pool.client.calls.findIndex(call =>
@@ -139,6 +143,49 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
     const insertCall = pool.client.calls.findIndex(call => call === insert);
     expect(tenantCall).toBeLessThan(timeoutCall);
     expect(timeoutCall).toBeLessThan(insertCall);
+  });
+
+  it('looks up only the exact tenant-principal-consent identity', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => ({
+      rows: text.includes('FROM public.oauth_consents')
+        ? [{
+            tenant_id: 'tenant-a',
+            principal_id: 'user:default/alice',
+            consent_id: 'consent-1',
+            connector_id: 'github',
+            connector_revision_digest: 'sha256:revision',
+            requested_scopes: ['repo'],
+            state_hash: stateHash,
+            redirect_uri: 'https://broker.test/oauth/callback',
+            expires_at_utc: '2030-01-01T00:00:00.000Z',
+            provider_account_id: 'account-1',
+            status: 'pending',
+            claim_lease_expires_at_utc: null,
+            completed_at_utc: null,
+            resulting_connection_id: null,
+            failure_code: null,
+          }]
+        : [],
+      rowCount: text.includes('FROM public.oauth_consents') ? 1 : 0,
+    })));
+    const store = new PostgresOAuthConsentFlowStore(pool);
+    await expect(store.getByConsentId(
+      'tenant-a',
+      'user:default/alice',
+      'consent-1',
+    )).resolves.toMatchObject({
+      consentId: 'consent-1',
+      redirectUri: 'https://broker.test/oauth/callback',
+      status: 'pending',
+    });
+    const lookup = pool.client.calls.find(call =>
+      call.text.includes('FROM public.oauth_consents'));
+    expect(lookup?.text).toContain('consent_id = $3');
+    expect(lookup?.values).toEqual([
+      'tenant-a',
+      'user:default/alice',
+      'consent-1',
+    ]);
   });
 
   it('makes tenant-principal-hash lookup cross-tenant invisible', async () => {
@@ -176,6 +223,7 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
         rows: [{
           status: 'exchanging',
           expires_at_utc: '2030-01-01T00:00:00.000Z',
+          claim_lease_expires_at_utc: '2030-01-01T00:00:00.000Z',
         }],
         rowCount: 1,
       };
@@ -189,6 +237,42 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
     };
     await expect(store.claim(claim)).resolves.toBe('claimed');
     await expect(store.claim(claim)).resolves.toBe('in_progress');
+  });
+
+  it('claims consent IDs only from pending and preserves one live winner', async () => {
+    let wins = 0;
+    const pool = new ScriptedPool(new ScriptedClient(text => {
+      if (text.startsWith('UPDATE public.oauth_consents')) {
+        wins += 1;
+        return wins === 1
+          ? {
+              rows: [{ consent_id: 'consent-1', state_hash: stateHash }],
+              rowCount: 1,
+            }
+          : { rows: [], rowCount: 0 };
+      }
+      return {
+        rows: [{
+          status: 'exchanging',
+          expires_at_utc: '2030-01-01T00:00:00.000Z',
+          claim_lease_expires_at_utc: '2030-01-01T00:00:00.000Z',
+        }],
+        rowCount: 1,
+      };
+    }));
+    const store = new PostgresOAuthConsentFlowStore(pool);
+    const claim = {
+      tenantId: 'tenant-a',
+      principalId: 'user:default/alice',
+      consentId: 'consent-1',
+      leaseMs: 1_000,
+    };
+    await expect(store.claimByConsentId(claim)).resolves.toBe('claimed');
+    await expect(store.claimByConsentId(claim)).resolves.toBe('in_progress');
+    const updates = pool.client.calls.filter(call =>
+      call.text.startsWith('UPDATE public.oauth_consents'));
+    expect(updates[0]?.text).toContain("status = 'pending'");
+    expect(updates[0]?.text).not.toContain("OR (\n");
   });
 
   it('marks expired claims failed with a bounded reason', async () => {
@@ -216,6 +300,105 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
     expect(failure).toBeDefined();
   });
 
+  it('terminalizes a stale exchanging lease without reclaiming it', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => {
+      if (text.startsWith('UPDATE public.oauth_consents')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return {
+        rows: [{
+          status: 'exchanging',
+          expires_at_utc: '2030-01-01T00:00:00.000Z',
+          claim_lease_expires_at_utc: '2000-01-01T00:00:00.000Z',
+        }],
+        rowCount: 1,
+      };
+    }));
+    const store = new PostgresOAuthConsentFlowStore(pool);
+    await expect(store.claimByConsentId({
+      tenantId: 'tenant-a',
+      principalId: 'user:default/alice',
+      consentId: 'consent-1',
+      leaseMs: 1_000,
+    })).resolves.toBe('failed');
+    const claimSql = pool.client.calls.filter(call =>
+      call.text.startsWith('UPDATE public.oauth_consents'));
+    expect(claimSql).toHaveLength(2);
+    expect(claimSql[0]?.text).toContain("status = 'pending'");
+    expect(claimSql[1]?.text).toContain('exchange_lease_expired');
+    expect(claimSql[1]?.text).toContain('code_verifier_ciphertext = NULL');
+  });
+
+  it('clears verifier custody when completing by consent ID', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => {
+      if (text.includes('FOR UPDATE')) {
+        return {
+          rows: [{
+            connector_id: flow().connectorId,
+            connector_revision_digest: flow().connectorRevisionDigest,
+            consent_id: flow().consentId,
+            redirect_uri: flow().redirectUri,
+            requested_scopes: flow().requestedScopes,
+            expires_at_utc: flow().expiresAt,
+            provider_account_id: 'account-1',
+          }],
+          rowCount: 1,
+        };
+      }
+      return {
+        rows: text.startsWith('UPDATE public.oauth_consents')
+          ? [{ consent_id: 'consent-1', state_hash: stateHash }]
+          : [],
+        rowCount: text.startsWith('UPDATE public.oauth_consents') ? 1 : 0,
+      };
+    }));
+    const store = new PostgresOAuthConsentFlowStore(pool);
+    await expect(store.completeByConsentId(
+      flow(),
+      'account-1',
+      'connection-1',
+    )).resolves.toBe('completed');
+    const completion = pool.client.calls.slice().reverse().find(call =>
+      call.text.includes("SET status = 'completed'"));
+    expect(completion?.text).toContain('code_verifier_ciphertext = NULL');
+    expect(completion?.text).not.toContain('provider_account_id =');
+    expect(completion?.values).toEqual([
+      'tenant-a',
+      'user:default/alice',
+      'consent-1',
+      'connection-1',
+    ]);
+  });
+
+  it('preserves the redirect pin while terminalizing account mismatch', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => {
+      if (text.includes('FOR UPDATE')) {
+        return {
+          rows: [{
+            connector_id: flow().connectorId,
+            connector_revision_digest: flow().connectorRevisionDigest,
+            consent_id: flow().consentId,
+            redirect_uri: flow().redirectUri,
+            requested_scopes: flow().requestedScopes,
+            expires_at_utc: flow().expiresAt,
+            provider_account_id: 'expected-account',
+          }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    }));
+    const store = new PostgresOAuthConsentFlowStore(pool);
+    await expect(store.completeByConsentId(
+      flow(),
+      'other-account',
+      'connection-1',
+    )).resolves.toBe('account_mismatch');
+    const failure = pool.client.calls.find(call =>
+      call.text.includes("failure_code = 'account_mismatch'"));
+    expect(failure?.text).toContain('code_verifier_ciphertext = NULL');
+  });
+
   it('atomically records final failure and rejects oversized reasons', async () => {
     const pool = new ScriptedPool(new ScriptedClient(text => ({
       rows: text.startsWith('UPDATE public.oauth_consents')
@@ -236,5 +419,8 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
       stateHash,
       failureCode: 'x'.repeat(129),
     })).rejects.toThrow('failureCode');
+    const failure = pool.client.calls.find(call =>
+      call.text.includes("failure_code = $4"));
+    expect(failure?.text).toContain('code_verifier_ciphertext = NULL');
   });
 });

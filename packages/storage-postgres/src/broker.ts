@@ -17,12 +17,15 @@ import type {
   BrokerClock,
   ConnectionBindingMetadata,
   ConnectionMetadata,
+  ConnectionRevocationFinalizationInput,
   ConnectionStatus,
   CredentialEnvelopeValidationPolicy,
   CredentialStore,
   EncryptedCredentialRecord,
   KeyProtectionProvider,
   KeyContext,
+  OAuthCallbackCustodyCommit,
+  OwnedConnectionSummaryMetadata,
    UpsertConnectionInput,
    UpsertConnectionResult,
 } from '@ai-crew-suite/token-broker-runtime';
@@ -41,6 +44,7 @@ import { randomUUID } from 'node:crypto';
 import {
   fromJson,
   inTenantTransaction,
+  toIsoTimestamp,
   toJson,
 } from './database.js';
 import type {
@@ -302,6 +306,49 @@ export class PostgresCredentialStore implements CredentialStore {
     });
   }
 
+  /** Lists owner-scoped metadata without producing a masked display value. */
+  public async listOwnedConnectionSummaries(
+    tenantRef: string,
+    principal: PrincipalRef,
+  ): Promise<readonly OwnedConnectionSummaryMetadata[]> {
+    const principalId = inputPrincipalId(principal);
+    return this.transaction(tenantRef, async client => {
+      const result = await client.query(
+        `SELECT connection_id, provider_instance_id, principal_kind, status,
+                provider_account_id, granted_permissions, updated_at_utc
+         FROM public.connections
+         WHERE tenant_id = $1 AND principal_kind = $2 AND principal_id = $3
+         ORDER BY connection_id`,
+        [tenantRef, principal.kind, principalId],
+      );
+      return result.rows.map(row => {
+        const principalKind = row['principal_kind'];
+        if (principalKind !== 'user' && principalKind !== 'service') {
+          invalid('principal kind');
+        }
+        const providerAccountId = row['provider_account_id'];
+        if (
+          principalKind === 'user' &&
+          typeof providerAccountId !== 'string'
+        ) {
+          invalid('provider account identity');
+        }
+        return {
+          connectionId: text(row, 'connection_id'),
+          providerInstanceId: text(row, 'provider_instance_id'),
+          principalKind,
+          status: status(row['status']),
+          providerAccountId: typeof providerAccountId === 'string'
+            ? providerAccountId
+            : undefined,
+          grantedPermissions:
+            stringArray(row['granted_permissions']),
+          lastUsedAtUtc: isoTimestamp(row['updated_at_utc']),
+        };
+      });
+    });
+  }
+
   /** Acquires a cross-replica refresh lease or reports an active holder. */
   public async acquireRefreshLease(
     tenantRef: string,
@@ -362,6 +409,51 @@ export class PostgresCredentialStore implements CredentialStore {
          FROM public.connections
          WHERE tenant_id = $1 AND connection_id = $2`,
         [tenantRef, connectionId],
+      );
+      const row = result.rows[0];
+      return row === undefined ? undefined : connectionMetadata(row);
+    });
+  }
+
+  /** Reads one exact owner/provider/account identity without mutation. */
+  public async getConnectionMetadataByIdentity(input: {
+    readonly tenantRef: string;
+    readonly principal: PrincipalRef;
+    readonly providerInstanceId: string;
+    readonly providerAccountId: string;
+  }): Promise<ConnectionMetadata | undefined> {
+    const principalId = inputPrincipalId(input.principal);
+    if (
+      input.principal.kind === 'service' &&
+      input.providerAccountId !== principalId
+    ) {
+      return undefined;
+    }
+    return this.transaction(input.tenantRef, async client => {
+      const result = await client.query(
+        `SELECT connection_id, tenant_id, principal_kind, principal_id,
+                provider_instance_id, provider_account_id, status,
+                granted_permissions, generation
+         FROM public.connections
+         WHERE tenant_id = $1
+           AND principal_kind = $2
+           AND principal_id = $3
+           AND provider_instance_id = $4
+           AND (
+             (principal_kind = 'user' AND provider_account_id = $5)
+             OR (
+               principal_kind = 'service'
+               AND provider_account_id IS NULL
+               AND $5 = $3
+             )
+           )`,
+        [
+          input.tenantRef,
+          input.principal.kind,
+          principalId,
+          input.providerInstanceId,
+          input.providerAccountId,
+        ],
       );
       const row = result.rows[0];
       return row === undefined ? undefined : connectionMetadata(row);
@@ -593,6 +685,205 @@ export class PostgresCredentialStore implements CredentialStore {
     }
   }
 
+  /** Atomically commits callback connection, custody payload, and fence CAS. */
+  public async commitOAuthCallbackCustody(
+    input: OAuthCallbackCustodyCommit,
+  ): Promise<
+    | { readonly status: 'committed'; readonly generation: number }
+    | { readonly status: 'conflict' }
+  > {
+    if (
+      !Number.isSafeInteger(input.expectedGeneration) ||
+      input.expectedGeneration < 0
+    ) {
+      throw new TypeError('expectedGeneration must be a non-negative integer');
+    }
+    const generation = input.expectedGeneration + 1;
+    if (
+      input.encryptedCredential.generation !== generation ||
+      input.encryptedCredential.connectionId !== input.connectionId ||
+      input.encryptedCredential.tenantRef !== input.tenantRef
+    ) {
+      throw new TypeError(
+        'Encrypted credential must match the callback custody identity and generation',
+      );
+    }
+    const validated = parseAndValidateCredentialEnvelopeV1(
+      input.encryptedCredential.envelope,
+      this.requireEnvelopePolicy(),
+    );
+    const principalId = inputPrincipalId(input.principal);
+    const storedProviderAccountId = input.principal.kind === 'user'
+      ? input.providerAccountId
+      : null;
+    if (
+      input.principal.kind === 'service' &&
+      input.providerAccountId !== principalId
+    ) {
+      throw new TypeError(
+        'Service providerAccountId must match the service principal ID',
+      );
+    }
+    if (
+      typeof input.providerAccountId !== 'string' ||
+      input.providerAccountId.length === 0 ||
+      input.providerAccountId !== input.providerAccountId.trim()
+    ) {
+      throw new TypeError(
+        'providerAccountId must be a non-empty trimmed string',
+      );
+    }
+
+    try {
+      return await this.transaction(input.tenantRef, async client => {
+        const connection = await client.query(
+          `INSERT INTO public.connections (
+             tenant_id, connection_id, principal_kind, principal_id,
+             provider_instance_id, provider_account_id, status,
+             granted_permissions, generation
+          )
+          SELECT $1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9
+          WHERE $10 = 0 OR EXISTS (
+            SELECT 1
+            FROM public.connections AS expected_connection
+            WHERE expected_connection.tenant_id = $1
+              AND expected_connection.connection_id = $2
+              AND expected_connection.principal_kind = $3
+              AND expected_connection.principal_id = $4
+              AND expected_connection.provider_instance_id = $5
+              AND expected_connection.provider_account_id IS NOT DISTINCT FROM $6
+              AND expected_connection.generation = $10
+          )
+           ON CONFLICT (
+             tenant_id, principal_kind, principal_id,
+             provider_instance_id, provider_account_id
+           ) DO UPDATE
+             SET status = EXCLUDED.status,
+                 granted_permissions = EXCLUDED.granted_permissions,
+                 generation = EXCLUDED.generation,
+                 updated_at_utc = clock_timestamp()
+           WHERE public.connections.connection_id = EXCLUDED.connection_id
+             AND public.connections.generation = $10
+           RETURNING connection_id, generation`,
+          [
+            input.tenantRef,
+            input.connectionId,
+            input.principal.kind,
+            principalId,
+            input.providerInstanceId,
+            storedProviderAccountId,
+            input.status,
+            toJson(input.grantedPermissions),
+            generation,
+            input.expectedGeneration,
+          ],
+        );
+        const connectionRow = connection.rows[0];
+        if (
+          connection.rowCount !== 1 ||
+          connectionRow === undefined ||
+          connectionRow['connection_id'] !== input.connectionId ||
+          number(connectionRow, 'generation') !== generation
+        ) {
+          throw new GenerationConflict();
+        }
+
+        const payload = await client.query(
+          `INSERT INTO public.credential_payloads (
+             tenant_id, connection_id, ciphertext, nonce, auth_tag,
+             wrapped_dek, kek_id, kek_version, kek_provider,
+             kek_wrap_algorithm, payload_algorithm, envelope_version,
+             generation
+          )
+          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13
+          WHERE $14 = 0 OR EXISTS (
+            SELECT 1
+            FROM public.credential_payloads AS expected_payload
+            WHERE expected_payload.tenant_id = $1
+              AND expected_payload.connection_id = $2
+              AND expected_payload.generation = $14
+          )
+           ON CONFLICT (tenant_id, connection_id) DO UPDATE
+             SET ciphertext = EXCLUDED.ciphertext,
+                 nonce = EXCLUDED.nonce,
+                 auth_tag = EXCLUDED.auth_tag,
+                 wrapped_dek = EXCLUDED.wrapped_dek,
+                 kek_id = EXCLUDED.kek_id,
+                 kek_version = EXCLUDED.kek_version,
+                 kek_provider = EXCLUDED.kek_provider,
+                 kek_wrap_algorithm = EXCLUDED.kek_wrap_algorithm,
+                 payload_algorithm = EXCLUDED.payload_algorithm,
+                 envelope_version = EXCLUDED.envelope_version,
+                 generation = EXCLUDED.generation,
+                 updated_at_utc = clock_timestamp()
+             WHERE public.credential_payloads.generation = $14
+           RETURNING generation`,
+          [
+            input.tenantRef,
+            input.connectionId,
+            Buffer.from(validated.payloadCiphertext),
+            Buffer.from(validated.payloadIv),
+            Buffer.from(validated.payloadAuthTag),
+            Buffer.from(validated.wrappedDek),
+            validated.envelope.kekId,
+            validated.envelope.kekVersion,
+            validated.envelope.kekProvider,
+            validated.envelope.kekWrapAlgorithm,
+            validated.envelope.payloadAlgorithm,
+            validated.envelope.envelopeVersion,
+            generation,
+            input.expectedGeneration,
+          ],
+        );
+        const payloadRow = payload.rows[0];
+        if (
+          payload.rowCount !== 1 ||
+          payloadRow === undefined ||
+          number(payloadRow, 'generation') !== generation
+        ) {
+          throw new GenerationConflict();
+        }
+
+        const fence = await client.query(
+          `INSERT INTO public.connector_generation_fences (
+             tenant_id, connector_id, fence_generation
+          )
+          SELECT $1,$2,$3
+          WHERE $4 = 0 OR EXISTS (
+            SELECT 1
+            FROM public.connector_generation_fences AS expected_fence
+            WHERE expected_fence.tenant_id = $1
+              AND expected_fence.connector_id = $2
+              AND expected_fence.fence_generation = $4
+          )
+           ON CONFLICT (tenant_id, connector_id) DO UPDATE
+             SET fence_generation = EXCLUDED.fence_generation,
+                 updated_at_utc = clock_timestamp()
+             WHERE public.connector_generation_fences.fence_generation = $4
+           RETURNING fence_generation`,
+          [
+            input.tenantRef,
+            input.providerInstanceId,
+            generation,
+            input.expectedGeneration,
+          ],
+        );
+        const fenceRow = fence.rows[0];
+        if (
+          fence.rowCount !== 1 ||
+          fenceRow === undefined ||
+          number(fenceRow, 'fence_generation') !== generation
+        ) {
+          throw new GenerationConflict();
+        }
+        return { status: 'committed', generation };
+      });
+    } catch (error) {
+      if (error instanceof GenerationConflict) return { status: 'conflict' };
+      throw error;
+    }
+  }
+
   public async advanceCredentialGenerationFence(
     tenantRef: string,
     connectorId: string,
@@ -664,6 +955,82 @@ export class PostgresCredentialStore implements CredentialStore {
     });
   }
 
+  /** Atomically purges owner-verified custody and records unresolved revocation. */
+  public async purgeOwnedConnectionAfterRevocation(
+    input: ConnectionRevocationFinalizationInput,
+  ): Promise<'ok' | 'not_found' | 'owner_mismatch'> {
+    if (
+      input.state.outcome === 'revocation_pending' &&
+      (
+        !/^[0-9a-f]{64}$/u.test(input.state.principalHash) ||
+        input.state.auditHmacKeyVersion.length === 0 ||
+        input.state.auditHmacKeyVersion.length > 128 ||
+        input.state.auditHmacKeyVersion !==
+          input.state.auditHmacKeyVersion.trim()
+      )
+    ) {
+      throw new TypeError(
+        'Pending revocation attribution must be bounded and canonical',
+      );
+    }
+    return this.transaction(input.tenantRef, async client => {
+      const owned = await client.query(
+        `SELECT principal_kind, principal_id, provider_instance_id
+         FROM public.connections
+         WHERE tenant_id = $1 AND connection_id = $2
+         FOR UPDATE`,
+        [input.tenantRef, input.connectionId],
+      );
+      const row = owned.rows[0];
+      if (row === undefined) return 'not_found';
+      const storedPrincipal = principalFromRow(row);
+      if (
+        !samePrincipal(storedPrincipal, input.principal) ||
+        text(row, 'provider_instance_id') !== input.providerInstanceId
+      ) {
+        return 'owner_mismatch';
+      }
+
+      await client.query(
+        `DELETE FROM public.credential_refresh_lease
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [input.tenantRef, input.connectionId],
+      );
+      await client.query(
+        `DELETE FROM public.credential_payloads
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [input.tenantRef, input.connectionId],
+      );
+      const deleted = await client.query(
+        `DELETE FROM public.connections
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [input.tenantRef, input.connectionId],
+      );
+      if (deleted.rowCount !== 1) {
+        throw new Error('Cannot purge an owner-verified connection');
+      }
+
+      if (input.state.outcome === 'revocation_pending') {
+        await client.query(
+          `INSERT INTO public.pending_connection_revocations (
+             tenant_id, connection_id, provider_instance_id, pending_reason,
+             status, principal_hash, audit_hmac_key_version
+           ) VALUES ($1,$2,$3,$4,'pending',$5,$6)
+           ON CONFLICT (tenant_id, connection_id) DO NOTHING`,
+          [
+            input.tenantRef,
+            input.connectionId,
+            input.providerInstanceId,
+            input.state.pendingReason,
+            input.state.principalHash,
+            input.state.auditHmacKeyVersion,
+          ],
+        );
+      }
+      return 'ok';
+    });
+  }
+
   private requireEnvelopePolicy(): CredentialEnvelopeValidationPolicy {
     if (this.envelopePolicy === undefined) {
       invalid('missing validation policy');
@@ -682,4 +1049,39 @@ export class PostgresCredentialStore implements CredentialStore {
       this.transactionOptions,
     );
   }
+}
+
+function inputPrincipalId(principal: PrincipalRef): string {
+  return principal.kind === 'user'
+    ? principal.entityRef
+    : principal.servicePrincipalId;
+}
+
+function samePrincipal(left: PrincipalRef, right: PrincipalRef): boolean {
+  if (left.kind !== right.kind) return false;
+  if (left.kind === 'user' && right.kind === 'user') {
+    return left.entityRef === right.entityRef;
+  }
+  if (left.kind === 'service' && right.kind === 'service') {
+    return left.servicePrincipalId === right.servicePrincipalId;
+  }
+  return false;
+}
+
+function isoTimestamp(value: unknown): string {
+  if (typeof value !== 'string' && !(value instanceof Date)) {
+    invalid('timestamp');
+  }
+  return toIsoTimestamp(value);
+}
+
+function stringArray(value: unknown): readonly string[] {
+  const parsed = fromJson<unknown>(value);
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every(item => typeof item === 'string')
+  ) {
+    invalid('granted permissions');
+  }
+  return parsed;
 }

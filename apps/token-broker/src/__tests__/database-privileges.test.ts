@@ -44,7 +44,7 @@ class VerifierPool implements PgPool {
 }
 
 describe('token broker database privilege verifier', () => {
-  it('checks P6 positive grants, forbidden roles, and forced RLS', async () => {
+  it('checks P7 grants, forbidden roles, and forced RLS', async () => {
     const pool = new VerifierPool(true);
     await expect(verifyTokenBrokerDatabasePrivileges(pool)).resolves.toBeUndefined();
     expect(pool.statement).toContain("current_user = 'token_broker'");
@@ -52,6 +52,13 @@ describe('token broker database privilege verifier', () => {
     expect(pool.statement).toContain('platform_backend');
     expect(pool.statement).toContain('execution_worker');
     expect(pool.statement).toContain("'public.connections', 'DELETE'");
+    expect(pool.statement).not.toContain(
+      "NOT has_table_privilege(\n          current_user, 'public.connections', 'DELETE'",
+    );
+    expect(pool.statement).toContain('pending_connection_revocations');
+    expect(pool.statement).toContain('claim_lease_expires_at_utc');
+    expect(pool.statement).toContain('code_verifier_ciphertext');
+    expect(pool.statement).toContain('has_column_privilege');
   });
 
   it('rejects false privilege projections', async () => {

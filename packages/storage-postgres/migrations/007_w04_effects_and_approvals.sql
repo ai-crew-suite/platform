@@ -64,10 +64,22 @@ CREATE TABLE IF NOT EXISTS public.oauth_consents (
     btrim(tenant_id) <> '' AND tenant_id = btrim(tenant_id)
   ),
   principal_id TEXT NOT NULL,
+  consent_id TEXT NOT NULL CHECK (
+    btrim(consent_id) <> '' AND consent_id = btrim(consent_id)
+    AND octet_length(consent_id) <= 256
+  ),
   connector_id TEXT NOT NULL,
   connector_revision_digest TEXT NOT NULL,
   requested_scopes JSONB NOT NULL,
   state_hash CHAR(64) NOT NULL CHECK (state_hash ~ '^[0-9a-f]{64}$'),
+  redirect_uri TEXT NOT NULL CHECK (
+    btrim(redirect_uri) <> '' AND redirect_uri = btrim(redirect_uri)
+    AND octet_length(redirect_uri) <= 2048
+  ),
+  code_verifier_ciphertext BYTEA CHECK (
+    code_verifier_ciphertext IS NULL OR
+    octet_length(code_verifier_ciphertext) BETWEEN 1 AND 8192
+  ),
   expires_at_utc TIMESTAMPTZ NOT NULL,
   claim_lease_expires_at_utc TIMESTAMPTZ,
   completed_at_utc TIMESTAMPTZ,
@@ -86,6 +98,9 @@ CREATE TABLE IF NOT EXISTS public.oauth_consents (
 
 ALTER TABLE public.oauth_consents
   ADD COLUMN IF NOT EXISTS state_hash CHAR(64),
+  ADD COLUMN IF NOT EXISTS consent_id TEXT,
+  ADD COLUMN IF NOT EXISTS redirect_uri TEXT,
+  ADD COLUMN IF NOT EXISTS code_verifier_ciphertext BYTEA,
   ADD COLUMN IF NOT EXISTS claim_lease_expires_at_utc TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS completed_at_utc TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS resulting_connection_id TEXT,
@@ -125,6 +140,21 @@ BEGIN
        OR expires_at_utc IS NULL
   ) THEN
     RAISE EXCEPTION 'oauth_consents contains invalid legacy state metadata';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+    FROM public.oauth_consents
+    WHERE consent_id IS NULL
+       OR consent_id = ''
+       OR consent_id <> btrim(consent_id)
+       OR octet_length(consent_id) > 256
+       OR redirect_uri IS NULL
+       OR redirect_uri = ''
+       OR redirect_uri <> btrim(redirect_uri)
+       OR octet_length(redirect_uri) > 2048
+  ) THEN
+    RAISE EXCEPTION
+      'oauth_consents requires operator-verified P7 consent identity and redirect metadata';
   END IF;
   IF EXISTS (
     SELECT 1
@@ -173,6 +203,8 @@ ALTER TABLE public.oauth_consents
   DROP COLUMN IF EXISTS expires_at,
   DROP COLUMN IF EXISTS flow_json,
   ALTER COLUMN state_hash SET NOT NULL,
+  ALTER COLUMN consent_id SET NOT NULL,
+  ALTER COLUMN redirect_uri SET NOT NULL,
   ALTER COLUMN expires_at_utc SET NOT NULL;
 
 DO $$
@@ -220,6 +252,36 @@ BEGIN
         (btrim(failure_code) <> '' AND octet_length(failure_code) <= 128)
       );
   END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'public.oauth_consents'::regclass
+      AND conname = 'oauth_consents_p7_identity_check'
+  ) THEN
+    ALTER TABLE public.oauth_consents
+      ADD CONSTRAINT oauth_consents_p7_identity_check
+      CHECK (
+        consent_id = btrim(consent_id)
+        AND consent_id <> ''
+        AND octet_length(consent_id) <= 256
+        AND redirect_uri = btrim(redirect_uri)
+        AND redirect_uri <> ''
+        AND octet_length(redirect_uri) <= 2048
+      );
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'public.oauth_consents'::regclass
+      AND conname = 'oauth_consents_verifier_ciphertext_check'
+  ) THEN
+    ALTER TABLE public.oauth_consents
+      ADD CONSTRAINT oauth_consents_verifier_ciphertext_check
+      CHECK (
+        code_verifier_ciphertext IS NULL OR
+        octet_length(code_verifier_ciphertext) BETWEEN 1 AND 8192
+      );
+  END IF;
 END
 $$;
 
@@ -227,6 +289,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS oauth_consents_tenant_state_hash_uidx
   ON public.oauth_consents (tenant_id, state_hash);
 CREATE INDEX IF NOT EXISTS oauth_consents_tenant_principal_state_idx
   ON public.oauth_consents (tenant_id, principal_id, state_hash);
+CREATE UNIQUE INDEX IF NOT EXISTS oauth_consents_tenant_principal_consent_uidx
+  ON public.oauth_consents (tenant_id, principal_id, consent_id);
 CREATE INDEX IF NOT EXISTS capability_effect_ledger_tenant_run_idx
   ON public.capability_effect_ledger (tenant_id, logical_run_id, operation_key);
 CREATE INDEX IF NOT EXISTS approval_requests_tenant_run_idx

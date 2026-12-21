@@ -641,10 +641,12 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
     await store.create({
       tenantId: tenantA,
       principalId: 'user:oauth',
+      consentId: 'consent-oauth-1',
       connectorId: 'github',
       connectorRevisionDigest: 'sha256:revision',
       requestedScopes: ['repo'],
       stateHash: hash,
+      redirectUri: 'https://broker.test/oauth/callback',
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
       status: 'pending',
     });

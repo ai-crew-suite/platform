@@ -16,6 +16,7 @@
 import type {
   AuditLogSink,
   CredentialIntent,
+  PrincipalRef,
   RunRecord,
   RunStore,
   SecretFreeAuditLogEntry,
@@ -53,9 +54,11 @@ import type {
 } from '../contracts/provider.js';
 import type {
   ConnectionMetadata,
+  ConnectionRevocationFinalizationInput,
   ConnectionStatus,
   CredentialStore,
   EncryptedCredentialRecord,
+  OAuthCallbackCustodyCommit,
   UpsertConnectionInput,
   UpsertConnectionResult,
 } from '../contracts/storage.js';
@@ -245,6 +248,85 @@ export class TestCredentialStore implements CredentialStore {
       this.metadata.connectionId === connectionId
       ? this.metadata
       : undefined;
+  }
+
+  public async getConnectionMetadataByIdentity(input: {
+    readonly tenantRef: TenantRef;
+    readonly principal: PrincipalRef;
+    readonly providerInstanceId: string;
+    readonly providerAccountId: string;
+  }): Promise<ConnectionMetadata | undefined> {
+    const metadata = this.metadata;
+    if (
+      metadata === undefined ||
+      metadata.tenantRef !== input.tenantRef ||
+      metadata.providerInstanceId !== input.providerInstanceId ||
+      metadata.providerAccountId !== input.providerAccountId ||
+      metadata.principal.kind !== input.principal.kind
+    ) {
+      return undefined;
+    }
+    const samePrincipal = metadata.principal.kind === 'user' &&
+      input.principal.kind === 'user'
+      ? metadata.principal.entityRef === input.principal.entityRef
+      : metadata.principal.kind === 'service' &&
+          input.principal.kind === 'service'
+        ? metadata.principal.servicePrincipalId ===
+          input.principal.servicePrincipalId
+        : false;
+    return samePrincipal ? metadata : undefined;
+  }
+
+  public async commitOAuthCallbackCustody(
+    input: OAuthCallbackCustodyCommit,
+  ): Promise<
+    | { readonly status: 'committed'; readonly generation: number }
+    | { readonly status: 'conflict' }
+  > {
+    if (
+      this.metadata !== undefined &&
+      this.metadata.generation !== input.expectedGeneration
+    ) {
+      return { status: 'conflict' };
+    }
+    const generation = input.expectedGeneration + 1;
+    this.metadata = {
+      connectionId: input.connectionId,
+      tenantRef: input.tenantRef,
+      principal: input.principal,
+      providerInstanceId: input.providerInstanceId,
+      providerAccountId: input.providerAccountId,
+      status: input.status,
+      generation,
+      grantedPermissions: input.grantedPermissions,
+    };
+    this.secret = input.encryptedCredential;
+    return { status: 'committed', generation };
+  }
+
+  public async purgeOwnedConnectionAfterRevocation(
+    input: ConnectionRevocationFinalizationInput,
+  ): Promise<'ok' | 'not_found' | 'owner_mismatch'> {
+    const metadata = this.metadata;
+    if (metadata === undefined) return 'not_found';
+    if (
+      metadata.tenantRef !== input.tenantRef ||
+      metadata.connectionId !== input.connectionId
+    ) {
+      return 'not_found';
+    }
+    const samePrincipal = metadata.principal.kind === 'user' &&
+      input.principal.kind === 'user'
+      ? metadata.principal.entityRef === input.principal.entityRef
+      : metadata.principal.kind === 'service' &&
+          input.principal.kind === 'service'
+        ? metadata.principal.servicePrincipalId ===
+          input.principal.servicePrincipalId
+        : false;
+    if (!samePrincipal) return 'owner_mismatch';
+    this.metadata = undefined;
+    this.secret = undefined;
+    return 'ok';
   }
 
   public async readSecret(
