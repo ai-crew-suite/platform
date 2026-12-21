@@ -1,0 +1,130 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import type {
+  CredentialIntent,
+  CredentialLease,
+} from '@ai-crew-suite/workflow-core';
+import { createTenantRef } from '@ai-crew-suite/workflow-core';
+// @ts-expect-error The removed P0 exchange seam is not runtime-owned.
+import type { CredentialExchangeAdapter } from '../index.js';
+import type {
+  BrokerOAuth2ProviderInstanceConfig,
+  BrokerRuntimeOptions,
+  CredentialEncryptionInput,
+  KeyContext,
+  PublicOAuth2ProviderInstanceProjection,
+} from '../index.js';
+
+const completeContext: KeyContext = {
+  tenantId: 'tenant-a',
+  connectionId: 'connection-1',
+  principalKind: 'user',
+  principalId: 'user:alice',
+  providerInstanceId: 'provider-1',
+  purpose: 'provider-credential',
+  generation: 1,
+};
+void completeContext;
+
+// @ts-expect-error All seven canonical context fields are required.
+const incompleteContext: KeyContext = {
+  tenantId: 'tenant-a',
+  purpose: 'provider-credential',
+};
+void incompleteContext;
+
+const aliasContext: KeyContext = {
+  tenantId: 'tenant-a',
+  connectionId: 'connection-1',
+  principalKind: 'user',
+  principalId: 'user:alice',
+  providerInstanceId: 'provider-1',
+  purpose: 'provider-credential',
+  generation: 1,
+  // @ts-expect-error The legacy tenant alias is rejected.
+  tenantRef: 'tenant-a',
+};
+void aliasContext;
+
+declare const publicConfig: PublicOAuth2ProviderInstanceProjection;
+declare const brokerConfig: BrokerOAuth2ProviderInstanceConfig;
+
+const exactPublic: PublicOAuth2ProviderInstanceProjection = {
+  ...publicConfig,
+  // @ts-expect-error Public authorization metadata rejects token endpoints.
+  tokenUrl: brokerConfig.tokenUrl,
+};
+void exactPublic;
+
+// @ts-expect-error A broker declaration is distinct from public metadata.
+const publicFromBroker: PublicOAuth2ProviderInstanceProjection = brokerConfig;
+void publicFromBroker;
+
+// @ts-expect-error Public metadata does not satisfy broker-only requirements.
+const brokerFromPublic: BrokerOAuth2ProviderInstanceConfig = publicConfig;
+void brokerFromPublic;
+
+declare function createRuntime(options: BrokerRuntimeOptions): void;
+// @ts-expect-error Runtime composition requires every injected port.
+createRuntime({});
+
+export type RemovedExchangeAdapter = CredentialExchangeAdapter;
+
+const encryptionWithOverride: CredentialEncryptionInput = {
+  payload: {
+    accessToken: 'token',
+    tokenType: 'Bearer',
+    providerAccountId: 'account-1',
+    issuedAt: new Date(),
+    expiresAt: new Date(),
+    grantedScopes: ['read'],
+  },
+  tenantRef: createTenantRef('tenant-a'),
+  connectionId: 'connection-1',
+  principal: { kind: 'user', entityRef: 'user:alice' },
+  providerInstanceId: 'provider-1',
+  generation: 1,
+  // @ts-expect-error Production encryption rejects caller-selected DEK material.
+  plaintextDek: new Uint8Array(32),
+};
+void encryptionWithOverride;
+
+const tenantRef = createTenantRef('tenant-a');
+const generationFromCaller: CredentialIntent = {
+  runId: 'run-1',
+  operationKey: 'operation-1',
+  attempt: 1,
+  tenantRef,
+  principal: { kind: 'user', entityRef: 'user:alice' },
+  capabilityId: 'test.read',
+  standing: 'user',
+  destination: {
+    providerInstanceId: 'provider-1',
+    origin: 'https://api.test',
+  },
+  requiredPermissions: ['read'],
+  // @ts-expect-error Workflow callers cannot select a persisted generation.
+  generation: 8,
+};
+void generationFromCaller;
+
+declare const rawGrant: {
+  readonly accessToken: string;
+  readonly tokenType: string;
+};
+// @ts-expect-error Raw provider material is not a public credential lease.
+const rawLease: CredentialLease = rawGrant;
+void rawLease;

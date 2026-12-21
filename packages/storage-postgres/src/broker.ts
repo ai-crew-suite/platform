@@ -20,6 +20,9 @@ import type {
   CredentialStore,
   EncryptedCredentialRecord,
   KeyProtectionProvider,
+  KeyContext,
+} from '@ai-crew-suite/token-broker-runtime';
+import type {
   PrincipalRef,
 } from '@ai-crew-suite/workflow-core';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
@@ -215,9 +218,16 @@ export class PostgresCredentialStore implements CredentialStore {
   ): Promise<'ok' | 'not_found'> {
     return inTenantTransaction(this.pool, tenantRef, async client => {
       const result = await client.query(
-        `SELECT ciphertext, nonce, auth_tag, wrapped_dek, kek_id, kek_version, generation
-         FROM public.credential_payloads
-         WHERE tenant_id = $1 AND connection_id = $2 FOR UPDATE`,
+        `SELECT payload.ciphertext, payload.nonce, payload.auth_tag,
+                payload.wrapped_dek, payload.kek_id, payload.kek_version,
+                payload.generation, connection.principal_kind,
+                connection.principal_id, connection.provider_instance_id
+         FROM public.credential_payloads AS payload
+         JOIN public.connections AS connection
+           ON connection.tenant_id = payload.tenant_id
+          AND connection.connection_id = payload.connection_id
+         WHERE payload.tenant_id = $1 AND payload.connection_id = $2
+         FOR UPDATE`,
         [tenantRef, connectionId],
       );
       const row = result.rows[0];
@@ -227,15 +237,24 @@ export class PostgresCredentialStore implements CredentialStore {
         kekId: String(row['kek_id']),
         kekVersion: String(row['kek_version']),
       };
+      const principalKind = row['principal_kind'] === 'service'
+        ? 'service'
+        : 'user';
+      const context: KeyContext = {
+        tenantId: String(tenantRef),
+        connectionId,
+        principalKind,
+        principalId: String(row['principal_id']),
+        providerInstanceId: String(row['provider_instance_id']),
+        purpose: 'provider-credential',
+        generation: Number(row['generation']),
+      };
       const rewrapped = await keyProvider.rewrap(
         {
           keyId: wrapped.kekId,
           ciphertext: wrapped.wrappedDek,
         },
-        {
-          tenantRef: createTenantRef(tenantRef),
-          purpose: 'provider-credential',
-        },
+        context,
       );
       const updated = await client.query(
         `UPDATE public.credential_payloads

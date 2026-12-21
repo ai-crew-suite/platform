@@ -15,6 +15,24 @@
  */
 import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
+import type {
+  OAuthConsentFlowStore,
+} from '@ai-crew-suite/storage-postgres';
+import {
+  InMemoryBrokerCredentialProviderRegistry,
+  ProviderInstanceRegistry,
+  createBrokerRuntime,
+  type ConnectionStatus,
+  type CredentialStore,
+  type KeyProtectionProvider,
+} from '@ai-crew-suite/token-broker-runtime';
+import {
+  createTenantRef,
+  type AuditLogSink,
+  type PrincipalRef,
+  type RunRecord,
+  type RunStore,
+} from '@ai-crew-suite/workflow-core';
 import { createTokenBrokerApp, validateTokenBrokerRuntimeConfig } from '../main.js';
 
 describe('token broker runtime configuration', () => {
@@ -44,68 +62,133 @@ describe('token broker runtime configuration', () => {
 describe('token broker reauthentication verification', () => {
   it('checks run binding, account, completed consent pins, and granted scopes', async () => {
     let providerAccountId = 'account-1';
-    let connectionStatus = 'connected';
+    let connectionStatus: ConnectionStatus = 'connected';
     let grantedScopes = ['repo', 'read:user'];
+    const tenantRef = createTenantRef('tenant-a');
+    const principal: PrincipalRef = {
+      kind: 'user',
+      entityRef: 'user:default/alice',
+    };
+    const record: RunRecord = {
+      applicationOwned: {
+        runId: 'run-1',
+        tenantRef,
+        principalRef: 'user:user:default/alice',
+        admissionIdempotencyKey: 'idem-1',
+        requestPayloadDigest: 'digest-1',
+        runIdentity: {
+          identityVersion: 1,
+          tenantRef,
+          initiator: principal,
+          connectionBindings: [{
+            connectionId: 'connection-1',
+            providerInstanceId: 'github',
+            standing: 'user',
+          }],
+        },
+        approvalState: {},
+        policySnapshot: {},
+        pinnedManifestRef: 'manifest-1',
+      },
+      temporalProjection: { status: 'running', lastEventSeq: 0 },
+    };
+    const runStore: RunStore = {
+      getRun: async (candidateTenant, candidateRun) =>
+        candidateTenant === tenantRef && candidateRun === record.applicationOwned.runId
+          ? record
+          : undefined,
+      findAdmission: async () => undefined,
+      insertAdmission: async () => ({
+        outcome: 'created',
+        runId: record.applicationOwned.runId,
+      }),
+      transitionDispatch: async () => true,
+      reconcileProjection: async update => ({
+        outcome: 'updated',
+        status: update.status,
+      }),
+      checkpoint: async (_candidateTenant, _candidateRun, name) => ({
+        tenantRef,
+        runId: record.applicationOwned.runId,
+        seq: 1,
+        name,
+        recordedAt: '2026-01-01T00:00:00.000Z',
+        schemaVersion: 1,
+      }),
+    };
+    const credentialStore: CredentialStore = {
+      getMetadata: async () => ({
+        connectionId: 'connection-1',
+        tenantRef,
+        principal,
+        providerInstanceId: 'github',
+        providerAccountId,
+        status: connectionStatus,
+        generation: 1,
+        grantedPermissions: grantedScopes,
+      }),
+      listBindingMetadata: async () => [{
+        connectionId: 'connection-1',
+        tenantRef,
+        principal,
+        providerInstanceId: 'github',
+        status: connectionStatus,
+      }],
+      readSecret: async () => undefined,
+      compareAndSwapSecret: async () => 'ok',
+      setStatus: async () => undefined,
+      purge: async () => undefined,
+    };
+    const auditLogSink: AuditLogSink = {
+      append: async entry => ({ durableRecordedAt: entry.occurredAt }),
+    };
+    const keyProtectionProvider: KeyProtectionProvider = {
+      providerId: 'test-key-provider',
+      generateDataKey: async () => {
+        throw new Error('unused');
+      },
+      unwrapDataKey: async () => {
+        throw new Error('unused');
+      },
+      rewrap: async () => {
+        throw new Error('unused');
+      },
+    };
+    const runtime = createBrokerRuntime({
+      runStore,
+      credentialStore,
+      keyProtectionProvider,
+      providers: new InMemoryBrokerCredentialProviderRegistry([]),
+      providerInstances: new ProviderInstanceRegistry([]),
+      custodyMode: 'kms-envelope-custody',
+      auditLogSink,
+      clock: { now: () => new Date('2026-01-01T00:00:00.000Z') },
+    });
+    const oauthConsentFlowStore: OAuthConsentFlowStore = {
+      create: async () => undefined,
+      get: async () => ({
+        tenantId: 'tenant-a',
+        principalId: 'user:user:default/alice',
+        connectorId: 'github',
+        connectorRevisionDigest: 'sha256:connector-1',
+        requestedScopes: ['repo', 'read:user'],
+        callbackNonce: 'consent-1',
+        expiresAt: new Date('2030-01-02T00:00:00.000Z').toISOString(),
+        providerAccountId: 'account-1',
+        status: 'completed',
+      }),
+      complete: async () => 'completed',
+    };
     const app = createTokenBrokerApp({
       config: {
         port: 8080,
         internalServiceToken: 'worker-token',
         breakGlassToken: 'admin-token',
       },
-      runStore: {
-        getRun: async () => ({
-          applicationOwned: {
-            runId: 'run-1',
-            tenantRef: 'tenant-a',
-            principalRef: 'user:user:default/alice',
-            runIdentity: {
-              identityVersion: 1,
-              tenantRef: 'tenant-a',
-              initiator: { kind: 'user', entityRef: 'user:default/alice' },
-              connectionBindings: [{
-                connectionId: 'connection-1',
-                providerInstanceId: 'github',
-                standing: 'user',
-              }],
-            },
-          },
-        }),
-      } as never,
-      credentialStore: {
-        getMetadata: async () => ({
-          connectionId: 'connection-1',
-          tenantRef: 'tenant-a',
-          principal: { kind: 'user', entityRef: 'user:default/alice' },
-          providerInstanceId: 'github',
-          providerAccountId,
-          status: connectionStatus,
-          generation: 1,
-          grantedPermissions: grantedScopes,
-        }),
-        listBindingMetadata: async () => [{
-          connectionId: 'connection-1',
-          tenantRef: 'tenant-a',
-          principal: { kind: 'user' as const, entityRef: 'user:default/alice' },
-          providerInstanceId: 'github',
-          status: connectionStatus as 'connected' | 'revoked',
-        }],
-      } as never,
-      oauthConsentFlowStore: {
-        get: async () => ({
-          tenantId: 'tenant-a',
-          principalId: 'user:user:default/alice',
-          connectorId: 'github',
-          connectorRevisionDigest: 'sha256:connector-1',
-          requestedScopes: ['repo', 'read:user'],
-          callbackNonce: 'consent-1',
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
-          providerAccountId: 'account-1',
-          status: 'completed',
-        }),
-      } as never,
-      exchangeAdapter: {} as never,
-      auditLogSink: {} as never,
-      engine: {} as never,
+      runStore,
+      credentialStore,
+      oauthConsentFlowStore,
+      runtime,
     });
     const server = createServer(app);
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -113,7 +196,7 @@ describe('token broker reauthentication verification', () => {
     if (!address || typeof address === 'string') throw new Error('Expected TCP address');
     const endpoint = `http://127.0.0.1:${address.port}/internal/v1/connections/verify-reauth`;
     const lookupEndpoint = `http://127.0.0.1:${address.port}/internal/v1/connections/lookup`;
-    const principal = { kind: 'user', entityRef: 'user:default/alice' };
+    const exchangeEndpoint = `http://127.0.0.1:${address.port}/internal/v1/tokens/exchange`;
     const lookup = await fetch(lookupEndpoint, {
       method: 'POST',
       headers: {
@@ -169,6 +252,46 @@ describe('token broker reauthentication verification', () => {
       const revoked = await request();
       expect(revoked.status).toBe(403);
       expect(await revoked.json()).toEqual({ outcome: 'access_revoked' });
+
+      const exchange = async (runId: string, tenantId = 'tenant-a') =>
+        fetch(exchangeEndpoint, {
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer worker-token',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            runId,
+            operationKey: 'operation-1',
+            attempt: 1,
+            tenantRef: tenantId,
+            principal,
+            capabilityId: 'test.read',
+            standing: 'user',
+            connectionId: 'connection-1',
+            destination: {
+              providerInstanceId: 'missing-provider',
+              origin: 'https://api.test',
+            },
+            requiredPermissions: ['repo'],
+          }),
+        });
+      const deniedMissing = await exchange('run-1');
+      const deniedOtherRun = await exchange('run-other');
+      const deniedOtherTenant = await exchange('run-1', 'tenant-other');
+      const results = [
+        deniedMissing,
+        deniedOtherRun,
+        deniedOtherTenant,
+      ];
+      expect(results.map(result => result.status)).toEqual([403, 403, 403]);
+      const bodies = await Promise.all(results.map(result => result.json()));
+      expect(bodies[0]).toEqual({
+        status: 'denied',
+        reason: 'connection_unavailable',
+      });
+      expect(new Set(bodies.map(body => JSON.stringify(body))).size).toBe(1);
+      expect(JSON.stringify(bodies)).not.toContain('providerInstanceId');
     } finally {
       await new Promise<void>((resolve, reject) => server.close(error =>
         error ? reject(error) : resolve(),

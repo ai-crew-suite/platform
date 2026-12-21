@@ -7,7 +7,9 @@
   },
   "references": [
     { "path": "../workflow-core" },
-    { "path": "../token-broker-client" }
+    { "path": "../token-broker-client" },
+    { "path": "../token-broker-runtime" },
+    { "path": "../token-broker-providers" }
   ],
   "include": ["src/**/*.ts"]
 }

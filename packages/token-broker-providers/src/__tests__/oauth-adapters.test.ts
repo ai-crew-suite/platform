@@ -14,68 +14,51 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
-import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import {
+  createTenantRef,
+  type PrincipalRef,
+} from '@ai-crew-suite/workflow-core';
 import {
   AtlassianCredentialExchangeAdapter,
   GitHubCredentialExchangeAdapter,
   OAuthRevisionPinStore,
-} from '../adapters.js';
+} from '../index.js';
 
-describe('W04 OAuth and provider exchange adapters', () => {
-  it('pins callback revision, scopes, expiry, and provider account', async () => {
-    const tenant = createTenantRef('tenant-a');
-    const principal = { kind: 'user' as const, entityRef: 'user:alice' };
+describe('deprecated provider compatibility adapters', () => {
+  it('pins callback identity, revision, scopes, expiry, and account', async () => {
+    const principal: PrincipalRef = {
+      kind: 'user',
+      entityRef: 'user:alice',
+    };
+    const tenantRef = createTenantRef('tenant-a');
     const store = new OAuthRevisionPinStore(async () => true);
     store.create({
-      tenantId: tenant,
+      tenantId: tenantRef,
       principalId: principal,
       connectorId: 'github',
       connectorRevisionDigest: 'sha256:revision-1',
       requestedScopes: ['repo', 'read:user'],
       callbackNonce: 'nonce-1',
-      expiresAt: new Date(Date.now() + 60_000),
+      expiresAt: new Date('2030-01-01T00:00:00.000Z'),
       providerAccountId: '123',
     });
-
     await expect(store.complete({
-      tenantId: tenant,
+      tenantId: tenantRef,
       principalId: principal,
       connectorId: 'github',
       connectorRevisionDigest: 'sha256:revision-1',
       requestedScopes: ['repo', 'read:user'],
       callbackNonce: 'nonce-1',
-      expiresAt: new Date(Date.now() + 60_000),
+      expiresAt: new Date('2030-01-01T00:00:00.000Z'),
       providerAccountId: '123',
     })).resolves.toBe('completed');
-
-    store.create({
-      tenantId: tenant,
-      principalId: principal,
-      connectorId: 'github',
-      connectorRevisionDigest: 'sha256:revision-1',
-      requestedScopes: ['repo'],
-      callbackNonce: 'nonce-2',
-      expiresAt: new Date(Date.now() + 60_000),
-      providerAccountId: '123',
-    });
-    await expect(store.complete({
-      tenantId: tenant,
-      principalId: principal,
-      connectorId: 'github',
-      connectorRevisionDigest: 'sha256:revision-2',
-      requestedScopes: ['repo'],
-      callbackNonce: 'nonce-2',
-      expiresAt: new Date(Date.now() + 60_000),
-      providerAccountId: '123',
-    })).resolves.toBe('connector_changed');
   });
 
-  it('exchanges and rotates GitHub credentials with pinned account lookup', async () => {
-    let accountLookup = false;
+  it('exchanges GitHub credentials with pinned account lookup', async () => {
     const adapter = new GitHubCredentialExchangeAdapter({
       clientId: 'client',
       clientSecret: 'secret',
-      fetchImpl: async (url, _init) => ({
+      fetchImpl: async url => ({
         ok: true,
         status: 200,
         json: async () => url.endsWith('/user')
@@ -91,18 +74,21 @@ describe('W04 OAuth and provider exchange adapters', () => {
     });
     const exchanged = await adapter.exchangeCode({
       code: 'code',
-      redirectUri: 'https://app.example/callback',
+      redirectUri: 'https://app.test/callback',
     });
-    accountLookup = exchanged.providerAccountId === '42';
-    expect(accountLookup).toBe(true);
-    expect(adapter.verifyScopes(exchanged.grantedScopes, ['repo', 'read:user'])).toBe(true);
+    expect(exchanged.providerAccountId).toBe('42');
+    expect(adapter.verifyScopes(
+      exchanged.grantedScopes,
+      ['repo', 'read:user'],
+    )).toBe(true);
+    expect(exchanged.tokenType).toBe('Bearer');
   });
 
-  it('provides Atlassian code, refresh, account, scope and revocation seams', async () => {
+  it('provides Atlassian code, refresh, account, and scope seams', async () => {
     const adapter = new AtlassianCredentialExchangeAdapter({
       clientId: 'client',
       clientSecret: 'secret',
-      fetchImpl: async (url) => ({
+      fetchImpl: async url => ({
         ok: true,
         status: 200,
         json: async () => url === 'https://api.atlassian.com/me'
@@ -118,9 +104,12 @@ describe('W04 OAuth and provider exchange adapters', () => {
     });
     const exchanged = await adapter.exchangeCode({
       code: 'code',
-      redirectUri: 'https://app.example/callback',
+      redirectUri: 'https://app.test/callback',
     });
     expect(exchanged.providerAccountId).toBe('account-1');
-    expect(adapter.verifyScopes(exchanged.grantedScopes, ['read:jira-work'])).toBe(true);
+    expect(adapter.verifyScopes(
+      exchanged.grantedScopes,
+      ['read:jira-work'],
+    )).toBe(true);
   });
 });

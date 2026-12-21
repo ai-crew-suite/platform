@@ -14,7 +14,19 @@
  * limitations under the License.
  */
 import pg from 'pg';
-import { PostgresRunStore } from '@ai-crew-suite/storage-postgres';
+import {
+  PostgresAuditLogSink,
+  PostgresRunStore,
+} from '@ai-crew-suite/storage-postgres';
+import {
+  PostgresCredentialStore,
+} from '@ai-crew-suite/storage-postgres/broker';
+import {
+  createBrokerRuntime,
+  InMemoryBrokerCredentialProviderRegistry,
+  LocalNodeCryptoKeyProvider,
+  ProviderInstanceRegistry,
+} from '@ai-crew-suite/token-broker-runtime';
 import { startTokenBroker, validateTokenBrokerRuntimeConfig } from './main.js';
 
 function required(name: string): string {
@@ -29,7 +41,18 @@ if (process.env['NODE_ENV'] !== 'development') {
 const databaseUrl = required('TOKEN_BROKER_DATABASE_URL');
 const internalServiceToken = required('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN');
 const breakGlassToken = required('TOKEN_BROKER_BREAK_GLASS_TOKEN');
+const localMasterKeyBase64 = required('TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64');
 const port = Number(process.env['TOKEN_BROKER_PORT'] ?? '7010');
+const expirySkewSeconds = Number(
+  process.env['TOKEN_BROKER_EXPIRY_SKEW_SECONDS'] ?? '30',
+);
+if (
+  !Number.isSafeInteger(expirySkewSeconds) ||
+  expirySkewSeconds < 0 ||
+  expirySkewSeconds > 300
+) {
+  throw new TypeError('TOKEN_BROKER_EXPIRY_SKEW_SECONDS must be an integer from 0 to 300');
+}
 const config = validateTokenBrokerRuntimeConfig({
   port,
   internalServiceToken,
@@ -38,6 +61,10 @@ const config = validateTokenBrokerRuntimeConfig({
 const pool = new pg.Pool({ connectionString: databaseUrl });
 
 try {
+  const localMasterKey = Buffer.from(localMasterKeyBase64, 'base64');
+  if (localMasterKey.byteLength !== 32) {
+    throw new TypeError('TOKEN_BROKER_LOCAL_MASTER_KEY must decode to 32 bytes');
+  }
   const permissions = await pool.query<{
     broker_role: boolean;
     runs: boolean;
@@ -80,17 +107,39 @@ try {
   if (!permissions.rows[0] || Object.values(permissions.rows[0]).some(value => !value)) {
     throw new Error('Token Broker database role is missing required table privileges');
   }
+  const credentialStore = new PostgresCredentialStore(pool);
+  const auditLogSink = new PostgresAuditLogSink(pool);
+  const clock = { now: () => new Date() };
+  const runStore = new PostgresRunStore(pool);
+  const providerInstances = new ProviderInstanceRegistry([]);
+  const providers =
+    new InMemoryBrokerCredentialProviderRegistry([]);
+  const keyProtectionProvider = new LocalNodeCryptoKeyProvider({
+    environment: 'development',
+    masterKey: localMasterKey,
+    keyVersion: 'development-v1',
+    auditLogSink,
+    clock,
+  });
+  const runtime = createBrokerRuntime({
+    runStore,
+    credentialStore,
+    keyProtectionProvider,
+    providers,
+    providerInstances,
+    custodyMode: 'kms-envelope-custody',
+    auditLogSink,
+    clock,
+    expirySkewSeconds,
+  });
   const server = await startTokenBroker({
     config,
     host: '127.0.0.1',
     pool,
-    runStore: new PostgresRunStore(pool),
-    exchangeAdapter: {
-      providerId: 'unconfigured',
-      async exchange() {
-        throw new Error('No credential exchange provider is configured');
-      },
-    },
+    runStore,
+    credentialStore,
+    keyProtectionProvider,
+    runtime,
   });
   console.warn('Local broker started without a credential exchange provider');
   console.info(`Token Broker listening on 127.0.0.1:${port}`);

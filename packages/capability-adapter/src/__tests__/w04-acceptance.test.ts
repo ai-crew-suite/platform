@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
-import { GitHubCredentialExchangeAdapter, AtlassianCredentialExchangeAdapter } from '../broker/adapters.js';
+import {
+  GitHubCredentialExchangeAdapter,
+  AtlassianCredentialExchangeAdapter,
+} from '../broker/index.js';
 import { CapabilityRegistry } from '../index.js';
 
 const launchRequirementIds = [

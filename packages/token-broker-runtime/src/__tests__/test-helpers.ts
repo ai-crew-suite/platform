@@ -1,0 +1,435 @@
+/*
+ * Copyright 2026 The AI Crew Suite Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { randomBytes } from 'node:crypto';
+import type {
+  AuditLogSink,
+  CredentialIntent,
+  RunRecord,
+  RunStore,
+  SecretFreeAuditLogEntry,
+  TenantRef,
+} from '@ai-crew-suite/workflow-core';
+import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import { encryptCredentialPayload } from '../credential-encryption.js';
+import type { BrokerClock } from '../contracts/clock.js';
+import type {
+  KeyContext,
+  KeyProtectionProvider,
+  WrappedKey,
+} from '../contracts/key-protection.js';
+import type {
+  AuthorizationCodeExchangeRequest,
+  BrokerCredentialProvider,
+  BrokerExchangeContext,
+  ProviderCredentialLease,
+  ProviderGrant,
+  ProviderGrantRefreshResult,
+  RefreshCredentialRequest,
+  RevokeGrantRequest,
+} from '../contracts/provider.js';
+import type {
+  ConnectionMetadata,
+  ConnectionStatus,
+  CredentialStore,
+  EncryptedCredentialRecord,
+} from '../contracts/storage.js';
+import type {
+  BrokerOAuth2ProviderInstanceConfig,
+} from '../provider-instance/config.js';
+
+/** Fixed deterministic clock for broker tests. */
+export function fixedClock(iso = '2026-01-01T00:00:00.000Z'): BrokerClock {
+  return { now: () => new Date(iso) };
+}
+
+/** Builds a complete broker OAuth provider configuration. */
+export function oauthConfig(): BrokerOAuth2ProviderInstanceConfig {
+  return {
+    configKind: 'broker-oauth2',
+    providerInstanceId: 'provider-1',
+    displayName: 'Provider One',
+    dialectId: 'github',
+    providerType: 'test-provider',
+    clientId: 'client-1',
+    authorizationUrl: 'https://issuer.test/authorize',
+    issuer: 'https://issuer.test',
+    redirectUri: 'https://app.test/oauth/callback',
+    tokenUrl: 'https://issuer.test/token',
+    revocationUrl: 'https://issuer.test/revoke',
+    jwksUrl: 'https://issuer.test/jwks',
+    accountDiscovery: {
+      endpoint: 'https://api.test/me',
+      apiOrigin: 'https://api.test',
+      accountIdPath: ['id'],
+    },
+    clientSecretRef: 'secret://provider-1/client',
+    defaultScopes: ['read'],
+    allowedScopes: ['read', 'write'],
+    allowedApiOrigins: ['https://api.test'],
+    pkceMethod: 'S256',
+  };
+}
+
+/** Creates one bound user intent and run record. */
+export function intentFixture(): {
+  readonly intent: CredentialIntent;
+  readonly record: RunRecord;
+} {
+  const intent: CredentialIntent = {
+    runId: 'run-1',
+    operationKey: 'operation-1',
+    attempt: 1,
+    tenantRef: createTenantRef('tenant-a'),
+    principal: { kind: 'user', entityRef: 'user:alice' },
+    capabilityId: 'test.read',
+    standing: 'user',
+    connectionId: 'connection-1',
+    destination: {
+      providerInstanceId: 'provider-1',
+      origin: 'https://api.test',
+    },
+    requiredPermissions: ['read'],
+  };
+  const record: RunRecord = {
+    applicationOwned: {
+      tenantRef: intent.tenantRef,
+      runId: intent.runId,
+      principalRef: 'user:alice',
+      admissionIdempotencyKey: 'idem-1',
+      requestPayloadDigest: 'digest-1',
+      runIdentity: {
+        identityVersion: 1,
+        tenantRef: intent.tenantRef,
+        initiator: intent.principal,
+        connectionBindings: [{
+          connectionId: 'connection-1',
+          providerInstanceId: 'provider-1',
+          standing: 'user',
+        }],
+      },
+      approvalState: {},
+      policySnapshot: {},
+      pinnedManifestRef: 'manifest-1',
+    },
+    temporalProjection: { status: 'running', lastEventSeq: 0 },
+  };
+  return { intent, record };
+}
+
+/** Fully typed run-store fixture. */
+export class TestRunStore implements RunStore {
+  public constructor(private readonly record: RunRecord) {}
+
+  public async getRun(tenantRef: string, runId: string):
+  Promise<RunRecord | undefined> {
+    return tenantRef === this.record.applicationOwned.tenantRef &&
+      runId === this.record.applicationOwned.runId
+      ? this.record
+      : undefined;
+  }
+
+  public async findAdmission(): Promise<RunRecord | undefined> {
+    return undefined;
+  }
+
+  public async insertAdmission(): Promise<{
+    readonly outcome: 'created' | 'replayed';
+    readonly runId: string;
+  }> {
+    return {
+      outcome: 'created',
+      runId: this.record.applicationOwned.runId,
+    };
+  }
+
+  public async transitionDispatch(): Promise<boolean> {
+    return true;
+  }
+
+  public async reconcileProjection(): Promise<{
+    readonly outcome: 'updated';
+  }> {
+    return { outcome: 'updated' };
+  }
+
+  public async checkpoint(
+    tenantRef: string,
+    runId: string,
+    name: string,
+  ) {
+    return {
+      tenantRef,
+      runId,
+      seq: 1,
+      name,
+      recordedAt: '2026-01-01T00:00:00.000Z',
+      schemaVersion: 1,
+    };
+  }
+}
+
+/** In-memory, observable credential store for custody-order tests. */
+export class TestCredentialStore implements CredentialStore {
+  public metadata: ConnectionMetadata | undefined;
+  public secret: EncryptedCredentialRecord | undefined;
+  public leaseResult: 'acquired' | 'held' = 'acquired';
+  public fenceResult: 'ok' | 'conflict' = 'ok';
+  public casResult: 'ok' | 'conflict' = 'ok';
+  public readonly events: string[] = [];
+  private leaseHeld = false;
+  public singleFlight = false;
+
+  public constructor(
+    metadata?: ConnectionMetadata,
+    secret?: EncryptedCredentialRecord,
+  ) {
+    this.metadata = metadata;
+    this.secret = secret;
+  }
+
+  public async getMetadata(
+    tenantRef: TenantRef,
+    connectionId: string,
+  ): Promise<ConnectionMetadata | undefined> {
+    this.events.push('metadata');
+    return this.metadata?.tenantRef === tenantRef &&
+      this.metadata.connectionId === connectionId
+      ? this.metadata
+      : undefined;
+  }
+
+  public async readSecret(
+    tenantRef: TenantRef,
+    connectionId: string,
+  ): Promise<EncryptedCredentialRecord | undefined> {
+    this.events.push('read');
+    return this.secret?.tenantRef === tenantRef &&
+      this.secret.connectionId === connectionId
+      ? this.secret
+      : undefined;
+  }
+
+  public async compareAndSwapSecret(
+    record: EncryptedCredentialRecord,
+    expectedGeneration: number,
+  ): Promise<'ok' | 'conflict'> {
+    this.events.push('cas');
+    if (
+      this.casResult === 'ok' &&
+      record.generation === expectedGeneration + 1
+    ) {
+      this.secret = record;
+      if (this.metadata) {
+        this.metadata = { ...this.metadata, generation: record.generation };
+      }
+    }
+    return this.casResult;
+  }
+
+  public async advanceCredentialGenerationFence():
+  Promise<'ok' | 'conflict'> {
+    this.events.push('fence');
+    return this.fenceResult;
+  }
+
+  public async setStatus(
+    _tenantRef: TenantRef,
+    _connectionId: string,
+    status: ConnectionStatus,
+  ): Promise<void> {
+    this.events.push(`status:${status}`);
+    if (this.metadata) {
+      this.metadata = { ...this.metadata, status };
+    }
+  }
+
+  public async purge(): Promise<void> {
+    this.metadata = undefined;
+    this.secret = undefined;
+  }
+
+  public async acquireRefreshLease(): Promise<'acquired' | 'held'> {
+    this.events.push('lease-acquire');
+    if (this.singleFlight) {
+      if (this.leaseHeld) {
+        return 'held';
+      }
+      this.leaseHeld = true;
+    }
+    return this.leaseResult;
+  }
+
+  public async releaseRefreshLease(): Promise<void> {
+    this.events.push('lease-release');
+    this.leaseHeld = false;
+  }
+}
+
+/** Collects validated audit entries without dropping event ordering. */
+export class TestAuditSink implements AuditLogSink {
+  public readonly entries: SecretFreeAuditLogEntry[] = [];
+  public fail = false;
+  public readonly eventLog: string[] = [];
+
+  public async append(entry: SecretFreeAuditLogEntry) {
+    if (this.fail) {
+      throw new Error('audit-canary');
+    }
+    this.entries.push(entry);
+    this.eventLog.push(`audit:${entry.eventType}`);
+    return { durableRecordedAt: entry.occurredAt };
+  }
+}
+
+/** Test key provider with CSPRNG DEKs and observable unwrapping. */
+export class TestKeyProtectionProvider implements KeyProtectionProvider {
+  public readonly providerId = 'test-key-provider';
+  public unwrapCount = 0;
+  public invalidDekLength: number | undefined;
+  public lastDek: Uint8Array | undefined;
+  public readonly dekFingerprints: Uint8Array[] = [];
+  public failUnwrap = false;
+
+  public async generateDataKey(
+    _context: KeyContext,
+  ): Promise<{ readonly plaintextDek: Uint8Array; readonly wrapped: WrappedKey }> {
+    const length = this.invalidDekLength ?? 32;
+    const plaintextDek = randomBytes(length);
+    this.lastDek = plaintextDek;
+    this.dekFingerprints.push(new Uint8Array(plaintextDek));
+    return {
+      plaintextDek,
+      wrapped: {
+        keyId: 'test-kek',
+        ciphertext: plaintextDek.toString('base64'),
+      },
+    };
+  }
+
+  public async unwrapDataKey(
+    wrapped: WrappedKey,
+    _context: KeyContext,
+  ): Promise<Uint8Array> {
+    this.unwrapCount += 1;
+    if (this.failUnwrap) {
+      throw new Error('unwrap-canary');
+    }
+    return new Uint8Array(Buffer.from(wrapped.ciphertext, 'base64'));
+  }
+
+  public async rewrap(
+    wrapped: WrappedKey,
+    _context: KeyContext,
+  ): Promise<WrappedKey> {
+    return wrapped;
+  }
+}
+
+/** Configurable provider implementation for runtime dispatch tests. */
+export class TestProvider implements BrokerCredentialProvider {
+  public readonly providerType = 'test-provider';
+  public refreshCalls = 0;
+  public serviceCalls = 0;
+  public refreshResult: ProviderGrantRefreshResult = {
+    status: 'transient_failure',
+  };
+  public serviceLease: ProviderCredentialLease = {
+    accessToken: 'access-service',
+    tokenType: 'Bearer',
+    providerAccountId: 'account-1',
+    issuedAt: new Date('2026-01-01T00:00:00.000Z'),
+    expiresAt: new Date('2026-01-01T00:01:00.000Z'),
+    grantedScopes: ['read'],
+  };
+
+  public async resolveServiceCredential():
+  Promise<ProviderCredentialLease> {
+    this.serviceCalls += 1;
+    return this.serviceLease;
+  }
+
+  public async exchangeCode(
+    _input: AuthorizationCodeExchangeRequest,
+  ): Promise<ProviderGrant> {
+    throw new Error('unused');
+  }
+
+  public async refreshCredential(
+    _input: RefreshCredentialRequest,
+  ): Promise<ProviderGrantRefreshResult> {
+    this.refreshCalls += 1;
+    return this.refreshResult;
+  }
+
+  public async revokeGrant(
+    _input: RevokeGrantRequest,
+  ): Promise<'revoked'> {
+    return 'revoked';
+  }
+
+  public async exchangeIntent(
+    _input: CredentialIntent,
+    _context: BrokerExchangeContext,
+  ): Promise<ProviderCredentialLease> {
+    this.serviceCalls += 1;
+    return this.serviceLease;
+  }
+}
+
+/** Builds one valid persisted grant using the same production encryption helper. */
+export async function encryptedGrantFixture(options: {
+  readonly now: string;
+  readonly expiresAt: string;
+  readonly generation?: number;
+  readonly refreshToken?: string;
+}): Promise<{
+  readonly metadata: ConnectionMetadata;
+  readonly secret: EncryptedCredentialRecord;
+  readonly keyProvider: TestKeyProtectionProvider;
+}> {
+  const fixture = intentFixture();
+  const generation = options.generation ?? 1;
+  const metadata: ConnectionMetadata = {
+    connectionId: 'connection-1',
+    tenantRef: fixture.intent.tenantRef,
+    principal: fixture.intent.principal,
+    providerInstanceId: 'provider-1',
+    providerAccountId: 'account-1',
+    status: 'connected',
+    generation,
+    grantedPermissions: ['read'],
+  };
+  const keyProvider = new TestKeyProtectionProvider();
+  const secret = await encryptCredentialPayload({
+    payload: {
+      accessToken: 'stored-access',
+      ...(options.refreshToken === undefined
+        ? {}
+        : { refreshToken: options.refreshToken }),
+      tokenType: 'Bearer',
+      providerAccountId: 'account-1',
+      issuedAt: new Date(options.now),
+      expiresAt: new Date(options.expiresAt),
+      grantedScopes: ['read'],
+    },
+    tenantRef: fixture.intent.tenantRef,
+    connectionId: 'connection-1',
+    principal: fixture.intent.principal,
+    providerInstanceId: 'provider-1',
+    generation,
+  }, keyProvider);
+  return { metadata, secret, keyProvider };
+}

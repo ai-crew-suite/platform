@@ -13,14 +13,80 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+export {
+  createBrokerRuntime,
+  type BrokerRuntime,
+  type BrokerRuntimeOptions,
+} from './composition.js';
+export {
+  encryptCredentialPayload,
+  decryptCredentialPayload,
+  type CredentialEncryptionInput,
+} from './credential-encryption.js';
+export type { BrokerClock } from './contracts/clock.js';
 export type {
   ConnectionBindingMetadata,
   ConnectionMetadata,
   ConnectionStatus,
-  CredentialExchangeAdapter,
+  ConnectorGenerationFenceRecord,
+  CredentialRefreshLeaseRecord,
   CredentialStore,
   EncryptedCredentialRecord,
+} from './contracts/storage.js';
+export type {
   KeyContext,
   KeyProtectionProvider,
   WrappedKey,
-} from '@ai-crew-suite/workflow-core';
+} from './contracts/key-protection.js';
+export {
+  InMemoryBrokerCredentialProviderRegistry,
+  type AuthorizationCodeExchangeRequest,
+  type BrokerCredentialProvider,
+  type BrokerCredentialProviderRegistry,
+  type BrokerExchangeContext,
+  type ProviderCredentialLease,
+  type ProviderGrant,
+  type ProviderGrantRefreshResult,
+  type RefreshCredentialRequest,
+  type RevokeGrantRequest,
+  type ServiceCredentialRequest,
+} from './contracts/provider.js';
+export {
+  connectionUnavailable,
+  SanitizedBrokerError,
+  type BrokerInternalDiagnostic,
+  type ConnectionUnavailableResult,
+} from './failures.js';
+export type {
+  BrokerAccountDiscoveryConfig,
+  BrokerCustomProviderInstanceConfig,
+  BrokerOAuth2ProviderInstanceConfig,
+  ProviderInstanceConfig,
+  ProviderInstanceTimeoutConfig,
+  PublicOAuth2ProviderInstanceProjection,
+  ResolvedProviderInstanceConfig,
+} from './provider-instance/config.js';
+export {
+  assertProviderDispatch,
+  assertRequiredScopeCeiling,
+  type ProviderDispatchEvidence,
+} from './provider-instance/dispatch-guards.js';
+export { ProviderInstanceRegistry } from './provider-instance/registry.js';
+export {
+  ProviderOperationDeadline,
+  type TimeoutScheduler,
+} from './provider-instance/timeout.js';
+export {
+  UpstreamConcurrencyLimitedError,
+  UpstreamRequestSemaphore,
+  type UpstreamRequestPermit,
+} from './provider-instance/upstream-semaphore.js';
+export {
+  LocalNodeCryptoKeyProvider,
+  type LocalNodeCryptoKeyProviderOptions,
+} from './key-protection/local-node-crypto-key-provider.js';
+export {
+  TokenBrokerEngine,
+  type BrokerRunBindingStore,
+  type TokenBrokerEngineOptions,
+} from './token-broker-engine.js';

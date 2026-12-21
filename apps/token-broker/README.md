@@ -10,15 +10,18 @@
 The local-only `yarn workspace @ai-crew-suite/token-broker start` command requires
 `NODE_ENV=development`, `TOKEN_BROKER_DATABASE_URL`,
 `TOKEN_BROKER_INTERNAL_SERVICE_TOKEN`, and a distinct
-`TOKEN_BROKER_BREAK_GLASS_TOKEN`. It listens on `127.0.0.1:7010` by default;
+`TOKEN_BROKER_BREAK_GLASS_TOKEN`. The development bootstrap also requires
+`TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64`, which must decode to exactly 32 bytes.
+It listens on `127.0.0.1:7010` by default;
 set `TOKEN_BROKER_PORT` to choose another port. The database must already be
 migrated and the broker role must have access to its required tables.
 The connection must use the non-superuser `token_broker` PostgreSQL role
 without row-level-security bypass; an owner connection is not accepted.
 
-This bootstrap does **not** configure a credential exchange provider: it logs
-that limitation on startup and exchange attempts fail. Do not use it as a
-production broker or assume that a healthy listener can issue credentials.
+This bootstrap does **not** configure a credential provider: the frozen provider
+registry remains empty and unresolved provider instances fail closed. Do not
+use it as a production broker or assume that a healthy listener can issue
+credentials.
 
 ## Responsibilities
 
@@ -33,7 +36,7 @@ production broker or assume that a healthy listener can issue credentials.
   - Ships with the built-in zero-dependency **`LocalNodeCryptoKeyProvider`** (`node:crypto` AES-256-GCM + HKDF, enabled by default in `development`/`test` and gated behind `allowLocalMasterKeyInProduction: true` in production) plus optional cloud KMS / Vault Transit infrastructure adapters—requiring zero external KMS product dependencies out of the box.
   - Emits secret-free `AuditLogSink` events (`token.dek.unwrapped`, `TOKEN_CONNECT`, `TOKEN_USE`, `TOKEN_REFRESH_FAILED`, `TOKEN_GRANT_REVOKED`) on every custody operation (`ADR-008` / `ADR-015`).
 - **OAuth Exchange, Account Pinning, Coordinated Refresh & Revocation (`ADR-015` / `ADR-021` §2.9-§2.10):**
-  - Hosts day-one `user`-standing `CredentialExchangeAdapter` implementations for **GitHub** and **Atlassian (Jira/Confluence)** (`SD-08`), enforces OAuth callback revision pinning (`(tenantId, principalId, connectorId, connectorRevisionDigest, requestedScopes, callbackNonce, expiresAt)`), and pins `providerAccountId` across reconnects (`ACCOUNT_MATCH_ON_RECONNECT`).
+  - Composes `@ai-crew-suite/token-broker-runtime` lifecycle providers through the frozen provider-instance registry. P3 retains deprecated P11 compatibility providers for **GitHub** and **Atlassian (Jira/Confluence)**, but the canonical P5 OAuth2 implementation remains a later phase.
   - Uses PostgreSQL `generation` CAS fencing for single-instance refresh correctness, rechecks connection state, rejects stale generations, and supports immediate break-glass revocation (`security_revoked` → `terminal` vs. `admin_revoked` → `suspend`).
   - This workload is a zero-external-dependency convenience default for local development and lightweight single-instance deployments. Deployments requiring horizontal scaling, high availability, or enterprise KMS/vault replication should use `external-broker` mode with an external token broker, KMS, vault, or OAuth/OIDC token-exchange provider rather than horizontally scaling this built-in broker.
 - **OpenTelemetry & Cluster-Internal Health (`src/health.ts` — `ADR-003` / `ADR-008`):**
@@ -85,7 +88,7 @@ checks or destroy an old KEK while deprecated payload references remain.
 
 Per `ADR-015`, `ADR-019`, `ADR-020`, `ADR-021`, and `3.7.PL-17`:
 
-- **Exclusive Custody & Broker Entrypoint Consumer:** The **only** workload permitted to import `@ai-crew-suite/storage-postgres/broker` and `@ai-crew-suite/capability-adapter/broker` and hold database grants to `credential_payloads`.
+- **Exclusive Custody & Broker Entrypoint Consumer:** The **only** workload permitted to import `@ai-crew-suite/storage-postgres/broker` and hold database grants to `credential_payloads`. Broker runtime ownership comes from `@ai-crew-suite/token-broker-runtime`; `@ai-crew-suite/capability-adapter/broker` is compatibility-only through P11.
 - **No Temporal Polling (`00-IMPLEMENTATION-PLAN.md §1`):** Serves the internal HTTP/mTLS exchange API only; must **never** instantiate a Temporal worker or poll Temporal task queues.
 - **No Zone D-to-D Imports (`3.7.PL-17`):** Must **never** import directly from `apps/execution-worker`.
 

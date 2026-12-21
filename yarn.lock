@@ -66,6 +66,8 @@ __metadata:
   resolution: "@ai-crew-suite/capability-adapter@workspace:packages/capability-adapter"
   dependencies:
     "@ai-crew-suite/token-broker-client": "workspace:*"
+    "@ai-crew-suite/token-broker-providers": "workspace:*"
+    "@ai-crew-suite/token-broker-runtime": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
     "@types/express": "npm:^4.17.25"
     express: "npm:^4.22.3"
@@ -334,6 +336,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/storage-postgres@workspace:packages/storage-postgres"
   dependencies:
+    "@ai-crew-suite/token-broker-runtime": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
   languageName: unknown
   linkType: soft
@@ -361,7 +364,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@ai-crew-suite/token-broker-providers@workspace:packages/token-broker-providers":
+"@ai-crew-suite/token-broker-providers@workspace:*, @ai-crew-suite/token-broker-providers@workspace:packages/token-broker-providers":
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/token-broker-providers@workspace:packages/token-broker-providers"
   dependencies:
@@ -382,8 +385,8 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@ai-crew-suite/token-broker@workspace:apps/token-broker"
   dependencies:
-    "@ai-crew-suite/capability-adapter": "workspace:*"
     "@ai-crew-suite/storage-postgres": "workspace:*"
+    "@ai-crew-suite/token-broker-runtime": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
     "@types/express": "npm:^4"
     "@types/pg": "npm:8.15.6"

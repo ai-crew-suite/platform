@@ -46,6 +46,11 @@
       "dependencyRules": ["token-broker-runtime-dag"]
     },
     {
+      "path": "forbidden-imports/runtime-imports-vendor-sdk.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-runtime-dag"]
+    },
+    {
       "path": "forbidden-imports/providers-import-client.ts",
       "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
       "dependencyRules": ["token-broker-providers-dag"]

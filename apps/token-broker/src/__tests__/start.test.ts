@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   end: vi.fn(),
   start: vi.fn(),
+  compose: vi.fn(),
 }));
 
 vi.mock('pg', () => ({
@@ -33,6 +34,13 @@ vi.mock('pg', () => ({
 vi.mock('../main.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../main.js')>();
   return { ...actual, startTokenBroker: mocks.start };
+});
+
+vi.mock('@ai-crew-suite/token-broker-runtime', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@ai-crew-suite/token-broker-runtime')>();
+  mocks.compose.mockImplementation(actual.createBrokerRuntime);
+  return { ...actual, createBrokerRuntime: mocks.compose };
 });
 
 describe('local broker bootstrap', () => {
@@ -52,12 +60,21 @@ describe('local broker bootstrap', () => {
     vi.clearAllMocks();
   });
 
-  it('starts on loopback with explicit configuration and fails closed on exchange', async () => {
+  it('starts on loopback with a fail-closed composed runtime', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('TOKEN_BROKER_DATABASE_URL', 'postgres://localhost/broker');
     vi.stubEnv('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN', 'internal-token');
     vi.stubEnv('TOKEN_BROKER_BREAK_GLASS_TOKEN', 'admin-token');
+    vi.stubEnv(
+      'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
+      Buffer.alloc(32, 9).toString('base64'),
+    );
     vi.stubEnv('TOKEN_BROKER_PORT', '7010');
+    vi.stubEnv(
+      'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
+      Buffer.alloc(32, 7).toString('base64'),
+    );
+    vi.stubEnv('TOKEN_BROKER_EXPIRY_SKEW_SECONDS', '45');
     mocks.query.mockResolvedValue({
       rows: [{
         broker_role: true,
@@ -80,11 +97,23 @@ describe('local broker bootstrap', () => {
     expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({
       host: '127.0.0.1',
       config: expect.objectContaining({ port: 7010 }),
+      runtime: expect.objectContaining({
+        engine: expect.anything(),
+        tokenBroker: expect.anything(),
+      }),
+      credentialStore: expect.anything(),
+      keyProtectionProvider: expect.anything(),
     }));
-    const options = mocks.start.mock.calls[0]?.[0];
-    await expect(options.exchangeAdapter.exchange()).rejects.toThrow(
-      'No credential exchange provider is configured',
-    );
+    expect(mocks.compose).toHaveBeenCalledWith(expect.objectContaining({
+      expirySkewSeconds: 45,
+      custodyMode: 'kms-envelope-custody',
+      providerInstances: expect.anything(),
+      providers: expect.anything(),
+      credentialStore: expect.anything(),
+      auditLogSink: expect.anything(),
+      keyProtectionProvider: expect.anything(),
+      clock: expect.objectContaining({ now: expect.anything() }),
+    }));
   });
 
   it('rejects missing secrets before connecting to the database', async () => {
@@ -102,6 +131,10 @@ describe('local broker bootstrap', () => {
     vi.stubEnv('TOKEN_BROKER_DATABASE_URL', 'postgres://localhost/broker');
     vi.stubEnv('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN', 'internal-token');
     vi.stubEnv('TOKEN_BROKER_BREAK_GLASS_TOKEN', 'admin-token');
+    vi.stubEnv(
+      'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
+      Buffer.alloc(32, 9).toString('base64'),
+    );
     mocks.query.mockResolvedValue({ rows: [{ runs: false }] });
     mocks.end.mockResolvedValue(undefined);
 

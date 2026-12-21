@@ -8,7 +8,7 @@
   "references": [
     { "path": "../../packages/workflow-core" },
     { "path": "../../packages/storage-postgres" },
-    { "path": "../../packages/capability-adapter" }
+    { "path": "../../packages/token-broker-runtime" }
   ],
   "include": ["src/**/*.ts"]
 }

@@ -132,7 +132,7 @@ module.exports = {
         path: '^(packages/token-broker-runtime/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/runtime-)',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-providers|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)(apps/token-broker|plugins/platform-backend|apps/execution-worker)(/|$)|(^|/)node_modules/(express|pg)(/|$)',
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-providers|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)(apps/token-broker|plugins/platform-backend|apps/execution-worker)(/|$)|(^|/)node_modules/(express|pg)(/|$)|^(@aws-sdk|@google-cloud|@azure)/',
       },
     },
     {
@@ -154,23 +154,10 @@ module.exports = {
         'Capability adapter cannot own broker runtime/provider implementation or depend on the broker application.',
       from: {
         path: '^(packages/capability-adapter/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/capability-)',
+        pathNot: '^packages/capability-adapter/src/broker/index\\.ts$',
       },
       to: {
         path: '(^|/)(@ai-crew-suite/)?token-broker-(runtime|providers)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)',
-      },
-    },
-    {
-      name: 'capability-adapter-broker-private-compatibility',
-      severity: 'error',
-      comment:
-        'P3 removal owner: only the exact three P0 capability compatibility files may import broker-private workflow contracts; remove by P11.',
-      from: {
-        path: '^packages/capability-adapter/src/broker/',
-        pathNot:
-          '^packages/capability-adapter/src/broker/(?:index|adapters|local-node-crypto-key-provider)\\.ts$',
-      },
-      to: {
-        path: '^@ai-crew-suite/workflow-core$',
       },
     },
     {
@@ -211,19 +198,6 @@ module.exports = {
         path: '^packages/(token-broker-client|workflow-core)/src/',
         pathNot:
           '^packages/(?:token-broker-client|workflow-core)/src/index\\.ts$',
-      },
-    },
-    {
-      name: 'storage-postgres-broker-private-compatibility',
-      severity: 'error',
-      comment:
-        'P6 removal owner: only the exact P0 storage broker file may import broker-private workflow contracts; remove by P11.',
-      from: {
-        path: '^packages/storage-postgres/src',
-        pathNot: '^packages/storage-postgres/src/broker\\.ts$',
-      },
-      to: {
-        path: '^@ai-crew-suite/workflow-core$',
       },
     },
     {

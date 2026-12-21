@@ -24,6 +24,7 @@ const defaultManifestPaths = [
   'packages/token-broker-providers/package.json',
   'packages/capability-adapter/package.json',
   'packages/storage-postgres/package.json',
+  'apps/token-broker/package.json',
 ];
 
 const rootExport = {
@@ -52,6 +53,7 @@ const expectedExports = {
       import: './dist/broker.js',
     },
   },
+  '@ai-crew-suite/token-broker': rootExport,
 };
 
 const allowedInternalDependencies = {
@@ -68,9 +70,16 @@ const allowedInternalDependencies = {
   ]),
   '@ai-crew-suite/capability-adapter': new Set([
     '@ai-crew-suite/token-broker-client',
+    '@ai-crew-suite/token-broker-providers',
+    '@ai-crew-suite/token-broker-runtime',
     '@ai-crew-suite/workflow-core',
   ]),
   '@ai-crew-suite/storage-postgres': new Set([
+    '@ai-crew-suite/token-broker-runtime',
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker': new Set([
+    '@ai-crew-suite/storage-postgres',
     '@ai-crew-suite/token-broker-runtime',
     '@ai-crew-suite/workflow-core',
   ]),
@@ -240,6 +249,52 @@ function validateTransitiveGraph(
   }
 }
 
+function collectFiles(directory) {
+  const files = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectFiles(path));
+    } else if (entry.name.endsWith('.ts')) {
+      files.push(path);
+    }
+  }
+  return files;
+}
+
+function checkCapabilityShimBoundary(errors) {
+  const sourceRoot = join(
+    repositoryRoot,
+    'packages/capability-adapter/src',
+  );
+  const shim = join(sourceRoot, 'broker/index.ts');
+  const shimText = readFileSync(shim, 'utf8');
+  if (
+    /\b(?:class|interface|function)\s+\w+/.test(
+      shimText.replace(/\/\*[\s\S]*?\*\//g, ''),
+    ) ||
+    /node:crypto|credentialStore|exchangeCode|refreshCredential/.test(shimText)
+  ) {
+    errors.push(
+      'packages/capability-adapter/src/broker/index.ts: P11 shim must contain only re-exports',
+    );
+  }
+  for (const path of collectFiles(sourceRoot)) {
+    if (path === shim) {
+      continue;
+    }
+    const source = readFileSync(path, 'utf8');
+    if (
+      source.includes('@ai-crew-suite/token-broker-runtime') ||
+      source.includes('@ai-crew-suite/token-broker-providers')
+    ) {
+      errors.push(
+        `${path.slice(repositoryRoot.length + 1)}: broker runtime/provider import is limited to the exact P11 shim`,
+      );
+    }
+  }
+}
+
 const explicitPaths = process.argv.slice(2).map(path => resolve(repositoryRoot, path));
 const manifestPaths =
   explicitPaths.length > 0
@@ -256,7 +311,10 @@ for (const path of manifestPaths) {
   if (typeof manifest.name === 'string') {
     workspaceManifests.set(manifest.name, manifest);
   }
+
 }
+
+checkCapabilityShimBoundary(errors);
 
 for (const path of manifestPaths) {
   const manifest = readManifest(path);

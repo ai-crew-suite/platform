@@ -13,7 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+export {
+  AtlassianCredentialExchangeAdapter,
+  GitHubCredentialExchangeAdapter,
+  OAuthRevisionPinStore,
+  type ExchangedCredential,
+  type OAuthAdapterOptions,
+  type OAuthRevisionPin,
+  type PermissionsReverifier,
+} from './legacy-oauth-adapters.js';
 export type {
-  CredentialExchangeAdapter,
-  KeyProtectionProvider,
+  BrokerCredentialProvider,
+  ProviderCredentialLease,
+  ProviderGrant,
+  ProviderGrantRefreshResult,
 } from '@ai-crew-suite/token-broker-runtime';

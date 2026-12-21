@@ -17,25 +17,24 @@ import express, { type Request, type Response } from 'express';
 import type { Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import {
-  TokenBrokerEngine,
-} from '@ai-crew-suite/capability-adapter/broker';
+  createBrokerRuntime,
+  type BrokerRuntime,
+  type BrokerRuntimeOptions,
+  type CredentialStore,
+  type KeyProtectionProvider,
+} from '@ai-crew-suite/token-broker-runtime';
 import type {
   OAuthConsentFlowStore,
   PgPool,
 } from '@ai-crew-suite/storage-postgres';
 import {
-  PostgresAuditLogSink,
   PostgresOAuthConsentFlowStore,
 } from '@ai-crew-suite/storage-postgres';
 import {
   PostgresCredentialStore,
 } from '@ai-crew-suite/storage-postgres/broker';
 import type {
-  AuditLogSink,
-  CredentialExchangeAdapter,
   CredentialIntent,
-  CredentialStore,
-  KeyProtectionProvider,
   PrincipalRef,
   RunRecord,
   RunStore,
@@ -114,33 +113,32 @@ export function createTokenBrokerApp(options: {
   };
   readonly credentialStore?: CredentialStore;
   readonly oauthConsentFlowStore?: OAuthConsentFlowStore;
-  readonly exchangeAdapter: CredentialExchangeAdapter;
-  readonly auditLogSink?: AuditLogSink;
   readonly keyProtectionProvider?: KeyProtectionProvider;
+  readonly runtime?: BrokerRuntime;
+  readonly runtimeOptions?: BrokerRuntimeOptions;
   readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
   readonly authenticateBreakGlass?: TokenBrokerWorkloadAuthenticator;
-  readonly engine?: TokenBrokerEngine;
 }): express.Express {
   const config = validateTokenBrokerRuntimeConfig(
     options.config,
     options.authenticateWorkload !== undefined,
   );
   const credentialStore = options.credentialStore ??
+    options.runtimeOptions?.credentialStore ??
     (options.pool ? new PostgresCredentialStore(options.pool) : undefined);
   if (!credentialStore) {
     throw new TypeError('A broker-only CredentialStore or PostgreSQL pool is required');
   }
-  const auditLogSink = options.auditLogSink ??
-    (options.pool ? new PostgresAuditLogSink(options.pool) : undefined);
-  if (!auditLogSink) {
-    throw new TypeError('A durable broker AuditLogSink is required');
+  const runtime = options.runtime ??
+    (options.runtimeOptions
+      ? createBrokerRuntime(options.runtimeOptions)
+      : undefined);
+  if (!runtime) {
+    throw new TypeError('A composed BrokerRuntime is required');
   }
-  const engine = options.engine ?? new TokenBrokerEngine({
-    runStore: options.runStore,
-    credentialStore,
-    exchangeAdapter: options.exchangeAdapter,
-    auditLogSink,
-  });
+  const engine = runtime.engine;
+  const keyProtectionProvider = options.keyProtectionProvider ??
+    options.runtimeOptions?.keyProtectionProvider;
   const oauthConsentFlowStore = options.oauthConsentFlowStore ??
     (options.pool ? new PostgresOAuthConsentFlowStore(options.pool) : undefined);
   const app = express();
@@ -416,7 +414,7 @@ export function createTokenBrokerApp(options: {
     if (
       typeof body?.tenantRef !== 'string' ||
       typeof body.connectionId !== 'string' ||
-      !options.keyProtectionProvider ||
+      !keyProtectionProvider ||
       !credentialStore.rewrapSecret
     ) {
       response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
@@ -432,7 +430,7 @@ export function createTokenBrokerApp(options: {
     const result = await credentialStore.rewrapSecret(
       tenantRef,
       body.connectionId,
-      options.keyProtectionProvider,
+      keyProtectionProvider,
     );
     response.status(result === 'ok' ? 200 : 404).json({ status: result });
   }));
@@ -457,9 +455,9 @@ export async function startTokenBroker(options: {
     readonly findRun?: (tenantRef: TenantRef, runId: string) => Promise<RunRecord | undefined>;
   };
   readonly credentialStore?: CredentialStore;
-  readonly exchangeAdapter: CredentialExchangeAdapter;
-  readonly auditLogSink?: AuditLogSink;
   readonly keyProtectionProvider?: KeyProtectionProvider;
+  readonly runtime?: BrokerRuntime;
+  readonly runtimeOptions?: BrokerRuntimeOptions;
   readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
   readonly authenticateBreakGlass?: TokenBrokerWorkloadAuthenticator;
 }): Promise<Server> {

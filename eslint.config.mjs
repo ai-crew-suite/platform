@@ -82,6 +82,14 @@ const zoneRules = {
     'boundaries/elements': [
       { type: 'platform-backend-tests', pattern: 'plugins/platform-backend/src/**/__tests__/**' },
       { type: 'worker-tests', pattern: 'apps/execution-worker/src/**/__tests__/**' },
+      {
+        type: 'capability-broker-shim',
+        pattern: 'packages/capability-adapter/src/broker/index.ts',
+      },
+      {
+        type: 'capability-broker-compat-tests',
+        pattern: 'packages/capability-adapter/src/__tests__/broker.test.ts',
+      },
       { type: 'capability-tests', pattern: 'packages/capability-adapter/src/**/__tests__/**' },
       { type: 'token-broker-client', pattern: 'packages/token-broker-client/src/**' },
       { type: 'token-broker-client', pattern: 'packages/token-broker-client/dist/**' },
@@ -127,6 +135,34 @@ const zoneRules = {
           {
             from: { element: { type: 'token-broker-providers' } },
             allow: { to: { element: { types: ['workflow-core', 'token-broker-runtime'] } } },
+          },
+          {
+            from: { element: { type: 'capability-broker-shim' } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'token-broker-runtime',
+                    'token-broker-providers',
+                  ],
+                },
+              },
+            },
+          },
+          {
+            from: { element: { type: 'capability-broker-compat-tests' } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'workflow-core',
+                    'token-broker-runtime',
+                    'token-broker-providers',
+                    'capability-adapter',
+                  ],
+                },
+              },
+            },
           },
           {
             from: { element: { type: 'capability-adapter' } },
@@ -414,6 +450,9 @@ const tokenBrokerFixtureBoundaryRule = [
               '@ai-crew-suite/token-broker-client',
               '@ai-crew-suite/token-broker-providers',
               '@ai-crew-suite/token-broker',
+              '@aws-sdk/client-kms',
+              '@google-cloud/kms',
+              '@azure/keyvault-keys',
             ],
           },
         },
@@ -474,6 +513,7 @@ const tokenBrokerFixtureFiles = [
   { pattern: 'tests/architecture/token-broker/*/workflow-core-*', category: 'workflow-core' },
   { pattern: 'tests/architecture/token-broker/*/capability-*', category: 'capability-adapter' },
   { pattern: 'tests/architecture/token-broker/*/storage-*', category: 'storage-postgres' },
+  { pattern: 'tests/architecture/token-broker/valid/broker-shim-*', category: 'broker-root' },
   { pattern: 'tests/architecture/token-broker/*/platform-backend-*', category: 'platform-backend' },
   { pattern: 'tests/architecture/token-broker/*/execution-worker-*', category: 'worker-root' },
   { pattern: 'tests/architecture/token-broker/*/app-*', category: 'broker-root' },
@@ -599,6 +639,9 @@ const tokenBrokerRuntimeRules = {
               'apps/token-broker',
               '@ai-crew-suite/plugin-platform-backend',
               '@ai-crew-suite/execution-worker',
+              '@aws-sdk/*',
+              '@google-cloud/*',
+              '@azure/*',
             ],
             message: 'The token broker runtime may depend only on workflow-core.',
           },
@@ -693,14 +736,10 @@ const capabilityAdapterRules = {
   },
 };
 
-const capabilityAdapterLegacyP0Allowlist = {
-  files: [
-    'packages/capability-adapter/src/broker/index.ts',
-    'packages/capability-adapter/src/broker/adapters.ts',
-    'packages/capability-adapter/src/broker/local-node-crypto-key-provider.ts',
-  ],
+const capabilityBrokerP11ShimRules = {
+  files: ['packages/capability-adapter/src/broker/index.ts'],
   rules: {
-    // P3 removal owner. The exact three-file allowlist MUST be gone by P11.
+    // P11 removal owner: this exact compatibility shim is the sole exception.
     'no-restricted-imports': [
       'error',
       {
@@ -709,13 +748,11 @@ const capabilityAdapterLegacyP0Allowlist = {
           storageBrokerRestriction,
           {
             group: [
-              '@ai-crew-suite/token-broker-runtime',
-              '@ai-crew-suite/token-broker-providers',
               '@ai-crew-suite/token-broker',
               'apps/token-broker',
             ],
             message:
-              'Capability adapter must use token-broker-client compatibility ports, never broker runtime ownership.',
+              'The P11 broker compatibility shim cannot import a composition root.',
           },
         ],
       },
@@ -764,19 +801,6 @@ const storagePostgresRules = {
       'error',
       {
         paths: [storageBrokerPrivateRestriction],
-        patterns: [deepSubpathRestriction],
-      },
-    ],
-  },
-};
-
-const storagePostgresLegacyP0Allowlist = {
-  files: ['packages/storage-postgres/src/broker.ts'],
-  rules: {
-    // P6 removal owner. The compatibility allowlist MUST be gone by P11.
-    'no-restricted-imports': [
-      'error',
-      {
         patterns: [deepSubpathRestriction],
       },
     ],
@@ -879,10 +903,9 @@ export default [
   tokenBrokerRuntimeRules,
   tokenBrokerProvidersRules,
   capabilityAdapterRules,
-  capabilityAdapterLegacyP0Allowlist,
+  capabilityBrokerP11ShimRules,
   secretEnvelopeConsumerIsolation,
   storagePostgresRules,
-  storagePostgresLegacyP0Allowlist,
   tokenBrokerBoundaryTests,
   storageBrokerConsumerRules,
   executionWorkerBrokerRules,
