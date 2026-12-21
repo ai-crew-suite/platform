@@ -22,6 +22,55 @@ const mocks = vi.hoisted(() => ({
   compose: vi.fn(),
 }));
 
+const dialectIds = [
+  'rfc6749-oidc',
+  'github-oauth2',
+  'google-oidc',
+  'microsoft-entra-oidc',
+  'slack-oauth2-v2',
+  'atlassian-oauth2-3lo',
+];
+
+function stubProviderEnvironment(dialectId = 'rfc6749-oidc'): void {
+  vi.stubEnv('TOKEN_BROKER_PROVIDER_INSTANCES_JSON', JSON.stringify([{
+    configKind: 'broker-oauth2',
+    providerInstanceId: 'provider-1',
+    displayName: 'Provider One',
+    dialectId,
+    providerType: 'oauth2',
+    clientId: 'client-1',
+    authorizationUrl: 'https://issuer.test/authorize',
+    issuer: 'https://issuer.test',
+    redirectUri: 'https://broker.test/oauth/callback/',
+    tokenUrl: 'https://issuer.test/token',
+    revocationUrl: 'https://issuer.test/revoke',
+    jwksUrl: 'https://issuer.test/jwks',
+    accountDiscovery: { mode: 'none' },
+    clientSecretRef: 'provider/secret',
+    defaultScopes: ['read'],
+    allowedScopes: ['read'],
+    allowedApiOrigins: ['https://issuer.test'],
+    pkceMethod: 'S256',
+  }]));
+  vi.stubEnv(
+    'TOKEN_BROKER_OAUTH2_CLIENT_SECRETS_JSON',
+    JSON.stringify({ 'provider/secret': 'STARTUP-SECRET-CANARY' }),
+  );
+}
+
+function stubBaseEnvironment(): void {
+  vi.stubEnv('NODE_ENV', 'development');
+  vi.stubEnv('TOKEN_BROKER_DATABASE_URL', 'postgres://localhost/broker');
+  vi.stubEnv('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN', 'internal-token');
+  vi.stubEnv('TOKEN_BROKER_BREAK_GLASS_TOKEN', 'admin-token');
+  vi.stubEnv('TOKEN_BROKER_KEY_ID', 'development-kek');
+  vi.stubEnv(
+    'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
+    Buffer.alloc(32, 7).toString('base64'),
+  );
+  stubProviderEnvironment();
+}
+
 vi.mock('pg', () => ({
   default: {
     Pool: class {
@@ -61,20 +110,8 @@ describe('local broker bootstrap', () => {
   });
 
   it('starts on loopback with a fail-closed composed runtime', async () => {
-    vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('TOKEN_BROKER_DATABASE_URL', 'postgres://localhost/broker');
-    vi.stubEnv('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN', 'internal-token');
-    vi.stubEnv('TOKEN_BROKER_BREAK_GLASS_TOKEN', 'admin-token');
-    vi.stubEnv('TOKEN_BROKER_KEY_ID', 'development-kek');
-    vi.stubEnv(
-      'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
-      Buffer.alloc(32, 9).toString('base64'),
-    );
+    stubBaseEnvironment();
     vi.stubEnv('TOKEN_BROKER_PORT', '7010');
-    vi.stubEnv(
-      'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
-      Buffer.alloc(32, 7).toString('base64'),
-    );
     vi.stubEnv('TOKEN_BROKER_EXPIRY_SKEW_SECONDS', '45');
     mocks.query.mockImplementation(async (query: string) => {
       if (
@@ -123,6 +160,16 @@ describe('local broker bootstrap', () => {
       keyProtectionProvider: expect.anything(),
       clock: expect.objectContaining({ now: expect.anything() }),
     }));
+    const composition = mocks.compose.mock.calls[0]?.[0];
+    expect(composition).toBeDefined();
+    if (composition === undefined) {
+      throw new Error('expected broker composition');
+    }
+    expect(composition.providerInstances.oauth2Instances()).toHaveLength(1);
+    expect(composition.providers.resolve('oauth2')).toMatchObject({
+      providerType: 'oauth2',
+      managesUpstreamOperations: true,
+    });
   });
 
   it('rejects missing secrets before connecting to the database', async () => {
@@ -136,20 +183,103 @@ describe('local broker bootstrap', () => {
   });
 
   it('refuses to listen when database privileges are missing', async () => {
-    vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('TOKEN_BROKER_DATABASE_URL', 'postgres://localhost/broker');
-    vi.stubEnv('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN', 'internal-token');
-    vi.stubEnv('TOKEN_BROKER_BREAK_GLASS_TOKEN', 'admin-token');
-    vi.stubEnv('TOKEN_BROKER_KEY_ID', 'development-kek');
-    vi.stubEnv(
-      'TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64',
-      Buffer.alloc(32, 9).toString('base64'),
-    );
+    stubBaseEnvironment();
     mocks.query.mockResolvedValue({ rows: [{ runs: false }] });
     mocks.end.mockResolvedValue(undefined);
 
     await expect(import('../start.js')).rejects.toThrow('missing required table privileges');
     expect(mocks.start).not.toHaveBeenCalled();
     expect(mocks.end).toHaveBeenCalled();
+  });
+
+  it('rejects malformed provider JSON before database I/O', async () => {
+    stubBaseEnvironment();
+    vi.stubEnv('TOKEN_BROKER_PROVIDER_INSTANCES_JSON', '{invalid');
+    await expect(import('../start.js')).rejects.toThrow(
+      'TOKEN_BROKER_STARTUP_PROVIDER_CONFIG_INVALID',
+    );
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing or unused client-secret reference', async () => {
+    stubBaseEnvironment();
+    vi.stubEnv(
+      'TOKEN_BROKER_OAUTH2_CLIENT_SECRETS_JSON',
+      JSON.stringify({ 'provider/other': 'secret-canary' }),
+    );
+    await expect(import('../start.js')).rejects.toThrow(
+      'SECRET_REFERENCE',
+    );
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it.each(dialectIds)('starts with the frozen %s preset', async dialectId => {
+    stubBaseEnvironment();
+    stubProviderEnvironment(dialectId);
+    mocks.query.mockImplementation(async (query: string) => {
+      if (query.includes('probe_token_broker_kek_references')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return {
+        rows: [{
+          broker_role: true,
+          runs: true,
+          audit: true,
+          consent: true,
+          connections: true,
+          credentials: true,
+          fences: true,
+          leases: true,
+        }],
+        rowCount: 1,
+      };
+    });
+    mocks.start.mockResolvedValue({ close: vi.fn() });
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    await import('../start.js');
+    expect(mocks.start).toHaveBeenCalled();
+  });
+
+  it('rejects an unknown dialect before database I/O', async () => {
+    stubBaseEnvironment();
+    const raw: unknown = JSON.parse(
+      process.env['TOKEN_BROKER_PROVIDER_INSTANCES_JSON'] ?? '[]',
+    );
+    if (!Array.isArray(raw) || typeof raw[0] !== 'object' || raw[0] === null) {
+      throw new Error('expected provider fixture');
+    }
+    Reflect.set(raw[0], 'dialectId', 'unknown');
+    vi.stubEnv(
+      'TOKEN_BROKER_PROVIDER_INSTANCES_JSON',
+      JSON.stringify(raw),
+    );
+    await expect(import('../start.js')).rejects.toMatchObject({
+      code: 'provider_configuration_error',
+    });
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it('rejects raw client secrets without echoing them', async () => {
+    stubBaseEnvironment();
+    const raw: unknown = JSON.parse(
+      process.env['TOKEN_BROKER_PROVIDER_INSTANCES_JSON'] ?? '[]',
+    );
+    if (!Array.isArray(raw) || typeof raw[0] !== 'object' || raw[0] === null) {
+      throw new Error('expected provider fixture');
+    }
+    Reflect.set(raw[0], 'clientSecret', 'RAW-CLIENT-SECRET-CANARY');
+    vi.stubEnv(
+      'TOKEN_BROKER_PROVIDER_INSTANCES_JSON',
+      JSON.stringify(raw),
+    );
+    let diagnostic = '';
+    try {
+      await import('../start.js');
+      throw new Error('expected startup rejection');
+    } catch (error) {
+      diagnostic = String(error);
+    }
+    expect(diagnostic).not.toContain('RAW-CLIENT-SECRET-CANARY');
+    expect(mocks.query).not.toHaveBeenCalled();
   });
 });

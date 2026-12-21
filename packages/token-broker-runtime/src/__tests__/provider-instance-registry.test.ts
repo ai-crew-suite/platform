@@ -91,10 +91,6 @@ describe('ProviderInstanceRegistry', () => {
     Reflect.set(publicFieldMix, 'custodyMode', 'external-broker');
     expect(() => new ProviderInstanceRegistry([publicFieldMix])).toThrow();
 
-    const badDialect = oauthConfig();
-    Reflect.set(badDialect, 'dialectId', 'unknown');
-    expect(() => new ProviderInstanceRegistry([badDialect])).toThrow();
-
     const badPkce = oauthConfig();
     Reflect.set(badPkce, 'pkceMethod', 'plain');
     expect(() => new ProviderInstanceRegistry([badPkce])).toThrow();
@@ -123,7 +119,13 @@ describe('ProviderInstanceRegistry', () => {
     expect(Object.isFrozen(resolved)).toBe(true);
     expect(Object.isFrozen(resolved.allowedScopes)).toBe(true);
     expect(Object.isFrozen(resolved.accountDiscovery)).toBe(true);
-    expect(Object.isFrozen(resolved.accountDiscovery?.accountIdPath)).toBe(true);
+    if (
+      resolved.accountDiscovery === undefined ||
+      resolved.accountDiscovery.mode === 'none'
+    ) {
+      throw new Error('expected configured account discovery');
+    }
+    expect(Object.isFrozen(resolved.accountDiscovery.accountIdPath)).toBe(true);
     expect(Object.isFrozen(catalog)).toBe(true);
     expect(Object.isFrozen(catalog[0])).toBe(true);
     expect(Object.keys(catalog[0] ?? {})).toEqual([
@@ -138,5 +140,146 @@ describe('ProviderInstanceRegistry', () => {
       'allowedScopes',
       'pkceMethod',
     ]);
+  });
+
+  it('keeps dialect configuration, discovery, and service config deeply frozen', () => {
+    const config = oauthConfig();
+    Reflect.set(config, 'dialectOverrides', {
+      tokenAuthMethod: 'body',
+      tokenPaths: {
+        accessToken: ['token', 'access'],
+        refreshToken: ['token', 'refresh'],
+        expiresIn: ['expires_in'],
+        scope: ['scope'],
+        idToken: ['id_token'],
+      },
+    });
+    Reflect.set(config, 'accountDiscovery', {
+      mode: 'id-token-claims',
+      accountIdPath: ['sub'],
+      idTokenPath: ['id_token'],
+    });
+    Reflect.set(config, 'serviceCredential', {
+      grantType: 'client_credentials',
+      providerAccountId: 'service-account',
+    });
+    const resolved = new ProviderInstanceRegistry([config])
+      .resolveRequired('provider-1');
+    if (resolved.configKind !== 'broker-oauth2') {
+      throw new Error('expected OAuth config');
+    }
+    expect(Object.isFrozen(resolved.dialectOverrides)).toBe(true);
+    expect(Object.isFrozen(resolved.dialectOverrides?.tokenPaths)).toBe(true);
+    expect(
+      Object.isFrozen(resolved.dialectOverrides?.tokenPaths?.accessToken),
+    ).toBe(true);
+    expect(Object.isFrozen(resolved.serviceCredential)).toBe(true);
+    expect(Object.isFrozen(resolved.accountDiscovery)).toBe(true);
+  });
+
+  it.each([
+    {
+      mode: 'oidc-userinfo',
+      url: 'https://api.test/me',
+      accountIdPath: ['sub'],
+      unexpected: true,
+    },
+    {
+      mode: 'id-token-claims',
+      accountIdPath: ['sub'],
+      idTokenPath: ['id_token'],
+      url: 'https://api.test/unused',
+    },
+    {
+      mode: 'none',
+      url: 'https://api.test/unused',
+    },
+  ])('rejects an inexact account discovery object', accountDiscovery => {
+    const config = oauthConfig();
+    Reflect.set(config, 'accountDiscovery', accountDiscovery);
+    expect(() => new ProviderInstanceRegistry([config])).toThrow();
+  });
+
+  it('rejects dangerous and oversized token paths', () => {
+    const dangerous = oauthConfig();
+    Reflect.set(dangerous, 'dialectOverrides', {
+      tokenPaths: {
+        accessToken: ['__proto__'],
+        refreshToken: ['refresh_token'],
+        expiresIn: ['expires_in'],
+        scope: ['scope'],
+        idToken: ['id_token'],
+      },
+    });
+    expect(() => new ProviderInstanceRegistry([dangerous])).toThrow();
+
+    const oversized = oauthConfig();
+    Reflect.set(oversized, 'accountDiscovery', {
+      mode: 'json-endpoint',
+      url: 'https://api.test/me',
+      accountIdPath: Array.from({ length: 17 }, (_, index) => `part-${index}`),
+    });
+    expect(() => new ProviderInstanceRegistry([oversized])).toThrow();
+  });
+
+  it('rejects id-token discovery without a JWKS endpoint', () => {
+    const config = oauthConfig();
+    Reflect.set(config, 'jwksUrl', undefined);
+    Reflect.set(config, 'accountDiscovery', {
+      mode: 'id-token-claims',
+      accountIdPath: ['sub'],
+      idTokenPath: ['id_token'],
+    });
+    expect(() => new ProviderInstanceRegistry([config])).toThrow(/jwksUrl/);
+  });
+
+  it('accepts the exact loopback endpoint only with explicit opt-in', () => {
+    const config = oauthConfig();
+    Reflect.set(config, 'allowPrivateEndpoints', true);
+    Reflect.set(config, 'allowedApiOrigins', ['http://127.0.0.1:8080']);
+    Reflect.set(config, 'tokenUrl', 'http://127.0.0.1:8080/token');
+    Reflect.set(config, 'accountDiscovery', {
+      mode: 'none',
+    });
+    expect(() => new ProviderInstanceRegistry([config])).not.toThrow();
+  });
+
+  it('exposes registry-owned OAuth identities and isolates permits', async () => {
+    const firstConfig = oauthConfig();
+    Reflect.set(firstConfig, 'maxConcurrentUpstreamRequests', 1);
+    const secondConfig = oauthConfig();
+    Reflect.set(secondConfig, 'providerInstanceId', 'provider-2');
+    const registry = new ProviderInstanceRegistry([firstConfig, secondConfig]);
+    expect(registry.all()[0]).toBe(registry.oauth2Instances()[0]);
+    let release: () => void = () => undefined;
+    let markStarted: () => void = () => undefined;
+    const blocked = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
+    const first = registry.runUpstream('provider-1', async () => {
+      markStarted();
+      await blocked;
+    });
+    await started;
+    await expect(registry.runUpstream(
+      'provider-1',
+      async () => undefined,
+    )).rejects.toMatchObject({
+      code: 'UPSTREAM_CONCURRENCY_LIMITED',
+      retryAfterSeconds: 1,
+    });
+    await expect(registry.runUpstream(
+      'provider-2',
+      async () => 'isolated',
+    )).resolves.toBe('isolated');
+    release();
+    await first;
+    await expect(registry.runUpstream(
+      'provider-1',
+      async () => 'released',
+    )).resolves.toBe('released');
   });
 });

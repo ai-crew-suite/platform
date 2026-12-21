@@ -27,6 +27,7 @@ import {
   InMemoryBrokerCredentialProviderRegistry,
   ProviderInstanceRegistry,
 } from '@ai-crew-suite/token-broker-runtime';
+import { OAuth2BrokerProvider } from '@ai-crew-suite/token-broker-providers';
 import { probeTokenBrokerKekHealth } from './kms-startup-probe.js';
 import {
   credentialEnvelopePolicyFromStartupConfig,
@@ -34,6 +35,9 @@ import {
 } from './kms-startup-config.js';
 import { selectTokenBrokerKmsProvider } from './kms-provider-selection.js';
 import { startTokenBroker, validateTokenBrokerRuntimeConfig } from './main.js';
+import {
+  parseTokenBrokerProviderStartupConfig,
+} from './provider-startup-config.js';
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -45,6 +49,20 @@ const databaseUrl = required('TOKEN_BROKER_DATABASE_URL');
 const internalServiceToken = required('TOKEN_BROKER_INTERNAL_SERVICE_TOKEN');
 const breakGlassToken = required('TOKEN_BROKER_BREAK_GLASS_TOKEN');
 const kmsConfig = parseTokenBrokerKmsStartupConfig();
+const providerConfig = parseTokenBrokerProviderStartupConfig(process.env);
+const providerInstances = new ProviderInstanceRegistry(
+  providerConfig.providerInstances,
+);
+const clock = { now: () => new Date() };
+const oauth2Provider = new OAuth2BrokerProvider({
+  providerInstances,
+  clientSecrets: providerConfig.clientSecretResolver,
+  clock,
+});
+const providers = new InMemoryBrokerCredentialProviderRegistry([
+  oauth2Provider,
+]);
+providerInstances.validateProviderTypes(providers);
 const port = Number(process.env['TOKEN_BROKER_PORT'] ?? '7010');
 const expirySkewSeconds = Number(
   process.env['TOKEN_BROKER_EXPIRY_SKEW_SECONDS'] ?? '30',
@@ -107,11 +125,7 @@ try {
     throw new Error('Token Broker database role is missing required table privileges');
   }
   const auditLogSink = new PostgresAuditLogSink(pool);
-  const clock = { now: () => new Date() };
   const runStore = new PostgresRunStore(pool);
-  const providerInstances = new ProviderInstanceRegistry([]);
-  const providers =
-    new InMemoryBrokerCredentialProviderRegistry([]);
   const rawKeyProtectionProvider = selectTokenBrokerKmsProvider({
     config: kmsConfig,
     environment: process.env,
@@ -163,7 +177,6 @@ try {
     keyProtectionProvider,
     runtime,
   });
-  console.warn('Token broker started without a credential exchange provider');
   console.info(`Token Broker listening on 127.0.0.1:${port}`);
   const shutdown = () => {
     server.close(error => {

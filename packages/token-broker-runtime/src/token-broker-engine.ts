@@ -64,10 +64,7 @@ import {
 } from './provider-instance/dispatch-guards.js';
 import type { ProviderInstanceRegistry } from './provider-instance/registry.js';
 import { ProviderOperationDeadline } from './provider-instance/timeout.js';
-import {
-  UpstreamConcurrencyLimitedError,
-  UpstreamRequestSemaphore,
-} from './provider-instance/upstream-semaphore.js';
+import { UpstreamConcurrencyLimitedError } from './provider-instance/upstream-semaphore.js';
 import {
   KmsQueueSaturatedError,
 } from './key-protection/bounded-key-protection-provider.js';
@@ -152,14 +149,22 @@ function expirySkew(configuredSeconds: number | undefined): number {
   if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > 300) {
     throw new TypeError('TOKEN_BROKER_EXPIRY_SKEW_INVALID');
   }
+
   return seconds * 1000;
+}
+
+function upstreamConcurrencyLimited(error: unknown): boolean {
+  return error instanceof UpstreamConcurrencyLimitedError ||
+    typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'UPSTREAM_CONCURRENCY_LIMITED';
 }
 
 /** Refresh, custody, generation-fencing, and credential-leasing coordinator. */
 export class TokenBrokerEngine implements TokenBroker {
   private readonly skewMs: number;
   private readonly refreshLeaseMs: number;
-  private readonly semaphore = new UpstreamRequestSemaphore();
 
   public constructor(private readonly options: TokenBrokerEngineOptions) {
     this.skewMs = expirySkew(options.expirySkewSeconds);
@@ -354,21 +359,20 @@ export class TokenBrokerEngine implements TokenBroker {
       destinationOrigin: intent.destination.origin,
       requiredScopes: intent.requiredPermissions,
     };
-    const deadline = new ProviderOperationDeadline(instance, signal);
-    const request = deadline.requestSignal();
     try {
-      const lease = await this.semaphore.run(
-        instance.providerInstanceId,
-        instance.maxConcurrentUpstreamRequests,
-        async () => provider.resolveServiceCredential
+      const lease = await this.runProviderOperation(
+        provider,
+        instance,
+        signal,
+        operationSignal => provider.resolveServiceCredential
           ? provider.resolveServiceCredential({
               tenantRef: intent.tenantRef,
               principal: intent.principal,
               providerInstance: instance,
               destinationOrigin: intent.destination.origin,
               requiredScopes: intent.requiredPermissions,
-            }, request.signal)
-          : provider.exchangeIntent(intent, context, request.signal),
+            }, operationSignal)
+          : provider.exchangeIntent(intent, context, operationSignal),
       );
       this.assertProviderLease(lease, intent);
       await this.audit(intent.tenantRef, 'TOKEN_GRANT_ACQUIRED', {
@@ -378,7 +382,7 @@ export class TokenBrokerEngine implements TokenBroker {
       });
       return this.grantedLease(intent, lease);
     } catch (error) {
-      if (error instanceof UpstreamConcurrencyLimitedError) {
+      if (upstreamConcurrencyLimited(error)) {
         await appendBrokerDiagnostic({
           auditLogSink: this.options.auditLogSink,
           clock: this.options.clock,
@@ -388,9 +392,6 @@ export class TokenBrokerEngine implements TokenBroker {
         });
       }
       return await this.unavailable(intent, 'refresh_provider_failed');
-    } finally {
-      request.dispose();
-      deadline.dispose();
     }
   }
 
@@ -600,14 +601,13 @@ export class TokenBrokerEngine implements TokenBroker {
         );
       }
       const refreshToken = currentGrant.refreshToken;
-      const deadline = new ProviderOperationDeadline(instance, signal);
-      const request = deadline.requestSignal();
       let result: ProviderGrantRefreshResult;
       try {
-        result = await this.semaphore.run(
-          instance.providerInstanceId,
-          instance.maxConcurrentUpstreamRequests,
-          async () => {
+        result = await this.runProviderOperation(
+          provider,
+          instance,
+          signal,
+          async operationSignal => {
             assertProviderDispatch(instance, {
               destinationOrigin: intent.destination.origin,
               requiredScopes: intent.requiredPermissions,
@@ -615,8 +615,13 @@ export class TokenBrokerEngine implements TokenBroker {
                 ? {
                     upstreamEndpoint: instance.tokenUrl,
                     issuer: instance.issuer,
-                    accountDiscoveryEndpoint:
-                      instance.accountDiscovery?.endpoint,
+                    ...(instance.accountDiscovery?.mode === 'oidc-userinfo' ||
+                      instance.accountDiscovery?.mode === 'json-endpoint'
+                      ? {
+                          accountDiscoveryUrl:
+                            instance.accountDiscovery.url,
+                        }
+                      : {}),
                   }
                 : {}),
             });
@@ -628,7 +633,7 @@ export class TokenBrokerEngine implements TokenBroker {
               refreshToken,
               providerAccountId: metadata.providerAccountId,
               requiredScopes: intent.requiredPermissions,
-            }, request.signal);
+            }, operationSignal);
           },
         );
       } catch (error) {
@@ -639,14 +644,11 @@ export class TokenBrokerEngine implements TokenBroker {
           connectionId: intent.connectionId,
           providerInstanceId: instance.providerInstanceId,
           generation: metadata.generation,
-          diagnostic: error instanceof UpstreamConcurrencyLimitedError
+          diagnostic: upstreamConcurrencyLimited(error)
             ? 'upstream_concurrency_limited'
             : 'refresh_provider_failed',
         });
         return connectionUnavailable();
-      } finally {
-        request.dispose();
-        deadline.dispose();
       }
       if (result.status === 'access_lost') {
         return await this.transitionAccessLoss(intent, result.cause, metadata);
@@ -755,6 +757,28 @@ export class TokenBrokerEngine implements TokenBroker {
           reason: 'refresh_rejected',
           connectionId: metadata.connectionId,
         };
+    }
+  }
+
+  private async runProviderOperation<T>(
+    provider: BrokerCredentialProvider,
+    instance: ResolvedProviderInstanceConfig,
+    callerSignal: AbortSignal,
+    operation: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    if (provider.managesUpstreamOperations === true) {
+      return operation(callerSignal);
+    }
+    const deadline = new ProviderOperationDeadline(instance, callerSignal);
+    const request = deadline.requestSignal();
+    try {
+      return await this.options.providerInstances.runUpstream(
+        instance.providerInstanceId,
+        () => operation(request.signal),
+      );
+    } finally {
+      request.dispose();
+      deadline.dispose();
     }
   }
 

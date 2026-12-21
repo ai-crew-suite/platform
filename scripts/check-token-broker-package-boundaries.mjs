@@ -90,7 +90,6 @@ const allowedInternalDependencies = {
   ]),
   '@ai-crew-suite/capability-adapter': new Set([
     '@ai-crew-suite/token-broker-client',
-    '@ai-crew-suite/token-broker-providers',
     '@ai-crew-suite/token-broker-runtime',
     '@ai-crew-suite/workflow-core',
   ]),
@@ -100,6 +99,7 @@ const allowedInternalDependencies = {
   ]),
   '@ai-crew-suite/token-broker': new Set([
     '@ai-crew-suite/storage-postgres',
+    '@ai-crew-suite/token-broker-providers',
     '@ai-crew-suite/token-broker-runtime',
     '@ai-crew-suite/token-broker-kms-aws',
     '@ai-crew-suite/token-broker-kms-gcp',
@@ -232,6 +232,28 @@ function checkManifestPolicy(manifest, label, errors) {
       }
     }
   }
+  if (manifest.name === '@ai-crew-suite/token-broker-providers') {
+    const forbidden = new Set([
+      'express',
+      'pg',
+      'jose',
+      'openid-client',
+      'simple-oauth2',
+      '@ai-crew-suite/token-broker-client',
+      '@ai-crew-suite/storage-postgres',
+      '@ai-crew-suite/token-broker-kms-testkit',
+      '@ai-crew-suite/token-broker-kms-aws',
+      '@ai-crew-suite/token-broker-kms-gcp',
+      '@ai-crew-suite/token-broker-kms-azure',
+    ]);
+    for (const dependency of declared) {
+      if (forbidden.has(dependency)) {
+        errors.push(
+          `${label}: ${manifest.name} forbidden provider dependency ${dependency}`,
+        );
+      }
+    }
+  }
   for (const dependency of declared) {
     const vendorOwner =
       dependency.startsWith('@aws-sdk/')
@@ -311,7 +333,7 @@ function checkCapabilityShimBoundary(errors) {
     /\b(?:class|interface|function)\s+\w+/.test(
       shimText.replace(/\/\*[\s\S]*?\*\//g, ''),
     ) ||
-    /node:crypto|credentialStore|exchangeCode|refreshCredential/.test(shimText)
+    /node:crypto|credentialStore|exchangeCode|refreshCredential|token-broker-providers/.test(shimText)
   ) {
     errors.push(
       'packages/capability-adapter/src/broker/index.ts: P11 shim must contain only re-exports',

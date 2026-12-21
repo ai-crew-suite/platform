@@ -14,9 +14,5 @@
  * limitations under the License.
  */
 import { TokenBrokerEngine } from '@ai-crew-suite/token-broker-runtime';
-import {
-  GitHubCredentialExchangeAdapter,
-} from '@ai-crew-suite/token-broker-providers';
 
 void TokenBrokerEngine;
-void GitHubCredentialExchangeAdapter;

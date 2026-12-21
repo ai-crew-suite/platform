@@ -14,14 +14,25 @@
  * limitations under the License.
  */
 export {
-  AtlassianCredentialExchangeAdapter,
-  GitHubCredentialExchangeAdapter,
-  OAuthRevisionPinStore,
-  type ExchangedCredential,
-  type OAuthAdapterOptions,
-  type OAuthRevisionPin,
-  type PermissionsReverifier,
-} from './legacy-oauth-adapters.js';
+  OAuth2BrokerProvider,
+  type OAuth2BrokerProviderOptions,
+  type OAuth2ClientSecretRequest,
+  type OAuth2ClientSecretResolver,
+} from './oauth2/provider.js';
+export {
+  OAUTH2_DIALECTS,
+  type OAuth2Dialect,
+  type OAuth2DialectId,
+} from './oauth2/dialects.js';
+export {
+  OAuth2ProviderError,
+  type OAuth2ProviderErrorCode,
+} from './oauth2/errors.js';
+export type {
+  OAuth2HttpClient,
+  OAuth2HttpRequest,
+  OAuth2HttpResult,
+} from './oauth2/http-client.js';
 export type {
   BrokerCredentialProvider,
   ProviderCredentialLease,

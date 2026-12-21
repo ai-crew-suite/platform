@@ -22,6 +22,7 @@ import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import type { CredentialExchangeAdapter } from '../index.js';
 import type {
   BrokerOAuth2ProviderInstanceConfig,
+  AuthorizationCodeExchangeRequest,
   BrokerRuntimeOptions,
   CredentialEnvelopeV1,
   CredentialEncryptionInput,
@@ -29,6 +30,7 @@ import type {
   PublicOAuth2ProviderInstanceProjection,
   KeyProtectionProvider,
   KeyReference,
+  ResolvedBrokerOAuth2ProviderInstanceConfig,
 } from '../index.js';
 
 const completeContext: KeyContext = {
@@ -79,6 +81,56 @@ void publicFromBroker;
 // @ts-expect-error Public metadata does not satisfy broker-only requirements.
 const brokerFromPublic: BrokerOAuth2ProviderInstanceConfig = publicConfig;
 void brokerFromPublic;
+
+declare const unresolvedOAuth: BrokerOAuth2ProviderInstanceConfig;
+declare const resolvedOAuth: ResolvedBrokerOAuth2ProviderInstanceConfig;
+declare const resolvedExchange: AuthorizationCodeExchangeRequest;
+const exchangeIdentity: AuthorizationCodeExchangeRequest = {
+  ...resolvedExchange,
+  providerInstance: resolvedOAuth,
+};
+void exchangeIdentity;
+
+const unresolvedExchange: AuthorizationCodeExchangeRequest = {
+  ...resolvedExchange,
+  // @ts-expect-error Provider operations require registry-resolved OAuth config.
+  providerInstance: unresolvedOAuth,
+};
+void unresolvedExchange;
+
+const publicExchange: AuthorizationCodeExchangeRequest = {
+  ...resolvedExchange,
+  // @ts-expect-error Public authorization metadata cannot enter broker lifecycle calls.
+  providerInstance: publicConfig,
+};
+void publicExchange;
+
+const rawSecretConfig: BrokerOAuth2ProviderInstanceConfig = {
+  ...unresolvedOAuth,
+  // @ts-expect-error Raw client secrets are not broker config fields.
+  clientSecret: 'raw-secret',
+};
+void rawSecretConfig;
+
+const badServiceGrant: BrokerOAuth2ProviderInstanceConfig = {
+  ...unresolvedOAuth,
+  serviceCredential: {
+    // @ts-expect-error Service credentials support only client_credentials.
+    grantType: 'password',
+    providerAccountId: 'service-account',
+  },
+};
+void badServiceGrant;
+
+const badDiscoveryKeys: BrokerOAuth2ProviderInstanceConfig = {
+  ...unresolvedOAuth,
+  accountDiscovery: {
+    mode: 'none',
+    // @ts-expect-error The none discovery variant has exactly one key.
+    url: 'https://api.test/me',
+  },
+};
+void badDiscoveryKeys;
 
 declare function createRuntime(options: BrokerRuntimeOptions): void;
 // @ts-expect-error Runtime composition requires every injected port.

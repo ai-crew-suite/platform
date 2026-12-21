@@ -42,10 +42,7 @@ import {
 } from '@ai-crew-suite/temporal-adapter/client';
 import { createReauthVerificationActivity } from '@ai-crew-suite/temporal-adapter/worker';
 import { PostgresFinOpsLedgerStore } from '@ai-crew-suite/storage-postgres';
-import {
-  OAuthRevisionPinStore,
-  TokenBrokerEngine,
-} from '@ai-crew-suite/capability-adapter/broker';
+import { TokenBrokerEngine } from '@ai-crew-suite/capability-adapter/broker';
 import {
   CooldownRegistry,
   createModelUsage,
@@ -2050,30 +2047,6 @@ test('[S3][REQ-414][REQ-415][REQ-416][REQ-417][REQ-608] pins OAuth custody and d
     ...intent,
     providerAccountId: 'different-account',
   }, new AbortController().signal), /ACCOUNT_MISMATCH_ON_RECONNECT/);
-
-  const pin = new OAuthRevisionPinStore(async () => true);
-  const pinBase = {
-    tenantId: tenantRef,
-    principalId: intent.principal,
-    connectorId: 'connector-1',
-    connectorRevisionDigest: 'sha256:connector-v1',
-    requestedScopes: ['repo:read'],
-    callbackNonce: 'nonce-1',
-    expiresAt: new Date(Date.now() + 60_000),
-    providerAccountId: 'account-pinned',
-  };
-  pin.create(pinBase);
-  assert.equal(await pin.complete({
-    ...pinBase,
-    connectorRevisionDigest: 'sha256:connector-v2',
-    providerAccountId: 'account-pinned',
-  }), 'connector_changed');
-  pin.create({ ...pinBase, callbackNonce: 'nonce-2' });
-  assert.equal(await pin.complete({
-    ...pinBase,
-    callbackNonce: 'nonce-2',
-    providerAccountId: 'different-account',
-  }), 'account_mismatch');
 
   let exchangesAfterExpiry = 0;
   const expiredEngine = new TokenBrokerEngine({

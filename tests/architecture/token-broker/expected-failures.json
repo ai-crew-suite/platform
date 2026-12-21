@@ -61,12 +61,37 @@
       "dependencyRules": ["token-broker-providers-dag"]
     },
     {
+      "path": "forbidden-imports/providers-imports-pg.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["token-broker-providers-dag"]
+    },
+    {
+      "path": "forbidden-imports/providers-imports-express.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["token-broker-providers-dag"]
+    },
+    {
+      "path": "forbidden-imports/providers-imports-vendor-sdk.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-providers-dag"]
+    },
+    {
+      "path": "forbidden-imports/providers-imports-storage.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-providers-dag"]
+    },
+    {
       "path": "forbidden-imports/capability-imports-runtime.ts",
       "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
       "dependencyRules": ["capability-adapter-no-broker-private"]
     },
     {
       "path": "forbidden-imports/capability-imports-providers.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["capability-adapter-no-broker-private"]
+    },
+    {
+      "path": "forbidden-imports/capability-imports-oauth2-provider.ts",
       "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
       "dependencyRules": ["capability-adapter-no-broker-private"]
     },
@@ -167,6 +192,21 @@
     },
     {
       "path": "forbidden-manifests/token-broker-providers-forbidden-app/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-providers-forbidden-pg/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-providers-forbidden-express/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-providers-forbidden-vendor-sdk/package.json",
       "eslintRules": [],
       "dependencyRules": ["manifest-checker"]
     },

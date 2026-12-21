@@ -14,10 +14,7 @@
  * limitations under the License.
  */
 
-/**
- * P11 removal owner: compatibility-only exports. Runtime and provider
- * ownership must not be added to this entrypoint after Phase P11.
- */
+/** Compatibility-only runtime exports for consumers migrating after P11. */
 export {
   LocalNodeCryptoKeyProvider,
   TokenBrokerEngine,
@@ -36,12 +33,3 @@ export {
   type KeyReference,
   type TokenBrokerEngineOptions,
 } from '@ai-crew-suite/token-broker-runtime';
-export {
-  AtlassianCredentialExchangeAdapter,
-  GitHubCredentialExchangeAdapter,
-  OAuthRevisionPinStore,
-  type ExchangedCredential,
-  type OAuthAdapterOptions,
-  type OAuthRevisionPin,
-  type PermissionsReverifier,
-} from '@ai-crew-suite/token-broker-providers';

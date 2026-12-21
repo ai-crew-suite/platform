@@ -23,7 +23,7 @@ export interface ProviderDispatchEvidence {
   readonly issuer?: string;
   readonly cloudAccountId?: string;
   readonly region?: string;
-  readonly accountDiscoveryEndpoint?: string;
+  readonly accountDiscoveryUrl?: string;
   readonly kmsEndpoint?: string;
   readonly secretManagerEndpoint?: string;
 }
@@ -66,7 +66,10 @@ export function assertProviderDispatch(
       config.tokenUrl,
       config.revocationUrl,
       config.jwksUrl,
-      config.accountDiscovery?.endpoint,
+      config.accountDiscovery?.mode === 'oidc-userinfo' ||
+        config.accountDiscovery?.mode === 'json-endpoint'
+        ? config.accountDiscovery.url
+        : undefined,
     ].includes(evidence.upstreamEndpoint);
     ensure(permitted, 'TOKEN_BROKER_ENDPOINT_MISMATCH');
   }
@@ -92,10 +95,12 @@ export function assertProviderDispatch(
   if (
     config.configKind === 'broker-oauth2' &&
     config.accountDiscovery &&
-    evidence.accountDiscoveryEndpoint !== undefined
+    evidence.accountDiscoveryUrl !== undefined
   ) {
     ensure(
-      evidence.accountDiscoveryEndpoint === config.accountDiscovery.endpoint,
+      config.accountDiscovery.mode !== 'none' &&
+        config.accountDiscovery.mode !== 'id-token-claims' &&
+        evidence.accountDiscoveryUrl === config.accountDiscovery.url,
       'TOKEN_BROKER_ACCOUNT_ENDPOINT_MISMATCH',
     );
   }

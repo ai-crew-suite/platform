@@ -144,7 +144,33 @@ module.exports = {
         path: '^(packages/token-broker-providers/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/(providers-|token-providers-))',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-kms-(aws|gcp|azure)|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)',
+        path: '(^|/)(@ai-crew-suite/)?(token-broker-client|token-broker-kms-(testkit|aws|gcp|azure)|capability-adapter|storage-postgres)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)|(^|/)node_modules/(express|pg|jose|openid-client|simple-oauth2)(/|$)|(^|/)(@aws-sdk|@google-cloud|@azure)(/|$)',
+      },
+    },
+    {
+      name: 'capability-shim-no-provider-implementations',
+      severity: 'error',
+      comment:
+        'The compatibility shim and capability sources cannot reach OAuth provider implementation code.',
+      from: {
+        path: '^packages/capability-adapter/src',
+      },
+      to: {
+        path: '^@ai-crew-suite/token-broker-providers$|^packages/token-broker-providers/',
+      },
+    },
+    {
+      name: 'token-broker-providers-composition-root-only',
+      severity: 'error',
+      comment:
+        'Only apps/token-broker may compose the provider package implementation.',
+      from: {
+        path: '^(packages|plugins|apps)/',
+        pathNot:
+          '^(packages/token-broker-providers/src|apps/token-broker/src)',
+      },
+      to: {
+        path: '^@ai-crew-suite/token-broker-providers$|^packages/token-broker-providers/',
       },
     },
     {

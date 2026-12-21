@@ -13,21 +13,35 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   ProviderInstanceRegistry,
-  GitHubCredentialExchangeAdapter,
   LocalNodeCryptoKeyProvider,
   TokenBrokerEngine,
   createBrokerRuntime,
 } from '../broker/index.js';
 
 describe('capability broker compatibility shim', () => {
-  it('re-exports exact runtime and provider public identities', () => {
+  it('re-exports only exact runtime public identities', () => {
     expect(typeof TokenBrokerEngine).toBe('function');
     expect(typeof LocalNodeCryptoKeyProvider).toBe('function');
-    expect(typeof GitHubCredentialExchangeAdapter).toBe('function');
     expect(typeof ProviderInstanceRegistry).toBe('function');
     expect(typeof createBrokerRuntime).toBe('function');
+  });
+
+  it('does not import or export provider implementation code', () => {
+    const shim = readFileSync(
+      new URL('../broker/index.ts', import.meta.url),
+      'utf8',
+    );
+    const manifest = readFileSync(
+      new URL('../../package.json', import.meta.url),
+      'utf8',
+    );
+    expect(shim).not.toContain('token-broker-providers');
+    expect(shim).not.toContain('OAuth2BrokerProvider');
+    expect(shim).not.toContain('GitHubCredentialExchangeAdapter');
+    expect(manifest).not.toContain('token-broker-providers');
   });
 });

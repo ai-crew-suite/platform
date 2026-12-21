@@ -14,10 +14,7 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
-import {
-  GitHubCredentialExchangeAdapter,
-  AtlassianCredentialExchangeAdapter,
-} from '../broker/index.js';
+import type { CapabilityDescriptor } from '@ai-crew-suite/workflow-core';
 import { CapabilityRegistry } from '../index.js';
 
 const launchRequirementIds = [
@@ -28,7 +25,7 @@ const launchRequirementIds = [
   'REQ-425', 'REQ-426', 'REQ-427', 'REQ-428', 'REQ-429', 'REQ-011',
   'REQ-014', 'REQ-015', 'REQ-016', 'REQ-017', 'REQ-018', 'REQ-043',
   'REQ-044',
-] as const;
+] satisfies readonly string[];
 
 describe('W04 Launch acceptance matrix', () => {
   it('contains every assigned launch requirement exactly once', () => {
@@ -36,28 +33,15 @@ describe('W04 Launch acceptance matrix', () => {
     expect(launchRequirementIds).toHaveLength(37);
   });
 
-  it('registers only the launch GitHub and Atlassian provider exchange adapters', () => {
-    const github = new GitHubCredentialExchangeAdapter({
-      clientId: 'github-client',
-      clientSecret: 'github-secret',
-    });
-    const atlassian = new AtlassianCredentialExchangeAdapter({
-      clientId: 'atlassian-client',
-      clientSecret: 'atlassian-secret',
-    });
-    expect(github.providerId).toBe('github');
-    expect(atlassian.providerId).toBe('atlassian');
-  });
-
   it('freezes a valid boot catalog before discovery', () => {
     const descriptor = {
       capabilityId: 'workbench.read',
-      effectClass: 'read' as const,
-      supportedStandings: ['user' as const],
+      effectClass: 'read',
+      supportedStandings: ['user'],
       allowedOrigins: ['https://api.example.test'],
-      inputSchema: { type: 'object' as const, additionalProperties: false },
-      outputSchema: { type: 'object' as const, additionalProperties: false },
-    };
+      inputSchema: { type: 'object', additionalProperties: false },
+      outputSchema: { type: 'object', additionalProperties: false },
+    } satisfies CapabilityDescriptor;
     const registry = CapabilityRegistry.boot([descriptor]);
     expect(registry.catalogDigest).toMatch(/^sha256:/);
     expect(Object.isFrozen(registry.list())).toBe(true);

@@ -14,16 +14,17 @@
  * limitations under the License.
  */
 import type {
-  BrokerOAuth2ProviderInstanceConfig,
   ProviderInstanceConfig,
   PublicOAuth2ProviderInstanceProjection,
+  ResolvedBrokerOAuth2ProviderInstanceConfig,
   ResolvedProviderInstanceConfig,
 } from './config.js';
 import type { BrokerCredentialProviderRegistry } from '../contracts/provider.js';
+import { UpstreamRequestSemaphore } from './upstream-semaphore.js';
 import { validateProviderInstanceConfig } from './validation.js';
 
 function publicProjection(
-  config: BrokerOAuth2ProviderInstanceConfig,
+  config: ResolvedBrokerOAuth2ProviderInstanceConfig,
 ): PublicOAuth2ProviderInstanceProjection {
   return Object.freeze({
     providerInstanceId: config.providerInstanceId,
@@ -43,6 +44,7 @@ function publicProjection(
 export class ProviderInstanceRegistry {
   private readonly instances: readonly ResolvedProviderInstanceConfig[];
   private readonly catalog: readonly PublicOAuth2ProviderInstanceProjection[];
+  private readonly semaphore = new UpstreamRequestSemaphore();
 
   public constructor(configs: readonly ProviderInstanceConfig[]) {
     const seen = new Set<string>();
@@ -79,6 +81,32 @@ export class ProviderInstanceRegistry {
       throw new TypeError('TOKEN_BROKER_PROVIDER_INSTANCE_UNAVAILABLE');
     }
     return config;
+  }
+
+  /** Returns all immutable registry-owned instances in declaration order. */
+  public all(): readonly ResolvedProviderInstanceConfig[] {
+    return this.instances;
+  }
+
+  /** Returns only the frozen OAuth2 instances in declaration order. */
+  public oauth2Instances(): readonly ResolvedBrokerOAuth2ProviderInstanceConfig[] {
+    return Object.freeze(this.instances.filter(
+      (instance): instance is ResolvedBrokerOAuth2ProviderInstanceConfig =>
+        instance.configKind === 'broker-oauth2',
+    ));
+  }
+
+  /** Runs one exact request under the instance's fail-fast concurrency cap. */
+  public async runUpstream<T>(
+    providerInstanceId: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const instance = this.resolveRequired(providerInstanceId);
+    return this.semaphore.run(
+      providerInstanceId,
+      instance.maxConcurrentUpstreamRequests,
+      operation,
+    );
   }
 
   /** Returns only the independently frozen ten-field P1 public projection. */

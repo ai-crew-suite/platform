@@ -19,8 +19,8 @@ import type {
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
 import type {
-  BrokerOAuth2ProviderInstanceConfig,
-  ProviderInstanceConfig,
+  ResolvedBrokerOAuth2ProviderInstanceConfig,
+  ResolvedProviderInstanceConfig,
 } from '../provider-instance/config.js';
 
 /** Broker-only grant returned by a provider lifecycle operation. */
@@ -70,7 +70,7 @@ export interface ProviderCredentialLease {
 export interface ServiceCredentialRequest {
   readonly tenantRef: TenantRef;
   readonly principal: PrincipalRef;
-  readonly providerInstance: ProviderInstanceConfig;
+  readonly providerInstance: ResolvedProviderInstanceConfig;
   readonly destinationOrigin: string;
   readonly requiredScopes: readonly string[];
 }
@@ -79,7 +79,7 @@ export interface ServiceCredentialRequest {
 export interface AuthorizationCodeExchangeRequest {
   readonly tenantRef: TenantRef;
   readonly principal: PrincipalRef;
-  readonly providerInstance: BrokerOAuth2ProviderInstanceConfig;
+  readonly providerInstance: ResolvedBrokerOAuth2ProviderInstanceConfig;
   readonly authorizationCode: string;
   readonly codeVerifier?: string;
   readonly redirectUri: string;
@@ -92,7 +92,7 @@ export interface RefreshCredentialRequest {
   readonly tenantRef: TenantRef;
   readonly principal: PrincipalRef;
   readonly connectionId: string;
-  readonly providerInstance: ProviderInstanceConfig;
+  readonly providerInstance: ResolvedProviderInstanceConfig;
   readonly refreshToken: string;
   readonly providerAccountId: string;
   readonly requiredScopes: readonly string[];
@@ -102,7 +102,7 @@ export interface RefreshCredentialRequest {
 export interface RevokeGrantRequest {
   readonly tenantRef: TenantRef;
   readonly principal: PrincipalRef;
-  readonly providerInstance: ProviderInstanceConfig;
+  readonly providerInstance: ResolvedProviderInstanceConfig;
   readonly accessToken: string;
   readonly connectionId: string;
 }
@@ -112,7 +112,7 @@ export interface BrokerExchangeContext {
   readonly tenantRef: TenantRef;
   readonly principal: PrincipalRef;
   readonly connectionId?: string;
-  readonly providerInstance: ProviderInstanceConfig;
+  readonly providerInstance: ResolvedProviderInstanceConfig;
   readonly destinationOrigin: string;
   readonly requiredScopes: readonly string[];
 }
@@ -120,6 +120,7 @@ export interface BrokerExchangeContext {
 /** Broker lifecycle port implemented by stateless provider adapters. */
 export interface BrokerCredentialProvider {
   readonly providerType: string;
+  readonly managesUpstreamOperations?: true;
   resolveServiceCredential?(
     input: ServiceCredentialRequest,
     signal: AbortSignal,

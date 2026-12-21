@@ -23,7 +23,7 @@ import {
 const config = {
   providerInstanceId: 'github-enterprise',
   displayName: 'GitHub Enterprise',
-  dialectId: 'github',
+  dialectId: 'github-oauth2',
   clientId: 'public-client-id',
   authorizationUrl: 'https://github.example.test/login/oauth/authorize',
   issuer: 'https://github.example.test',
@@ -37,6 +37,26 @@ const state = 's'.repeat(32);
 const challenge = 'a'.repeat(43);
 
 describe('OAuth2AuthorizationBuilder', () => {
+  const dialectIds = [
+    'rfc6749-oidc',
+    'github-oauth2',
+    'google-oidc',
+    'microsoft-entra-oidc',
+    'slack-oauth2-v2',
+    'atlassian-oauth2-3lo',
+  ];
+
+  it.each(dialectIds)('pins S256 and redirect behavior for %s', dialectId => {
+    const url = new OAuth2AuthorizationBuilder({
+      ...config,
+      dialectId,
+    }).build({ state, codeChallenge: challenge });
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(url.searchParams.has('plain')).toBe(false);
+    expect(url.searchParams.get('redirect_uri')).toBe(config.redirectUri);
+    expect(url.searchParams.get('scope')).toBe('repo:read');
+  });
+
   it('builds deterministic S256 URLs with the exact configured redirect', () => {
     const builder = new OAuth2AuthorizationBuilder(config);
     const first = builder.build({ state, codeChallenge: challenge });

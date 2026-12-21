@@ -14,6 +14,7 @@
     "@ai-crew-suite/token-broker-kms-aws": "workspace:*",
     "@ai-crew-suite/token-broker-kms-azure": "workspace:*",
     "@ai-crew-suite/token-broker-kms-gcp": "workspace:*",
+    "@ai-crew-suite/token-broker-providers": "workspace:*",
     "@ai-crew-suite/token-broker-runtime": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*",
     "express": "^4.22.1",

@@ -168,7 +168,6 @@ const zoneRules = {
                 element: {
                   types: [
                     'token-broker-runtime',
-                    'token-broker-providers',
                     'token-broker-kms-aws',
                     'token-broker-kms-gcp',
                     'token-broker-kms-azure',
@@ -185,7 +184,6 @@ const zoneRules = {
                   types: [
                     'workflow-core',
                     'token-broker-runtime',
-                    'token-broker-providers',
                     'capability-adapter',
                   ],
                 },
@@ -498,9 +496,17 @@ const tokenBrokerFixtureBoundaryRule = [
             source: [
               '@ai-crew-suite/token-broker-client',
               '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/storage-postgres',
+              '@ai-crew-suite/token-broker-kms-testkit',
               '@ai-crew-suite/token-broker-kms-aws',
               '@ai-crew-suite/token-broker-kms-gcp',
               '@ai-crew-suite/token-broker-kms-azure',
+              '@aws-sdk/*',
+              '@google-cloud/*',
+              '@azure/*',
+              'jose',
+              'openid-client',
+              'simple-oauth2',
             ],
           },
         },
@@ -766,11 +772,19 @@ const tokenBrokerProvidersRules = {
               'pg',
               '@ai-crew-suite/token-broker',
               'apps/token-broker',
+              '@ai-crew-suite/storage-postgres',
+              '@ai-crew-suite/token-broker-kms-testkit',
               '@ai-crew-suite/token-broker-kms-aws',
               '@ai-crew-suite/token-broker-kms-gcp',
               '@ai-crew-suite/token-broker-kms-azure',
             ],
             message: 'Token broker providers may depend only on runtime and workflow-core.',
+          },
+          {
+            regex:
+              '^(@aws-sdk/|@google-cloud/|@azure/|jose$|openid-client$|simple-oauth2$)',
+            message:
+              'Token broker providers use zero vendor, OAuth, or JWT SDK dependencies.',
           },
         ],
       },
@@ -888,6 +902,31 @@ const capabilityBrokerP11ShimRules = {
               'The P11 broker compatibility shim cannot import a composition root.',
           },
         ],
+      },
+    ],
+  },
+};
+
+const p5TestTypeSafetyRules = {
+  files: [
+    'packages/token-broker-providers/src/__tests__/**/*.ts',
+    'packages/token-broker-runtime/src/__tests__/provider-instance-registry.test.ts',
+    'packages/token-broker-runtime/src/__tests__/provider-dispatch-guards.test.ts',
+    'packages/token-broker-runtime/src/__tests__/operation-timeout.test.ts',
+    'packages/token-broker-runtime/src/__tests__/runtime-contracts.type-test.ts',
+    'apps/token-broker/src/__tests__/start.test.ts',
+  ],
+  rules: {
+    '@typescript-eslint/no-explicit-any': 'error',
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector: 'TSAsExpression',
+        message: 'P5 conformance tests must use explicit types without assertions.',
+      },
+      {
+        selector: 'TSTypeAssertion',
+        message: 'P5 conformance tests must use explicit types without assertions.',
       },
     ],
   },
@@ -1041,6 +1080,7 @@ export default [
   secretEnvelopeConsumerIsolation,
   storagePostgresRules,
   tokenBrokerBoundaryTests,
+  p5TestTypeSafetyRules,
   storageBrokerConsumerRules,
   executionWorkerBrokerRules,
   otherPackageDeepPathRules,

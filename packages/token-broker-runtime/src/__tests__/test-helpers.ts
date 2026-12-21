@@ -49,6 +49,7 @@ import type {
   ProviderGrantRefreshResult,
   RefreshCredentialRequest,
   RevokeGrantRequest,
+  ServiceCredentialRequest,
 } from '../contracts/provider.js';
 import type {
   ConnectionMetadata,
@@ -71,7 +72,7 @@ export function oauthConfig(): BrokerOAuth2ProviderInstanceConfig {
     configKind: 'broker-oauth2',
     providerInstanceId: 'provider-1',
     displayName: 'Provider One',
-    dialectId: 'github',
+    dialectId: 'github-oauth2',
     providerType: 'test-provider',
     clientId: 'client-1',
     authorizationUrl: 'https://issuer.test/authorize',
@@ -81,8 +82,8 @@ export function oauthConfig(): BrokerOAuth2ProviderInstanceConfig {
     revocationUrl: 'https://issuer.test/revoke',
     jwksUrl: 'https://issuer.test/jwks',
     accountDiscovery: {
-      endpoint: 'https://api.test/me',
-      apiOrigin: 'https://api.test',
+      mode: 'json-endpoint',
+      url: 'https://api.test/me',
       accountIdPath: ['id'],
     },
     clientSecretRef: 'secret://provider-1/client',
@@ -363,8 +364,11 @@ export class TestKeyProtectionProvider implements KeyProtectionProvider {
 /** Configurable provider implementation for runtime dispatch tests. */
 export class TestProvider implements BrokerCredentialProvider {
   public readonly providerType = 'test-provider';
+  public managesUpstreamOperations?: true;
   public refreshCalls = 0;
   public serviceCalls = 0;
+  public lastRefreshSignal: AbortSignal | undefined;
+  public lastServiceSignal: AbortSignal | undefined;
   public refreshResult: ProviderGrantRefreshResult = {
     status: 'transient_failure',
   };
@@ -377,9 +381,13 @@ export class TestProvider implements BrokerCredentialProvider {
     grantedScopes: ['read'],
   };
 
-  public async resolveServiceCredential():
+  public async resolveServiceCredential(
+    _input: ServiceCredentialRequest,
+    signal: AbortSignal,
+  ):
   Promise<ProviderCredentialLease> {
     this.serviceCalls += 1;
+    this.lastServiceSignal = signal;
     return this.serviceLease;
   }
 
@@ -391,8 +399,10 @@ export class TestProvider implements BrokerCredentialProvider {
 
   public async refreshCredential(
     _input: RefreshCredentialRequest,
+    signal: AbortSignal,
   ): Promise<ProviderGrantRefreshResult> {
     this.refreshCalls += 1;
+    this.lastRefreshSignal = signal;
     return this.refreshResult;
   }
 

@@ -1,7 +1,10 @@
 # Token Broker Boundary Fixtures
 
 The positive fixtures demonstrate the only approved package edges, including
-composition-root-only AWS, GCP, and Azure KMS adapter ownership. Every
+composition-root-only AWS, GCP, and Azure KMS adapter ownership. They also
+prove that apps/token-broker is the only production composition root for the
+OAuth2 provider implementation. Capability-adapter cannot reach provider
+implementation code, including through its compatibility shim. Every
 source fixture under `forbidden-imports/` and `forbidden-deep-paths/` is an
 intentional negative gate and MUST produce both a named ESLint diagnostic and a
 named dependency-cruiser diagnostic. Manifest fixtures MUST be rejected by the

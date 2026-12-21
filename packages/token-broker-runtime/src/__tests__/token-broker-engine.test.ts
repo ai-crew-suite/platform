@@ -146,13 +146,25 @@ describe('TokenBrokerEngine', () => {
     expect(harness.store.events).toContain('status:revoked');
     expect(harness.audit.entries[0]?.eventType).toBe('TOKEN_GRANT_REVOKED');
   });
+
+  it('passes the caller signal directly to provider-managed refresh', async () => {
+    const harness = await userHarness(true);
+    harness.provider.managesUpstreamOperations = true;
+    const caller = new AbortController();
+    await harness.runtime.engine.acquire(harness.intent, caller.signal);
+    expect(harness.provider.refreshCalls).toBe(1);
+    expect(harness.provider.lastRefreshSignal).toBe(caller.signal);
+  });
 });
 
-async function userHarness() {
+async function userHarness(expired = false) {
   const fixture = intentFixture();
   const encrypted = await encryptedGrantFixture({
     now: '2026-01-01T00:00:00.000Z',
-    expiresAt: '2026-01-01T00:10:00.000Z',
+    expiresAt: expired
+      ? '2025-12-31T23:59:00.000Z'
+      : '2026-01-01T00:10:00.000Z',
+    refreshToken: expired ? 'refresh-token' : undefined,
   });
   const store = new TestCredentialStore(
     encrypted.metadata,

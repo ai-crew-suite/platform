@@ -82,9 +82,12 @@ export type {
   BrokerAccountDiscoveryConfig,
   BrokerCustomProviderInstanceConfig,
   BrokerOAuth2ProviderInstanceConfig,
+  OAuth2DialectOverrideConfig,
+  OAuth2ServiceCredentialConfig,
   ProviderInstanceConfig,
   ProviderInstanceTimeoutConfig,
   PublicOAuth2ProviderInstanceProjection,
+  ResolvedBrokerOAuth2ProviderInstanceConfig,
   ResolvedProviderInstanceConfig,
 } from './provider-instance/config.js';
 export {

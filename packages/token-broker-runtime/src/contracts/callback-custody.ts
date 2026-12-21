@@ -17,7 +17,9 @@ import type {
   PrincipalRef,
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
-import type { BrokerOAuth2ProviderInstanceConfig } from '../provider-instance/config.js';
+import type {
+  ResolvedBrokerOAuth2ProviderInstanceConfig,
+} from '../provider-instance/config.js';
 
 /** Connector revision pin protecting an OAuth callback flow. */
 export interface OAuthRevisionPin {
@@ -43,7 +45,7 @@ export type PermissionsReverifier = (
 export interface OAuthCallbackCustodyInput {
   readonly tenantRef: TenantRef;
   readonly principal: PrincipalRef;
-  readonly providerInstance: BrokerOAuth2ProviderInstanceConfig;
+  readonly providerInstance: ResolvedBrokerOAuth2ProviderInstanceConfig;
   readonly connectorId: string;
   readonly connectorRevisionDigest: string;
   readonly callbackNonce: string;
