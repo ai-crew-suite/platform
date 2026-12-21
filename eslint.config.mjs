@@ -658,7 +658,7 @@ const storageBrokerRestriction = {
 };
 
 const storageBrokerSourceRestriction = {
-  regex: '(^|/)packages/storage-postgres/src/broker\\.ts$',
+  regex: '(^|/)packages/storage-postgres/src/broker(?:\\.[cm]?[jt]sx?)?$',
   message: 'Import the storage broker implementation only from the app-owned package entrypoint.',
 };
 
@@ -692,6 +692,7 @@ const tokenBrokerClientRules = {
             message: 'The token broker client may depend only on workflow-core contracts.',
           },
           storageBrokerRestriction,
+          storageBrokerSourceRestriction,
           {
             group: [
               '@ai-crew-suite/token-broker',
@@ -865,6 +866,7 @@ const capabilityAdapterRules = {
         patterns: [
           deepSubpathRestriction,
           storageBrokerRestriction,
+          storageBrokerSourceRestriction,
           {
             group: [
               '@ai-crew-suite/token-broker-runtime',
@@ -1031,7 +1033,6 @@ const brokerStorageBoundaryRules = {
     'packages/**/src/**/*.{ts,tsx}',
     'plugins/**/src/**/*.{ts,tsx}',
     'apps/**/src/**/*.{ts,tsx}',
-    'tests/architecture/token-broker/**/*.{ts,tsx}',
   ],
   ignores: [
     'apps/token-broker/src/**/*.{ts,tsx}',
@@ -1080,6 +1081,7 @@ const otherPackageDeepPathRules = {
       {
         patterns: [
           deepSubpathRestriction,
+          storageBrokerSourceRestriction,
           {
             regex: '^(\\.\\.?/)?apps/token-broker/src(/.*)?$',
             message: 'Composition-root internals cannot be imported by another package.',
