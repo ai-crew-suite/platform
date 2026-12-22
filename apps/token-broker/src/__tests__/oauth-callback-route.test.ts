@@ -161,6 +161,12 @@ async function createHarness() {
             generation: input.expectedGeneration + 1,
           };
     },
+    commitServiceCredential: async input => ({
+      status: 'committed',
+      connectionId: input.encryptedCredential.connectionId,
+      generation: input.encryptedCredential.generation,
+    }),
+    listPrincipalConnections: async () => [],
     purgeOwnedConnectionAfterRevocation: async () => 'ok',
     setStatus: async () => undefined,
     purge: async () => undefined,

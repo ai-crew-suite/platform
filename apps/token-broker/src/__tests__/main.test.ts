@@ -151,6 +151,12 @@ describe('token broker reauthentication verification', () => {
         status: 'committed',
         generation: 2,
       }),
+      commitServiceCredential: async input => ({
+        status: 'committed',
+        connectionId: input.encryptedCredential.connectionId,
+        generation: input.encryptedCredential.generation,
+      }),
+      listPrincipalConnections: async () => [],
       purgeOwnedConnectionAfterRevocation: async () => 'ok',
       listBindingMetadata: async () => [{
         connectionId: 'connection-1',

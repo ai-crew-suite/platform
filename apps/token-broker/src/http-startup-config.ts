@@ -21,6 +21,21 @@ export interface TokenBrokerHttpStartupConfig {
   readonly oauthClaimLeaseMs: number;
   readonly auditHmacKeyVersion: string;
   readonly auditHmacKey: Uint8Array;
+  readonly maxConcurrentAdminOps: number;
+  readonly adminRateLimitMax: number;
+  readonly adminRateLimitWindowMs: number;
+  readonly rewrapBatchSize: number;
+  readonly offboardMaxConnections: number;
+  readonly sweepBatchSize: number;
+  readonly idleSweepMaxAgeDays: number;
+  readonly ticketRefPattern: RegExp;
+  readonly pendingRevocationBatchSize: number;
+  readonly pendingRevocationBaseBackoffMs: number;
+  readonly pendingRevocationMaxBackoffMs: number;
+  readonly pendingRevocationMaxAttempts: number;
+  readonly pendingRevocationMaxAgeDays: number;
+  readonly pendingRevocationPollIntervalMs: number;
+  readonly idleSweepIntervalMs: number;
 }
 
 type StartupEnvironment = Readonly<Record<string, string | undefined>>;
@@ -49,6 +64,49 @@ function requiredValue(environment: StartupEnvironment, name: string): string {
     throw new TypeError(`${name} is required`);
   }
   return value;
+}
+
+function compileTicketPattern(
+  environment: StartupEnvironment,
+): RegExp {
+  const regulatedValue = environment['TOKEN_BROKER_REGULATED_MODE'];
+  if (
+    regulatedValue !== undefined &&
+    regulatedValue !== 'true' &&
+    regulatedValue !== 'false'
+  ) {
+    throw new TypeError('TOKEN_BROKER_REGULATED_MODE must be true or false');
+  }
+  const configured = environment['TOKEN_BROKER_TICKET_REF_PATTERN'];
+  const regulated = regulatedValue === 'true';
+  const production = environment['NODE_ENV'] === 'production';
+  if (configured === undefined && (production || regulated)) {
+    throw new TypeError('TOKEN_BROKER_TICKET_REF_PATTERN is required');
+  }
+  const source = configured ?? '[A-Z0-9][A-Z0-9._-]{0,127}';
+  const ranges = [...source.matchAll(/\{([0-9]+),([0-9]*)\}/gu)];
+  if (
+    source.length === 0 ||
+    source.length > 256 ||
+    source !== source.trim() ||
+    ranges.some(range =>
+      range[2] === '' ||
+      Number(range[2]) > 128
+    ) ||
+    /\(\?[=!<]|\\[1-9]|\\p\{|\*\*|\+\+|\(\S*[+*?]\S*\)[+*?{]|\.\*|\.\+/u.test(source)
+  ) {
+    throw new TypeError('TOKEN_BROKER_TICKET_REF_PATTERN is unsafe');
+  }
+  let compiled: RegExp;
+  try {
+    compiled = new RegExp(`^(?:${source})$`, 'u');
+  } catch {
+    throw new TypeError('TOKEN_BROKER_TICKET_REF_PATTERN is invalid');
+  }
+  if (compiled.test('')) {
+    throw new TypeError('TOKEN_BROKER_TICKET_REF_PATTERN matches empty text');
+  }
+  return Object.freeze(compiled);
 }
 
 function parseAuditHmacKey(raw: string): Uint8Array {
@@ -92,6 +150,25 @@ export function parseTokenBrokerHttpStartupConfig(
     environment,
     'TOKEN_BROKER_AUDIT_HMAC_KEY_BASE64',
   ));
+  const pendingRevocationBaseBackoffMs = canonicalInteger(
+    environment,
+    'TOKEN_BROKER_PENDING_REVOCATION_BASE_BACKOFF_MS',
+    1_000,
+    100,
+    60_000,
+  );
+  const pendingRevocationMaxBackoffMs = canonicalInteger(
+    environment,
+    'TOKEN_BROKER_PENDING_REVOCATION_MAX_BACKOFF_MS',
+    300_000,
+    1,
+    86_400_000,
+  );
+  if (pendingRevocationMaxBackoffMs < pendingRevocationBaseBackoffMs) {
+    throw new TypeError(
+      'TOKEN_BROKER_PENDING_REVOCATION_MAX_BACKOFF_MS must not be below base',
+    );
+  }
   return Object.freeze({
     expirySkewSeconds: canonicalInteger(
       environment,
@@ -123,5 +200,92 @@ export function parseTokenBrokerHttpStartupConfig(
     ),
     auditHmacKeyVersion: keyVersion,
     auditHmacKey,
+    maxConcurrentAdminOps: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_MAX_CONCURRENT_ADMIN_OPS',
+      2,
+      1,
+      16,
+    ),
+    adminRateLimitMax: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_ADMIN_RATE_LIMIT_MAX',
+      10,
+      1,
+      120,
+    ),
+    adminRateLimitWindowMs: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_ADMIN_RATE_LIMIT_WINDOW_MS',
+      60_000,
+      1_000,
+      300_000,
+    ),
+    rewrapBatchSize: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_REWRAP_BATCH_SIZE',
+      100,
+      1,
+      1_000,
+    ),
+    offboardMaxConnections: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_OFFBOARD_MAX_CONNECTIONS',
+      200,
+      1,
+      1_000,
+    ),
+    sweepBatchSize: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_SWEEP_BATCH_SIZE',
+      100,
+      1,
+      1_000,
+    ),
+    idleSweepMaxAgeDays: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_IDLE_SWEEP_MAX_AGE_DAYS',
+      90,
+      1,
+      36_500,
+    ),
+    ticketRefPattern: compileTicketPattern(environment),
+    pendingRevocationBatchSize: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_PENDING_REVOCATION_BATCH_SIZE',
+      25,
+      1,
+      100,
+    ),
+    pendingRevocationBaseBackoffMs,
+    pendingRevocationMaxBackoffMs,
+    pendingRevocationMaxAttempts: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_PENDING_REVOCATION_MAX_ATTEMPTS',
+      12,
+      1,
+      1_000,
+    ),
+    pendingRevocationMaxAgeDays: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_PENDING_REVOCATION_MAX_AGE_DAYS',
+      30,
+      1,
+      3_650,
+    ),
+    pendingRevocationPollIntervalMs: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_PENDING_REVOCATION_POLL_INTERVAL_MS',
+      60_000,
+      1_000,
+      3_600_000,
+    ),
+    idleSweepIntervalMs: canonicalInteger(
+      environment,
+      'TOKEN_BROKER_IDLE_SWEEP_INTERVAL_MS',
+      900_000,
+      60_000,
+      86_400_000,
+    ),
   });
 }

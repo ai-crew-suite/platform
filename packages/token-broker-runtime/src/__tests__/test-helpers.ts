@@ -58,7 +58,9 @@ import type {
   ConnectionStatus,
   CredentialStore,
   EncryptedCredentialRecord,
+  LifecycleConnectionCandidate,
   OAuthCallbackCustodyCommit,
+  ServiceCredentialCustodyCommit,
   UpsertConnectionInput,
   UpsertConnectionResult,
 } from '../contracts/storage.js';
@@ -302,6 +304,63 @@ export class TestCredentialStore implements CredentialStore {
     };
     this.secret = input.encryptedCredential;
     return { status: 'committed', generation };
+  }
+
+  public async commitServiceCredential(
+    input: ServiceCredentialCustodyCommit,
+  ): Promise<
+    | {
+        readonly status: 'committed';
+        readonly connectionId: string;
+        readonly generation: number;
+      }
+    | { readonly status: 'conflict' }
+  > {
+    const previousGeneration = this.metadata?.generation ?? 0;
+    if (
+      input.expectedGeneration !== undefined &&
+      input.expectedGeneration !== previousGeneration
+    ) {
+      return { status: 'conflict' };
+    }
+    const generation = previousGeneration + 1;
+    const connectionId = this.metadata?.connectionId ?? 'connection-test';
+    this.metadata = {
+      connectionId,
+      tenantRef: input.tenantRef,
+      principal: input.principal,
+      providerInstanceId: input.providerInstanceId,
+      providerAccountId: input.principal.servicePrincipalId,
+      status: 'connected',
+      generation,
+      grantedPermissions: input.grantedPermissions,
+    };
+    this.secret = input.encryptedCredential;
+    return { status: 'committed', connectionId, generation };
+  }
+
+  public async listPrincipalConnections(
+    tenantRef: TenantRef,
+    principal: PrincipalRef,
+    limit: number,
+  ): Promise<readonly LifecycleConnectionCandidate[]> {
+    const metadata = this.metadata;
+    if (
+      metadata === undefined ||
+      metadata.tenantRef !== tenantRef ||
+      metadata.principal.kind !== principal.kind ||
+      limit < 1
+    ) {
+      return [];
+    }
+    return [{
+      connectionId: metadata.connectionId,
+      tenantRef: metadata.tenantRef,
+      principal: metadata.principal,
+      providerInstanceId: metadata.providerInstanceId,
+      generation: metadata.generation,
+      lastUsedAtUtc: '2026-01-01T00:00:00.000Z',
+    }];
   }
 
   public async purgeOwnedConnectionAfterRevocation(

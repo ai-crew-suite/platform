@@ -399,11 +399,25 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
         'credential_payloads',
         'connector_generation_fences',
         'credential_refresh_lease',
+        'pending_connection_revocations',
+        'broker_admin_approval_artifacts',
       ]],
     );
-    expect(relations.rows).toHaveLength(5);
+    expect(relations.rows).toHaveLength(7);
     expect(relations.rows.every(row =>
       row.relrowsecurity && row.relforcerowsecurity)).toBe(true);
+    const columns = await ownerPool.query<{ readonly columnName: string }>(
+      `SELECT table_name || ':' || column_name AS "columnName"
+       FROM information_schema.columns
+       WHERE (table_name, column_name) IN (
+         ('connections', 'last_used_at_utc'),
+         ('credential_payloads', 'last_rewrapped_at_utc'),
+         ('pending_connection_revocations', 'retry_envelope'),
+         ('pending_connection_revocations', 'worker_lease_id'),
+         ('broker_admin_approval_artifacts', 'signed_artifact_digest')
+       )`,
+    );
+    expect(columns.rows).toHaveLength(5);
   });
 
   it('denies every application-role custody DML privilege', async () => {
@@ -411,6 +425,8 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
       'credential_payloads',
       'connector_generation_fences',
       'credential_refresh_lease',
+      'pending_connection_revocations',
+      'broker_admin_approval_artifacts',
     ]) {
       for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
         const result = await ownerPool.query<{ readonly denied: boolean }>(
@@ -427,7 +443,7 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
     ).rejects.toMatchObject({ code: '42501' });
   });
 
-  it('keeps all five tenant tables invisible across tenants and contexts', async () => {
+  it('keeps all seven tenant tables invisible across tenants and contexts', async () => {
     const connectionA = `connection-a-${randomUUID()}`;
     const connectionB = `connection-b-${randomUUID()}`;
     const stateA = 'a'.repeat(64);

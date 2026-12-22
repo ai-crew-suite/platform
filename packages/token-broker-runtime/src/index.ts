@@ -47,8 +47,13 @@ export type {
   CredentialRefreshLeaseRecord,
   CredentialStore,
   EncryptedCredentialRecord,
+  KekReferenceEvidence,
+  LifecycleConnectionCandidate,
   OAuthCallbackCustodyCommit,
   OwnedConnectionSummaryMetadata,
+  PendingRevocationRetryRecord,
+  RewrapCandidate,
+  ServiceCredentialCustodyCommit,
   UpsertConnectionInput,
   UpsertConnectionResult,
 } from './contracts/storage.js';

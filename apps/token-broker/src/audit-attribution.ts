@@ -34,6 +34,13 @@ export interface BrokerPrincipalAuditEvidence {
   readonly auditHmacKeyVersion: string;
 }
 
+/** Versioned non-reversible evidence for initiating and approving operators. */
+export interface BrokerOperatorAuditEvidence {
+  readonly operatorHash: string;
+  readonly approverOperatorHash: string;
+  readonly auditHmacKeyVersion: string;
+}
+
 export interface BrokerPrincipalAuditOptions {
   readonly auditLogSink: AuditLogSink;
   readonly auditHmac: BrokerAuditHmacConfig;
@@ -56,6 +63,24 @@ function validateHmacConfig(config: BrokerAuditHmacConfig): void {
   }
 }
 
+function hmacSha256(config: BrokerAuditHmacConfig, value: string): string {
+  return createHmac('sha256', config.key)
+    .update(value, 'utf8')
+    .digest('hex');
+}
+
+function canonicalOperatorId(value: string): string {
+  if (
+    [...value].length < 1 ||
+    [...value].length > 512 ||
+    value !== value.trim() ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  ) {
+    throw new TypeError('Canonical operator identity is invalid');
+  }
+  return value;
+}
+
 /** Produces lowercase hexadecimal HMAC-SHA-256 principal attribution. */
 export function brokerPrincipalAuditEvidence(
   config: BrokerAuditHmacConfig,
@@ -69,9 +94,23 @@ export function brokerPrincipalAuditEvidence(
     throw new TypeError('Canonical principal reference is invalid');
   }
   return Object.freeze({
-    principalHash: createHmac('sha256', config.key)
-      .update(canonicalPrincipalRef, 'utf8')
-      .digest('hex'),
+    principalHash: hmacSha256(config, canonicalPrincipalRef),
+    auditHmacKeyVersion: config.keyVersion,
+  });
+}
+
+/** Produces versioned attribution for distinct initiating and approving operators. */
+export function brokerOperatorAuditEvidence(
+  config: BrokerAuditHmacConfig,
+  operatorId: string,
+  approverOperatorId: string,
+): BrokerOperatorAuditEvidence {
+  validateHmacConfig(config);
+  const operator = canonicalOperatorId(operatorId);
+  const approver = canonicalOperatorId(approverOperatorId);
+  return Object.freeze({
+    operatorHash: hmacSha256(config, `operator:${operator}`),
+    approverOperatorHash: hmacSha256(config, `approver:${approver}`),
     auditHmacKeyVersion: config.keyVersion,
   });
 }

@@ -54,6 +54,57 @@ export function invalidRouteRequest(code: string): TokenBrokerRouteError {
   return new TokenBrokerRouteError(400, { code });
 }
 
+export function unauthenticatedRouteError(): TokenBrokerRouteError {
+  return new TokenBrokerRouteError(401, { code: 'UNAUTHENTICATED' });
+}
+
+export function auditIntakeUnavailableRouteError(): TokenBrokerRouteError {
+  return new TokenBrokerRouteError(503, { code: 'AUDIT_INTAKE_UNAVAILABLE' });
+}
+
+export function adminCapacitySaturatedRouteError(): TokenBrokerRouteError {
+  return new TokenBrokerRouteError(
+    503,
+    { code: 'ADMIN_CAPACITY_SATURATED' },
+    1,
+  );
+}
+
+export function adminRateLimitedRouteError(
+  retryAfterSeconds: number,
+): TokenBrokerRouteError {
+  if (
+    !Number.isSafeInteger(retryAfterSeconds) ||
+    retryAfterSeconds < 1 ||
+    retryAfterSeconds > 300
+  ) {
+    throw new TypeError('Admin retry interval is invalid');
+  }
+  return new TokenBrokerRouteError(
+    429,
+    { code: 'ADMIN_RATE_LIMITED' },
+    retryAfterSeconds,
+  );
+}
+
+export function adminOperationInProgressRouteError(): TokenBrokerRouteError {
+  return new TokenBrokerRouteError(409, {
+    code: 'ADMIN_OPERATION_IN_PROGRESS',
+  });
+}
+
+export function breakGlassApprovalDeniedRouteError(): TokenBrokerRouteError {
+  return new TokenBrokerRouteError(403, {
+    code: 'BREAK_GLASS_APPROVAL_DENIED',
+  });
+}
+
+export function lifecycleDependencyUnavailableRouteError(): TokenBrokerRouteError {
+  return new TokenBrokerRouteError(503, {
+    code: 'LIFECYCLE_DEPENDENCY_UNAVAILABLE',
+  });
+}
+
 export function connectionUnavailableRouteError(): TokenBrokerRouteError {
   return new TokenBrokerRouteError(404, {
     status: 'denied',

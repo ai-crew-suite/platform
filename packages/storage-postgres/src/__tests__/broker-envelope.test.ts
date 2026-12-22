@@ -43,6 +43,7 @@ const policy: CredentialEnvelopeValidationPolicy = {
 
 function row(version = 'v1'): Readonly<Record<string, unknown>> {
   return {
+    connection_id: 'connection-1',
     envelope_version: 1,
     kek_provider: 'test-kms',
     kek_wrap_algorithm: 'KMS-MANAGED',
@@ -54,6 +55,7 @@ function row(version = 'v1'): Readonly<Record<string, unknown>> {
     kek_id: 'kek-1',
     kek_version: version,
     generation: 1,
+    connection_generation: 1,
     principal_kind: 'user',
     principal_id: 'user:alice',
     provider_instance_id: 'provider-1',
@@ -101,6 +103,28 @@ function poolReturning(
       ) {
         const rows = response();
         return { rows: typedRows<Row>(rows), rowCount: rows.length };
+      }
+      if (text.includes('FROM public.connections')) {
+        return {
+          rows: typedRows<Row>([{
+            connection_id: 'connection-1',
+            tenant_id: 'tenant-a',
+            principal_kind: 'user',
+            principal_id: 'user:alice',
+            provider_instance_id: 'provider-1',
+            provider_account_id: 'account-1',
+            status: 'connected',
+            granted_permissions: [],
+            generation: 1,
+          }]),
+          rowCount: 1,
+        };
+      }
+      if (text.includes('RETURNING payload.connection_id')) {
+        return {
+          rows: typedRows<Row>([{ connection_id: 'connection-1' }]),
+          rowCount: 1,
+        };
       }
       if (text.includes('RETURNING generation')) {
         return {
@@ -200,10 +224,11 @@ describe('PostgresCredentialStore canonical envelope', () => {
     expect(provider.rewrapCalls).toBe(1);
     const update = client.calls.find(call =>
       call.text.includes('UPDATE public.credential_payloads'));
-    expect(update?.text).not.toContain('ciphertext =');
-    expect(update?.text).not.toContain('nonce =');
-    expect(update?.text).not.toContain('auth_tag =');
-    expect(update?.text).not.toContain('generation =');
+    const assignment = update?.text.split('WHERE')[0] ?? '';
+    expect(assignment).not.toContain('ciphertext =');
+    expect(assignment).not.toContain('nonce =');
+    expect(assignment).not.toContain('auth_tag =');
+    expect(assignment).not.toContain('generation =');
   });
 
   it('denies an unknown historical version before provider dispatch', async () => {

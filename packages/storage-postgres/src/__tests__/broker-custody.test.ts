@@ -332,7 +332,7 @@ describe('PostgresCredentialStore custody CAS', () => {
           status: 'connected',
           provider_account_id: 'raw-account-canary',
           granted_permissions: ['repo'],
-          updated_at_utc: '2026-02-03T04:05:06.000Z',
+          last_used_at_utc: '2026-02-03T04:05:06.000Z',
         }],
         rowCount: 1,
       };
@@ -352,8 +352,8 @@ describe('PostgresCredentialStore custody CAS', () => {
     }]);
     const select = pool.client.calls.find(call =>
       call.text.includes('FROM public.connections'));
-    expect(select?.text).not.toContain('last_used_at_utc');
-    expect(select?.text).toContain('updated_at_utc');
+    expect(select?.text).toContain('last_used_at_utc');
+    expect(select?.text).not.toContain('updated_at_utc');
     expect(select?.text).toContain('principal_id = $3');
     expect(select?.values).toEqual([
       tenantRef,

@@ -22,17 +22,19 @@ import type {
   CredentialEnvelopeValidationPolicy,
   CredentialStore,
   EncryptedCredentialRecord,
+  KekReferenceEvidence,
   KeyProtectionProvider,
   KeyContext,
+  LifecycleConnectionCandidate,
   OAuthCallbackCustodyCommit,
   OwnedConnectionSummaryMetadata,
-   UpsertConnectionInput,
-   UpsertConnectionResult,
+  PendingRevocationRetryRecord,
+  RewrapCandidate,
+  ServiceCredentialCustodyCommit,
+  UpsertConnectionInput,
+  UpsertConnectionResult,
 } from '@ai-crew-suite/token-broker-runtime';
 import {
-  appendBrokerDiagnostic,
-  KmsQueueSaturatedError,
-  SanitizedBrokerError,
   encodeCanonicalEnvelopeAad,
   parseAndValidateCredentialEnvelopeV1,
   validateCredentialEnvelopeForProvider,
@@ -54,9 +56,143 @@ import type {
 
 class GenerationConflict extends Error {}
 
+/** Durable, one-time break-glass approval row owned by the broker. */
+export interface BreakGlassApprovalStoreRecord {
+  readonly tenantRef: string;
+  readonly approvalId: string;
+  readonly signedArtifactDigest: string;
+  readonly issuerKeyVersion: string;
+  readonly operatorHash: string;
+  readonly approverOperatorHash: string;
+  readonly actionDigest: string;
+  readonly authMethod: 'mtls' | 'signed-jwt';
+  readonly nonce: string;
+  readonly issuedAtUtc: string;
+  readonly expiresAtUtc: string;
+  readonly revokedAtUtc: string | null;
+  readonly consumedAtUtc: string | null;
+}
+
+/** Broker-only approval lookup and anti-replay consumption port. */
+export interface BreakGlassApprovalStore {
+  lookupFresh(input: {
+    readonly tenantRef: string;
+    readonly approvalId: string;
+    readonly signedArtifactDigest: string;
+    readonly actionDigest: string;
+    readonly operatorHash: string;
+    readonly approverOperatorHash: string;
+    readonly nowUtc: string;
+  }): Promise<BreakGlassApprovalStoreRecord | undefined>;
+  consume(input: {
+    readonly tenantRef: string;
+    readonly approvalId: string;
+    readonly nonce: string;
+    readonly signedArtifactDigest: string;
+    readonly nowUtc: string;
+  }): Promise<'consumed' | 'missing' | 'replayed'>;
+}
+
 function invalid(message: string): never {
   throw new TypeError(`TOKEN_BROKER_STORAGE_ENVELOPE_INVALID:${message}`);
 }
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** PostgreSQL-backed cryptographic approval and replay state. */
+export class PostgresBreakGlassApprovalStore implements BreakGlassApprovalStore {
+  public constructor(
+    private readonly pool: PgPool,
+    private readonly transactionOptions: TenantTransactionOptions = {},
+  ) {}
+
+  /** Resolves only a fresh, unrevoked, unconsumed exact approval. */
+  public async lookupFresh(input: {
+    readonly tenantRef: string;
+    readonly approvalId: string;
+    readonly signedArtifactDigest: string;
+    readonly actionDigest: string;
+    readonly operatorHash: string;
+    readonly approverOperatorHash: string;
+    readonly nowUtc: string;
+  }): Promise<BreakGlassApprovalStoreRecord | undefined> {
+    return inTenantTransaction(this.pool, input.tenantRef, async client => {
+      const result = await client.query(
+        `SELECT tenant_id, approval_id, signed_artifact_digest,
+                issuer_key_version, operator_hash, approver_operator_hash,
+                action_digest, auth_method, nonce, issued_at_utc,
+                expires_at_utc, revoked_at_utc, consumed_at_utc
+         FROM public.broker_admin_approval_artifacts
+         WHERE tenant_id = $1
+           AND approval_id = $2
+           AND signed_artifact_digest = $3
+           AND action_digest = $4
+           AND operator_hash = $5
+           AND approver_operator_hash = $6
+           AND issued_at_utc <= $7::timestamptz
+           AND expires_at_utc > $7::timestamptz
+           AND revoked_at_utc IS NULL
+           AND consumed_at_utc IS NULL`,
+        [
+          input.tenantRef,
+          input.approvalId,
+          input.signedArtifactDigest,
+          input.actionDigest,
+          input.operatorHash,
+          input.approverOperatorHash,
+          input.nowUtc,
+        ],
+      );
+      const row = result.rows[0];
+      return row === undefined ? undefined : approvalRecord(row);
+    }, this.transactionOptions);
+  }
+
+  /** Consumes one exact approval only while it remains fresh and unused. */
+  public async consume(input: {
+    readonly tenantRef: string;
+    readonly approvalId: string;
+    readonly nonce: string;
+    readonly signedArtifactDigest: string;
+    readonly nowUtc: string;
+  }): Promise<'consumed' | 'missing' | 'replayed'> {
+    return inTenantTransaction(this.pool, input.tenantRef, async client => {
+      const consumed = await client.query(
+        `UPDATE public.broker_admin_approval_artifacts
+         SET consumed_at_utc = $5::timestamptz
+         WHERE tenant_id = $1
+           AND approval_id = $2
+           AND nonce = $3
+           AND signed_artifact_digest = $4
+           AND issued_at_utc <= $5::timestamptz
+           AND expires_at_utc > $5::timestamptz
+           AND revoked_at_utc IS NULL
+           AND consumed_at_utc IS NULL
+         RETURNING approval_id`,
+        [
+          input.tenantRef,
+          input.approvalId,
+          input.nonce,
+          input.signedArtifactDigest,
+          input.nowUtc,
+        ],
+      );
+      if (consumed.rowCount === 1) return 'consumed';
+      const existing = await client.query(
+        `SELECT consumed_at_utc
+         FROM public.broker_admin_approval_artifacts
+         WHERE tenant_id = $1 AND approval_id = $2`,
+        [input.tenantRef, input.approvalId],
+      );
+      return existing.rows[0]?.['consumed_at_utc'] === null
+        ? 'missing'
+        : 'replayed';
+    }, this.transactionOptions);
+  }
+}
+
 
 function bytes(row: Readonly<Record<string, unknown>>, key: string): Buffer {
   const value = row[key];
@@ -155,26 +291,6 @@ function serializedEnvelopeFromRow(
     payloadAuthTag: canonicalBase64Url(bytes(row, 'auth_tag')),
     payloadCiphertext: canonicalBase64Url(bytes(row, 'ciphertext')),
   });
-}
-
-function contextFromRow(
-  row: Readonly<Record<string, unknown>>,
-  tenantRef: string,
-  connectionId: string,
-): KeyContext {
-  const principalKind = row['principal_kind'];
-  if (principalKind !== 'user' && principalKind !== 'service') {
-    invalid('principal kind');
-  }
-  return {
-    tenantId: tenantRef,
-    connectionId,
-    principalKind,
-    principalId: text(row, 'principal_id'),
-    providerInstanceId: text(row, 'provider_instance_id'),
-    purpose: 'provider-credential',
-    generation: number(row, 'generation'),
-  };
 }
 
 /** Broker-only PostgreSQL implementation of credential custody. */
@@ -315,7 +431,7 @@ export class PostgresCredentialStore implements CredentialStore {
     return this.transaction(tenantRef, async client => {
       const result = await client.query(
         `SELECT connection_id, provider_instance_id, principal_kind, status,
-                provider_account_id, granted_permissions, updated_at_utc
+                provider_account_id, granted_permissions, last_used_at_utc
          FROM public.connections
          WHERE tenant_id = $1 AND principal_kind = $2 AND principal_id = $3
          ORDER BY connection_id`,
@@ -343,10 +459,210 @@ export class PostgresCredentialStore implements CredentialStore {
             : undefined,
           grantedPermissions:
             stringArray(row['granted_permissions']),
-          lastUsedAtUtc: isoTimestamp(row['updated_at_utc']),
+          lastUsedAtUtc: isoTimestamp(row['last_used_at_utc']),
         };
       });
     });
+  }
+
+  /** Lists one bounded, tenant-scoped principal custody batch. */
+  public async listPrincipalConnections(
+    tenantRef: string,
+    principal: PrincipalRef,
+    limit: number,
+  ): Promise<readonly LifecycleConnectionCandidate[]> {
+    const boundedLimit = lifecycleLimit(limit);
+    return this.transaction(tenantRef, async client => {
+      const result = await client.query(
+        `SELECT connection_id, tenant_id, principal_kind, principal_id,
+                provider_instance_id, generation, last_used_at_utc
+         FROM public.connections
+         WHERE tenant_id = $1 AND principal_kind = $2 AND principal_id = $3
+         ORDER BY connection_id
+         LIMIT $4`,
+        [tenantRef, principal.kind, inputPrincipalId(principal), boundedLimit],
+      );
+      return result.rows.map(lifecycleCandidate);
+    });
+  }
+
+  /** Lists deprecated custody envelopes without holding row locks. */
+  public async listDeprecatedCredentialCandidates(input: {
+    readonly tenantRef: string;
+    readonly activeKekId: string;
+    readonly activeKekVersion: string;
+    readonly limit: number;
+  }): Promise<readonly RewrapCandidate[]> {
+    const limit = lifecycleLimit(input.limit);
+    return this.transaction(input.tenantRef, async client => {
+      const result = await client.query(
+        `SELECT payload.envelope_version, payload.kek_provider,
+                payload.kek_wrap_algorithm, payload.payload_algorithm,
+                payload.ciphertext, payload.nonce, payload.auth_tag,
+                payload.wrapped_dek, payload.kek_id, payload.kek_version,
+                payload.generation, connection.generation AS connection_generation,
+                connection.connection_id
+         FROM public.credential_payloads AS payload
+         JOIN public.connections AS connection
+           ON connection.tenant_id = payload.tenant_id
+          AND connection.connection_id = payload.connection_id
+         WHERE payload.tenant_id = $1
+           AND (
+             ($2 = '' AND $3 = '')
+             OR payload.kek_id <> $2
+             OR payload.kek_version <> $3
+           )
+         ORDER BY payload.connection_id
+         LIMIT $4`,
+        [input.tenantRef, input.activeKekId, input.activeKekVersion, limit],
+      );
+      return result.rows.map(row => rewrapCandidate(row, input.tenantRef));
+    });
+  }
+
+  /** Atomically installs only an exactly-fenced rewrapped key envelope. */
+  public async compareAndSwapRewrappedSecret(input: {
+    readonly candidate: RewrapCandidate;
+    readonly encryptedCredential: EncryptedCredentialRecord;
+  }): Promise<'ok' | 'conflict' | 'not_found'> {
+    const oldEnvelope = parseAndValidateCredentialEnvelopeV1(
+      input.candidate.encryptedCredential.envelope,
+      this.requireEnvelopePolicy(),
+    );
+    const newEnvelope = parseAndValidateCredentialEnvelopeV1(
+      input.encryptedCredential.envelope,
+      this.requireEnvelopePolicy(),
+    );
+    if (
+      input.candidate.encryptedCredential.connectionId !==
+        input.encryptedCredential.connectionId ||
+      input.candidate.encryptedCredential.tenantRef !==
+        input.encryptedCredential.tenantRef ||
+      input.candidate.encryptedCredential.generation !==
+        input.encryptedCredential.generation ||
+      input.candidate.connectionGeneration !==
+        input.encryptedCredential.generation
+    ) {
+      return 'conflict';
+    }
+    return this.transaction(input.candidate.tenantRef, async client => {
+      const updated = await client.query(
+        `UPDATE public.credential_payloads AS payload
+         SET wrapped_dek = $4, kek_provider = $5, kek_id = $6,
+             kek_version = $7, kek_wrap_algorithm = $8,
+             updated_at_utc = clock_timestamp(),
+             last_rewrapped_at_utc = clock_timestamp()
+         FROM public.connections AS connection
+         WHERE payload.tenant_id = $1
+           AND payload.connection_id = $2
+           AND connection.tenant_id = payload.tenant_id
+           AND connection.connection_id = payload.connection_id
+           AND connection.generation = $3
+           AND payload.generation = $3
+           AND payload.ciphertext = $9
+           AND payload.nonce = $10
+           AND payload.auth_tag = $11
+           AND payload.wrapped_dek = $12
+           AND payload.kek_id = $13
+           AND payload.kek_version = $14
+         RETURNING payload.connection_id`,
+        [
+          input.candidate.tenantRef,
+          input.candidate.connectionId,
+          input.candidate.connectionGeneration,
+          Buffer.from(newEnvelope.wrappedDek),
+          newEnvelope.envelope.kekProvider,
+          newEnvelope.envelope.kekId,
+          newEnvelope.envelope.kekVersion,
+          newEnvelope.envelope.kekWrapAlgorithm,
+          Buffer.from(oldEnvelope.payloadCiphertext),
+          Buffer.from(oldEnvelope.payloadIv),
+          Buffer.from(oldEnvelope.payloadAuthTag),
+          Buffer.from(oldEnvelope.wrappedDek),
+          oldEnvelope.envelope.kekId,
+          oldEnvelope.envelope.kekVersion,
+        ],
+      );
+      if (updated.rowCount === 1) return 'ok';
+      const exists = await client.query(
+        `SELECT connection_id FROM public.credential_payloads
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [input.candidate.tenantRef, input.candidate.connectionId],
+      );
+      return exists.rowCount === 1 ? 'conflict' : 'not_found';
+    });
+  }
+
+  /** Reads conservative persisted evidence for safe KEK deletion. */
+  public async getKekReferenceEvidence(
+    tenantRef: string,
+    kekId: string,
+    kekVersion: string,
+  ): Promise<KekReferenceEvidence> {
+    return this.transaction(tenantRef, async client => {
+      const result = await client.query(
+        `SELECT
+           (
+             SELECT count(*)::bigint
+             FROM public.credential_payloads
+             WHERE tenant_id = $1 AND kek_id = $2 AND kek_version = $3
+           ) AS live_reference_count,
+           (
+             SELECT MAX(GREATEST(
+               updated_at_utc,
+               COALESCE(last_rewrapped_at_utc, updated_at_utc)
+             ))
+             FROM public.credential_payloads
+             WHERE tenant_id = $1
+               AND (
+                 (kek_id = $2 AND kek_version = $3)
+                 OR last_rewrapped_at_utc IS NOT NULL
+               )
+           ) AS last_reference_or_rewrap_at_utc`,
+        [tenantRef, kekId, kekVersion],
+      );
+      const row = result.rows[0];
+      if (!row) return { liveReferenceCount: 0, lastReferenceOrRewrapAtUtc: null };
+      return {
+        liveReferenceCount: number(row, 'live_reference_count'),
+        lastReferenceOrRewrapAtUtc: row['last_reference_or_rewrap_at_utc'] === null
+          ? null
+          : isoTimestamp(row['last_reference_or_rewrap_at_utc']),
+      };
+    });
+  }
+
+  /** Selects one exact bounded idle batch using dedicated usage timestamps. */
+  public async listIdleConnectionCandidates(input: {
+    readonly tenantRef?: string;
+    readonly lastUsedBeforeUtc: string;
+    readonly limit: number;
+  }): Promise<readonly LifecycleConnectionCandidate[]> {
+    const limit = lifecycleLimit(input.limit);
+    if (input.tenantRef !== undefined) {
+      return this.transaction(input.tenantRef, async client => {
+        const result = await client.query(
+          `SELECT connection_id, tenant_id, principal_kind, principal_id,
+                  provider_instance_id, generation, last_used_at_utc
+           FROM public.connections
+           WHERE tenant_id = $1
+             AND last_used_at_utc <= $2::timestamptz
+           ORDER BY last_used_at_utc, connection_id
+           LIMIT $3`,
+          [input.tenantRef, input.lastUsedBeforeUtc, limit],
+        );
+        return result.rows.map(lifecycleCandidate);
+      });
+    }
+    const result = await this.pool.query(
+      `SELECT connection_id, tenant_id, principal_kind, principal_id,
+              provider_instance_id, generation, last_used_at_utc
+       FROM public.list_broker_idle_connections(
+         NULL, $1::timestamptz, $2
+       )`,
+      [input.lastUsedBeforeUtc, limit],
+    );
+    return result.rows.map(lifecycleCandidate);
   }
 
   /** Acquires a cross-replica refresh lease or reports an active holder. */
@@ -483,6 +799,12 @@ export class PostgresCredentialStore implements CredentialStore {
         serializedEnvelopeFromRow(row),
         policy,
       );
+      await client.query(
+        `UPDATE public.connections
+         SET last_used_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [tenantRef, connectionId],
+      );
       return {
         connectionId,
         tenantRef: createTenantRef(tenantRef),
@@ -498,93 +820,52 @@ export class PostgresCredentialStore implements CredentialStore {
     connectionId: string,
     keyProvider: KeyProtectionProvider,
   ): Promise<'ok' | 'not_found'> {
-    return this.transaction(tenantRef, async client => {
-      const result = await client.query(
-        `SELECT payload.envelope_version, payload.kek_provider,
-                payload.kek_wrap_algorithm, payload.payload_algorithm,
-                payload.ciphertext, payload.nonce, payload.auth_tag,
-                payload.wrapped_dek, payload.kek_id, payload.kek_version,
-                payload.generation, connection.principal_kind,
-                connection.principal_id, connection.provider_instance_id
-         FROM public.credential_payloads AS payload
-         JOIN public.connections AS connection
-           ON connection.tenant_id = payload.tenant_id
-          AND connection.connection_id = payload.connection_id
-         WHERE payload.tenant_id = $1 AND payload.connection_id = $2
-         FOR UPDATE`,
-        [tenantRef, connectionId],
-      );
-      const row = result.rows[0];
-      if (row === undefined) return 'not_found';
-      let validated;
-      let rewrapped;
-      try {
-        validated = validateCredentialEnvelopeForProvider(
-          serializedEnvelopeFromRow(row),
-          keyProvider,
-        );
-        const context = contextFromRow(row, tenantRef, connectionId);
-        const canonicalAad = encodeCanonicalEnvelopeAad(context);
-        rewrapped = await keyProvider.rewrapKey({
-          wrappedKey: {
-            kekProvider: validated.envelope.kekProvider,
-            kekId: validated.envelope.kekId,
-            kekVersion: validated.envelope.kekVersion,
-            kekWrapAlgorithm: validated.envelope.kekWrapAlgorithm,
-            wrappedDek: validated.envelope.wrappedDek,
-          },
-          context,
-          canonicalAad,
-        });
-      } catch (error) {
-        if (this.diagnostics !== undefined) {
-          await appendBrokerDiagnostic({
-            ...this.diagnostics,
-            tenantRef: createTenantRef(tenantRef),
-            connectionId,
-            diagnostic: error instanceof KmsQueueSaturatedError
-              ? 'kms_queue_saturated'
-              : 'envelope_kek_invalid',
-          });
-        }
-        if (error instanceof KmsQueueSaturatedError) {
-          throw error;
-        }
-        throw new SanitizedBrokerError(
-          'TOKEN_BROKER_CONNECTION_UNAVAILABLE',
-          'envelope_kek_invalid',
-        );
-      }
-      const nextEnvelope = parseAndValidateCredentialEnvelopeV1(JSON.stringify({
-        ...validated.envelope,
-        kekProvider: rewrapped.kekProvider,
-        kekId: rewrapped.kekId,
-        kekVersion: rewrapped.kekVersion,
-        kekWrapAlgorithm: rewrapped.kekWrapAlgorithm,
-        wrappedDek: rewrapped.wrappedDek,
-      }), this.requireEnvelopePolicy());
-      const updated = await client.query(
-        `UPDATE public.credential_payloads
-         SET wrapped_dek = $3,
-             kek_id = $4,
-             kek_version = $5,
-             kek_provider = $6,
-             kek_wrap_algorithm = $7,
-             updated_at_utc = clock_timestamp()
-         WHERE tenant_id = $1 AND connection_id = $2
-         RETURNING generation`,
-        [
-          tenantRef,
-          connectionId,
-          Buffer.from(nextEnvelope.wrappedDek),
-          nextEnvelope.envelope.kekId,
-          nextEnvelope.envelope.kekVersion,
-          nextEnvelope.envelope.kekProvider,
-          nextEnvelope.envelope.kekWrapAlgorithm,
-        ],
-      );
-      return updated.rowCount === 1 ? 'ok' : 'not_found';
+    const candidate = await this.readRewrapCandidate(
+      tenantRef,
+      connectionId,
+    );
+    if (!candidate) return 'not_found';
+    const validated = validateCredentialEnvelopeForProvider(
+      candidate.encryptedCredential.envelope,
+      keyProvider,
+    );
+    const metadata = await this.getMetadata(tenantRef, connectionId);
+    if (!metadata) return 'not_found';
+    const context: KeyContext = {
+      tenantId: tenantRef,
+      connectionId,
+      principalKind: metadata.principal.kind,
+      principalId: inputPrincipalId(metadata.principal),
+      providerInstanceId: metadata.providerInstanceId,
+      purpose: 'provider-credential',
+      generation: metadata.generation,
+    };
+    const rewrapped = await keyProvider.rewrapKey({
+      wrappedKey: {
+        kekProvider: validated.envelope.kekProvider,
+        kekId: validated.envelope.kekId,
+        kekVersion: validated.envelope.kekVersion,
+        kekWrapAlgorithm: validated.envelope.kekWrapAlgorithm,
+        wrappedDek: validated.envelope.wrappedDek,
+      },
+      context,
+      canonicalAad: encodeCanonicalEnvelopeAad(context),
     });
+    const result = await this.compareAndSwapRewrappedSecret({
+      candidate,
+      encryptedCredential: {
+        ...candidate.encryptedCredential,
+        envelope: JSON.stringify({
+          ...validated.envelope,
+          kekProvider: rewrapped.kekProvider,
+          kekId: rewrapped.kekId,
+          kekVersion: rewrapped.kekVersion,
+          kekWrapAlgorithm: rewrapped.kekWrapAlgorithm,
+          wrappedDek: rewrapped.wrappedDek,
+        }),
+      },
+    });
+    return result === 'ok' ? 'ok' : 'not_found';
   }
 
   /** Alias for composition roots that describe the operation as KEK rewrap. */
@@ -884,6 +1165,151 @@ export class PostgresCredentialStore implements CredentialStore {
     }
   }
 
+  /** Atomically creates or rotates a service credential without provider account custody. */
+  public async commitServiceCredential(
+    input: ServiceCredentialCustodyCommit,
+  ): Promise<
+    | {
+        readonly status: 'committed';
+        readonly connectionId: string;
+        readonly generation: number;
+      }
+    | { readonly status: 'conflict' }
+  > {
+    const principalId = inputPrincipalId(input.principal);
+    if (
+      input.expectedGeneration !== undefined &&
+      (
+        !Number.isSafeInteger(input.expectedGeneration) ||
+        input.expectedGeneration < 0
+      )
+    ) {
+      throw new TypeError('expectedGeneration must be a non-negative integer');
+    }
+    const validated = parseAndValidateCredentialEnvelopeV1(
+      input.encryptedCredential.envelope,
+      this.requireEnvelopePolicy(),
+    );
+    try {
+      return await this.transaction(input.tenantRef, async client => {
+        const existing = await client.query(
+          `SELECT connection_id, generation
+           FROM public.connections
+           WHERE tenant_id = $1
+             AND principal_kind = 'service'
+             AND principal_id = $2
+             AND provider_instance_id = $3
+             AND provider_account_id IS NULL
+           FOR UPDATE`,
+          [input.tenantRef, principalId, input.providerInstanceId],
+        );
+        if (existing.rows.length > 1) {
+          throw new TypeError('TOKEN_BROKER_SERVICE_IDENTITY_AMBIGUOUS');
+        }
+        const row = existing.rows[0];
+        const previousGeneration = row === undefined
+          ? 0
+          : number(row, 'generation');
+        if (
+          (input.expectedGeneration !== undefined &&
+            previousGeneration !== input.expectedGeneration) ||
+          input.encryptedCredential.generation !== previousGeneration + 1
+        ) {
+          throw new GenerationConflict();
+        }
+        const connectionId = row === undefined
+          ? randomUUID()
+          : text(row, 'connection_id');
+        const generation = previousGeneration + 1;
+        if (
+          input.encryptedCredential.tenantRef !== input.tenantRef ||
+          input.encryptedCredential.connectionId !== connectionId
+        ) {
+          throw new GenerationConflict();
+        }
+        const connection = row === undefined
+          ? await client.query(
+              `INSERT INTO public.connections (
+                 tenant_id, connection_id, principal_kind, principal_id,
+                 provider_instance_id, provider_account_id, status,
+                 granted_permissions, generation
+               ) VALUES ($1,$2,'service',$3,$4,NULL,'connected',$5::jsonb,$6)
+               RETURNING connection_id, generation`,
+              [
+                input.tenantRef,
+                connectionId,
+                principalId,
+                input.providerInstanceId,
+                toJson(input.grantedPermissions),
+                generation,
+              ],
+            )
+          : await client.query(
+              `UPDATE public.connections
+               SET status = 'connected',
+                   granted_permissions = $4::jsonb,
+                   generation = $5,
+                   updated_at_utc = clock_timestamp()
+               WHERE tenant_id = $1 AND connection_id = $2
+                 AND generation = $3
+               RETURNING connection_id, generation`,
+              [
+                input.tenantRef,
+                connectionId,
+                previousGeneration,
+                toJson(input.grantedPermissions),
+                generation,
+              ],
+            );
+        if (connection.rowCount !== 1) throw new GenerationConflict();
+        const payload = await client.query(
+          `INSERT INTO public.credential_payloads (
+             tenant_id, connection_id, ciphertext, nonce, auth_tag,
+             wrapped_dek, kek_id, kek_version, kek_provider,
+             kek_wrap_algorithm, payload_algorithm, envelope_version,
+             generation
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+           ON CONFLICT (tenant_id, connection_id) DO UPDATE
+             SET ciphertext = EXCLUDED.ciphertext,
+                 nonce = EXCLUDED.nonce,
+                 auth_tag = EXCLUDED.auth_tag,
+                 wrapped_dek = EXCLUDED.wrapped_dek,
+                 kek_id = EXCLUDED.kek_id,
+                 kek_version = EXCLUDED.kek_version,
+                 kek_provider = EXCLUDED.kek_provider,
+                 kek_wrap_algorithm = EXCLUDED.kek_wrap_algorithm,
+                 payload_algorithm = EXCLUDED.payload_algorithm,
+                 envelope_version = EXCLUDED.envelope_version,
+                 generation = EXCLUDED.generation,
+                 updated_at_utc = clock_timestamp()
+             WHERE public.credential_payloads.generation = $14
+           RETURNING generation`,
+          [
+            input.tenantRef,
+            connectionId,
+            Buffer.from(validated.payloadCiphertext),
+            Buffer.from(validated.payloadIv),
+            Buffer.from(validated.payloadAuthTag),
+            Buffer.from(validated.wrappedDek),
+            validated.envelope.kekId,
+            validated.envelope.kekVersion,
+            validated.envelope.kekProvider,
+            validated.envelope.kekWrapAlgorithm,
+            validated.envelope.payloadAlgorithm,
+            validated.envelope.envelopeVersion,
+            generation,
+            previousGeneration,
+          ],
+        );
+        if (payload.rowCount !== 1) throw new GenerationConflict();
+        return { status: 'committed', connectionId, generation };
+      });
+    } catch (error) {
+      if (error instanceof GenerationConflict) return { status: 'conflict' };
+      throw error;
+    }
+  }
+
   public async advanceCredentialGenerationFence(
     tenantRef: string,
     connectorId: string,
@@ -975,7 +1401,7 @@ export class PostgresCredentialStore implements CredentialStore {
     }
     return this.transaction(input.tenantRef, async client => {
       const owned = await client.query(
-        `SELECT principal_kind, principal_id, provider_instance_id
+        `SELECT principal_kind, principal_id, provider_instance_id, generation
          FROM public.connections
          WHERE tenant_id = $1 AND connection_id = $2
          FOR UPDATE`,
@@ -986,7 +1412,11 @@ export class PostgresCredentialStore implements CredentialStore {
       const storedPrincipal = principalFromRow(row);
       if (
         !samePrincipal(storedPrincipal, input.principal) ||
-        text(row, 'provider_instance_id') !== input.providerInstanceId
+        text(row, 'provider_instance_id') !== input.providerInstanceId ||
+        (
+          input.expectedGeneration !== undefined &&
+          number(row, 'generation') !== input.expectedGeneration
+        )
       ) {
         return 'owner_mismatch';
       }
@@ -1011,11 +1441,41 @@ export class PostgresCredentialStore implements CredentialStore {
       }
 
       if (input.state.outcome === 'revocation_pending') {
+        const retryCredential = input.state.retryCredential;
+        const retryGeneration = input.state.retryGeneration;
+        if (
+          retryCredential === undefined ||
+          !Number.isSafeInteger(retryGeneration) ||
+          retryGeneration === undefined ||
+          retryGeneration < 1
+        ) {
+          await client.query(
+            `INSERT INTO public.pending_connection_revocations (
+               tenant_id, connection_id, provider_instance_id, pending_reason,
+               status, principal_hash, audit_hmac_key_version,
+               retry_envelope, retry_generation, terminal_failure_code
+             ) VALUES (
+               $1,$2,$3,$4,'failed',$5,$6,'{}'::jsonb,1,
+               'retry_material_unavailable'
+             )
+             ON CONFLICT (tenant_id, connection_id) DO NOTHING`,
+            [
+              input.tenantRef,
+              input.connectionId,
+              input.providerInstanceId,
+              input.state.pendingReason,
+              input.state.principalHash,
+              input.state.auditHmacKeyVersion,
+            ],
+          );
+          return 'ok';
+        }
         await client.query(
           `INSERT INTO public.pending_connection_revocations (
              tenant_id, connection_id, provider_instance_id, pending_reason,
-             status, principal_hash, audit_hmac_key_version
-           ) VALUES ($1,$2,$3,$4,'pending',$5,$6)
+             status, principal_hash, audit_hmac_key_version,
+             retry_envelope, retry_generation, next_attempt_at_utc
+           ) VALUES ($1,$2,$3,$4,'pending',$5,$6,$7::jsonb,$8,clock_timestamp())
            ON CONFLICT (tenant_id, connection_id) DO NOTHING`,
           [
             input.tenantRef,
@@ -1024,6 +1484,8 @@ export class PostgresCredentialStore implements CredentialStore {
             input.state.pendingReason,
             input.state.principalHash,
             input.state.auditHmacKeyVersion,
+            toJson(retryCredential),
+            retryGeneration,
           ],
         );
       }
@@ -1031,11 +1493,259 @@ export class PostgresCredentialStore implements CredentialStore {
     });
   }
 
+  /** Purges idle custody while retaining an expired connection lifecycle row. */
+  public async purgeIdleConnectionAfterRevocation(
+    input: ConnectionRevocationFinalizationInput,
+  ): Promise<'ok' | 'not_found' | 'generation_conflict'> {
+    return this.transaction(input.tenantRef, async client => {
+      const owned = await client.query(
+        `SELECT principal_kind, principal_id, provider_instance_id, generation
+         FROM public.connections
+         WHERE tenant_id = $1 AND connection_id = $2
+         FOR UPDATE`,
+        [input.tenantRef, input.connectionId],
+      );
+      const row = owned.rows[0];
+      if (!row) return 'not_found';
+      if (
+        !samePrincipal(principalFromRow(row), input.principal) ||
+        text(row, 'provider_instance_id') !== input.providerInstanceId ||
+        (
+          input.expectedGeneration !== undefined &&
+          number(row, 'generation') !== input.expectedGeneration
+        )
+      ) {
+        return 'generation_conflict';
+      }
+      await client.query(
+        `DELETE FROM public.credential_refresh_lease
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [input.tenantRef, input.connectionId],
+      );
+      await client.query(
+        `DELETE FROM public.credential_payloads
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [input.tenantRef, input.connectionId],
+      );
+      await client.query(
+        `UPDATE public.connections
+         SET status = 'expired', updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [input.tenantRef, input.connectionId],
+      );
+      if (input.state.outcome === 'revocation_pending') {
+        const retryCredential = input.state.retryCredential;
+        const retryGeneration = input.state.retryGeneration;
+        await client.query(
+          `INSERT INTO public.pending_connection_revocations (
+             tenant_id, connection_id, provider_instance_id, pending_reason,
+             status, principal_hash, audit_hmac_key_version,
+             retry_envelope, retry_generation, next_attempt_at_utc,
+             terminal_failure_code
+           ) VALUES (
+             $1,$2,$3,$4,
+             $5,$6,$7,$8::jsonb,$9,
+             clock_timestamp(),$10
+           )
+           ON CONFLICT (tenant_id, connection_id) DO NOTHING`,
+          [
+            input.tenantRef,
+            input.connectionId,
+            input.providerInstanceId,
+            input.state.pendingReason,
+            retryCredential !== undefined &&
+              retryGeneration !== undefined
+              ? 'pending'
+              : 'failed',
+            input.state.principalHash,
+            input.state.auditHmacKeyVersion,
+            toJson(retryCredential ?? {}),
+            retryGeneration ?? 1,
+            retryCredential === undefined
+              ? 'retry_material_unavailable'
+              : null,
+          ],
+        );
+      }
+      return 'ok';
+    });
+  }
+
+  /** Lists one bounded pending-revocation batch in global due order. */
+  public async listPendingRevocations(input: {
+    readonly nowUtc: string;
+    readonly limit: number;
+  }): Promise<readonly PendingRevocationRetryRecord[]> {
+    const result = await this.pool.query(
+      `SELECT tenant_id, connection_id, provider_instance_id,
+              principal_hash, audit_hmac_key_version, pending_reason,
+              retry_envelope, retry_generation, attempt_count,
+              created_at_utc, next_attempt_at_utc
+       FROM public.list_broker_pending_revocations($1::timestamptz, $2)`,
+      [input.nowUtc, lifecycleLimit(input.limit)],
+    );
+    return result.rows.map(pendingRevocationRecord);
+  }
+
+  /** Claims one pending row using a bounded replica lease. */
+  public async claimPendingRevocation(input: {
+    readonly tenantRef: string;
+    readonly connectionId: string;
+    readonly workerLeaseId: string;
+    readonly leaseMs: number;
+    readonly nowUtc: string;
+  }): Promise<'claimed' | 'held' | 'missing'> {
+    if (!Number.isSafeInteger(input.leaseMs) || input.leaseMs < 1) {
+      throw new TypeError('leaseMs must be a positive integer');
+    }
+    return this.transaction(input.tenantRef, async client => {
+      const result = await client.query(
+        `WITH claimable AS (
+           SELECT tenant_id, connection_id
+           FROM public.pending_connection_revocations
+           WHERE tenant_id = $1 AND connection_id = $2
+             AND status = 'pending'
+             AND (
+               worker_lease_expires_at_utc IS NULL
+               OR worker_lease_expires_at_utc <= $5::timestamptz
+             )
+           FOR UPDATE SKIP LOCKED
+         )
+         UPDATE public.pending_connection_revocations AS pending
+         SET worker_lease_id = $3,
+             worker_lease_expires_at_utc =
+               $5::timestamptz + ($4::bigint * interval '1 millisecond'),
+             updated_at_utc = clock_timestamp()
+         FROM claimable
+         WHERE pending.tenant_id = claimable.tenant_id
+           AND pending.connection_id = claimable.connection_id
+         RETURNING pending.connection_id`,
+        [
+          input.tenantRef,
+          input.connectionId,
+          input.workerLeaseId,
+          input.leaseMs,
+          input.nowUtc,
+        ],
+      );
+      if (result.rowCount === 1) return 'claimed';
+      const existing = await client.query(
+        `SELECT connection_id FROM public.pending_connection_revocations
+         WHERE tenant_id = $1 AND connection_id = $2`,
+        [input.tenantRef, input.connectionId],
+      );
+      return existing.rowCount === 1 ? 'held' : 'missing';
+    });
+  }
+
+  /** Reschedules only the retry row owned by the same worker lease. */
+  public async reschedulePendingRevocation(input: {
+    readonly tenantRef: string;
+    readonly connectionId: string;
+    readonly workerLeaseId: string;
+    readonly attemptCount: number;
+    readonly nextAttemptAtUtc: string;
+    readonly pendingReason: string;
+  }): Promise<'updated' | 'missing'> {
+    const result = await this.transaction(input.tenantRef, async client =>
+      client.query(
+        `UPDATE public.pending_connection_revocations
+         SET attempt_count = $4,
+             last_attempt_at_utc = clock_timestamp(),
+             next_attempt_at_utc = $5::timestamptz,
+             pending_reason = $6,
+             worker_lease_id = NULL,
+             worker_lease_expires_at_utc = NULL,
+             updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND connection_id = $2
+           AND worker_lease_id = $3
+         RETURNING connection_id`,
+        [
+          input.tenantRef,
+          input.connectionId,
+          input.workerLeaseId,
+          input.attemptCount,
+          input.nextAttemptAtUtc,
+          input.pendingReason,
+        ],
+      ));
+    return result.rowCount === 1 ? 'updated' : 'missing';
+  }
+
+  /** Retains exhausted rows in a durable failed lifecycle state. */
+  public async failPendingRevocation(input: {
+    readonly tenantRef: string;
+    readonly connectionId: string;
+    readonly workerLeaseId: string;
+    readonly terminalFailureCode: 'attempts_exhausted' | 'age_exhausted';
+  }): Promise<'failed' | 'missing'> {
+    const result = await this.transaction(input.tenantRef, async client =>
+      client.query(
+        `UPDATE public.pending_connection_revocations
+         SET status = 'failed',
+             terminal_failure_code = $4,
+             worker_lease_id = NULL,
+             worker_lease_expires_at_utc = NULL,
+             updated_at_utc = clock_timestamp()
+         WHERE tenant_id = $1 AND connection_id = $2
+           AND worker_lease_id = $3
+         RETURNING connection_id`,
+        [
+          input.tenantRef,
+          input.connectionId,
+          input.workerLeaseId,
+          input.terminalFailureCode,
+        ],
+      ));
+    return result.rowCount === 1 ? 'failed' : 'missing';
+  }
+
+  /** Deletes a retry row only after the owning worker confirms revocation. */
+  public async deletePendingRevocationAfterConfirmation(input: {
+    readonly tenantRef: string;
+    readonly connectionId: string;
+    readonly workerLeaseId: string;
+  }): Promise<'deleted' | 'missing'> {
+    const result = await this.transaction(input.tenantRef, async client =>
+      client.query(
+        `DELETE FROM public.pending_connection_revocations
+         WHERE tenant_id = $1 AND connection_id = $2
+           AND worker_lease_id = $3
+         RETURNING connection_id`,
+        [input.tenantRef, input.connectionId, input.workerLeaseId],
+      ));
+    return result.rowCount === 1 ? 'deleted' : 'missing';
+  }
+
   private requireEnvelopePolicy(): CredentialEnvelopeValidationPolicy {
     if (this.envelopePolicy === undefined) {
       invalid('missing validation policy');
     }
     return this.envelopePolicy;
+  }
+
+  private async readRewrapCandidate(
+    tenantRef: string,
+    connectionId: string,
+  ): Promise<RewrapCandidate | undefined> {
+    return this.transaction(tenantRef, async client => {
+      const result = await client.query(
+        `SELECT payload.envelope_version, payload.kek_provider,
+                payload.kek_wrap_algorithm, payload.payload_algorithm,
+                payload.ciphertext, payload.nonce, payload.auth_tag,
+                payload.wrapped_dek, payload.kek_id, payload.kek_version,
+                payload.generation, connection.generation AS connection_generation,
+                connection.connection_id
+         FROM public.credential_payloads AS payload
+         JOIN public.connections AS connection
+           ON connection.tenant_id = payload.tenant_id
+          AND connection.connection_id = payload.connection_id
+         WHERE payload.tenant_id = $1 AND payload.connection_id = $2`,
+        [tenantRef, connectionId],
+      );
+      const row = result.rows[0];
+      return row === undefined ? undefined : rewrapCandidate(row, tenantRef);
+    });
   }
 
   private transaction<T>(
@@ -1084,4 +1794,121 @@ function stringArray(value: unknown): readonly string[] {
     invalid('granted permissions');
   }
   return parsed;
+}
+
+function lifecycleLimit(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > 1_000) {
+    throw new TypeError('Lifecycle batch limit must be from 1 to 1000');
+  }
+  return value;
+}
+
+function lifecycleCandidate(
+  row: Readonly<Record<string, unknown>>,
+): LifecycleConnectionCandidate {
+  return {
+    connectionId: text(row, 'connection_id'),
+    tenantRef: createTenantRef(text(row, 'tenant_id')),
+    principal: principalFromRow(row),
+    providerInstanceId: text(row, 'provider_instance_id'),
+    generation: number(row, 'generation'),
+    lastUsedAtUtc: isoTimestamp(row['last_used_at_utc']),
+  };
+}
+
+function rewrapCandidate(
+  row: Readonly<Record<string, unknown>>,
+  tenantRef: string,
+): RewrapCandidate {
+  return {
+    tenantRef: createTenantRef(tenantRef),
+    connectionId: text(row, 'connection_id'),
+    encryptedCredential: {
+      connectionId: text(row, 'connection_id'),
+      tenantRef: createTenantRef(tenantRef),
+      envelope: serializedEnvelopeFromRow(row),
+      generation: number(row, 'generation'),
+    },
+    kekId: text(row, 'kek_id'),
+    kekVersion: text(row, 'kek_version'),
+    connectionGeneration: number(row, 'connection_generation'),
+  };
+}
+
+function pendingRevocationRecord(
+  row: Readonly<Record<string, unknown>>,
+): PendingRevocationRetryRecord {
+  const retryValue = row['retry_envelope'];
+  if (!isRecord(retryValue)) {
+    invalid('retry envelope');
+  }
+  const credential = retryValue;
+  const tenantRef = createTenantRef(text(row, 'tenant_id'));
+  if (
+    typeof credential['connectionId'] !== 'string' ||
+    credential['tenantRef'] !== tenantRef ||
+    typeof credential['envelope'] !== 'string' ||
+    typeof credential['generation'] !== 'number'
+  ) {
+    invalid('retry credential');
+  }
+  const pendingReason = row['pending_reason'];
+  if (
+    pendingReason !== 'upstream_failed' &&
+    pendingReason !== 'upstream_timeout' &&
+    pendingReason !== 'unsupported'
+  ) {
+    invalid('pending reason');
+  }
+  return {
+    tenantRef,
+    connectionId: text(row, 'connection_id'),
+    providerInstanceId: text(row, 'provider_instance_id'),
+    principalHash: text(row, 'principal_hash'),
+    auditHmacKeyVersion: text(row, 'audit_hmac_key_version'),
+    pendingReason,
+    retryCredential: {
+      connectionId: credential['connectionId'],
+      tenantRef,
+      envelope: credential['envelope'],
+      generation: credential['generation'],
+    },
+    attemptCount: number(row, 'attempt_count'),
+    createdAtUtc: isoTimestamp(row['created_at_utc']),
+    nextAttemptAtUtc: isoTimestamp(row['next_attempt_at_utc']),
+  };
+}
+
+function approvalRecord(
+  row: Readonly<Record<string, unknown>>,
+): BreakGlassApprovalStoreRecord {
+  const authMethod = row['auth_method'];
+  if (authMethod !== 'mtls' && authMethod !== 'signed-jwt') {
+    invalid('approval auth method');
+  }
+  const revoked = row['revoked_at_utc'];
+  const consumed = row['consumed_at_utc'];
+  if (
+    (revoked !== null && !(revoked instanceof Date) &&
+      typeof revoked !== 'string') ||
+    (consumed !== null && !(consumed instanceof Date) &&
+      typeof consumed !== 'string')
+  ) {
+    invalid('approval timestamp');
+  }
+  return {
+    tenantRef: text(row, 'tenant_id'),
+    approvalId: text(row, 'approval_id'),
+    signedArtifactDigest: text(row, 'signed_artifact_digest'),
+    issuerKeyVersion: text(row, 'issuer_key_version'),
+    operatorHash: text(row, 'operator_hash'),
+    approverOperatorHash: text(row, 'approver_operator_hash'),
+    actionDigest: text(row, 'action_digest'),
+    authMethod,
+    nonce: text(row, 'nonce'),
+    issuedAtUtc: isoTimestamp(row['issued_at_utc']),
+    expiresAtUtc: isoTimestamp(row['expires_at_utc']),
+    revokedAtUtc: revoked === null ? null : isoTimestamp(revoked),
+    consumedAtUtc: consumed === null ? null : isoTimestamp(consumed),
+  };
 }

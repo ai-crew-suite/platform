@@ -20,6 +20,7 @@ import type {
 import { inTenantTransaction, toJson } from './database.js';
 import type {
   PgPool,
+  PgQueryable,
   TenantTransactionOptions,
 } from './database.js';
 
@@ -109,6 +110,35 @@ export interface OAuthConsentFlowStore {
     readonly consentId: string;
     readonly failureCode: string;
   }): Promise<'failed' | 'conflict' | 'not_found'>;
+  pruneExpiredConsents?(
+    input: {
+      readonly tenantRef?: string;
+      readonly nowUtc: string;
+      readonly limit: number;
+    },
+  ): Promise<
+    readonly {
+      readonly tenantId: string;
+      readonly consentId: string;
+    }[]
+  >;
+  prunePrincipalConsents?(
+    input: {
+      readonly tenantRef: string;
+      readonly principalId: string;
+      readonly nowUtc: string;
+      readonly limit: number;
+    },
+  ): Promise<{
+    readonly prunedCount: number;
+    readonly hasMore: boolean;
+  }>;
+  hasExpiredConsents?(
+    input: {
+      readonly tenantRef?: string;
+      readonly nowUtc: string;
+    },
+  ): Promise<boolean>;
   /**
    * @deprecated Use getByConsentId(...). Remove in Phase P11.
    */
@@ -685,6 +715,188 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
       input.consentId,
       input.failureCode,
     );
+  }
+
+  /** Expires one bounded, deterministic consent batch and purges verifier material. */
+  public async pruneExpiredConsents(input: {
+    readonly tenantRef?: string;
+    readonly nowUtc: string;
+    readonly limit: number;
+  }): Promise<
+    readonly {
+      readonly tenantId: string;
+      readonly consentId: string;
+    }[]
+  > {
+    if (
+      !Number.isSafeInteger(input.limit) ||
+      input.limit < 1 ||
+      input.limit > 1_000
+    ) {
+      throw new TypeError('Consent prune limit must be from 1 to 1000');
+    }
+    const prune = async (
+      query: PgQueryable,
+    ): Promise<readonly { readonly tenantId: string; readonly consentId: string }[]> => {
+      const result = await query.query(
+        `WITH expired AS (
+           SELECT tenant_id, consent_id, state_hash
+           FROM public.oauth_consents
+           WHERE ($1::text IS NULL OR tenant_id = $1)
+             AND (
+               (status = 'pending' AND expires_at_utc <= $2::timestamptz)
+               OR (
+                 status = 'exchanging'
+                 AND claim_lease_expires_at_utc <= $2::timestamptz
+               )
+             )
+           ORDER BY expires_at_utc, consent_id
+           LIMIT $3
+           FOR UPDATE SKIP LOCKED
+         )
+         UPDATE public.oauth_consents AS consent
+         SET status = 'failed',
+             failure_code = CASE
+               WHEN consent.status = 'pending' THEN 'expired'
+               ELSE 'exchange_lease_expired'
+             END,
+             claim_lease_expires_at_utc = NULL,
+             code_verifier_ciphertext = NULL
+         FROM expired
+         WHERE consent.tenant_id = expired.tenant_id
+           AND consent.consent_id = expired.consent_id
+           AND consent.state_hash = expired.state_hash
+         RETURNING consent.tenant_id, consent.consent_id`,
+        [input.tenantRef ?? null, input.nowUtc, input.limit],
+      );
+      return result.rows.map(row => ({
+        tenantId: String(row['tenant_id']),
+        consentId: String(row['consent_id']),
+      }));
+    };
+    if (input.tenantRef !== undefined) {
+      return inTenantTransaction(
+        this.pool,
+        input.tenantRef,
+        prune,
+        this.transactionOptions,
+      );
+    }
+    const result = await this.pool.query(
+      `SELECT tenant_id, consent_id
+       FROM public.prune_broker_expired_consents(
+         $1::timestamptz, $2
+       )`,
+      [input.nowUtc, input.limit],
+    );
+    return result.rows.map(row => ({
+      tenantId: String(row['tenant_id']),
+      consentId: String(row['consent_id']),
+    }));
+  }
+
+  /** Fails one bounded principal-owned consent batch without touching code material. */
+  public async prunePrincipalConsents(input: {
+    readonly tenantRef: string;
+    readonly principalId: string;
+    readonly nowUtc: string;
+    readonly limit: number;
+  }): Promise<{
+    readonly prunedCount: number;
+    readonly hasMore: boolean;
+  }> {
+    if (
+      !Number.isSafeInteger(input.limit) ||
+      input.limit < 1 ||
+      input.limit > 1_000
+    ) {
+      throw new TypeError('Consent prune limit must be from 1 to 1000');
+    }
+    return inTenantTransaction(this.pool, input.tenantRef, async client => {
+      const result = await client.query(
+        `WITH selected AS (
+           SELECT consent_id, state_hash
+           FROM public.oauth_consents
+           WHERE tenant_id = $1
+             AND principal_id = $2
+             AND status IN ('pending', 'exchanging')
+           ORDER BY consent_id
+           LIMIT $3
+           FOR UPDATE SKIP LOCKED
+         )
+         UPDATE public.oauth_consents AS consent
+         SET status = 'failed',
+             failure_code = CASE
+               WHEN consent.status = 'exchanging'
+                 THEN 'principal_offboard'
+               ELSE 'principal_offboard'
+             END,
+             completed_at_utc = $4::timestamptz,
+             claim_lease_expires_at_utc = NULL,
+             code_verifier_ciphertext = NULL
+         FROM selected
+         WHERE consent.tenant_id = $1
+           AND consent.principal_id = $2
+           AND consent.consent_id = selected.consent_id
+           AND consent.state_hash = selected.state_hash
+         RETURNING consent.consent_id`,
+        [
+          input.tenantRef,
+          input.principalId,
+          input.limit,
+          input.nowUtc,
+        ],
+      );
+      const remaining = await client.query(
+        `SELECT consent_id FROM public.oauth_consents
+         WHERE tenant_id = $1
+           AND principal_id = $2
+           AND status IN ('pending', 'exchanging')
+         ORDER BY consent_id
+         LIMIT 1`,
+        [input.tenantRef, input.principalId],
+      );
+      return {
+        prunedCount: result.rows.length,
+        hasMore: remaining.rowCount === 1,
+      };
+    }, this.transactionOptions);
+  }
+
+  /** Checks whether a later bounded consent cleanup batch remains. */
+  public async hasExpiredConsents(input: {
+    readonly tenantRef?: string;
+    readonly nowUtc: string;
+  }): Promise<boolean> {
+    if (input.tenantRef === undefined) {
+      const result = await this.pool.query(
+        `SELECT public.has_broker_expired_consents(
+           $1::timestamptz
+         ) AS has_more`,
+        [input.nowUtc],
+      );
+      return result.rows[0]?.['has_more'] === true;
+    }
+    const result = await inTenantTransaction(
+      this.pool,
+      input.tenantRef,
+      client => client.query(
+        `SELECT consent_id
+         FROM public.oauth_consents
+         WHERE tenant_id = $1
+           AND (
+             (status = 'pending' AND expires_at_utc <= $2::timestamptz)
+             OR (
+               status = 'exchanging'
+               AND claim_lease_expires_at_utc <= $2::timestamptz
+             )
+           )
+         LIMIT 1`,
+        [input.tenantRef, input.nowUtc],
+      ),
+      this.transactionOptions,
+    );
+    return result.rowCount === 1;
   }
 
   /** @deprecated Use failByConsentId(...). Remove in Phase P11. */

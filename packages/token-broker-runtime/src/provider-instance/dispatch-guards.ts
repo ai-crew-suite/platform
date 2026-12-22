@@ -44,10 +44,10 @@ export function assertRequiredScopeCeiling(
     'TOKEN_BROKER_SCOPES_DUPLICATE');
   ensure(requiredScopes.every(scope => scope.trim().length > 0),
     'TOKEN_BROKER_SCOPE_INVALID');
-  if (config.configKind === 'broker-oauth2') {
-    ensure(requiredScopes.every(scope => config.allowedScopes.includes(scope)),
-      'TOKEN_BROKER_SCOPE_NOT_ALLOWED');
-  }
+  ensure(config.configKind === 'broker-oauth2',
+    'TOKEN_BROKER_SERVICE_SCOPE_CONFIG_UNAVAILABLE');
+  ensure(requiredScopes.every(scope => config.allowedScopes.includes(scope)),
+    'TOKEN_BROKER_SCOPE_NOT_ALLOWED');
 }
 
 /** Revalidates all frozen endpoint, scope, issuer, account, and region pins. */

@@ -158,6 +158,12 @@ async function harness(): Promise<RevocationHarness> {
       status: 'committed',
       generation: 2,
     }),
+    commitServiceCredential: async input => ({
+      status: 'committed',
+      connectionId: input.encryptedCredential.connectionId,
+      generation: input.encryptedCredential.generation,
+    }),
+    listPrincipalConnections: async () => [],
     purgeOwnedConnectionAfterRevocation: async input => {
       finalizations.push(input);
       return state.purge;

@@ -907,8 +907,14 @@ const capabilityBrokerP11ShimRules = {
   },
 };
 
-const p7ProductionTypeSafetyRules = {
-  files: ['apps/token-broker/src/**/*.ts'],
+const p8ProductionTypeSafetyRules = {
+  files: [
+    'apps/token-broker/src/**/*.ts',
+    'packages/token-broker-runtime/src/contracts/storage.ts',
+    'packages/token-broker-runtime/src/provider-instance/dispatch-guards.ts',
+    'packages/storage-postgres/src/broker.ts',
+    'packages/storage-postgres/src/w04.ts',
+  ],
   ignores: ['apps/token-broker/src/**/__tests__/**'],
   rules: {
     '@typescript-eslint/no-explicit-any': 'error',
@@ -916,23 +922,26 @@ const p7ProductionTypeSafetyRules = {
       'error',
       {
         selector: 'TSAsExpression',
-        message: 'Token broker P7 production must narrow boundaries with guards.',
+        message: 'Token broker P8 production must narrow boundaries with guards.',
       },
       {
         selector: 'TSTypeAssertion',
-        message: 'Token broker P7 production must narrow boundaries with guards.',
+        message: 'Token broker P8 production must narrow boundaries with guards.',
       },
     ],
   },
 };
 
-const p7TestTypeSafetyRules = {
+const p8TestTypeSafetyRules = {
   files: [
     'packages/token-broker-providers/src/__tests__/**/*.ts',
     'packages/token-broker-runtime/src/__tests__/provider-instance-registry.test.ts',
     'packages/token-broker-runtime/src/__tests__/provider-dispatch-guards.test.ts',
     'packages/token-broker-runtime/src/__tests__/operation-timeout.test.ts',
     'packages/token-broker-runtime/src/__tests__/runtime-contracts.type-test.ts',
+    'packages/token-broker-runtime/src/__tests__/p8-storage-contracts.type-test.ts',
+    'packages/token-broker-providers/src/__tests__/service-credential-scope.test.ts',
+    'packages/storage-postgres/src/__tests__/p8-lifecycle-custody.test.ts',
     'packages/storage-postgres/src/__tests__/**/*.ts',
     'packages/storage-postgres/src/tests/__tests__/**/*.ts',
     'apps/token-broker/src/__tests__/**/*.ts',
@@ -945,11 +954,11 @@ const p7TestTypeSafetyRules = {
       'error',
       {
         selector: 'TSAsExpression',
-        message: 'Token broker P7 tests must use explicit types without assertions.',
+        message: 'Token broker P8 tests must use explicit types without assertions.',
       },
       {
         selector: 'TSTypeAssertion',
-        message: 'Token broker P7 tests must use explicit types without assertions.',
+        message: 'Token broker P8 tests must use explicit types without assertions.',
       },
     ],
   },
@@ -1126,8 +1135,8 @@ export default [
   secretEnvelopeConsumerIsolation,
   storagePostgresRules,
   tokenBrokerBoundaryTests,
-  p7ProductionTypeSafetyRules,
-  p7TestTypeSafetyRules,
+  p8ProductionTypeSafetyRules,
+  p8TestTypeSafetyRules,
   storageBrokerConsumerRules,
   executionWorkerBrokerRules,
   brokerStorageBoundaryRules,

@@ -34,7 +34,8 @@ export async function verifyTokenBrokerDatabasePrivileges(
           ('public.credential_payloads'),
           ('public.connector_generation_fences'),
           ('public.credential_refresh_lease'),
-          ('public.pending_connection_revocations')
+          ('public.pending_connection_revocations'),
+          ('public.broker_admin_approval_artifacts')
       ),
       custody_relations (name) AS (
         VALUES
@@ -47,7 +48,8 @@ export async function verifyTokenBrokerDatabasePrivileges(
           ('public.credential_payloads'),
           ('public.connector_generation_fences'),
           ('public.credential_refresh_lease'),
-          ('public.pending_connection_revocations')
+          ('public.pending_connection_revocations'),
+          ('public.broker_admin_approval_artifacts')
       ),
       forbidden_roles (name) AS (
         VALUES
@@ -187,22 +189,66 @@ export async function verifyTokenBrokerDatabasePrivileges(
         AND has_table_privilege(
           current_user,
           'public.pending_connection_revocations',
-          'INSERT'
-        )
-        AND NOT has_table_privilege(
-          current_user,
-          'public.pending_connection_revocations',
           'SELECT'
         )
-        AND NOT has_table_privilege(
+        AND has_table_privilege(
+          current_user,
+          'public.pending_connection_revocations',
+          'INSERT'
+        )
+        AND has_table_privilege(
           current_user,
           'public.pending_connection_revocations',
           'UPDATE'
         )
-        AND NOT has_table_privilege(
+        AND has_table_privilege(
           current_user,
           'public.pending_connection_revocations',
           'DELETE'
+        )
+        AND has_table_privilege(
+          current_user,
+          'public.broker_admin_approval_artifacts',
+          'SELECT'
+        )
+        AND has_table_privilege(
+          current_user,
+          'public.broker_admin_approval_artifacts',
+          'INSERT'
+        )
+        AND has_table_privilege(
+          current_user,
+          'public.broker_admin_approval_artifacts',
+          'UPDATE'
+        )
+        AND NOT has_table_privilege(
+          current_user,
+          'public.broker_admin_approval_artifacts',
+          'DELETE'
+        )
+        AND has_column_privilege(
+          current_user,
+          'public.connections',
+          'last_used_at_utc',
+          'SELECT'
+        )
+        AND has_column_privilege(
+          current_user,
+          'public.connections',
+          'last_used_at_utc',
+          'UPDATE'
+        )
+        AND has_column_privilege(
+          current_user,
+          'public.credential_payloads',
+          'last_rewrapped_at_utc',
+          'SELECT'
+        )
+        AND has_column_privilege(
+          current_user,
+          'public.credential_payloads',
+          'last_rewrapped_at_utc',
+          'UPDATE'
         )
         AND has_table_privilege(current_user, 'public.audit_log', 'SELECT')
         AND has_table_privilege(current_user, 'public.audit_log', 'INSERT')

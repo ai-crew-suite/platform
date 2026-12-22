@@ -79,6 +79,10 @@ import {
   rejectConnectionUnavailable,
 } from './route-errors.js';
 import { serializeTokenBrokerWireLease } from './wire-lease.js';
+import {
+  createTokenBrokerAdminRouter,
+  type TokenBrokerAdminRouteOptions,
+} from './admin-routes.js';
 
 export type { TokenBrokerWorkloadAuthenticator };
 export { classifyTokenBrokerRouteFailure };
@@ -87,8 +91,10 @@ export { classifyTokenBrokerRouteFailure };
 export interface TokenBrokerRuntimeConfig {
   readonly port: number;
   readonly internalServiceToken: string;
-  readonly breakGlassToken: string;
+  readonly breakGlassToken?: string;
   readonly mtlsRequired?: boolean;
+  readonly regulatedMode?: boolean;
+  readonly environment?: string;
 }
 
 /** Closed P7 HTTP admission and denial policy. */
@@ -122,8 +128,8 @@ export interface TokenBrokerHttpAppOptions {
   readonly runtime?: BrokerRuntime;
   readonly runtimeOptions?: BrokerRuntimeOptions;
   readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
-  readonly authenticateBreakGlass?: TokenBrokerWorkloadAuthenticator;
   readonly routePolicy: TokenBrokerHttpRoutePolicy;
+  readonly adminOptions?: TokenBrokerAdminRouteOptions;
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -309,10 +315,21 @@ export function validateTokenBrokerRuntimeConfig(
     throw new TypeError('INTERNAL_SERVICE_TOKEN is required');
   }
   if (
-    !config.breakGlassToken?.trim() ||
-    config.breakGlassToken === config.internalServiceToken
+    config.breakGlassToken !== undefined &&
+    (
+      !config.breakGlassToken.trim() ||
+      config.breakGlassToken === config.internalServiceToken
+    )
   ) {
     throw new TypeError('A distinct BREAK_GLASS_TOKEN is required');
+  }
+  if (
+    config.breakGlassToken !== undefined &&
+    (config.environment === 'production' || config.regulatedMode === true)
+  ) {
+    throw new TypeError(
+      'Static BREAK_GLASS_TOKEN is prohibited in production or regulated mode',
+    );
   }
   if (config.mtlsRequired && !hasWorkloadAuthenticator) {
     throw new TypeError('mTLS is required but no workload authenticator is configured');
@@ -499,8 +516,6 @@ export function createTokenBrokerHttpApp(
   }
   const authenticateWorkload = options.authenticateWorkload ??
     bearerAuthenticator(config.internalServiceToken);
-  const authenticateBreakGlass = options.authenticateBreakGlass ??
-    bearerAuthenticator(config.breakGlassToken);
   const app = express();
   app.disable('x-powered-by');
   app.get('/healthz', (_request, response) => {
@@ -856,75 +871,41 @@ export function createTokenBrokerHttpApp(
   }));
   app.use('/internal/v1', internalRouter);
 
-  const adminRouter = express.Router();
-  adminRouter.use(express.json({ limit: '64kb', type: 'application/json' }));
-  adminRouter.post('/credentials/revoke', (request, response, next) => {
-    void (async () => {
-      if (!await authenticateBreakGlass(request)) {
-        response.status(401).json({ code: 'UNAUTHENTICATED' });
-        return;
-      }
-      const body: unknown = request.body;
-      if (!isRecord(body)) {
-        response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
-        return;
-      }
-      if (
-        typeof body['tenantRef'] !== 'string' ||
-        typeof body['connectionId'] !== 'string' ||
-        (body['reason'] !== 'security_revoked' &&
-          body['reason'] !== 'admin_revoked')
-      ) {
-        response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
-        return;
-      }
-      let tenantRef: TenantRef;
-      try {
-        tenantRef = createTenantRef(body['tenantRef']);
-      } catch {
-        response.status(400).json({ code: 'INVALID_REVOCATION_REQUEST' });
-        return;
-      }
-      await runtime.engine.revokeConnection({
-        tenantRef,
-        connectionId: body['connectionId'],
-        reason: body['reason'],
-      });
-      response.status(200).json({ status: 'revoked' });
-    })().catch(next);
-  });
-  adminRouter.post('/credentials/rewrap', (request, response, next) => {
-    void (async () => {
-      if (!await authenticateBreakGlass(request)) {
-        response.status(401).json({ code: 'UNAUTHENTICATED' });
-        return;
-      }
-      const body: unknown = request.body;
-      if (
-        !isRecord(body) ||
-        typeof body['tenantRef'] !== 'string' ||
-        typeof body['connectionId'] !== 'string' ||
-        !credentialStore.rewrapSecret
-      ) {
-        response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
-        return;
-      }
-      let tenantRef: TenantRef;
-      try {
-        tenantRef = createTenantRef(body['tenantRef']);
-      } catch {
-        response.status(400).json({ code: 'INVALID_REWRAP_REQUEST' });
-        return;
-      }
-      const result = await credentialStore.rewrapSecret(
-        tenantRef,
-        body['connectionId'],
-        keyProtectionProvider,
+  if (options.adminOptions) {
+    if (
+      options.adminOptions.credentialStore !== credentialStore ||
+      options.adminOptions.keyProtectionProvider !== keyProtectionProvider ||
+      options.adminOptions.providers !== providers ||
+      options.adminOptions.providerInstances !== providerInstances ||
+      options.adminOptions.auditLogSink !== auditLogSink
+    ) {
+      throw new TypeError('Admin broker composition does not share P7 dependencies');
+    }
+    if (
+      !(keyProtectionProvider instanceof BoundedKeyProtectionProvider)
+    ) {
+      throw new TypeError(
+        'A bounded KeyProtectionProvider is required for admin operations',
       );
-      response.status(result === 'ok' ? 200 : 404).json({ status: result });
-    })().catch(next);
-  });
-  app.use('/internal/v1/admin', adminRouter);
+    }
+    if (config.breakGlassToken !== undefined) {
+      const localTransportToken = config.breakGlassToken;
+      const staticTransportGate = bearerAuthenticator(localTransportToken);
+      app.use('/internal/v1/admin', (request, response, next) => {
+        void staticTransportGate(request).then(authenticated => {
+          if (!authenticated) {
+            response.status(401).json({ code: 'UNAUTHENTICATED' });
+            return;
+          }
+          next();
+        }).catch(next);
+      });
+    }
+    app.use(
+      '/internal/v1/admin',
+      createTokenBrokerAdminRouter(options.adminOptions),
+    );
+  }
   app.use(createTokenBrokerErrorMiddleware({
     auditLogSink,
     auditHmac: policy.auditHmac,

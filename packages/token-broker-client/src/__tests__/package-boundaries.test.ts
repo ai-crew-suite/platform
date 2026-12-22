@@ -157,7 +157,10 @@ describe('token broker package boundaries', () => {
     const consumers: string[] = [];
     for (const root of ['packages', 'plugins', 'apps']) {
       for (const path of sourceFiles(join(repositoryRoot, root))) {
-        if (path.includes('/__tests__/')) {
+        if (
+          path.includes('/__tests__/') ||
+          path.includes('/dist/')
+        ) {
           continue;
         }
         if (
@@ -171,6 +174,8 @@ describe('token broker package boundaries', () => {
     }
 
     expect(consumers.sort()).toEqual([
+      'apps/token-broker/src/admin-auth.ts',
+      'apps/token-broker/src/admin-routes.ts',
       'apps/token-broker/src/main.ts',
       'apps/token-broker/src/start.ts',
     ]);

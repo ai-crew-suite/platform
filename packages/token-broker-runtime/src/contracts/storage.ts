@@ -108,6 +108,59 @@ export interface OAuthCallbackCustodyCommit {
   readonly encryptedCredential: EncryptedCredentialRecord;
 }
 
+/** Atomic service-identity custody commit with optimistic generation fencing. */
+export interface ServiceCredentialCustodyCommit {
+  readonly tenantRef: TenantRef;
+  readonly principal: Extract<PrincipalRef, { readonly kind: 'service' }>;
+  readonly providerInstanceId: string;
+  readonly grantedPermissions: readonly string[];
+  readonly encryptedCredential: EncryptedCredentialRecord;
+  readonly expectedGeneration?: number;
+}
+
+/** Bounded, non-secret connection candidate used by lifecycle automation. */
+export interface LifecycleConnectionCandidate {
+  readonly connectionId: string;
+  readonly tenantRef: TenantRef;
+  readonly principal: PrincipalRef;
+  readonly providerInstanceId: string;
+  readonly generation: number;
+  readonly lastUsedAtUtc: string;
+}
+
+/** Encrypted and attributed row needed to retry an unresolved revocation. */
+export interface PendingRevocationRetryRecord {
+  readonly tenantRef: TenantRef;
+  readonly connectionId: string;
+  readonly providerInstanceId: string;
+  readonly principalHash: string;
+  readonly auditHmacKeyVersion: string;
+  readonly pendingReason:
+    | 'upstream_failed'
+    | 'upstream_timeout'
+    | 'unsupported';
+  readonly retryCredential: EncryptedCredentialRecord;
+  readonly attemptCount: number;
+  readonly createdAtUtc: string;
+  readonly nextAttemptAtUtc: string;
+}
+
+/** Exact immutable envelope and generation evidence for a CAS rewrap. */
+export interface RewrapCandidate {
+  readonly tenantRef: TenantRef;
+  readonly connectionId: string;
+  readonly encryptedCredential: EncryptedCredentialRecord;
+  readonly kekId: string;
+  readonly kekVersion: string;
+  readonly connectionGeneration: number;
+}
+
+/** Persisted evidence for a retention-safe deleted-KEK decision. */
+export interface KekReferenceEvidence {
+  readonly liveReferenceCount: number;
+  readonly lastReferenceOrRewrapAtUtc: string | null;
+}
+
 /** Verified or pending final state after an upstream grant revocation attempt. */
 export type ConnectionRevocationFinalState =
   | { readonly outcome: 'revoked' }
@@ -119,6 +172,8 @@ export type ConnectionRevocationFinalState =
         | 'unsupported';
       readonly principalHash: string;
       readonly auditHmacKeyVersion: string;
+      readonly retryCredential?: EncryptedCredentialRecord;
+      readonly retryGeneration?: number;
     };
 
 /** Inputs for owner-verified, atomic local custody revocation finalization. */
@@ -128,6 +183,7 @@ export interface ConnectionRevocationFinalizationInput {
   readonly connectionId: string;
   readonly providerInstanceId: string;
   readonly state: ConnectionRevocationFinalState;
+  readonly expectedGeneration?: number;
 }
 
 /** Persistence port for broker credential custody and generation fencing. */
@@ -155,6 +211,90 @@ export interface CredentialStore {
     | { readonly status: 'committed'; readonly generation: number }
     | { readonly status: 'conflict' }
   >;
+  commitServiceCredential(
+    input: ServiceCredentialCustodyCommit,
+  ): Promise<
+    | {
+        readonly status: 'committed';
+        readonly connectionId: string;
+        readonly generation: number;
+      }
+    | { readonly status: 'conflict' }
+  >;
+  listPrincipalConnections(
+    tenantRef: TenantRef,
+    principal: PrincipalRef,
+    limit: number,
+  ): Promise<readonly LifecycleConnectionCandidate[]>;
+  listDeprecatedCredentialCandidates?(
+    input: {
+      readonly tenantRef: TenantRef;
+      readonly activeKekId: string;
+      readonly activeKekVersion: string;
+      readonly limit: number;
+    },
+  ): Promise<readonly RewrapCandidate[]>;
+  compareAndSwapRewrappedSecret?(
+    input: {
+      readonly candidate: RewrapCandidate;
+      readonly encryptedCredential: EncryptedCredentialRecord;
+    },
+  ): Promise<'ok' | 'conflict' | 'not_found'>;
+  getKekReferenceEvidence?(
+    tenantRef: TenantRef,
+    kekId: string,
+    kekVersion: string,
+  ): Promise<KekReferenceEvidence>;
+  listIdleConnectionCandidates?(
+    input: {
+      readonly tenantRef?: TenantRef;
+      readonly lastUsedBeforeUtc: string;
+      readonly limit: number;
+    },
+  ): Promise<readonly LifecycleConnectionCandidate[]>;
+  purgeIdleConnectionAfterRevocation?(
+    input: ConnectionRevocationFinalizationInput,
+  ): Promise<'ok' | 'not_found' | 'generation_conflict'>;
+  listPendingRevocations?(
+    input: {
+      readonly nowUtc: string;
+      readonly limit: number;
+    },
+  ): Promise<readonly PendingRevocationRetryRecord[]>;
+  claimPendingRevocation?(
+    input: {
+      readonly tenantRef: TenantRef;
+      readonly connectionId: string;
+      readonly workerLeaseId: string;
+      readonly leaseMs: number;
+      readonly nowUtc: string;
+    },
+  ): Promise<'claimed' | 'held' | 'missing'>;
+  reschedulePendingRevocation?(
+    input: {
+      readonly tenantRef: TenantRef;
+      readonly connectionId: string;
+      readonly workerLeaseId: string;
+      readonly attemptCount: number;
+      readonly nextAttemptAtUtc: string;
+      readonly pendingReason: string;
+    },
+  ): Promise<'updated' | 'missing'>;
+  failPendingRevocation?(
+    input: {
+      readonly tenantRef: TenantRef;
+      readonly connectionId: string;
+      readonly workerLeaseId: string;
+      readonly terminalFailureCode: 'attempts_exhausted' | 'age_exhausted';
+    },
+  ): Promise<'failed' | 'missing'>;
+  deletePendingRevocationAfterConfirmation?(
+    input: {
+      readonly tenantRef: TenantRef;
+      readonly connectionId: string;
+      readonly workerLeaseId: string;
+    },
+  ): Promise<'deleted' | 'missing'>;
   purgeOwnedConnectionAfterRevocation(
     input: ConnectionRevocationFinalizationInput,
   ): Promise<'ok' | 'not_found' | 'owner_mismatch'>;
