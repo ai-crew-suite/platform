@@ -43,7 +43,9 @@ import {
   ConnectionManagementClient,
   HttpTokenBrokerClient,
   OAuthCallbackExchangeClient,
+  externalBrokerBundleMetadata,
   type ExternalBrokerBundleV1,
+  validateExternalBrokerBundle,
 } from '@ai-crew-suite/token-broker-client';
 import {
   PostgresApprovalStore,
@@ -126,46 +128,6 @@ export const tokenBrokerClientExtensionPoint =
     id: 'ai-crew-suite.token-broker-client',
   });
 
-function validBundle(value: ExternalBrokerBundleV1): boolean {
-  const keys = Reflect.ownKeys(value);
-  if (
-    keys.some(key => typeof key !== 'string') ||
-    keys.some(key =>
-      ![
-        'protocolVersion',
-        'acquire',
-        'binding',
-        'management',
-        'consent',
-      ].includes(String(key))
-    ) ||
-    value.protocolVersion !== 1 ||
-    typeof value.acquire?.acquire !== 'function' ||
-    typeof value.acquire?.resolve !== 'function' ||
-    (
-      value.binding !== undefined &&
-      (
-        typeof value.binding.lookupConnection !== 'function' ||
-        typeof value.binding.verifyReauth !== 'function'
-      )
-    ) ||
-    (
-      value.management !== undefined &&
-      (
-        typeof value.management.listConnections !== 'function' ||
-        typeof value.management.revokeConnection !== 'function'
-      )
-    ) ||
-    (
-      value.consent !== undefined &&
-      typeof value.consent.createAuthorizationUrl !== 'function'
-    )
-  ) {
-    return false;
-  }
-  return true;
-}
-
 /** Creates a resolver that fails closed when no host tenant mapping exists. */
 export function createConfiguredTenantResolver(
   tenantId: string,
@@ -188,8 +150,16 @@ export default createBackendPlugin({
         if (externalBundle) {
           throw new Error('Token broker client extension accepts one bundle only');
         }
-        if (!validBundle(bundle)) {
-          throw new Error('Token broker client extension protocol mismatch');
+        const metadataResult = externalBrokerBundleMetadata(bundle);
+        if (metadataResult.status !== 'registered') {
+          throw new Error(metadataResult.code);
+        }
+        const validation = validateExternalBrokerBundle(
+          bundle,
+          metadataResult.metadata.externalProvider,
+        );
+        if (validation.status !== 'valid') {
+          throw new Error(validation.code);
         }
         externalBundle = bundle;
       },
@@ -231,6 +201,33 @@ export default createBackendPlugin({
           config.getOptionalString('aiCrewSuite.internalServiceToken'),
         );
         const rateLimitConfig = readRateLimitConfig(config);
+        const brokerRuntime = parseTokenBrokerClientConfig(config);
+        if (
+          externalBundle &&
+          brokerRuntime?.mode !== 'external-broker'
+        ) {
+          throw new Error(
+            'EXTERNAL_BROKER_FALLBACK_PROHIBITED: registered external bundle requires external-broker configuration',
+          );
+        }
+        let externalValidation:
+          | ReturnType<typeof validateExternalBrokerBundle>
+          | undefined;
+        if (brokerRuntime?.mode === 'external-broker') {
+          const registeredBundle = externalBundle;
+          if (!registeredBundle) {
+            throw new Error(
+              'EXTERNAL_BROKER_FALLBACK_PROHIBITED: external-broker requires a registered client bundle',
+            );
+          }
+          externalValidation = validateExternalBrokerBundle(
+            registeredBundle,
+            brokerRuntime.externalProvider ?? '',
+          );
+        }
+        if (externalValidation?.status === 'invalid') {
+          throw new Error(externalValidation.code);
+        }
 
         const temporalAddress = config.getOptionalString(
           'aiCrewSuite.temporal.address',
@@ -298,17 +295,11 @@ export default createBackendPlugin({
         await controlPlaneStore.probe();
         const temporal = await TemporalRunGateway.create(validated, runStore);
         lifecycle.addShutdownHook(async () => temporal.close());
-        const brokerRuntime = parseTokenBrokerClientConfig(config);
         let selectedBundle: ExternalBrokerBundleV1 | undefined;
         let callbackExchange: OAuthCallbackExchangeClient | undefined;
         let verifierCustody: OAuthVerifierCustody | undefined;
         let callbackResume: OAuthCallbackResume | undefined;
         if (brokerRuntime?.mode === 'kms-envelope-custody') {
-          if (externalBundle) {
-            throw new Error(
-              'External token broker bundle cannot mix with local custody mode',
-            );
-          }
           const clientConfig = {
             baseUrl: brokerRuntime.baseUrl ?? '',
             internalServiceToken: brokerRuntime.internalServiceToken ?? '',
@@ -328,16 +319,29 @@ export default createBackendPlugin({
           verifierCustody = createOAuthVerifierCustody(verifierKey);
           callbackResume = createOAuthCallbackResume(verifierKey);
         } else if (brokerRuntime?.mode === 'external-broker') {
-          if (!externalBundle) {
-            throw new Error(
-              'External token broker mode requires a registered client bundle',
-            );
-          }
           selectedBundle = externalBundle;
-        } else if (externalBundle) {
-          throw new Error(
-            'External token broker bundle requires external-broker configuration',
-          );
+        }
+        if (externalValidation?.status === 'valid') {
+          const diagnostic = externalValidation.diagnostic;
+          logger.info('External token broker adapter initialized', {
+            diagnosticCode: diagnostic.code,
+            mode: diagnostic.mode,
+            externalProvider: diagnostic.externalProvider,
+            implementationPackage: diagnostic.implementationPackage,
+            implementationVersion: diagnostic.implementationVersion,
+            protocolCompatibility: diagnostic.protocolCompatibility,
+            workloadIdentity: {
+              kind: diagnostic.workloadIdentity.kind,
+              assumptions: diagnostic.workloadIdentity.assumptions,
+            },
+            consent: diagnostic.consent,
+            fallbackState: diagnostic.fallbackState,
+            optionalCapabilities: {
+              binding: diagnostic.optionalCapabilities.binding,
+              management: diagnostic.optionalCapabilities.management,
+              consent: diagnostic.optionalCapabilities.consent,
+            },
+          });
         }
         const connectionLookup = selectedBundle?.binding
           ? createTokenBrokerConnectionLookup(selectedBundle.binding)
@@ -452,10 +456,13 @@ export default createBackendPlugin({
             rateLimiter.dispose();
           });
         }
-        const consentStore = new PostgresOAuthConsentFlowStore(pool, {
-          lockTimeoutMs: 5_000,
-          statementTimeoutMs: 15_000,
-        });
+        const consentStore =
+          brokerRuntime?.mode === 'kms-envelope-custody'
+            ? new PostgresOAuthConsentFlowStore(pool, {
+                lockTimeoutMs: 5_000,
+                statementTimeoutMs: 15_000,
+              })
+            : undefined;
         const resolveVerifiedIngress = async (
           req: express.Request,
         ): Promise<ResolvedIngress> => {
@@ -597,10 +604,13 @@ export default createBackendPlugin({
                   brokerRuntime.allowLoopbackPostConnectRedirect,
                 maxPendingConsentsPerPrincipal:
                   brokerRuntime.maxPendingConsentsPerPrincipal,
+                ...(brokerRuntime.externalProvider === undefined
+                  ? {}
+                  : { externalProvider: brokerRuntime.externalProvider }),
               },
               resolveIngress: resolveVerifiedIngress,
               authorize,
-              consentStore,
+              ...(consentStore === undefined ? {} : { consentStore }),
               verifierCustody,
               callbackResume,
               management: selectedBundle?.management,

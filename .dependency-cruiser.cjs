@@ -221,6 +221,129 @@ module.exports = {
       },
     },
     {
+      name: 'token-broker-external-adapter-dag',
+      severity: 'error',
+      comment:
+        'External adapters may depend only on token-broker-client and workflow-core, never broker internals, storage, KMS, or another adapter.',
+      from: {
+        path:
+          '^(packages/token-broker-external-(oidc|vault|aws|gcp|azure)/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-(oidc|vault|aws|gcp|azure)-)',
+      },
+      to: {
+        path:
+          '(^|/)(@ai-crew-suite/)?(token-broker-(runtime|providers|kms-(testkit|aws|gcp|azure))|storage-postgres|capability-adapter)(/|$)|^@ai-crew-suite/token-broker$|^apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)',
+      },
+    },
+    {
+      name: 'token-broker-external-cross-adapter-ban',
+      severity: 'error',
+      comment: 'External adapter implementations cannot import another external adapter or the testkit.',
+      from: { path: '^(packages/token-broker-external-oidc/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-oidc-)' },
+      to: { path: '^(packages/token-broker-external-(testkit|vault|aws|gcp|azure)/)' },
+    },
+    {
+      name: 'token-broker-external-cross-adapter-ban',
+      severity: 'error',
+      comment: 'External adapter implementations cannot import another external adapter or the testkit.',
+      from: { path: '^(packages/token-broker-external-vault/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-vault-)' },
+      to: { path: '^(packages/token-broker-external-(testkit|oidc|aws|gcp|azure)/)' },
+    },
+    {
+      name: 'token-broker-external-cross-adapter-ban',
+      severity: 'error',
+      comment: 'External adapter implementations cannot import another external adapter or the testkit.',
+      from: { path: '^(packages/token-broker-external-aws/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-aws-)' },
+      to: { path: '^(packages/token-broker-external-(testkit|oidc|vault|gcp|azure)/)' },
+    },
+    {
+      name: 'token-broker-external-cross-adapter-ban',
+      severity: 'error',
+      comment: 'External adapter implementations cannot import another external adapter or the testkit.',
+      from: { path: '^(packages/token-broker-external-gcp/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-gcp-)' },
+      to: { path: '^(packages/token-broker-external-(testkit|oidc|vault|aws|azure)/)' },
+    },
+    {
+      name: 'token-broker-external-cross-adapter-ban',
+      severity: 'error',
+      comment: 'External adapter implementations cannot import another external adapter or the testkit.',
+      from: { path: '^(packages/token-broker-external-azure/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-azure-)' },
+      to: { path: '^(packages/token-broker-external-(testkit|oidc|vault|aws|gcp)/)' },
+    },
+    {
+      name: 'token-broker-external-testkit-dag',
+      severity: 'error',
+      comment:
+        'The shared external conformance testkit may use only public client and workflow contracts.',
+      from: {
+        path:
+          '^(packages/token-broker-external-testkit/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-testkit-)',
+      },
+      to: {
+        path:
+          '(^|/)(@ai-crew-suite/)?(token-broker-(runtime|providers|kms-(testkit|aws|gcp|azure)|external-(oidc|vault|aws|gcp|azure))|storage-postgres|capability-adapter)(/|$)|^@ai-crew-suite/token-broker$|^apps/token-broker(/|$)|(^|/)node_modules/(express|pg)(/|$)',
+      },
+    },
+    {
+      name: 'token-broker-external-aws-vendor-sdk-owner',
+      severity: 'error',
+      comment: 'Only the AWS external adapter may own the AWS Secrets Manager SDK.',
+      from: {
+        path:
+          '^(packages/token-broker-external-(oidc|vault|gcp|azure|testkit)/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-(oidc|vault|gcp|azure|testkit)-)',
+      },
+      to: { path: '(^|/)@aws-sdk/client-secrets-manager(/|$)' },
+    },
+    {
+      name: 'token-broker-external-gcp-vendor-sdk-owner',
+      severity: 'error',
+      comment: 'Only the GCP external adapter may own the GCP Secret Manager SDK.',
+      from: {
+        path:
+          '^(packages/token-broker-external-(oidc|vault|aws|azure|testkit)/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-(oidc|vault|aws|azure|testkit)-)',
+      },
+      to: { path: '(^|/)@google-cloud/secret-manager(/|$)' },
+    },
+    {
+      name: 'token-broker-external-azure-vendor-sdk-owner',
+      severity: 'error',
+      comment: 'Only the Azure external adapter may own the Azure Secrets SDKs.',
+      from: {
+        path:
+          '^(packages/token-broker-external-(oidc|vault|aws|gcp|testkit)/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/external-(oidc|vault|aws|gcp|testkit)-)',
+      },
+      to: { path: '(^|/)@azure/(keyvault-secrets|identity)(/|$)' },
+    },
+    {
+      name: 'token-broker-client-runtime-external-vendor-sdk-ban',
+      severity: 'error',
+      comment:
+        'Client and runtime packages must remain neutral and own no external Secrets Manager SDK.',
+      from: {
+        path:
+          '^(packages/token-broker-(client|runtime)/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/(client-|token-client-|runtime-))',
+      },
+      to: {
+        path:
+          '(^|/)(@aws-sdk/client-secrets-manager|@google-cloud/secret-manager|@azure/(keyvault-secrets|identity))(/|$)',
+      },
+    },
+    {
+      name: 'token-broker-external-composition-root-only',
+      severity: 'error',
+      comment:
+        'Only the execution-worker composition root may import official external adapter package roots.',
+      from: {
+        path:
+          '^(packages|plugins|apps|tests/architecture/token-broker)/',
+        pathNot:
+          '^(apps/execution-worker/src|packages/token-broker-external-(testkit|oidc|vault|aws|gcp|azure)/src|tests/architecture/token-broker/((?:forbidden-imports|forbidden-deep-paths|valid)/(?:execution-worker-|external-)))',
+      },
+      to: {
+        path:
+          '(^|/)(@ai-crew-suite/)?token-broker-external-(oidc|vault|aws|gcp|azure)(/|$)',
+      },
+    },
+    {
       name: 'token-broker-kms-composition-root-only',
       severity: 'error',
       comment:
@@ -310,7 +433,7 @@ module.exports = {
         path: '^tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?token-broker-(client|runtime|providers|kms-aws|kms-gcp|kms-azure)/(src|dist|private|routes|migrations)(/|$)|^(@ai-crew-suite/storage-postgres/(migrations|private|routes)|@ai-crew-suite/capability-adapter/broker/private)(/|$)|(^|/)apps/token-broker/src/(private|routes)(/|$)|(^|/)apps/token-broker/src/main\\.(ts|js)$',
+        path: '(^|/)(@ai-crew-suite/)?token-broker-(client|runtime|providers|kms-aws|kms-gcp|kms-azure|external-(testkit|oidc|vault|aws|gcp|azure))/(src|dist|private|routes|migrations)(/|$)|^(@ai-crew-suite/storage-postgres/(migrations|private|routes)|@ai-crew-suite/capability-adapter/broker/private)(/|$)|(^|/)apps/token-broker/src/(private|routes)(/|$)|(^|/)apps/token-broker/src/main\\.(ts|js)$',
       },
     },
     {

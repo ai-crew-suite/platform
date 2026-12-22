@@ -55,4 +55,15 @@ describe('platform messages', () => {
     expect(messages.externalConsentUnsupported).toContain('not supported');
     expect(messages.reauthRequired('GitHub')).toContain('GitHub');
   });
+
+  it('localizes external broker mode and verification guidance', () => {
+    expect(getPlatformMessages('en').externalCredentialProvider)
+      .toBe('External Credential Provider');
+    expect(getPlatformMessages('es').externalManagementUnavailable)
+      .toContain('portal externo');
+    expect(getPlatformMessages('ar').externalVerificationUnavailable)
+      .toContain('Backstage');
+    expect(getPlatformMessages('en').externalProviderMode('Enterprise'))
+      .toContain('Enterprise');
+  });
 });

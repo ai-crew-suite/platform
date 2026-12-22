@@ -18,6 +18,7 @@ import { Button, Paper, Typography } from '@material-ui/core';
 import {
   isSafeAuthorizationUrl,
   PlatformApiError,
+  type ConnectionBrokerStatus,
   type PlatformClient,
   type ReauthContext,
   type ReauthResumeInput,
@@ -42,6 +43,8 @@ export interface AwaitingReauthBannerProps {
   readonly navigate?: (authorizationUrl: string) => void;
   readonly locale?: string;
   readonly postConnectRedirectUri?: string;
+  /** Authoritative broker projection obtained from the server status response. */
+  readonly brokerStatus?: ConnectionBrokerStatus;
 }
 
 function defaultNavigate(authorizationUrl: string): void {
@@ -67,7 +70,6 @@ function completedConsentFromLocation(
   const params = new URLSearchParams(window.location.search);
   if (params.get('oauthError')) return undefined;
   const explicitCompletion = params.get('oauthComplete') === '1';
-  const connectionId = boundedQueryValue(params.get('connectionId'));
   const consentId = boundedQueryValue(params.get('consentId'));
   let storedConsentId: string | undefined;
   try {
@@ -77,9 +79,9 @@ function completedConsentFromLocation(
   } catch {
     storedConsentId = undefined;
   }
-  const finalConnectionId = connectionId ?? context.connectionId;
+  const finalConnectionId = context.connectionId;
   const finalConsentId = consentId ?? storedConsentId;
-  if (!explicitCompletion || (!finalConnectionId && !finalConsentId)) {
+  if (!explicitCompletion || !finalConsentId) {
     return undefined;
   }
   return {
@@ -112,6 +114,7 @@ export function AwaitingReauthBanner({
   navigate = defaultNavigate,
   locale,
   postConnectRedirectUri,
+  brokerStatus,
 }: AwaitingReauthBannerProps): JSX.Element {
   const messages = getPlatformMessages(locale);
   const [operation, setOperation] =
@@ -120,10 +123,20 @@ export function AwaitingReauthBanner({
   const [message, setMessage] = React.useState('');
   const [error, setError] = React.useState('');
   const [retryable, setRetryable] = React.useState(false);
+  const [blockedOperation, setBlockedOperation] =
+    React.useState<BannerOperation>();
   const actionRef = React.useRef<HTMLButtonElement>(null);
   const statusRef = React.useRef<HTMLDivElement>(null);
   const resumedRef = React.useRef(false);
   const operationInFlightRef = React.useRef(false);
+  const external = brokerStatus?.mode === 'external-broker';
+  const consentAvailable =
+    brokerStatus?.capabilities.consent !== 'unsupported' &&
+    blockedOperation !== 'authorize';
+  const bindingAvailable =
+    brokerStatus?.capabilities.binding !== 'unsupported' &&
+    blockedOperation !== 'resume';
+  const canAuthorize = consentAvailable && (!external || bindingAvailable);
 
   React.useEffect(() => {
     if (message || error) statusRef.current?.focus();
@@ -148,7 +161,9 @@ export function AwaitingReauthBanner({
     try {
       const response = await client.resumeRunAfterReauth(runId, input);
       if (response.status === 'verification_pending') {
-        setMessage(messages.reauthVerificationPending);
+        setMessage(external
+          ? messages.externalVerificationPending
+          : messages.reauthVerificationPending);
         setRetryable(true);
       } else {
         try {
@@ -160,24 +175,49 @@ export function AwaitingReauthBanner({
       }
     } catch (caught) {
       resumedRef.current = false;
-      setRetryable(
-        caught instanceof PlatformApiError ? caught.retryable : true,
-      );
-      setError(
-        caught instanceof PlatformApiError
-          ? caught.message
-          : messages.reauthResumeFailed,
-      );
+      setMessage('');
+      if (
+        caught instanceof PlatformApiError &&
+        caught.code === 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE'
+      ) {
+        setBlockedOperation('resume');
+        setRetryable(false);
+        setError(messages.externalVerificationUnavailable);
+      } else if (
+        external &&
+        caught instanceof PlatformApiError &&
+        caught.code === 'ACCESS_REVOKED'
+      ) {
+        setRetryable(false);
+        setError(messages.externalAccessRevoked);
+      } else if (
+        external &&
+        caught instanceof PlatformApiError &&
+        caught.code === 'FORBIDDEN'
+      ) {
+        setRetryable(false);
+        setError(messages.externalAccountMismatch);
+      } else {
+        setRetryable(
+          caught instanceof PlatformApiError ? caught.retryable : true,
+        );
+        setError(
+          caught instanceof PlatformApiError
+            ? caught.message
+            : messages.reauthResumeFailed,
+        );
+      }
     } finally {
       operationInFlightRef.current = false;
       setBusy(false);
     }
-  }, [client, messages, runId]);
+  }, [client, external, messages, runId]);
 
   React.useEffect(() => {
+    if (external && !bindingAvailable) return;
     const completed = completedConsentFromLocation(runId, context);
     if (completed) void resume(completed);
-  }, [context, resume, runId]);
+  }, [bindingAvailable, context, external, resume, runId]);
 
   const authorize = async (): Promise<void> => {
     if (operationInFlightRef.current) return;
@@ -194,7 +234,8 @@ export function AwaitingReauthBanner({
           postConnectRedirectUri ?? safeRunReturn(runId),
       });
       if ('status' in response) {
-        setError(messages.externalConsentUnsupported);
+        setBlockedOperation('authorize');
+        setError(messages.externalConsentUnavailable);
         setMessage('');
         return;
       }
@@ -216,14 +257,23 @@ export function AwaitingReauthBanner({
       navigate(response.authorizationUrl);
     } catch (caught) {
       setMessage('');
-      setRetryable(
-        caught instanceof PlatformApiError ? caught.retryable : true,
-      );
-      setError(
-        caught instanceof PlatformApiError
-          ? caught.message
-          : messages.reauthStartFailed,
-      );
+      if (
+        caught instanceof PlatformApiError &&
+        caught.code === 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE'
+      ) {
+        setBlockedOperation('authorize');
+        setRetryable(false);
+        setError(messages.externalConsentUnavailable);
+      } else {
+        setRetryable(
+          caught instanceof PlatformApiError ? caught.retryable : true,
+        );
+        setError(
+          caught instanceof PlatformApiError
+            ? caught.message
+            : messages.reauthStartFailed,
+        );
+      }
     } finally {
       operationInFlightRef.current = false;
       setBusy(false);
@@ -242,6 +292,8 @@ export function AwaitingReauthBanner({
 
   const providerName =
     context.providerDisplayName ?? context.providerInstanceId;
+  const externalProviderName =
+    brokerStatus?.providerLabel ?? brokerStatus?.externalProvider;
 
   return (
     <Paper
@@ -256,7 +308,25 @@ export function AwaitingReauthBanner({
       >
         {messages.awaitingReauth}
       </Typography>
+      {external && (
+        <Typography component="p">
+          <strong>{messages.externalCredentialProvider}</strong>
+          {externalProviderName && (
+            <>
+              {': '}<bdi>{externalProviderName}</bdi>
+            </>
+          )}
+        </Typography>
+      )}
       <Typography>{messages.reauthRequired(providerName)}</Typography>
+      {external &&
+        brokerStatus?.capabilities.consent === 'unsupported' && (
+        <Typography>{messages.externalConsentUnavailable}</Typography>
+      )}
+      {external &&
+        brokerStatus?.capabilities.binding === 'unsupported' && (
+        <Typography>{messages.externalVerificationUnavailable}</Typography>
+      )}
       <div
         ref={statusRef}
         tabIndex={-1}
@@ -265,22 +335,29 @@ export function AwaitingReauthBanner({
       >
         {error || message}
       </div>
-      <Button
-        ref={actionRef}
-        color="primary"
-        disabled={busy}
-        onClick={() => void authorize()}
-      >
-        {busy && operation === 'authorize'
-          ? messages.reauthorizing
-          : messages.reauthorize}
-      </Button>
+      {canAuthorize && (
+        <Button
+          ref={actionRef}
+          color="primary"
+          disabled={busy}
+          onClick={() => void authorize()}
+        >
+          {busy && operation === 'authorize'
+            ? messages.reauthorizing
+            : messages.reauthorize}
+        </Button>
+      )}
       {error && retryable && (
         <Button disabled={busy} onClick={retry}>
           {messages.retry}
         </Button>
       )}
-      {!error && message === messages.reauthVerificationPending && retryable && (
+      {!error &&
+        (
+          message === messages.reauthVerificationPending ||
+          message === messages.externalVerificationPending
+        ) &&
+        retryable && (
         <Button
           disabled={busy}
           onClick={() => {

@@ -321,6 +321,26 @@ function isExternalBrokerBundle(
   return 'protocolVersion' in value;
 }
 
+function hasFunction(value: unknown, name: string): boolean {
+  return typeof value === 'object' &&
+    value !== null &&
+    typeof Reflect.get(value, name) === 'function';
+}
+
+function hasExactBundleKeys(value: ExternalBrokerBundleV1): boolean {
+  const allowedKeys = new Set([
+    'protocolVersion',
+    'acquire',
+    'binding',
+    'management',
+    'consent',
+  ]);
+  const keys = Reflect.ownKeys(value);
+  return keys.every(key => typeof key === 'string' && allowedKeys.has(key)) &&
+    keys.includes('protocolVersion') &&
+    keys.includes('acquire');
+}
+
 /** Validates a worker token broker composition value before any worker startup. */
 export function validateWorkerTokenBroker(
   value: TokenBroker | ExternalBrokerBundleV1 | undefined,
@@ -333,15 +353,27 @@ export function validateWorkerTokenBroker(
     return;
   }
   if (
+    !hasExactBundleKeys(value) ||
     value.protocolVersion !== 1 ||
     typeof value.acquire?.acquire !== 'function' ||
     typeof value.acquire?.resolve !== 'function' ||
     (
       value.binding !== undefined &&
       (
-        typeof value.binding.lookupConnection !== 'function' ||
-        typeof value.binding.verifyReauth !== 'function'
+        !hasFunction(value.binding, 'lookupConnection') ||
+        !hasFunction(value.binding, 'verifyReauth')
       )
+    ) ||
+    (
+      value.management !== undefined &&
+      (
+        !hasFunction(value.management, 'listConnections') ||
+        !hasFunction(value.management, 'revokeConnection')
+      )
+    ) ||
+    (
+      value.consent !== undefined &&
+      !hasFunction(value.consent, 'createAuthorizationUrl')
     )
   ) {
     throw new TypeError('TOKEN_BROKER_PROTOCOL_MISMATCH');
@@ -356,9 +388,6 @@ export function resolveWorkerBrokerBinding(
   if (value === undefined || !isExternalBrokerBundle(value)) {
     return undefined;
   }
-  if (value.binding === undefined) {
-    throw new TypeError('TOKEN_BROKER_BINDING_UNAVAILABLE');
-  }
   return value.binding;
 }
 
@@ -369,6 +398,62 @@ export function resolveWorkerTokenBroker(
   validateWorkerTokenBroker(value);
   if (value === undefined) return undefined;
   return isExternalBrokerBundle(value) ? value.acquire : value;
+}
+
+/**
+ * Creates the reauth Activity without weakening bundle capability availability.
+ *
+ * An omitted external binding is reported only when reauth is invoked.
+ */
+export function createWorkerReauthVerificationActivity(
+  config: WorkerRuntimeConfig,
+  ports: WorkerRuntimePorts,
+): ReauthVerificationService['verify'] {
+  if (ports.reauthVerification) {
+    return ports.reauthVerification.verify.bind(ports.reauthVerification);
+  }
+  const brokerBinding = resolveWorkerBrokerBinding(ports.tokenBroker);
+  if (
+    ports.tokenBroker !== undefined &&
+    isExternalBrokerBundle(ports.tokenBroker) &&
+    brokerBinding === undefined
+  ) {
+    return async () => {
+      throw new TypeError('TOKEN_BROKER_BINDING_UNAVAILABLE');
+    };
+  }
+  return createReauthVerificationActivity({
+    tokenBrokerVerificationUrl: config.tokenBrokerVerificationUrl,
+    authorizationEvaluateUrl: config.authorizationEvaluateUrl,
+    internalServiceToken: config.internalServiceToken,
+    tokenBrokerInternalServiceToken: config.tokenBrokerInternalServiceToken,
+    ...(brokerBinding
+      ? {
+          verifyBroker: input => brokerBinding.verifyReauth(
+            input,
+            new AbortController().signal,
+          ),
+        }
+      : {}),
+  });
+}
+
+function validateWorkerReauthComposition(
+  config: WorkerRuntimeConfig,
+  ports: WorkerRuntimePorts,
+): void {
+  const externalBundle =
+    ports.tokenBroker !== undefined &&
+    isExternalBrokerBundle(ports.tokenBroker);
+  if (
+    !externalBundle &&
+    ports.reauthVerification === undefined &&
+    config.tokenBrokerVerificationUrl === undefined
+  ) {
+    throw new TypeError(
+      'tokenBrokerVerificationUrl is required for local broker composition',
+    );
+  }
 }
 
 /** Worker-process capability runtime constructed before Activity registration. */
@@ -570,7 +655,7 @@ export interface WorkerRuntimeConfig {
   readonly revisionRegisterUrl: string;
   readonly internalServiceToken: string;
   readonly tokenBrokerInternalServiceToken?: string;
-  readonly tokenBrokerVerificationUrl: string;
+  readonly tokenBrokerVerificationUrl?: string;
   readonly authorizationEvaluateUrl: string;
   readonly workerShutdownGracePeriodMs?: number;
   readonly inferenceReadinessRequired?: boolean;
@@ -610,11 +695,12 @@ export function validateWorkerRuntimeConfig(
   if (!config.revisionRegisterUrl?.trim() || !config.internalServiceToken?.trim()) {
     throw new TypeError('revision registration URL and service token are required');
   }
-  const endpointPairs: ReadonlyArray<readonly [string, string]> = [
+  const endpointPairs: ReadonlyArray<readonly [string, string | undefined]> = [
     ['tokenBrokerVerificationUrl', config.tokenBrokerVerificationUrl],
     ['authorizationEvaluateUrl', config.authorizationEvaluateUrl],
   ];
   for (const [name, endpoint] of endpointPairs) {
+    if (endpoint === undefined) continue;
     let parsed: URL;
     try {
       parsed = new URL(endpoint);
@@ -2270,6 +2356,7 @@ export async function startExecutionWorker(
 ): Promise<{ readonly worker: Worker; readonly workers: readonly Worker[]; readonly health: WorkerHealth }> {
   validateWorkerTokenBroker(ports.tokenBroker);
   const config = validateWorkerRuntimeConfig(rawConfig);
+  validateWorkerReauthComposition(config, ports);
   if (!config.tenantRef?.trim()) {
     throw new TypeError('tenantRef is required for manifest registration');
   }
@@ -2296,23 +2383,8 @@ export async function startExecutionWorker(
     const workflowBundle = await bundleWorkflowCode({
       workflowsPath: fileURLToPath(import.meta.resolve('@ai-crew-suite/temporal-adapter/workflow')),
     });
-    const brokerBinding = resolveWorkerBrokerBinding(ports.tokenBroker);
-    const verifyReauthActivity = ports.reauthVerification
-      ? ports.reauthVerification.verify.bind(ports.reauthVerification)
-      : createReauthVerificationActivity({
-        tokenBrokerVerificationUrl: config.tokenBrokerVerificationUrl,
-        authorizationEvaluateUrl: config.authorizationEvaluateUrl,
-        internalServiceToken: config.internalServiceToken,
-        tokenBrokerInternalServiceToken: config.tokenBrokerInternalServiceToken,
-        ...(brokerBinding
-          ? {
-              verifyBroker: input => brokerBinding.verifyReauth(
-                input,
-                new AbortController().signal,
-              ),
-            }
-          : {}),
-      });
+    const verifyReauthActivity =
+      createWorkerReauthVerificationActivity(config, ports);
     const activities = {
       ...createWorkerActivities(fixture, ports, capabilityRuntime),
       verifyReauthActivity,

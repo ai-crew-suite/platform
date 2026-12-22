@@ -314,6 +314,136 @@
       "path": "forbidden-manifests/token-broker-kms-azure-missing-exports/package.json",
       "eslintRules": [],
       "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-imports/external-testkit-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-external-testkit-dag", "token-broker-external-azure-vendor-sdk-owner"]
+    },
+    {
+      "path": "forbidden-imports/external-oidc-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-external-adapter-dag", "token-broker-external-aws-vendor-sdk-owner"]
+    },
+    {
+      "path": "forbidden-imports/external-vault-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-external-adapter-dag", "token-broker-external-gcp-vendor-sdk-owner"]
+    },
+    {
+      "path": "forbidden-imports/external-aws-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-external-adapter-dag", "token-broker-external-gcp-vendor-sdk-owner"]
+    },
+    {
+      "path": "forbidden-imports/external-gcp-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-external-adapter-dag", "token-broker-external-aws-vendor-sdk-owner"]
+    },
+    {
+      "path": "forbidden-imports/external-azure-imports-forbidden-surfaces.ts",
+      "eslintRules": ["boundaries/dependencies", "no-restricted-imports"],
+      "dependencyRules": ["token-broker-external-adapter-dag", "token-broker-external-aws-vendor-sdk-owner"]
+    },
+    {
+      "path": "forbidden-deep-paths/external-testkit-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/external-oidc-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/external-vault-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/external-aws-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/external-gcp-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/external-azure-imports-package-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-deep-paths/platform-backend-imports-external-adapter-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths", "token-broker-external-composition-root-only"]
+    },
+    {
+      "path": "forbidden-deep-paths/execution-worker-imports-external-adapter-source.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
+      "path": "forbidden-manifests/external-oidc-forbidden-internal/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-client-forbidden-external-vendor-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/token-broker-runtime-forbidden-external-vendor-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-testkit-forbidden-vendor-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-aws-missing-optional-peer/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-gcp-missing-optional-peer/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-azure-missing-optional-peer/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-aws-wrong-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-gcp-wrong-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-azure-wrong-sdk/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-vault-non-closed-exports/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/external-aws-unconditional-peer/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
     }
   ]
 }

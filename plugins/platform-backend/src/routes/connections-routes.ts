@@ -58,6 +58,22 @@ type ConnectionManagement = Pick<
   'listConnections' | 'revokeConnection'
 >;
 
+/** Public capability projection for the configured connection broker. */
+export interface ConnectionBrokerStatus {
+  readonly mode:
+    | 'kms-envelope-custody'
+    | 'external-broker'
+    | 'ephemeral-interactive';
+  readonly label: 'Local Token Broker' | 'External Credential Provider';
+  readonly externalProvider?: string;
+  readonly providerLabel?: string;
+  readonly capabilities: {
+    readonly binding: 'available' | 'unsupported';
+    readonly management: 'available' | 'unsupported';
+    readonly consent: 'available' | 'unsupported';
+  };
+}
+
 /** Public-only P9 configuration projection safe to pass into request handlers. */
 export interface ConnectionsBrowserRuntimeConfig {
   readonly mode:
@@ -68,6 +84,7 @@ export interface ConnectionsBrowserRuntimeConfig {
   readonly allowedPostConnectOrigins: readonly string[];
   readonly allowLoopbackPostConnectRedirect: boolean;
   readonly maxPendingConsentsPerPrincipal: number;
+  readonly externalProvider?: string;
 }
 
 /** Dependencies for the browser-owned P9 connections and OAuth router. */
@@ -78,7 +95,7 @@ export interface ConnectionsRouteDependencies {
     request: Request,
     permission: ControlPlanePermission,
   ) => Promise<void>;
-  readonly consentStore: OAuthConsentFlowStore;
+  readonly consentStore?: OAuthConsentFlowStore;
   readonly verifierCustody?: OAuthVerifierCustody;
   readonly callbackResume?: OAuthCallbackResume;
   readonly management?: ConnectionManagement;
@@ -88,7 +105,7 @@ export interface ConnectionsRouteDependencies {
   >;
   readonly externalBundle?: Pick<
     ExternalBrokerBundleV1,
-    'consent' | 'management'
+    'binding' | 'consent' | 'management'
   >;
   readonly rateLimiter?: RateLimiter;
   readonly clock?: () => Date;
@@ -263,6 +280,50 @@ function unsupported(
       typeof response.locals['correlationId'] === 'string'
         ? response.locals['correlationId']
         : randomUUID(),
+  });
+}
+
+function brokerStatus(
+  dependencies: ConnectionsRouteDependencies,
+): ConnectionBrokerStatus {
+  const external = dependencies.config.mode === 'external-broker';
+  const local = dependencies.config.mode === 'kms-envelope-custody';
+  const providerLabel = dependencies.config.providerInstances.find(
+    provider => provider.providerInstanceId ===
+      dependencies.config.externalProvider,
+  )?.displayName;
+  return Object.freeze({
+    mode: dependencies.config.mode,
+    label: external
+      ? 'External Credential Provider'
+      : 'Local Token Broker',
+    ...(external && dependencies.config.externalProvider
+      ? { externalProvider: dependencies.config.externalProvider }
+      : {}),
+    ...(external && providerLabel ? { providerLabel } : {}),
+    capabilities: Object.freeze({
+      binding: external
+        ? dependencies.externalBundle?.binding
+          ? 'available'
+          : 'unsupported'
+        : local
+          ? 'available'
+          : 'unsupported',
+      management: external
+        ? dependencies.externalBundle?.management
+          ? 'available'
+          : 'unsupported'
+        : local
+          ? 'available'
+          : 'unsupported',
+      consent: external
+        ? dependencies.externalBundle?.consent
+          ? 'available'
+          : 'unsupported'
+        : local
+          ? 'available'
+          : 'unsupported',
+    }),
   });
 }
 
@@ -481,11 +542,18 @@ export function createConnectionsRouter(
       }
       if (
         dependencies.config.mode !== 'kms-envelope-custody' ||
+        !dependencies.consentStore ||
         !dependencies.consentStore.createWithinPrincipalLimit ||
         !dependencies.verifierCustody
       ) {
         unsupported(response);
         return;
+      }
+      const consentStore = dependencies.consentStore;
+      const createWithinPrincipalLimit =
+        consentStore.createWithinPrincipalLimit?.bind(consentStore);
+      if (!createWithinPrincipalLimit) {
+        throw new PlatformError('INTERNAL_ERROR');
       }
       const verifierCustody = dependencies.verifierCustody;
       const state = random(32).toString('base64url');
@@ -518,8 +586,7 @@ export function createConnectionsRouter(
         stateHash,
         verifier,
       });
-      const created = await dependencies.consentStore
-        .createWithinPrincipalLimit({
+      const created = await createWithinPrincipalLimit({
           tenantId: ingress.tenantRef,
           principalId: principalId(ingress.principalRef),
           consentId,
@@ -552,11 +619,11 @@ export function createConnectionsRouter(
     dependencies,
     async (request, response) => {
       setNoStore(response);
-      const callback = validateOAuthCallbackParameters(request.query);
       if (dependencies.config.mode === 'external-broker') {
         unsupported(response);
         return;
       }
+      const callback = validateOAuthCallbackParameters(request.query);
       try {
         await dependencies.resolveIngress(request);
       } catch (error) {
@@ -595,6 +662,10 @@ export function createConnectionsRouter(
         return;
       }
       consumeRateLimit(dependencies, ingress);
+      if (dependencies.config.mode === 'external-broker') {
+        unsupported(response);
+        return;
+      }
       const body = exactKeys(
         request.body,
         ['continuation'],
@@ -604,11 +675,9 @@ export function createConnectionsRouter(
       const continuation = boundedText(body['continuation'], 12_000);
       const resume = dependencies.callbackResume;
       if (!resume) throw new PlatformError('INTERNAL_ERROR');
+      const consentStore = dependencies.consentStore;
+      if (!consentStore) throw new PlatformError('INTERNAL_ERROR');
       const callback = resume.open(continuation);
-      if (dependencies.config.mode === 'external-broker') {
-        unsupported(response);
-        return;
-      }
       let redirectUri: string;
       try {
         redirectUri = validatePostConnectRedirectUri(
@@ -620,7 +689,7 @@ export function createConnectionsRouter(
       }
       const stateHash =
         (dependencies.hashState ?? defaultStateHash)(callback.state);
-      const flow = await dependencies.consentStore.get(
+      const flow = await consentStore.get(
         ingress.tenantRef,
         principalId(ingress.principalRef),
         stateHash,
@@ -635,7 +704,7 @@ export function createConnectionsRouter(
         flow.connectorRevisionDigest !== connectorRevision(provider) ||
         (callback.iss !== undefined && callback.iss !== provider.issuer)
       ) {
-        await dependencies.consentStore.failByConsentId({
+        await consentStore.failByConsentId({
           tenantId: ingress.tenantRef,
           principalId: principalId(ingress.principalRef),
           consentId: flow.consentId,
@@ -651,7 +720,7 @@ export function createConnectionsRouter(
         );
         return;
       }
-      const claim = await dependencies.consentStore.claimByConsentId({
+      const claim = await consentStore.claimByConsentId({
         tenantId: ingress.tenantRef,
         principalId: principalId(ingress.principalRef),
         consentId: flow.consentId,
@@ -661,7 +730,7 @@ export function createConnectionsRouter(
         throw new PlatformError('CONFLICT');
       }
       if (callback.error !== undefined) {
-        await dependencies.consentStore.failByConsentId({
+        await consentStore.failByConsentId({
           tenantId: ingress.tenantRef,
           principalId: principalId(ingress.principalRef),
           consentId: flow.consentId,
@@ -684,7 +753,7 @@ export function createConnectionsRouter(
         !verifierCustody ||
         flow.codeVerifierCiphertext === undefined
       ) {
-        await dependencies.consentStore.failByConsentId({
+        await consentStore.failByConsentId({
           tenantId: ingress.tenantRef,
           principalId: principalId(ingress.principalRef),
           consentId: flow.consentId,
@@ -714,7 +783,7 @@ export function createConnectionsRouter(
         }, request.signal ?? AbortSignal.timeout(30_000));
         if (result.status === 'completed') {
           if (result.providerInstanceId !== provider.providerInstanceId) {
-            await dependencies.consentStore.failByConsentId({
+            await consentStore.failByConsentId({
               tenantId: ingress.tenantRef,
               principalId: principalId(ingress.principalRef),
               consentId: flow.consentId,
@@ -722,7 +791,7 @@ export function createConnectionsRouter(
             });
             throw new PlatformError('CONFLICT');
           }
-          const finalized = await dependencies.consentStore.completeByConsentId(
+          const finalized = await consentStore.completeByConsentId(
             flow,
             callback.providerAccountId,
             result.connectionId,
@@ -750,7 +819,7 @@ export function createConnectionsRouter(
           );
           return;
         }
-        await dependencies.consentStore.failByConsentId({
+        await consentStore.failByConsentId({
           tenantId: ingress.tenantRef,
           principalId: principalId(ingress.principalRef),
           consentId: flow.consentId,
@@ -779,22 +848,33 @@ export function createConnectionsRouter(
         CONTROL_PLANE_PERMISSIONS.runRead,
       );
       consumeRateLimit(dependencies, ingress);
-      if (!dependencies.management) {
+      const status = brokerStatus(dependencies);
+      if (
+        !dependencies.management &&
+        dependencies.config.mode !== 'external-broker'
+      ) {
         unsupported(response);
         return;
       }
-      const result = await dependencies.management.listConnections({
-        tenantRef: ingress.tenantRef,
-        principal: ingress.principalRef,
-      }, request.signal ?? AbortSignal.timeout(30_000));
-      if ('status' in result) {
-        throw new PlatformError('NOT_FOUND');
-      }
-      await dependencies.auditAction(ingress, 'connections.list', {
-        count: result.connections.length,
-      });
-      response.json({
-        connections: result.connections.map(connection => ({
+      let connections: readonly {
+        readonly connectionId: string;
+        readonly providerInstanceId: string;
+        readonly displayName: string;
+        readonly standing: 'user' | 'service' | 'service+actor';
+        readonly status: string;
+        readonly providerAccountDisplay: string;
+        readonly grantedScopes: readonly string[];
+        readonly lastUsedAtUtc: string | undefined;
+      }[] = [];
+      if (dependencies.management) {
+        const result = await dependencies.management.listConnections({
+          tenantRef: ingress.tenantRef,
+          principal: ingress.principalRef,
+        }, request.signal ?? AbortSignal.timeout(30_000));
+        if ('status' in result) {
+          throw new PlatformError('NOT_FOUND');
+        }
+        connections = result.connections.map(connection => ({
           connectionId: connection.connectionId,
           providerInstanceId: connection.providerInstanceId,
           displayName:
@@ -806,7 +886,13 @@ export function createConnectionsRouter(
           providerAccountDisplay: connection.providerAccountDisplay,
           grantedScopes: connection.grantedScopes,
           lastUsedAtUtc: connection.lastUsedAtUtc,
-        })),
+        }));
+      }
+      await dependencies.auditAction(ingress, 'connections.list', {
+        count: connections.length,
+      });
+      response.json({
+        connections,
         providers: dependencies.config.providerInstances.map(provider => ({
           providerInstanceId: provider.providerInstanceId,
           displayName: provider.displayName,
@@ -819,6 +905,7 @@ export function createConnectionsRouter(
                 ? 'available'
                 : 'unsupported',
         })),
+        brokerStatus: status,
       });
     },
   ));
@@ -876,7 +963,83 @@ export function createConnectionsRouter(
       ) {
         throw new PlatformError('NOT_FOUND');
       }
-      const flow = await dependencies.consentStore.getByConsentId(
+      if (dependencies.config.mode === 'external-broker') {
+        const binding = dependencies.externalBundle?.binding;
+        if (!binding) {
+          unsupported(response);
+          return;
+        }
+        const connection = await binding.lookupConnection({
+          tenantRef: ingress.tenantRef,
+          principal: ingress.principalRef,
+          connectionIds: [connectionId],
+        }, request.signal ?? AbortSignal.timeout(30_000));
+        if (
+          'status' in connection &&
+          connection.status === 'denied'
+        ) {
+          throw new PlatformError('NOT_FOUND');
+        }
+        if (
+          connection.connectionId !== connectionId ||
+          connection.tenantRef !== ingress.tenantRef ||
+          principalId(connection.principal) !==
+            principalId(ingress.principalRef)
+        ) {
+          throw new PlatformError('FORBIDDEN');
+        }
+        const outcome = await binding.verifyReauth({
+          runId,
+          tenantRef: ingress.tenantRef,
+          principal: ingress.principalRef,
+          connectionId,
+          consentRef: consentId,
+          providerInstanceId: connection.providerInstanceId,
+        }, request.signal ?? AbortSignal.timeout(30_000));
+        if (outcome.outcome === 'not_completed') {
+          response.status(202).json({
+            status: 'verification_pending',
+            resumed: false,
+          });
+          return;
+        }
+        if (outcome.outcome === 'access_revoked') {
+          throw new PlatformError('ACCESS_REVOKED');
+        }
+        if (outcome.outcome === 'account_mismatch') {
+          throw new PlatformError('FORBIDDEN');
+        }
+        if (outcome.outcome !== 'verified') {
+          throw new PlatformError('DEPENDENCY_UNAVAILABLE');
+        }
+        await dependencies.temporal.signalRun(
+          deriveWorkflowId(
+            ingress.tenantRef,
+            run.applicationOwned.admissionIdempotencyKey,
+          ),
+          'reauthCompleted',
+          [{
+            connectionId,
+            consentRef: consentId,
+          }],
+        );
+        await dependencies.auditAction(ingress, 'reauth.resume', {
+          runId,
+          connectionId,
+          consentAuthorized: true,
+          mode: 'external',
+        });
+        response.status(202).json({
+          status: 'resumed',
+          resumed: true,
+        });
+        return;
+      }
+      const consentStore = dependencies.consentStore;
+      if (!consentStore) {
+        throw new PlatformError('INTERNAL_ERROR');
+      }
+      const flow = await consentStore.getByConsentId(
         ingress.tenantRef,
         principalId(ingress.principalRef),
         consentId,

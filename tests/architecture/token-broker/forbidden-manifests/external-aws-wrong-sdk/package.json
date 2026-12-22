@@ -1,0 +1,28 @@
+{
+  "name": "@ai-crew-suite/token-broker-external-aws",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@ai-crew-suite/token-broker-client": "workspace:*",
+    "@ai-crew-suite/workflow-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-secrets-manager": "^3",
+    "@google-cloud/secret-manager": "^6"
+  },
+  "peerDependenciesMeta": {
+    "@aws-sdk/client-secrets-manager": {
+      "optional": true
+    },
+    "@google-cloud/secret-manager": {
+      "optional": true
+    }
+  }
+}

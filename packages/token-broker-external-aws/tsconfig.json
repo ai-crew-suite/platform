@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo",
+    "paths": {
+      "@ai-crew-suite/token-broker-external-testkit": [
+        "../token-broker-external-testkit/dist/index.d.ts"
+      ]
+    }
+  },
+  "references": [
+    { "path": "../token-broker-client" },
+    { "path": "../workflow-core" }
+  ],
+  "include": ["src/**/*.ts"]
+}

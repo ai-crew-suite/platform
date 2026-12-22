@@ -1,0 +1,28 @@
+{
+  "name": "@ai-crew-suite/token-broker-external-gcp",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@ai-crew-suite/token-broker-client": "workspace:*",
+    "@ai-crew-suite/workflow-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@google-cloud/secret-manager": "^6",
+    "@azure/keyvault-secrets": "^4"
+  },
+  "peerDependenciesMeta": {
+    "@google-cloud/secret-manager": {
+      "optional": true
+    },
+    "@azure/keyvault-secrets": {
+      "optional": true
+    }
+  }
+}

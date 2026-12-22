@@ -132,6 +132,11 @@ describe('token broker client configuration', () => {
       connectionLookupUrl:
         'https://broker.example.test/internal/v1/connections/lookup',
     }))).toThrow('configured together');
+    expect(() => parseTokenBrokerClientConfig(reader({
+      mode: 'external-broker',
+      externalProvider: 'enterprise-broker',
+      externalConsentUrl: 'http://127.0.0.1:7010/oauth/start',
+    }))).toThrow('externalConsentUrl must use HTTPS');
   });
 
   it.each([1, 100])('accepts pending-consent capacity %s', capacity => {

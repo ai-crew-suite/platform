@@ -20,6 +20,12 @@ const repositoryRoot = resolve(import.meta.dirname, '..');
 const defaultManifestPaths = [
   'packages/workflow-core/package.json',
   'packages/token-broker-client/package.json',
+  'packages/token-broker-external-testkit/package.json',
+  'packages/token-broker-external-oidc/package.json',
+  'packages/token-broker-external-vault/package.json',
+  'packages/token-broker-external-aws/package.json',
+  'packages/token-broker-external-gcp/package.json',
+  'packages/token-broker-external-azure/package.json',
   'packages/token-broker-runtime/package.json',
   'packages/token-broker-providers/package.json',
   'packages/token-broker-kms-testkit/package.json',
@@ -41,6 +47,12 @@ const rootExport = {
 const expectedExports = {
   '@ai-crew-suite/workflow-core': rootExport,
   '@ai-crew-suite/token-broker-client': rootExport,
+  '@ai-crew-suite/token-broker-external-testkit': rootExport,
+  '@ai-crew-suite/token-broker-external-oidc': rootExport,
+  '@ai-crew-suite/token-broker-external-vault': rootExport,
+  '@ai-crew-suite/token-broker-external-aws': rootExport,
+  '@ai-crew-suite/token-broker-external-gcp': rootExport,
+  '@ai-crew-suite/token-broker-external-azure': rootExport,
   '@ai-crew-suite/token-broker-runtime': rootExport,
   '@ai-crew-suite/token-broker-providers': rootExport,
   '@ai-crew-suite/token-broker-kms-testkit': rootExport,
@@ -67,6 +79,30 @@ const expectedExports = {
 const allowedInternalDependencies = {
   '@ai-crew-suite/workflow-core': new Set(),
   '@ai-crew-suite/token-broker-client': new Set([
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker-external-testkit': new Set([
+    '@ai-crew-suite/token-broker-client',
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker-external-oidc': new Set([
+    '@ai-crew-suite/token-broker-client',
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker-external-vault': new Set([
+    '@ai-crew-suite/token-broker-client',
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker-external-aws': new Set([
+    '@ai-crew-suite/token-broker-client',
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker-external-gcp': new Set([
+    '@ai-crew-suite/token-broker-client',
+    '@ai-crew-suite/workflow-core',
+  ]),
+  '@ai-crew-suite/token-broker-external-azure': new Set([
+    '@ai-crew-suite/token-broker-client',
     '@ai-crew-suite/workflow-core',
   ]),
   '@ai-crew-suite/token-broker-runtime': new Set([
@@ -114,6 +150,38 @@ const dependencySections = [
   'peerDependencies',
   'peerDependenciesMeta',
 ];
+
+const cloudExternalPeerDependencies = {
+  '@ai-crew-suite/token-broker-external-aws': [
+    '@aws-sdk/client-secrets-manager',
+  ],
+  '@ai-crew-suite/token-broker-external-gcp': [
+    '@google-cloud/secret-manager',
+  ],
+  '@ai-crew-suite/token-broker-external-azure': [
+    '@azure/keyvault-secrets',
+    '@azure/identity',
+  ],
+};
+
+const externalSecretsSdkOwners = new Map([
+  [
+    '@aws-sdk/client-secrets-manager',
+    '@ai-crew-suite/token-broker-external-aws',
+  ],
+  [
+    '@google-cloud/secret-manager',
+    '@ai-crew-suite/token-broker-external-gcp',
+  ],
+  [
+    '@azure/keyvault-secrets',
+    '@ai-crew-suite/token-broker-external-azure',
+  ],
+  [
+    '@azure/identity',
+    '@ai-crew-suite/token-broker-external-azure',
+  ],
+]);
 
 function readManifest(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
@@ -218,7 +286,8 @@ function checkManifestPolicy(manifest, label, errors) {
   }
   if (
     manifest.name === '@ai-crew-suite/token-broker-client' ||
-    manifest.name === '@ai-crew-suite/token-broker-runtime'
+    manifest.name === '@ai-crew-suite/token-broker-runtime' ||
+    manifest.name === '@ai-crew-suite/token-broker-external-testkit'
   ) {
     for (const dependency of declared) {
       if (
@@ -229,6 +298,51 @@ function checkManifestPolicy(manifest, label, errors) {
         errors.push(
           `${label}: ${manifest.name} forbidden vendor SDK ${dependency}`,
         );
+      }
+      if (
+        dependency === '@aws-sdk/client-secrets-manager' ||
+        dependency === '@google-cloud/secret-manager' ||
+        dependency === '@azure/keyvault-secrets' ||
+        dependency === '@azure/identity'
+      ) {
+        errors.push(
+          `${label}: ${manifest.name} forbidden external Secrets Manager SDK ${dependency}`,
+        );
+      }
+    }
+  }
+  const requiredOptionalPeers = cloudExternalPeerDependencies[manifest.name];
+  if (requiredOptionalPeers) {
+    const peerDependencies = isRecord(manifest.peerDependencies)
+      ? manifest.peerDependencies
+      : {};
+    const peerDependenciesMeta = isRecord(manifest.peerDependenciesMeta)
+      ? manifest.peerDependenciesMeta
+      : {};
+    for (const dependency of requiredOptionalPeers) {
+      if (typeof peerDependencies[dependency] !== 'string') {
+        errors.push(
+          `${label}: ${manifest.name} missing optional peer ${dependency}`,
+        );
+      }
+      const metadata = peerDependenciesMeta[dependency];
+      if (
+        !isRecord(metadata) ||
+        metadata.optional !== true
+      ) {
+        errors.push(
+          `${label}: ${manifest.name} missing optional peer metadata for ${dependency}`,
+        );
+      }
+      for (const section of ['dependencies', 'optionalDependencies']) {
+        if (
+          isRecord(manifest[section]) &&
+          Object.hasOwn(manifest[section], dependency)
+        ) {
+          errors.push(
+            `${label}: ${manifest.name} vendor SDK ${dependency} must be an optional peer, not ${section}`,
+          );
+        }
       }
     }
   }
@@ -256,18 +370,30 @@ function checkManifestPolicy(manifest, label, errors) {
   }
   for (const dependency of declared) {
     const vendorOwner =
-      dependency.startsWith('@aws-sdk/')
+      externalSecretsSdkOwners.get(dependency) ??
+      (dependency.startsWith('@aws-sdk/')
         ? '@ai-crew-suite/token-broker-kms-aws'
         : dependency.startsWith('@google-cloud/')
           ? '@ai-crew-suite/token-broker-kms-gcp'
           : dependency.startsWith('@azure/')
             ? '@ai-crew-suite/token-broker-kms-azure'
-            : undefined;
-    if (vendorOwner !== undefined && manifest.name !== vendorOwner) {
+            : undefined);
+    const allowedVendorOwner =
+      dependency === '@azure/identity' &&
+      manifest.name === '@ai-crew-suite/token-broker-kms-azure';
+    if (
+      vendorOwner !== undefined &&
+      manifest.name !== vendorOwner &&
+      !allowedVendorOwner
+    ) {
       errors.push(
         `${label}: ${manifest.name} forbidden vendor SDK ${dependency}`,
       );
     }
+  }
+
+  function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
 }
 

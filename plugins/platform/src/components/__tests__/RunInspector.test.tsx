@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTenantRef } from '@ai-crew-suite/workflow-core';
 import {
   PlatformClient,
+  type ConnectionBrokerStatus,
   type RunSourceClientRecord,
   type RunSnapshot,
 } from '../../api/platform-client.js';
@@ -163,6 +164,17 @@ describe('RunInspector', () => {
         state="error"
         client={client}
         snapshot={snapshot}
+        brokerStatus={{
+          mode: 'external-broker',
+          label: 'External Credential Provider',
+          externalProvider: 'enterprise-broker',
+          providerLabel: 'Enterprise Credentials',
+          capabilities: {
+            binding: 'available',
+            management: 'unsupported',
+            consent: 'available',
+          },
+        }}
         errorMessage="Ordinary terminal error"
       />,
     );
@@ -171,6 +183,47 @@ describe('RunInspector', () => {
       name: 'Reauthorization required',
     })).toBeTruthy();
     expect(screen.queryByText('Ordinary terminal error')).toBeNull();
+    expect(screen.getByText('External Credential Provider')).toBeTruthy();
+    expect(screen.getByText('Enterprise Credentials')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Re-authorize' })).toBeTruthy();
+  });
+
+  it('passes authoritative unsupported broker status into reauthorization UI', () => {
+    const client = new PlatformClient({
+      discoveryApi: { getBaseUrl: async () => 'http://platform.test/api' },
+      fetchApi: { fetch: async () => new Response('{}') },
+    });
+    const brokerStatus: ConnectionBrokerStatus = {
+      mode: 'external-broker',
+      label: 'External Credential Provider',
+      externalProvider: 'enterprise-broker',
+      capabilities: {
+        binding: 'unsupported',
+        management: 'unsupported',
+        consent: 'unsupported',
+      },
+    };
+    render(
+      <RunInspector
+        state="ready"
+        client={client}
+        snapshot={{
+          ...completedSnapshot(),
+          status: 'AWAITING_REAUTH',
+          reauth: {
+            providerInstanceId: 'external',
+            connectionId: 'connection-1',
+          },
+        }}
+        brokerStatus={brokerStatus}
+      />,
+    );
+
+    expect(screen.queryByRole('button', {
+      name: 'Re-authorize',
+    })).toBeNull();
+    expect(screen.getByText(
+      'This external provider does not support connection verification from Backstage.',
+    )).toBeTruthy();
   });
 });

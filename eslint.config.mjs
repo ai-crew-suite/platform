@@ -6,6 +6,7 @@ const zoneFiles = [
   'packages/reasoning-core/src/**/*.{ts,tsx}',
   'packages/*-adapter/src/**/*.{ts,tsx}',
   'packages/token-broker-client/src/**/*.{ts,tsx}',
+  'packages/token-broker-external-*/src/**/*.{ts,tsx}',
   'packages/token-broker-runtime/src/**/*.{ts,tsx}',
   'packages/token-broker-providers/src/**/*.{ts,tsx}',
   'packages/token-broker-kms-*/src/**/*.{ts,tsx}',
@@ -94,6 +95,22 @@ const zoneRules = {
       { type: 'capability-tests', pattern: 'packages/capability-adapter/src/**/__tests__/**' },
       { type: 'token-broker-client', pattern: 'packages/token-broker-client/src/**' },
       { type: 'token-broker-client', pattern: 'packages/token-broker-client/dist/**' },
+      {
+        type: 'token-broker-external-adapter-tests',
+        pattern: 'packages/token-broker-external-{aws,azure,gcp,oidc,vault}/src/**/__tests__/**',
+      },
+      { type: 'token-broker-external-testkit', pattern: 'packages/token-broker-external-testkit/src/**' },
+      { type: 'token-broker-external-testkit', pattern: 'packages/token-broker-external-testkit/dist/**' },
+      { type: 'token-broker-external-oidc', pattern: 'packages/token-broker-external-oidc/src/**' },
+      { type: 'token-broker-external-oidc', pattern: 'packages/token-broker-external-oidc/dist/**' },
+      { type: 'token-broker-external-vault', pattern: 'packages/token-broker-external-vault/src/**' },
+      { type: 'token-broker-external-vault', pattern: 'packages/token-broker-external-vault/dist/**' },
+      { type: 'token-broker-external-aws', pattern: 'packages/token-broker-external-aws/src/**' },
+      { type: 'token-broker-external-aws', pattern: 'packages/token-broker-external-aws/dist/**' },
+      { type: 'token-broker-external-gcp', pattern: 'packages/token-broker-external-gcp/src/**' },
+      { type: 'token-broker-external-gcp', pattern: 'packages/token-broker-external-gcp/dist/**' },
+      { type: 'token-broker-external-azure', pattern: 'packages/token-broker-external-azure/src/**' },
+      { type: 'token-broker-external-azure', pattern: 'packages/token-broker-external-azure/dist/**' },
       { type: 'token-broker-runtime', pattern: 'packages/token-broker-runtime/src/**' },
       { type: 'token-broker-runtime', pattern: 'packages/token-broker-runtime/dist/**' },
       { type: 'token-broker-providers', pattern: 'packages/token-broker-providers/src/**' },
@@ -136,6 +153,41 @@ const zoneRules = {
           {
             from: { element: { type: 'token-broker-client' } },
             allow: { to: { element: { type: 'workflow-core' } } },
+          },
+          {
+            from: {
+              element: {
+                types: [
+                  'token-broker-external-testkit',
+                  'token-broker-external-oidc',
+                  'token-broker-external-vault',
+                  'token-broker-external-aws',
+                  'token-broker-external-gcp',
+                  'token-broker-external-azure',
+                ],
+              },
+            },
+            allow: {
+              to: {
+                element: {
+                  types: ['token-broker-client', 'workflow-core'],
+                },
+              },
+            },
+          },
+          {
+            from: { element: { type: 'token-broker-external-adapter-tests' } },
+            allow: {
+              to: {
+                element: {
+                  types: [
+                    'token-broker-client',
+                    'workflow-core',
+                    'token-broker-external-testkit',
+                  ],
+                },
+              },
+            },
           },
           {
             from: { element: { type: 'token-broker-runtime' } },
@@ -268,6 +320,11 @@ const zoneRules = {
                     'adapter',
                     'capability-adapter',
                     'token-broker-client',
+                    'token-broker-external-oidc',
+                    'token-broker-external-vault',
+                    'token-broker-external-aws',
+                    'token-broker-external-gcp',
+                    'token-broker-external-azure',
                     'prompt-context-common',
                   ],
                 },
@@ -295,6 +352,11 @@ const zoneRules = {
                     'adapter',
                     'capability-adapter',
                     'token-broker-client',
+                    'token-broker-external-oidc',
+                    'token-broker-external-vault',
+                    'token-broker-external-aws',
+                    'token-broker-external-gcp',
+                    'token-broker-external-azure',
                     'prompt-context-common',
                   ],
                 },
@@ -548,6 +610,40 @@ const tokenBrokerFixtureBoundaryRule = [
         },
       },
       {
+        from: {
+          file: {
+            categories: [
+              'token-broker-external-testkit',
+              'token-broker-external-oidc',
+              'token-broker-external-vault',
+              'token-broker-external-aws',
+              'token-broker-external-gcp',
+              'token-broker-external-azure',
+            ],
+          },
+        },
+        disallow: {
+          dependency: {
+            source: [
+              '@ai-crew-suite/token-broker-runtime',
+              '@ai-crew-suite/token-broker-providers',
+              '@ai-crew-suite/storage-postgres',
+              '@ai-crew-suite/storage-postgres/broker',
+              '@ai-crew-suite/token-broker-kms-aws',
+              '@ai-crew-suite/token-broker-kms-gcp',
+              '@ai-crew-suite/token-broker-kms-azure',
+              '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/token-broker-external-testkit',
+              '@ai-crew-suite/token-broker-external-oidc',
+              '@ai-crew-suite/token-broker-external-vault',
+              '@ai-crew-suite/token-broker-external-aws',
+              '@ai-crew-suite/token-broker-external-gcp',
+              '@ai-crew-suite/token-broker-external-azure',
+            ],
+          },
+        },
+      },
+      {
         from: { file: { categories: 'token-broker-kms-aws' } },
         disallow: {
           dependency: {
@@ -597,6 +693,12 @@ const tokenBrokerFixtureFiles = [
   { pattern: 'tests/architecture/token-broker/*/runtime-*', category: 'token-broker-runtime' },
   { pattern: 'tests/architecture/token-broker/*/providers-*', category: 'token-broker-providers' },
   { pattern: 'tests/architecture/token-broker/*/token-providers-*', category: 'token-broker-providers' },
+  { pattern: 'tests/architecture/token-broker/*/external-testkit-*', category: 'token-broker-external-testkit' },
+  { pattern: 'tests/architecture/token-broker/*/external-oidc-*', category: 'token-broker-external-oidc' },
+  { pattern: 'tests/architecture/token-broker/*/external-vault-*', category: 'token-broker-external-vault' },
+  { pattern: 'tests/architecture/token-broker/*/external-aws-*', category: 'token-broker-external-aws' },
+  { pattern: 'tests/architecture/token-broker/*/external-gcp-*', category: 'token-broker-external-gcp' },
+  { pattern: 'tests/architecture/token-broker/*/external-azure-*', category: 'token-broker-external-azure' },
   { pattern: 'tests/architecture/token-broker/*/kms-aws-*', category: 'token-broker-kms-aws' },
   { pattern: 'tests/architecture/token-broker/*/kms-gcp-*', category: 'token-broker-kms-gcp' },
   { pattern: 'tests/architecture/token-broker/*/kms-azure-*', category: 'token-broker-kms-azure' },
@@ -682,6 +784,10 @@ const tokenBrokerClientRules = {
               '@ai-crew-suite/token-broker-kms-aws',
               '@ai-crew-suite/token-broker-kms-gcp',
               '@ai-crew-suite/token-broker-kms-azure',
+              '@aws-sdk/client-secrets-manager',
+              '@google-cloud/secret-manager',
+              '@azure/keyvault-secrets',
+              '@azure/identity',
               '@ai-crew-suite/capability-adapter',
               '@ai-crew-suite/capability-adapter/broker',
               'node:crypto',
@@ -747,6 +853,8 @@ const tokenBrokerRuntimeRules = {
               '@aws-sdk/*',
               '@google-cloud/*',
               '@azure/*',
+              '@aws-sdk/client-secrets-manager',
+              '@google-cloud/secret-manager',
             ],
             message: 'The token broker runtime may depend only on workflow-core.',
           },
@@ -834,6 +942,153 @@ const tokenBrokerKmsPackageRules = {
     ],
   },
 };
+
+const externalAdapterNames = [
+  '@ai-crew-suite/token-broker-external-testkit',
+  '@ai-crew-suite/token-broker-external-oidc',
+  '@ai-crew-suite/token-broker-external-vault',
+  '@ai-crew-suite/token-broker-external-aws',
+  '@ai-crew-suite/token-broker-external-gcp',
+  '@ai-crew-suite/token-broker-external-azure',
+];
+
+const externalForbiddenInternalImports = [
+  '@ai-crew-suite/token-broker-runtime',
+  '@ai-crew-suite/token-broker-providers',
+  '@ai-crew-suite/storage-postgres',
+  '@ai-crew-suite/token-broker-kms-testkit',
+  '@ai-crew-suite/token-broker-kms-aws',
+  '@ai-crew-suite/token-broker-kms-gcp',
+  '@ai-crew-suite/token-broker-kms-azure',
+  '@ai-crew-suite/token-broker',
+  '@ai-crew-suite/capability-adapter',
+];
+
+const cloudExternalSdks = [
+  '@aws-sdk/client-secrets-manager',
+  '@google-cloud/secret-manager',
+  '@azure/keyvault-secrets',
+  '@azure/identity',
+];
+
+const externalCommonRestrictionPatterns = [
+  deepSubpathRestriction,
+  storageBrokerRestriction,
+  {
+    group: externalForbiddenInternalImports,
+    message:
+      'External broker packages may depend only on token-broker-client and workflow-core.',
+  },
+  {
+    group: [
+      'express',
+      'pg',
+      'apps/token-broker',
+    ],
+    message:
+      'External broker packages cannot import the broker server composition root or infrastructure.',
+  },
+];
+
+const tokenBrokerExternalTestkitRules = {
+  files: [
+    'packages/token-broker-external-testkit/src/**/*.{ts,tsx}',
+    'tests/architecture/token-broker/**/external-testkit-*.ts',
+  ],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          ...externalCommonRestrictionPatterns,
+          {
+            group: cloudExternalSdks,
+            message: 'The external broker testkit owns no vendor cloud SDK.',
+          },
+          {
+            group: externalAdapterNames.slice(1),
+            message: 'The external broker testkit cannot import an adapter implementation.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+function externalAdapterRestrictionPatterns(name, ownedSdkNames) {
+  return [
+    ...externalCommonRestrictionPatterns,
+    {
+      group: cloudExternalSdks.filter(
+        sdk => !ownedSdkNames.includes(sdk),
+      ),
+      message:
+        `The ${name.toUpperCase()} external adapter may use only its matching cloud SDK.`,
+    },
+    {
+      group: externalAdapterNames.filter(
+        packageName =>
+          packageName !==
+            `@ai-crew-suite/token-broker-external-${name}` &&
+          packageName !== '@ai-crew-suite/token-broker-external-testkit',
+      ),
+      message: 'External broker adapters cannot import another adapter implementation.',
+    },
+  ];
+}
+
+function createExternalAdapterRules(name, ownedSdkNames) {
+  const productionPatterns = [
+    ...externalAdapterRestrictionPatterns(name, ownedSdkNames),
+    {
+      group: ['@ai-crew-suite/token-broker-external-testkit'],
+      message: 'The external broker testkit is limited to adapter test files.',
+    },
+  ];
+  return [
+    {
+      files: [
+        `packages/token-broker-external-${name}/src/**/*.{ts,tsx}`,
+        `tests/architecture/token-broker/**/external-${name}-*.ts`,
+      ],
+      ignores: [
+        `packages/token-broker-external-${name}/src/**/__tests__/**`,
+      ],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          { patterns: productionPatterns },
+        ],
+      },
+    },
+    {
+      files: [
+        `packages/token-broker-external-${name}/src/**/__tests__/**/*.{ts,tsx}`,
+      ],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            patterns: externalAdapterRestrictionPatterns(name, ownedSdkNames),
+          },
+        ],
+      },
+    },
+  ];
+}
+
+const tokenBrokerExternalOidcRules = createExternalAdapterRules('oidc', []);
+const tokenBrokerExternalVaultRules = createExternalAdapterRules('vault', []);
+const tokenBrokerExternalAwsRules = createExternalAdapterRules('aws', [
+  '@aws-sdk/client-secrets-manager',
+]);
+const tokenBrokerExternalGcpRules = createExternalAdapterRules('gcp', [
+  '@google-cloud/secret-manager',
+]);
+const tokenBrokerExternalAzureRules = createExternalAdapterRules('azure', [
+  '@azure/keyvault-secrets',
+  '@azure/identity',
+]);
 
 const brokerPrivateWorkflowImports = [
   'ConnectionBindingMetadata',
@@ -1016,6 +1271,54 @@ const p9BackendTypeSafetyRules = {
   },
 };
 
+const p10TypeSafetyRules = {
+  files: [
+    'packages/token-broker-external-*/src/**/*.{ts,tsx}',
+    'packages/token-broker-client/src/external-broker-registration.ts',
+    'packages/token-broker-client/src/outbound-http.ts',
+    'packages/token-broker-client/src/__tests__/external-broker-registration.test.ts',
+    'packages/token-broker-client/src/__tests__/external-bundle.type-test.ts',
+    'packages/token-broker-client/src/__tests__/outbound-external-http.test.ts',
+    'packages/token-broker-client/src/__tests__/package-boundaries.test.ts',
+    'plugins/platform-backend/src/plugin.ts',
+    'plugins/platform-backend/src/token-broker-config.ts',
+    'plugins/platform-backend/src/routes/connections-routes.ts',
+    'plugins/platform-backend/src/__tests__/external-broker-startup.test.ts',
+    'plugins/platform-backend/src/__tests__/startup.test.ts',
+    'plugins/platform-backend/src/__tests__/token-broker-config.test.ts',
+    'plugins/platform-backend/src/routes/__tests__/connections-routes.test.ts',
+    'apps/execution-worker/src/main.ts',
+    'apps/execution-worker/src/start.ts',
+    'apps/execution-worker/src/__tests__/start.test.ts',
+    'apps/execution-worker/src/__tests__/token-broker-wiring.test.ts',
+    'plugins/platform/src/api/platform-client.ts',
+    'plugins/platform/src/api/__tests__/platform-client.test.ts',
+    'plugins/platform/src/components/ConnectionsPage.tsx',
+    'plugins/platform/src/components/AwaitingReauthBanner.tsx',
+    'plugins/platform/src/components/RunInspector.tsx',
+    'plugins/platform/src/components/__tests__/ConnectionsPage.test.tsx',
+    'plugins/platform/src/components/__tests__/AwaitingReauthBanner.test.tsx',
+    'plugins/platform/src/components/__tests__/RunInspector.test.tsx',
+    'plugins/platform/src/i18n/platform-messages.ts',
+    'plugins/platform/src/i18n/__tests__/platform-messages.test.ts',
+    'plugins/platform/src/index.ts',
+  ],
+  rules: {
+    '@typescript-eslint/no-explicit-any': 'error',
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector: 'TSAsExpression',
+        message: 'P10 code must narrow boundaries with guards instead of assertions.',
+      },
+      {
+        selector: 'TSTypeAssertion',
+        message: 'P10 code must narrow boundaries with guards instead of assertions.',
+      },
+    ],
+  },
+};
+
 const secretEnvelopeConsumerRestrictions = [
   {
     name: '@ai-crew-suite/workflow-core',
@@ -1182,6 +1485,12 @@ export default [
   tokenBrokerRuntimeRules,
   tokenBrokerProvidersRules,
   tokenBrokerKmsPackageRules,
+  tokenBrokerExternalTestkitRules,
+  ...tokenBrokerExternalOidcRules,
+  ...tokenBrokerExternalVaultRules,
+  ...tokenBrokerExternalAwsRules,
+  ...tokenBrokerExternalGcpRules,
+  ...tokenBrokerExternalAzureRules,
   capabilityAdapterRules,
   capabilityBrokerP11ShimRules,
   secretEnvelopeConsumerIsolation,
@@ -1191,6 +1500,7 @@ export default [
   p8TestTypeSafetyRules,
   p9BackendTypeSafetyRules,
   p9FrontendTypeSafetyRules,
+  p10TypeSafetyRules,
   storageBrokerConsumerRules,
   executionWorkerBrokerRules,
   brokerStorageBoundaryRules,

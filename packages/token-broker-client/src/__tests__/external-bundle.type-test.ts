@@ -20,6 +20,12 @@ import type {
   ExternalConsentPort,
   TokenBroker,
   ExternalSecretResolver,
+  ExternalBrokerBundleMetadataV1,
+} from '../index.js';
+import {
+  externalBrokerBundleMetadata,
+  registerExternalBrokerBundle,
+  validateExternalBrokerBundle,
 } from '../index.js';
 
 declare const acquire: TokenBroker & ExternalSecretResolver;
@@ -51,7 +57,26 @@ const complete = {
   management,
   consent,
 } satisfies ExternalBrokerBundleV1;
+const metadata = {
+  externalProvider: 'type-test',
+  implementationPackage: '@example/type-test',
+  implementationVersion: '1.0.0',
+  protocolVersion: 1,
+  workloadIdentity: {
+    kind: 'test',
+    assumptions: 'No privileged workload identity is used.',
+  },
+  consent: 'configured',
+  optionalCapabilities: {
+    binding: true,
+    management: true,
+    consent: true,
+  },
+} satisfies ExternalBrokerBundleMetadataV1;
 
 setClient(acquireOnly);
 setClient(complete);
 createExecutionWorker({ tokenBroker: complete });
+const registered = registerExternalBrokerBundle(complete, metadata);
+externalBrokerBundleMetadata(registered);
+validateExternalBrokerBundle(registered, 'type-test');

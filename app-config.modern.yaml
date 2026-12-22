@@ -33,6 +33,21 @@ aiCrewSuite:
     mode: kms-envelope-custody
     baseUrl: ${TOKEN_BROKER_BASE_URL:-http://127.0.0.1:7010}
     internalServiceToken: ${TOKEN_BROKER_INTERNAL_SERVICE_TOKEN}
+    # External-broker alternative. Register the matching official adapter
+    # bundle at the Backstage and worker composition roots, and install its
+    # optional cloud peer when required. External mode must omit baseUrl and
+    # internalServiceToken. Endpoint, account, region, and workload-identity
+    # values belong to the adapter-owned composition configuration.
+    #
+    # mode: external-broker
+    # externalProvider: oidc-main
+    # externalConsentUrl: https://login.example.test/authorize
+    # # Adapter-owned composition input (public example values only):
+    # # pinnedEndpoint: https://issuer.example.test
+    # # approvedAccounts: [deployment-account]
+    # # allowedRegions: [region-a]
+    # # Register the bundle matching externalProvider before startup; cloud
+    # # adapters require their documented optional peer to be installed.
     allowedPostConnectOrigins:
       - http://localhost:3000
     allowLoopbackPostConnectRedirect: true

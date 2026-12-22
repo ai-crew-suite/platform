@@ -68,10 +68,30 @@ export interface ConnectionProviderOption {
   readonly consentMode: 'available' | 'external_managed' | 'unsupported';
 }
 
+/** Availability of one optional connection-broker capability. */
+export type ConnectionBrokerCapability = 'available' | 'unsupported';
+
+/** Authoritative public status for the configured connection broker. */
+export interface ConnectionBrokerStatus {
+  readonly mode:
+    | 'kms-envelope-custody'
+    | 'external-broker'
+    | 'ephemeral-interactive';
+  readonly label: 'Local Token Broker' | 'External Credential Provider';
+  readonly externalProvider?: string;
+  readonly providerLabel?: string;
+  readonly capabilities: {
+    readonly binding: ConnectionBrokerCapability;
+    readonly management: ConnectionBrokerCapability;
+    readonly consent: ConnectionBrokerCapability;
+  };
+}
+
 /** Closed response for owned connected-account discovery. */
 export interface ConnectionListResponse {
   readonly connections: readonly ConnectionSummary[];
   readonly providers?: readonly ConnectionProviderOption[];
+  readonly brokerStatus: ConnectionBrokerStatus;
 }
 
 /** Validated input for starting a provider OAuth consent. */
@@ -398,6 +418,7 @@ const ERROR_CODES = new Set<string>([
 const SAFE_ERROR_MESSAGE = 'The request could not be completed. Please try again.';
 const MAX_IDENTIFIER_LENGTH = 256;
 const MAX_AUTHORIZATION_URL_LENGTH = 2_048;
+const MAX_PUBLIC_LABEL_LENGTH = 128;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -416,6 +437,20 @@ function isBoundedIdentifier(value: unknown): value is string {
   return typeof value === 'string' &&
     value.length > 0 &&
     value.length <= MAX_IDENTIFIER_LENGTH;
+}
+
+function isExternalProviderIdentifier(value: unknown): value is string {
+  return typeof value === 'string' &&
+    value.length <= MAX_PUBLIC_LABEL_LENGTH &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(value);
+}
+
+function isSafePublicLabel(value: unknown): value is string {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_PUBLIC_LABEL_LENGTH &&
+    value === value.trim() &&
+    !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value);
 }
 
 function isStringArray(value: unknown): value is readonly string[] {
@@ -500,11 +535,62 @@ function isConnectionProviderOption(
     );
 }
 
+function isConnectionBrokerCapability(
+    value: unknown,
+): value is ConnectionBrokerCapability {
+    return value === 'available' || value === 'unsupported';
+}
+
+function isConnectionBrokerStatus(
+    value: unknown,
+): value is ConnectionBrokerStatus {
+    if (!isRecord(value) || !hasOnlyKeys(value, [
+      'mode',
+      'label',
+      'externalProvider',
+      'providerLabel',
+      'capabilities',
+    ])) {
+      return false;
+    }
+    const capabilities = value['capabilities'];
+    if (
+      !isRecord(capabilities) ||
+      !hasOnlyKeys(capabilities, ['binding', 'management', 'consent']) ||
+      !Object.hasOwn(capabilities, 'binding') ||
+      !Object.hasOwn(capabilities, 'management') ||
+      !Object.hasOwn(capabilities, 'consent') ||
+      !isConnectionBrokerCapability(capabilities['binding']) ||
+      !isConnectionBrokerCapability(capabilities['management']) ||
+      !isConnectionBrokerCapability(capabilities['consent'])
+    ) {
+      return false;
+    }
+    if (value['mode'] === 'external-broker') {
+      return value['label'] === 'External Credential Provider' &&
+        isExternalProviderIdentifier(value['externalProvider']) &&
+        (
+          value['providerLabel'] === undefined ||
+          isSafePublicLabel(value['providerLabel'])
+        );
+    }
+    return (
+      (
+        value['mode'] === 'kms-envelope-custody' ||
+        value['mode'] === 'ephemeral-interactive'
+      ) &&
+      value['label'] === 'Local Token Broker' &&
+      value['externalProvider'] === undefined &&
+      value['providerLabel'] === undefined
+    );
+}
+
 function isConnectionListResponse(
   value: unknown,
 ): value is ConnectionListResponse {
   return isRecord(value) &&
-    hasOnlyKeys(value, ['connections', 'providers']) &&
+      hasOnlyKeys(value, ['connections', 'providers', 'brokerStatus']) &&
+      Object.hasOwn(value, 'brokerStatus') &&
     Array.isArray(value['connections']) &&
     value['connections'].every(isConnectionSummary) &&
     (
@@ -513,7 +599,8 @@ function isConnectionListResponse(
         Array.isArray(value['providers']) &&
         value['providers'].every(isConnectionProviderOption)
       )
-    );
+    ) &&
+    isConnectionBrokerStatus(value['brokerStatus']);
 }
 
 /** Validates a relative post-connect route before it is sent to the backend. */

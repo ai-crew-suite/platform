@@ -32,11 +32,13 @@ import {
 } from '@ai-crew-suite/capability-adapter';
 import type {
   ExternalBrokerBundleV1,
+  ExternalSecretResolver,
   TokenBroker,
 } from '@ai-crew-suite/token-broker-client';
 import {
   createWalkingSkeletonFixture,
   createExecutionWorker,
+  createWorkerReauthVerificationActivity,
   createWorkerActivities,
   mergeWorkerRuntimePorts,
   resolveWorkerBrokerBinding,
@@ -53,7 +55,7 @@ const identity: RunIdentity = {
   initiator: { kind: 'user', entityRef: 'user:default/alice' },
   connectionBindings: [],
 };
-const acquire = {
+const acquire: TokenBroker & ExternalSecretResolver = {
   acquire: async () => ({
     status: 'denied',
     reason: 'connection_unavailable',
@@ -62,11 +64,9 @@ const acquire = {
     status: 'denied',
     reason: 'connection_unavailable',
   }),
-} satisfies TokenBroker & {
-  resolve: TokenBroker['acquire'];
 };
 
-const bundle = {
+const bundle: ExternalBrokerBundleV1 = {
   protocolVersion: 1,
   acquire,
   binding: {
@@ -78,7 +78,7 @@ const bundle = {
       outcome: 'verified',
     }),
   },
-} satisfies ExternalBrokerBundleV1;
+};
 
 function capabilityDescriptor(): CapabilityDescriptor {
   return {
@@ -261,7 +261,7 @@ describe('execution worker token broker wiring', () => {
     });
   });
 
-  it('rejects composition conflicts, protocol mismatch, and missing binding', () => {
+  it('rejects composition conflicts and protocol mismatch without rejecting omitted binding', () => {
     expect(() => mergeWorkerRuntimePorts(bundle, {
       tokenBroker: bundle,
     })).toThrow('TOKEN_BROKER_COMPOSITION_CONFLICT');
@@ -274,20 +274,18 @@ describe('execution worker token broker wiring', () => {
       undefined,
       [wrongProtocol],
     )).toThrow('TOKEN_BROKER_PROTOCOL_MISMATCH');
-    const missingBinding = {
+    const missingBinding: ExternalBrokerBundleV1 = {
       protocolVersion: 1,
       acquire,
-    } satisfies Omit<ExternalBrokerBundleV1, 'binding'>;
+    };
     expect(() => validateWorkerTokenBroker(missingBinding)).not.toThrow();
-    expect(() => resolveWorkerBrokerBinding(missingBinding)).toThrow(
-      'TOKEN_BROKER_BINDING_UNAVAILABLE',
-    );
+    expect(resolveWorkerBrokerBinding(missingBinding)).toBeUndefined();
   });
 
   it('binds bundle acquire to gateway construction before Activities', async () => {
     const acquired: string[] = [];
     let resolved = 0;
-    const external = {
+    const external: TokenBroker & ExternalSecretResolver = {
       acquire: async intent => {
         acquired.push(intent.operationKey);
         return grantedLease();
@@ -296,11 +294,11 @@ describe('execution worker token broker wiring', () => {
         resolved += 1;
         return grantedLease();
       },
-    } satisfies TokenBroker & { resolve: TokenBroker['acquire'] };
-    const externalBundle = {
+    };
+    const externalBundle: ExternalBrokerBundleV1 = {
       protocolVersion: 1,
       acquire: external,
-    } satisfies ExternalBrokerBundleV1;
+    };
     const ports = capabilityPorts(externalBundle);
     const runtime = resolveWorkerCapabilityRuntime(ports);
     expect(runtime).toBeDefined();
@@ -310,13 +308,13 @@ describe('execution worker token broker wiring', () => {
   });
 
   it('returns a sanitized suspension envelope for access loss', async () => {
-    const broker = {
+    const broker: TokenBroker = {
       acquire: async () => ({
         status: 'access_lost',
         reason: 'grant_revoked',
         connectionId: 'provider-connection',
       }),
-    } satisfies TokenBroker;
+    };
     const result = await stepActivity(capabilityPorts(broker))(capabilityInput());
     expect(result).toMatchObject({
       code: 'AWAITING_REAUTH',
@@ -328,22 +326,24 @@ describe('execution worker token broker wiring', () => {
     expect(JSON.stringify(result)).not.toContain('grant_revoked');
   });
 
-  it.each([
+  const credentialDenialReasons: readonly CapabilityCredentialDenialReason[] = [
     'connection_unavailable',
     'tenant_mismatch',
     'binding_mismatch',
     'standing_not_permitted',
     'destination_not_bound',
-  ] satisfies readonly CapabilityCredentialDenialReason[])(
+  ];
+
+  it.each(credentialDenialReasons)(
     'returns one stable policy envelope for %s',
     async reason => {
       let driverCalls = 0;
-      const broker = {
+      const broker: TokenBroker = {
         acquire: async () => ({
           status: 'denied',
           reason,
         }),
-      } satisfies TokenBroker;
+      };
       const ports = capabilityPorts(broker, 1, async () => {
         driverCalls += 1;
       });
@@ -359,7 +359,7 @@ describe('execution worker token broker wiring', () => {
 
   it('acquires once per Activity attempt and keeps envelopes out of results', async () => {
     const attempts: number[] = [];
-    const broker = {
+    const broker: TokenBroker = {
       acquire: async intent => {
         attempts.push(intent.attempt);
         return {
@@ -368,7 +368,7 @@ describe('execution worker token broker wiring', () => {
           connectionId: 'connection-1',
         };
       },
-    } satisfies TokenBroker;
+    };
     const firstPorts = capabilityPorts(broker, 1);
     const runtime = resolveWorkerCapabilityRuntime(firstPorts);
     if (runtime === undefined) throw new Error('Expected capability runtime');
@@ -394,4 +394,94 @@ describe('execution worker token broker wiring', () => {
     expect(JSON.stringify(first)).not.toContain('TOKEN-CANARY');
     expect(JSON.stringify(first)).not.toContain('SecretEnvelope');
   });
+
+  it('fails only the reauth Activity when external binding is omitted', async () => {
+    const externalBundle: ExternalBrokerBundleV1 = {
+      protocolVersion: 1,
+      acquire,
+    };
+    const verify = createWorkerReauthVerificationActivity({
+      temporal: { address: 'temporal:7233', tls: true },
+      namespace: 'default',
+      deploymentName: 'execution',
+      buildId: 'walking-v1',
+      taskQueues: ['interpreter', 'act.capability'],
+      healthPort: 8080,
+      tenantRef: 'tenant-a',
+      revisionRegisterUrl: 'https://control.example/register',
+      internalServiceToken: 'control-token',
+      authorizationEvaluateUrl: 'https://control.example/authorize',
+    }, {
+      tokenBroker: externalBundle,
+    });
+
+    await expect(verify({
+      runId: 'run-1',
+      identity,
+      connectionId: 'connection-1',
+      consentRef: 'consent-1',
+      expectedConnectionId: 'connection-1',
+    })).rejects.toThrow('TOKEN_BROKER_BINDING_UNAVAILABLE');
+  });
+
+  const externalNonVerifiedOutcomes: readonly (
+    | 'not_completed'
+    | 'access_revoked'
+    | 'account_mismatch'
+  )[] = [
+    'not_completed',
+    'access_revoked',
+    'account_mismatch',
+  ];
+
+  it.each(externalNonVerifiedOutcomes)(
+    'preserves external binding reauth outcome %s without a local broker URL',
+    async outcome => {
+      const calls: unknown[] = [];
+      const externalBundle: ExternalBrokerBundleV1 = {
+        protocolVersion: 1,
+        acquire,
+        binding: {
+          lookupConnection: async () => ({
+            status: 'denied',
+            reason: 'connection_unavailable',
+          }),
+          verifyReauth: async (input, _signal) => {
+            calls.push(input);
+            return { outcome };
+          },
+        },
+      };
+      const verify = createWorkerReauthVerificationActivity({
+        temporal: { address: 'temporal:7233', tls: true },
+        namespace: 'default',
+        deploymentName: 'execution',
+        buildId: 'walking-v1',
+        taskQueues: ['interpreter', 'act.capability'],
+        healthPort: 8080,
+        tenantRef: 'tenant-a',
+        revisionRegisterUrl: 'https://control.example/register',
+        internalServiceToken: 'control-token',
+        authorizationEvaluateUrl: 'https://control.example/authorize',
+      }, {
+        tokenBroker: externalBundle,
+      });
+
+      await expect(verify({
+        runId: 'run-1',
+        identity: {
+          ...identity,
+          connectionBindings: [{
+            connectionId: 'connection-1',
+            providerInstanceId: 'provider-1',
+            standing: 'user',
+          }],
+        },
+        connectionId: 'connection-1',
+        consentRef: 'consent-1',
+        expectedConnectionId: 'connection-1',
+      })).resolves.toEqual({ outcome });
+      expect(calls).toHaveLength(1);
+    },
+  );
 });

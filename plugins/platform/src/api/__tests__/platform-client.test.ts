@@ -18,6 +18,7 @@ import {
   createPlatformRunEvidenceReader,
   PlatformApiError,
   PlatformClient,
+  type ConnectionBrokerStatus,
 } from '../platform-client.js';
 
 function createClient(fetch: typeof globalThis.fetch) {
@@ -26,6 +27,16 @@ function createClient(fetch: typeof globalThis.fetch) {
     fetchApi: { fetch },
   });
 }
+
+const localBrokerStatus: ConnectionBrokerStatus = {
+  mode: 'kms-envelope-custody',
+  label: 'Local Token Broker',
+  capabilities: {
+    binding: 'available',
+    management: 'available',
+    consent: 'available',
+  },
+};
 
 describe('PlatformClient', () => {
   it('[REQ-430] maps connected-account routes with closed response guards', async () => {
@@ -46,6 +57,7 @@ describe('PlatformClient', () => {
           displayName: 'GitHub',
           consentMode: 'available',
         }],
+        brokerStatus: localBrokerStatus,
       },
       {
         authorizationUrl: 'https://github.example.test/oauth/authorize?state=opaque',
@@ -104,6 +116,99 @@ describe('PlatformClient', () => {
       connectionId: 'connection-1',
       consentId: 'consent-1',
     }));
+  });
+
+  it('accepts the closed external broker status projection', async () => {
+    const externalResponse = {
+      connections: [],
+      providers: [],
+      brokerStatus: {
+        mode: 'external-broker',
+        label: 'External Credential Provider',
+        externalProvider: 'enterprise-broker',
+        providerLabel: 'Enterprise Credentials',
+        capabilities: {
+          binding: 'available',
+          management: 'unsupported',
+          consent: 'unsupported',
+        },
+      },
+    };
+    const fetch = vi.fn(async () =>
+      new Response(JSON.stringify(externalResponse)));
+
+    await expect(createClient(fetch).listConnections()).resolves.toEqual(
+      externalResponse,
+    );
+  });
+
+  it('rejects incomplete, open, mismatched, or unsafe broker status', async () => {
+    const valid = {
+      connections: [],
+      brokerStatus: {
+        mode: 'external-broker',
+        label: 'External Credential Provider',
+        externalProvider: 'enterprise-broker',
+        capabilities: {
+          binding: 'unsupported',
+          management: 'unsupported',
+          consent: 'unsupported',
+        },
+      },
+    };
+    const malformed = [
+      { connections: [] },
+      {
+        ...valid,
+        diagnostic: 'must-not-cross-the-boundary',
+      },
+      {
+        ...valid,
+        brokerStatus: { ...valid.brokerStatus, label: 'Local Token Broker' },
+      },
+      {
+        ...valid,
+        brokerStatus: {
+          ...valid.brokerStatus,
+          externalProvider: 'arn:aws:secretsmanager:secret',
+        },
+      },
+      {
+        ...valid,
+        brokerStatus: {
+          ...valid.brokerStatus,
+          providerLabel: 'Unsafe\u202eLabel',
+        },
+      },
+      {
+        ...valid,
+        brokerStatus: {
+          ...valid.brokerStatus,
+          capabilities: {
+            ...valid.brokerStatus.capabilities,
+            consent: 'unknown',
+          },
+        },
+      },
+      {
+        ...valid,
+        brokerStatus: {
+          ...valid.brokerStatus,
+          capabilities: {
+            ...valid.brokerStatus.capabilities,
+            extra: 'unsupported',
+          },
+        },
+      },
+    ];
+
+    for (const response of malformed) {
+      const fetch = vi.fn(async () =>
+        new Response(JSON.stringify(response)));
+      await expect(createClient(fetch).listConnections()).rejects.toThrow(
+        'invalid response',
+      );
+    }
   });
 
   it('[REQ-430] rejects malformed or unexpected OAuth start responses', async () => {

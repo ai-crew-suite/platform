@@ -42,9 +42,38 @@ const bundle: ExternalBrokerBundleV1 = {
   management,
   consent,
 };
+registerExternalBrokerBundle(bundle, {
+  externalProvider: 'oidc-main',
+  implementationPackage: '@ai-crew-suite/token-broker-external-oidc',
+  implementationVersion: '0.0.1',
+  protocolVersion: 1,
+  workloadIdentity: {
+    kind: 'kubernetes-jwt',
+    assumptions: 'The deployment supplies a short-lived workload token.',
+  },
+  consent: 'configured',
+  optionalCapabilities: {
+    binding: false,
+    management: false,
+    consent: true,
+  },
+});
 
 tokenBrokerClientExtensionPoint.setClient(bundle);
 ```
+
+The enumerable bundle remains closed to `protocolVersion`, `acquire`, and the
+three optional ports. Adapter identity and startup diagnostics are held in a
+module-private `WeakMap` by `registerExternalBrokerBundle(...)`.
+`validateExternalBrokerBundle(...)` verifies the exact shape, numeric protocol
+version, provider identity, and registered metadata before composition.
+Diagnostics are secret-free and never contain fallback credentials or vendor
+object identifiers.
+
+Official adapters use `ExternalJsonHttpClient` for pinned HTTPS JSON
+transports. It rejects redirects, userinfo, fragments, private or rebinding
+DNS targets, caller/timeout cancellation, malformed JSON, and bounded-response
+violations. It is separate from the fixed-route P1 `HardenedHttpClient`.
 
 Backstage integration calls `setClient(bundle)`. Worker composition carries the
 same bundle:
@@ -60,6 +89,6 @@ missing optional capability fails explicitly when that operation is attempted.
 ## Deployment scope
 
 Local `kms-envelope-custody` composition uses the built-in HTTP transports.
-External broker implementations are supplied by separately reviewed P10
-adapters or organization-owned packages. P1 does not provide or imply AWS, GCP,
-Azure, Vault, OIDC, browser-route, or database behavior.
+External broker implementations are supplied by the Tier 1 P10 adapters or
+organization-owned packages using the registration helper. The client package
+does not include AWS, GCP, Azure, Vault, OIDC, database, or browser-route SDKs.

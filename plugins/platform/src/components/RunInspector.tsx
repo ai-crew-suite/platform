@@ -15,6 +15,7 @@ import type {
   SerializedGraphIR,
 } from '@ai-crew-suite/workflow-core';
 import type {
+  ConnectionBrokerStatus,
   ContextProvenanceProjection,
   PlatformClient,
   PlatformRunStreamPart,
@@ -70,6 +71,8 @@ export interface RunInspectorProps {
   readonly locale?: string;
   /** Authoritative bounded reauth projection supplied by a controlled caller. */
   readonly reauthContext?: ReauthContext;
+  /** Authoritative broker status projected by the controlled server response. */
+  readonly brokerStatus?: ConnectionBrokerStatus;
 }
 
 function eventReauthContext(event: AgentStreamPart): ReauthContext | undefined {
@@ -115,6 +118,7 @@ export function RunInspector({
   contextProvenance,
   locale,
   reauthContext,
+  brokerStatus,
 }: RunInspectorProps): JSX.Element {
   const messages = getPlatformMessages(locale);
   const controlled = client === undefined || runId === undefined;
@@ -135,6 +139,8 @@ export function RunInspector({
   const [goals, setGoals] = React.useState<Readonly<Record<string, unknown>>>({});
   const [liveSources, setLiveSources] = React.useState<RunSourcesResponse>();
   const [liveReauth, setLiveReauth] = React.useState<ReauthContext>();
+  const [liveBrokerStatus, setLiveBrokerStatus] =
+    React.useState<ConnectionBrokerStatus>();
 
   React.useEffect(() => {
     if (!client || !runId) return;
@@ -146,6 +152,19 @@ export function RunInspector({
         if (error.status === 404) return 'not_found';
       }
       return 'error';
+    };
+    let brokerStatusLoad: Promise<void> | undefined;
+    const loadBrokerStatus = (): Promise<void> => {
+      if (brokerStatusLoad) return brokerStatusLoad;
+      brokerStatusLoad = client.listConnections()
+        .then(response => {
+          if (active) setLiveBrokerStatus(response.brokerStatus);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          brokerStatusLoad = undefined;
+        });
+      return brokerStatusLoad;
     };
     const load = async () => {
       setLiveState('loading');
@@ -171,6 +190,7 @@ export function RunInspector({
         setGoals(nextGoals);
         setLiveSources(nextSources);
         setLiveReauth(nextSnapshot.reauth);
+        if (nextSnapshot.reauth) await loadBrokerStatus();
         setLiveState('ready');
         for await (const part of client.streamRunEvents(
           runId,
@@ -201,6 +221,7 @@ export function RunInspector({
           part.error.reauth !== undefined
         ) {
           setLiveReauth(part.error.reauth);
+          void loadBrokerStatus();
           setLiveState('ready');
           setLiveError(undefined);
         } else {
@@ -232,6 +253,9 @@ export function RunInspector({
     ? reauthContext ?? resolvedSnapshot?.reauth ??
       resolvedEvents.map(eventReauthContext).find(Boolean)
     : liveReauth;
+  const resolvedBrokerStatus = controlled
+    ? brokerStatus
+    : liveBrokerStatus;
   const orderedEvents = useMemo(
     () => [...resolvedEvents].sort((a, b) => a.seq - b.seq),
     [resolvedEvents],
@@ -327,6 +351,7 @@ export function RunInspector({
           runId={runId ?? resolvedSnapshot.run.applicationOwned.runId}
           client={client}
           context={resolvedReauth}
+          brokerStatus={resolvedBrokerStatus}
           locale={locale}
         />
       ) : null}

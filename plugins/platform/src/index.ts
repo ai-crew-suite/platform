@@ -37,6 +37,8 @@ export {
 } from './api/platform-client.js';
 export type {
   CapabilityPreflightResult,
+  ConnectionBrokerCapability,
+  ConnectionBrokerStatus,
   ConnectionListResponse,
   ConnectionProviderOption,
   ConnectionSummary,

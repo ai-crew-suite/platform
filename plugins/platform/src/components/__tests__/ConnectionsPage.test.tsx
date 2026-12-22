@@ -27,6 +27,7 @@ import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PlatformApiError,
+  type ConnectionBrokerStatus,
   type ConnectionListResponse,
   type ConnectionProviderOption,
   type OAuthStartResponse,
@@ -82,10 +83,33 @@ const connection = {
   lastUsedAtUtc: '2026-01-02T03:04:05.000Z',
 } satisfies ConnectionListResponse['connections'][number];
 
+const localBrokerStatus: ConnectionBrokerStatus = {
+  mode: 'kms-envelope-custody',
+  label: 'Local Token Broker',
+  capabilities: {
+    binding: 'available',
+    management: 'available',
+    consent: 'available',
+  },
+};
+
+const externalUnsupportedBrokerStatus: ConnectionBrokerStatus = {
+  mode: 'external-broker',
+  label: 'External Credential Provider',
+  externalProvider: 'enterprise-broker',
+  providerLabel: 'Enterprise Credentials',
+  capabilities: {
+    binding: 'unsupported',
+    management: 'unsupported',
+    consent: 'unsupported',
+  },
+};
+
 function createClient(
   response: ConnectionListResponse = {
     connections: [connection],
     providers: [provider],
+    brokerStatus: localBrokerStatus,
   },
 ): ConnectionsPageProps['client'] {
   return {
@@ -112,7 +136,11 @@ describe('ConnectionsPage', () => {
     const view = renderConnections(<ConnectionsPage client={client} />);
 
     expect(screen.getByRole('status').textContent).toContain('Loading connected');
-    finishLoading?.({ connections: [], providers: [] });
+    finishLoading?.({
+      connections: [],
+      providers: [],
+      brokerStatus: localBrokerStatus,
+    });
     await waitFor(() => {
       expect(screen.getByText('No connected accounts.')).toBeTruthy();
     });
@@ -146,6 +174,58 @@ describe('ConnectionsPage', () => {
         'https://provider.example.test/oauth',
       );
     });
+  });
+
+  it('projects external mode and suppresses unsupported local actions', async () => {
+    const client = createClient({
+      connections: [],
+      providers: [provider],
+      brokerStatus: externalUnsupportedBrokerStatus,
+    });
+    const view = renderConnections(<ConnectionsPage client={client} />);
+
+    expect(await screen.findByText('External Credential Provider')).toBeTruthy();
+    expect(screen.getByText('Enterprise Credentials')).toBeTruthy();
+    expect(screen.queryByRole('button', {
+      name: 'Connect Provider',
+    })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+    expect(screen.queryByText('No connected accounts.')).toBeNull();
+    expect(screen.getByText(
+      'Connected accounts are managed in the configured external credential portal.',
+    )).toBeTruthy();
+    expect(screen.getByText(
+      'Use the configured external identity or credential portal to connect this account.',
+    )).toBeTruthy();
+    expect((await axe.run(view.container)).violations).toEqual([]);
+  });
+
+  it('navigates to an external portal only when consent is available', async () => {
+    const consentBrokerStatus: ConnectionBrokerStatus = {
+      ...externalUnsupportedBrokerStatus,
+      capabilities: {
+        binding: 'available',
+        management: 'unsupported',
+        consent: 'available',
+      },
+    };
+    const navigate = vi.fn();
+    renderConnections(
+      <ConnectionsPage
+        client={createClient({
+          connections: [connection],
+          providers: [provider],
+          brokerStatus: consentBrokerStatus,
+        })}
+        navigate={navigate}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', {
+      name: 'Connect Provider',
+    }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
   });
 
   it('does not navigate on unsupported or malformed consent responses', async () => {
@@ -182,6 +262,31 @@ describe('ConnectionsPage', () => {
       'Unable to update the connected account.',
     )).toBeTruthy();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('renders direct external unsupported errors as non-retryable', async () => {
+    const client = createClient({
+      connections: [connection],
+      providers: [provider],
+      brokerStatus: localBrokerStatus,
+    });
+    client.startOAuthConsent = vi.fn(async () => {
+      throw new PlatformApiError(501, {
+        code: 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE',
+        message: 'This operation is managed by the external broker.',
+        retryable: false,
+        correlationId: 'external-unsupported',
+      });
+    });
+    renderConnections(<ConnectionsPage client={client} />);
+
+    fireEvent.click(await screen.findByRole('button', {
+      name: 'Connect Provider',
+    }));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'managed by the external broker',
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
   it('requires confirmation and prevents duplicate in-flight disconnects', async () => {

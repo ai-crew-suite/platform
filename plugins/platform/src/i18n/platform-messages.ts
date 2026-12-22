@@ -15,11 +15,12 @@
  */
 
 /** Fixed regulated-deployment design posture; this is not a certification claim. */
-export const COMPLIANCE_POSTURE = 'Designed-For Regulated Deployments' as const;
+export const COMPLIANCE_POSTURE: string =
+  'Designed-For Regulated Deployments';
 
 /** Disclaimer paired with the platform compliance design posture. */
 export const COMPLIANCE_DISCLAIMER =
-  'Design posture only; this service is not a certification or compliance attestation.' as const;
+  'Design posture only; this service is not a certification or compliance attestation.';
 
 /** Localized presentation text used by the Track 5 control-plane surfaces. */
 export interface PlatformMessages {
@@ -138,6 +139,15 @@ export interface PlatformMessages {
   readonly revocationPendingRetry: string;
   readonly externalConsentManaged: string;
   readonly externalConsentUnsupported: string;
+  readonly externalCredentialProvider: string;
+  readonly localTokenBroker: string;
+  readonly externalProviderMode: (providerName: string) => string;
+  readonly externalConsentUnavailable: string;
+  readonly externalManagementUnavailable: string;
+  readonly externalVerificationUnavailable: string;
+  readonly externalVerificationPending: string;
+  readonly externalAccessRevoked: string;
+  readonly externalAccountMismatch: string;
   readonly unsupportedConsentMode: string;
   readonly connectionsNetworkError: string;
   readonly connectionActionFailed: string;
@@ -271,6 +281,22 @@ const en: PlatformMessages = {
     'Revocation is still pending. Retry when the provider is available.',
   externalConsentManaged: 'External consent is managed by the configured provider.',
   externalConsentUnsupported: 'This provider is not supported for browser consent.',
+  externalCredentialProvider: 'External Credential Provider',
+  localTokenBroker: 'Local Token Broker',
+  externalProviderMode: providerName =>
+    `External Credential Provider: ${providerName}`,
+  externalConsentUnavailable:
+    'Use the configured external identity or credential portal to connect this account.',
+  externalManagementUnavailable:
+    'Connected accounts are managed in the configured external credential portal.',
+  externalVerificationUnavailable:
+    'This external provider does not support connection verification from Backstage.',
+  externalVerificationPending:
+    'External connection verification is pending. Retry after completing the provider workflow.',
+  externalAccessRevoked:
+    'Access has been revoked by the external credential provider. Complete provider recovery before resuming.',
+  externalAccountMismatch:
+    'The externally verified account does not match the account required by this run.',
   unsupportedConsentMode: 'Unsupported mode',
   connectionsNetworkError: 'Unable to load connected accounts.',
   connectionActionFailed: 'Unable to update the connected account.',
@@ -309,6 +335,22 @@ const es: PlatformMessages = {
   launch: 'Iniciar',
   followUpSuggestions: 'Sugerencias de seguimiento',
   suggestionsUnavailable: 'Las sugerencias de seguimiento no están disponibles temporalmente.',
+  externalCredentialProvider: 'Proveedor externo de credenciales',
+  localTokenBroker: 'Agente local de tokens',
+  externalProviderMode: providerName =>
+    `Proveedor externo de credenciales: ${providerName}`,
+  externalConsentUnavailable:
+    'Use el portal externo de identidad o credenciales configurado para conectar esta cuenta.',
+  externalManagementUnavailable:
+    'Las cuentas conectadas se administran en el portal externo de credenciales configurado.',
+  externalVerificationUnavailable:
+    'Este proveedor externo no admite la verificación de conexiones desde Backstage.',
+  externalVerificationPending:
+    'La verificación externa está pendiente. Vuelva a intentarlo después de completar el flujo del proveedor.',
+  externalAccessRevoked:
+    'El proveedor externo de credenciales revocó el acceso. Complete la recuperación del proveedor antes de reanudar.',
+  externalAccountMismatch:
+    'La cuenta verificada externamente no coincide con la requerida por esta ejecución.',
 };
 
 const ar: PlatformMessages = {
@@ -319,6 +361,22 @@ const ar: PlatformMessages = {
   platformControls: 'عناصر التحكم في المنصة',
   followUpSuggestions: 'اقتراحات المتابعة',
   suggestionsUnavailable: 'اقتراحات المتابعة غير متاحة مؤقتًا.',
+  externalCredentialProvider: 'موفر بيانات اعتماد خارجي',
+  localTokenBroker: 'وسيط رموز محلي',
+  externalProviderMode: providerName =>
+    `موفر بيانات اعتماد خارجي: ${providerName}`,
+  externalConsentUnavailable:
+    'استخدم بوابة الهوية أو بيانات الاعتماد الخارجية المهيأة لربط هذا الحساب.',
+  externalManagementUnavailable:
+    'تتم إدارة الحسابات المرتبطة في بوابة بيانات الاعتماد الخارجية المهيأة.',
+  externalVerificationUnavailable:
+    'لا يدعم هذا الموفر الخارجي التحقق من الاتصال من Backstage.',
+  externalVerificationPending:
+    'التحقق الخارجي من الاتصال قيد الانتظار. أعد المحاولة بعد إكمال سير عمل الموفر.',
+  externalAccessRevoked:
+    'ألغى موفر بيانات الاعتماد الخارجي الوصول. أكمل استعادة الموفر قبل الاستئناف.',
+  externalAccountMismatch:
+    'لا يطابق الحساب الذي تم التحقق منه خارجيًا الحساب المطلوب لهذا التشغيل.',
 };
 
 const resources: Readonly<Record<'en' | 'es' | 'ar', PlatformMessages>> = {

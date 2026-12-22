@@ -28,6 +28,7 @@ import {
 import {
   isSafeAuthorizationUrl,
   PlatformApiError,
+  type ConnectionBrokerStatus,
   type ConnectionProviderOption,
   type ConnectionSummary,
   type PlatformClient,
@@ -131,6 +132,8 @@ export function ConnectionsPage({
   const [providers, setProviders] = React.useState<
     readonly ConnectionProviderOption[]
   >([]);
+  const [brokerStatus, setBrokerStatus] =
+    React.useState<ConnectionBrokerStatus>();
   const [pageError, setPageError] = React.useState<PageError>();
   const [operationMessage, setOperationMessage] = React.useState('');
   const [busyActions, setBusyActions] = React.useState<
@@ -154,6 +157,7 @@ export function ConnectionsPage({
       const response = await client.listConnections();
       setConnections(response.connections);
       setProviders(response.providers ?? []);
+      setBrokerStatus(response.brokerStatus);
     } catch (caught) {
       setPageError(classifyError(caught, messages.connectionsNetworkError));
     } finally {
@@ -285,6 +289,33 @@ export function ConnectionsPage({
             </section>
           ) : (
             <>
+              {brokerStatus?.mode === 'external-broker' && (
+                <Typography component="p">
+                  <strong>{messages.externalCredentialProvider}</strong>
+                  {(brokerStatus.providerLabel ??
+                    brokerStatus.externalProvider) !== undefined && (
+                    <>
+                      {': '}
+                      <bdi>
+                        {brokerStatus.providerLabel ??
+                          brokerStatus.externalProvider}
+                      </bdi>
+                    </>
+                  )}
+                </Typography>
+              )}
+              {brokerStatus?.mode === 'external-broker' &&
+                brokerStatus.capabilities.consent === 'unsupported' && (
+                  <Typography role="note">
+                    {messages.externalConsentUnavailable}
+                  </Typography>
+                )}
+              {brokerStatus?.mode === 'external-broker' &&
+                brokerStatus.capabilities.management === 'unsupported' && (
+                  <Typography role="note">
+                    {messages.externalManagementUnavailable}
+                  </Typography>
+                )}
               <Grid container spacing={3}>
                 {providers.map(provider => {
                   const action: ConnectionAction = {
@@ -293,7 +324,11 @@ export function ConnectionsPage({
                     displayName: provider.displayName,
                   };
                   const key = actionKey(action);
-                  const supported = provider.consentMode !== 'unsupported';
+                  const brokerConsentSupported =
+                    brokerStatus?.capabilities.consent !== 'unsupported';
+                  const supported =
+                    brokerConsentSupported &&
+                    provider.consentMode !== 'unsupported';
                   return (
                     <Grid
                       item
@@ -328,7 +363,11 @@ export function ConnectionsPage({
                 })}
               </Grid>
               {connections.length === 0 ? (
-                <Typography role="status">{messages.noConnections}</Typography>
+                brokerStatus?.capabilities.management === 'unsupported' ? null : (
+                  <Typography role="status">
+                    {messages.noConnections}
+                  </Typography>
+                )
               ) : (
                 <section aria-label={messages.connectedAccounts}>
                   {connections.map(connection => {
@@ -351,7 +390,8 @@ export function ConnectionsPage({
                     const reconnectProvider = providers.find(provider =>
                       provider.providerInstanceId ===
                         connection.providerInstanceId &&
-                      provider.consentMode !== 'unsupported'
+                      provider.consentMode !== 'unsupported' &&
+                      brokerStatus?.capabilities.consent !== 'unsupported'
                     );
                     return (
                       <InfoCard
@@ -389,7 +429,9 @@ export function ConnectionsPage({
                               : messages.reconnect}
                           </Button>
                         )}
-                        {connection.status !== 'revoked' && (
+                        {connection.status !== 'revoked' &&
+                          brokerStatus?.capabilities.management !==
+                            'unsupported' && (
                           <Button
                             ref={registerButton(disconnectKey)}
                             color="secondary"

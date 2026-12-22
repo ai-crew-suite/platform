@@ -46,6 +46,12 @@ const capabilityPackageName = [
 const exactExports: Readonly<Record<string, object>> = {
   '@ai-crew-suite/workflow-core': rootExport,
   '@ai-crew-suite/token-broker-client': rootExport,
+  '@ai-crew-suite/token-broker-external-testkit': rootExport,
+  '@ai-crew-suite/token-broker-external-oidc': rootExport,
+  '@ai-crew-suite/token-broker-external-vault': rootExport,
+  '@ai-crew-suite/token-broker-external-aws': rootExport,
+  '@ai-crew-suite/token-broker-external-gcp': rootExport,
+  '@ai-crew-suite/token-broker-external-azure': rootExport,
   '@ai-crew-suite/token-broker-runtime': rootExport,
   '@ai-crew-suite/token-broker-providers': rootExport,
   '@ai-crew-suite/token-broker-kms-testkit': rootExport,
@@ -72,6 +78,18 @@ const exactExports: Readonly<Record<string, object>> = {
 const checkedManifests = {
   '@ai-crew-suite/workflow-core': 'packages/workflow-core/package.json',
   '@ai-crew-suite/token-broker-client': 'packages/token-broker-client/package.json',
+  '@ai-crew-suite/token-broker-external-testkit':
+    'packages/token-broker-external-testkit/package.json',
+  '@ai-crew-suite/token-broker-external-oidc':
+    'packages/token-broker-external-oidc/package.json',
+  '@ai-crew-suite/token-broker-external-vault':
+    'packages/token-broker-external-vault/package.json',
+  '@ai-crew-suite/token-broker-external-aws':
+    'packages/token-broker-external-aws/package.json',
+  '@ai-crew-suite/token-broker-external-gcp':
+    'packages/token-broker-external-gcp/package.json',
+  '@ai-crew-suite/token-broker-external-azure':
+    'packages/token-broker-external-azure/package.json',
   '@ai-crew-suite/token-broker-runtime': 'packages/token-broker-runtime/package.json',
   '@ai-crew-suite/token-broker-providers': 'packages/token-broker-providers/package.json',
   [capabilityPackageName]: 'packages/capability-adapter/package.json',
@@ -150,7 +168,7 @@ describe('token broker package boundaries', () => {
     ]);
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(result.stdout).toContain('11 manifest(s) passed');
+    expect(result.stdout).toContain('17 manifest(s) passed');
   });
 
   it('keeps the storage broker entrypoint exclusive to the broker app', () => {

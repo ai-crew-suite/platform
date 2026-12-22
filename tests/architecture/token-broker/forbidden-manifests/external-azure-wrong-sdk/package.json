@@ -1,0 +1,32 @@
+{
+  "name": "@ai-crew-suite/token-broker-external-azure",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@ai-crew-suite/token-broker-client": "workspace:*",
+    "@ai-crew-suite/workflow-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@azure/keyvault-secrets": "^4",
+    "@azure/identity": "^4",
+    "@aws-sdk/client-secrets-manager": "^3"
+  },
+  "peerDependenciesMeta": {
+    "@azure/keyvault-secrets": {
+      "optional": true
+    },
+    "@azure/identity": {
+      "optional": true
+    },
+    "@aws-sdk/client-secrets-manager": {
+      "optional": true
+    }
+  }
+}

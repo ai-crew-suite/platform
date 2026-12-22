@@ -63,7 +63,26 @@ export {
   assertOAuthRedirectUriMatch,
 } from './oauth2-authorization-builder.js';
 export {
+  externalBrokerBundleMetadata,
+  registerExternalBrokerBundle,
+  validateExternalBrokerBundle,
+  type ExternalBrokerBundleMetadataResultV1,
+  type ExternalBrokerBundleMetadataV1,
+  type ExternalBrokerBundleValidationResultV1,
+  type ExternalBrokerDiagnosticCode,
+  type ExternalBrokerStartupDiagnosticV1,
+  type ExternalBrokerWorkloadIdentityV1,
+} from './external-broker-registration.js';
+export {
+  ExternalJsonHttpClient,
+  ExternalJsonHttpError,
   HardenedHttpClient,
+  type ExternalDnsResolutionPolicy,
+  type ExternalJsonHttpClientConfig,
+  type ExternalJsonHttpErrorCode,
+  type ExternalJsonHttpRequest,
+  type ExternalJsonHttpResponse,
+  type ExternalResolvedAddressPolicy,
   type HardenedHttpClientConfig,
   type HardenedJsonRequest,
   type HardenedJsonResponse,

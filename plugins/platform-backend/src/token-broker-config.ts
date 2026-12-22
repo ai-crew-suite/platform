@@ -108,6 +108,14 @@ function canonicalOrigin(input: string, allowRootOnly: boolean): string {
   return parsed.toString();
 }
 
+function canonicalExternalConsentUrl(input: string): string {
+  const canonical = canonicalOrigin(input, false);
+  if (new URL(canonical).protocol !== 'https:') {
+    throw invalid('externalConsentUrl must use HTTPS');
+  }
+  return canonical;
+}
+
 function optionalNonBlank(
   config: Config,
   key: string,
@@ -261,7 +269,7 @@ export function parseTokenBrokerClientConfig(
   const externalConsentUrlInput =
     optionalNonBlank(section, 'externalConsentUrl');
   const externalConsentUrl = externalConsentUrlInput
-    ? canonicalOrigin(externalConsentUrlInput, false)
+    ? canonicalExternalConsentUrl(externalConsentUrlInput)
     : undefined;
   const allowLoopbackPostConnectRedirect =
     section.getOptionalBoolean('allowLoopbackPostConnectRedirect') ?? false;

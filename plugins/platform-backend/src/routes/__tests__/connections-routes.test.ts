@@ -61,6 +61,7 @@ function pendingFlow(): OAuthConsentFlow {
 class MemoryConsentStore implements OAuthConsentFlowStore {
   public flow: OAuthConsentFlow | undefined = pendingFlow();
   public getCount = 0;
+  public getByConsentIdCount = 0;
   public claimCount = 0;
   public completeCount = 0;
   public failCount = 0;
@@ -89,6 +90,7 @@ class MemoryConsentStore implements OAuthConsentFlowStore {
     _principalId: string,
     consentId: string,
   ): Promise<OAuthConsentFlow | undefined> {
+    this.getByConsentIdCount += 1;
     return this.flow?.consentId === consentId ? this.flow : undefined;
   }
 
@@ -204,6 +206,9 @@ function runtimeConfig(
     allowLoopbackPostConnectRedirect: false,
     maxPendingConsentsPerPrincipal: 10,
     providerInstances: Object.freeze([provider]),
+    ...(mode === 'external-broker'
+      ? { externalProvider: 'github' }
+      : {}),
   });
 }
 
@@ -215,7 +220,29 @@ interface RouteHarness {
   readonly hashCount: () => number;
   readonly resume: (callbackValue: Readonly<Record<string, unknown>>) => string;
   readonly resumeSignalCount: () => number;
+  readonly bindingLookupCount: () => number;
+  readonly bindingVerifyCount: () => number;
 }
+
+type ReauthOutcome =
+  | 'verified'
+  | 'not_completed'
+  | 'access_revoked'
+  | 'account_mismatch';
+
+const externalReauthCases: readonly Readonly<
+  [
+    ReauthOutcome,
+    number,
+    'verification_pending' | 'resumed' | undefined,
+    boolean | undefined,
+  ]
+>[] = [
+  ['not_completed', 202, 'verification_pending', false],
+  ['verified', 202, 'resumed', true],
+  ['access_revoked', 401, undefined, undefined],
+  ['account_mismatch', 403, undefined, undefined],
+];
 
 async function withRoutes(
   exercise: (harness: RouteHarness) => Promise<void>,
@@ -223,12 +250,15 @@ async function withRoutes(
     readonly external?: boolean;
     readonly externalCapabilities?: boolean;
     readonly hashState?: (stateValue: string) => string;
+    readonly reauthOutcome?: ReauthOutcome;
   } = {},
 ): Promise<void> {
   let authenticated = true;
   let exchanges = 0;
   let hashes = 0;
   let resumeSignals = 0;
+  let bindingLookups = 0;
+  let bindingVerifications = 0;
   const store = new MemoryConsentStore();
   const config = runtimeConfig(
     options.external === true ? 'external-broker' : 'kms-envelope-custody',
@@ -287,27 +317,29 @@ async function withRoutes(
       decrypt: async () => verifier,
     },
     callbackResume,
-    management: {
-      listConnections: async () => ({
-        connections: [{
-          connectionId: 'connection-1',
-          providerInstanceId: 'github',
-          standing: 'user',
-          status: 'connected',
-          providerAccountDisplay: 'a•••1',
-          grantedScopes: ['repo:read'],
-          lastUsedAtUtc: '2026-01-01T00:00:00.000Z',
-        }],
-      }),
-      revokeConnection: async input =>
-        input.connectionId === 'pending-1'
-          ? {
-              status: 'revocation_pending',
-              connectionId: input.connectionId,
-              retryable: true,
-            }
-          : { status: 'revoked', connectionId: input.connectionId },
-    },
+    management: external && options.externalCapabilities === false
+      ? undefined
+      : {
+          listConnections: async () => ({
+            connections: [{
+              connectionId: 'connection-1',
+              providerInstanceId: 'github',
+              standing: 'user',
+              status: 'connected',
+              providerAccountDisplay: 'a•••1',
+              grantedScopes: ['repo:read'],
+              lastUsedAtUtc: '2026-01-01T00:00:00.000Z',
+            }],
+          }),
+          revokeConnection: async input =>
+            input.connectionId === 'pending-1'
+              ? {
+                  status: 'revocation_pending',
+                  connectionId: input.connectionId,
+                  retryable: true,
+                }
+              : { status: 'revoked', connectionId: input.connectionId },
+        },
     callbackExchange: {
       exchangeCallback: async () => {
         exchanges += 1;
@@ -335,6 +367,22 @@ async function withRoutes(
               status: 'revoked',
               connectionId: input.connectionId,
             }),
+          },
+          binding: {
+            lookupConnection: async input => {
+              bindingLookups += 1;
+              return {
+                connectionId: input.connectionIds[0] ?? '',
+                tenantRef: input.tenantRef,
+                principal: input.principal,
+                providerInstanceId: 'github',
+                status: 'connected',
+              };
+            },
+            verifyReauth: async () => {
+              bindingVerifications += 1;
+              return { outcome: options.reauthOutcome ?? 'verified' };
+            },
           },
         }
       : undefined,
@@ -378,6 +426,8 @@ async function withRoutes(
       hashCount: () => hashes,
       resume: value => callbackResume.seal(value),
       resumeSignalCount: () => resumeSignals,
+      bindingLookupCount: () => bindingLookups,
+      bindingVerifyCount: () => bindingVerifications,
     });
   } finally {
     await new Promise<void>((resolve, reject) => {
@@ -594,6 +644,19 @@ describe('connections routes', () => {
         connectionId: 'pending-1',
         retryable: true,
       });
+      expect(await (await fetch(
+        `${harness.origin}/api/ai-crew-suite/connections`,
+      )).json()).toMatchObject({
+        brokerStatus: {
+          mode: 'kms-envelope-custody',
+          label: 'Local Token Broker',
+          capabilities: {
+            binding: 'available',
+            management: 'available',
+            consent: 'available',
+          },
+        },
+      });
     });
   });
 
@@ -646,6 +709,21 @@ describe('connections routes', () => {
           'https://id.example.test/oauth/authorize?operation=opaque',
       });
       expect(harness.store.created).toBeUndefined();
+      const listed = await fetch(
+        `${harness.origin}/api/ai-crew-suite/connections`,
+      );
+      expect(await listed.json()).toMatchObject({
+        brokerStatus: {
+          mode: 'external-broker',
+          externalProvider: 'github',
+          providerLabel: 'GitHub',
+          capabilities: {
+            binding: 'available',
+            management: 'available',
+            consent: 'available',
+          },
+        },
+      });
     }, { external: true });
   });
 
@@ -669,6 +747,118 @@ describe('connections routes', () => {
       expect(harness.store.created).toBeUndefined();
       expect(harness.hashCount()).toBe(0);
     }, { external: true, externalCapabilities: false });
+  });
+
+  it('projects external management omission without an authoritative empty list', async () => {
+    await withRoutes(async harness => {
+      const response = await fetch(
+        `${harness.origin}/api/ai-crew-suite/connections`,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        connections: [],
+        brokerStatus: {
+          mode: 'external-broker',
+          label: 'External Credential Provider',
+          externalProvider: 'github',
+          providerLabel: 'GitHub',
+          capabilities: {
+            binding: 'unsupported',
+            management: 'unsupported',
+            consent: 'unsupported',
+          },
+        },
+      });
+      const revoke = await fetch(
+        `${harness.origin}/api/ai-crew-suite/connections/stale/revoke`,
+        { method: 'POST' },
+      );
+      expect(revoke.status).toBe(501);
+      expect(await revoke.json()).toMatchObject({
+        code: 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE',
+      });
+    }, { external: true, externalCapabilities: false });
+  });
+
+  it.each(externalReauthCases)(
+    'resumes external run for %s without reading local consent state',
+    async (outcome, expectedStatus, expectedBodyStatus, resumed) => {
+      await withRoutes(async harness => {
+        const response = await fetch(
+          `${harness.origin}/api/ai-crew-suite/runs/run-1/reauth/resume`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              connectionId: 'connection-1',
+              consentId: 'external-consent-1',
+            }),
+          },
+        );
+        expect(response.status).toBe(expectedStatus);
+        if (expectedBodyStatus) {
+          expect(await response.json()).toEqual({
+            status: expectedBodyStatus,
+            resumed,
+          });
+        }
+        expect(harness.store.getByConsentIdCount).toBe(0);
+        expect(harness.bindingLookupCount()).toBe(1);
+        expect(harness.bindingVerifyCount()).toBe(1);
+        expect(harness.resumeSignalCount()).toBe(
+          outcome === 'verified' ? 1 : 0,
+        );
+      }, {
+        external: true,
+        reauthOutcome: outcome,
+      });
+    },
+  );
+
+  it('returns unsupported external resume when binding is omitted', async () => {
+    await withRoutes(async harness => {
+      const response = await fetch(
+        `${harness.origin}/api/ai-crew-suite/runs/run-1/reauth/resume`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            connectionId: 'connection-1',
+            consentId: 'external-consent-1',
+          }),
+        },
+      );
+      expect(response.status).toBe(501);
+      expect(await response.json()).toMatchObject({
+        code: 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE',
+      });
+      expect(harness.store.getByConsentIdCount).toBe(0);
+      expect(harness.bindingVerifyCount()).toBe(0);
+      expect(harness.resumeSignalCount()).toBe(0);
+    }, { external: true, externalCapabilities: false });
+  });
+
+  it('returns unsupported for external callbacks before opening local state', async () => {
+    await withRoutes(async harness => {
+      const get = await fetch(
+        `${harness.origin}/api/ai-crew-suite/connections/oauth/callback?invalid=1`,
+      );
+      expect(get.status).toBe(501);
+      const post = await fetch(
+        `${harness.origin}/api/ai-crew-suite/connections/oauth/callback`,
+        {
+          method: 'POST',
+          headers: {
+            ...commonHeaders(),
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ continuation: 'not-a-local-continuation' }),
+        },
+      );
+      expect(post.status).toBe(501);
+      expect(harness.store.getCount).toBe(0);
+      expect(harness.hashCount()).toBe(0);
+    }, { external: true });
   });
 
   it.each([

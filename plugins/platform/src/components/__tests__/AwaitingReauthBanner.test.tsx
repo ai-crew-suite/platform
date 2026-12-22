@@ -26,6 +26,7 @@ import axe from 'axe-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PlatformApiError,
+  type ConnectionBrokerStatus,
   type OAuthStartResponse,
   type ReauthResumeResponse,
 } from '../../api/platform-client.js';
@@ -62,6 +63,18 @@ const context = {
   connectionId: 'connection-1',
 };
 
+const externalAvailableBrokerStatus: ConnectionBrokerStatus = {
+  mode: 'external-broker',
+  label: 'External Credential Provider',
+  externalProvider: 'enterprise-broker',
+  providerLabel: 'Enterprise Credentials',
+  capabilities: {
+    binding: 'available',
+    management: 'unsupported',
+    consent: 'available',
+  },
+};
+
 describe('AwaitingReauthBanner', () => {
   it('shows authoritative reauthorization context and navigates after validation', async () => {
     const client = createClient();
@@ -71,6 +84,7 @@ describe('AwaitingReauthBanner', () => {
         runId="run-1"
         context={context}
         client={client}
+        brokerStatus={externalAvailableBrokerStatus}
         navigate={navigate}
       />,
     );
@@ -79,6 +93,8 @@ describe('AwaitingReauthBanner', () => {
       name: 'Reauthorization required',
     })).toBeTruthy();
     expect(screen.getByText(/GitHub Enterprise/u)).toBeTruthy();
+    expect(screen.getByText('External Credential Provider')).toBeTruthy();
+    expect(screen.getByText('Enterprise Credentials')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Re-authorize' }));
 
     await waitFor(() => {
@@ -132,6 +148,7 @@ describe('AwaitingReauthBanner', () => {
         runId="run-1"
         context={context}
         client={client}
+        brokerStatus={externalAvailableBrokerStatus}
       />,
     );
 
@@ -159,13 +176,14 @@ describe('AwaitingReauthBanner', () => {
         runId="run-1"
         context={context}
         client={client}
+        brokerStatus={externalAvailableBrokerStatus}
         navigate={navigate}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Re-authorize' }));
 
     expect((await screen.findByRole('alert')).textContent).toContain(
-      'This provider is not supported for browser consent.',
+      'Use the configured external identity or credential portal',
     );
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -193,17 +211,100 @@ describe('AwaitingReauthBanner', () => {
         runId="run-1"
         context={context}
         client={client}
+        brokerStatus={externalAvailableBrokerStatus}
       />,
     );
 
     expect(await screen.findByText(
-      'The connection is being verified. You can retry this check.',
+      'External connection verification is pending. Retry after completing the provider workflow.',
     )).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(
       'Reauthorization completed; the run has resumed.',
     )).toBeTruthy();
     expect(client.resumeRunAfterReauth).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows external unsupported capability guidance without navigation', async () => {
+    const brokerStatus: ConnectionBrokerStatus = {
+      ...externalAvailableBrokerStatus,
+      capabilities: {
+        binding: 'unsupported',
+        management: 'unsupported',
+        consent: 'unsupported',
+      },
+    };
+    const client = createClient();
+    const navigate = vi.fn();
+    const view = render(
+      <AwaitingReauthBanner
+        runId="run-1"
+        context={context}
+        client={client}
+        brokerStatus={brokerStatus}
+        navigate={navigate}
+      />,
+    );
+
+    expect(screen.getByText(
+      'Use the configured external identity or credential portal to connect this account.',
+    )).toBeTruthy();
+    expect(screen.getByText(
+      'This external provider does not support connection verification from Backstage.',
+    )).toBeTruthy();
+    expect(screen.queryByRole('button', {
+      name: 'Re-authorize',
+    })).toBeNull();
+    expect(client.startOAuthConsent).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect((await axe.run(view.container)).violations).toEqual([]);
+  });
+
+  it.each([
+    [
+      'ACCESS_REVOKED',
+      'Access has been revoked by the external credential provider.',
+    ],
+    [
+      'FORBIDDEN',
+      'The externally verified account does not match the account required by this run.',
+    ],
+    [
+      'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE',
+      'This external provider does not support connection verification from Backstage.',
+    ],
+  ])('projects external resume failure %s without claiming success', async (
+    code,
+    expected,
+  ) => {
+    window.history.replaceState(
+      {},
+      '',
+      '/ai-crew-suite/runs?run=run-1&oauthComplete=1&consentId=consent-1',
+    );
+    const client = createClient();
+    client.resumeRunAfterReauth = vi.fn(async () => {
+      throw new PlatformApiError(501, {
+        code,
+        message: 'Server-safe failure.',
+        retryable: false,
+        correlationId: `external-${code}`,
+      });
+    });
+    render(
+      <AwaitingReauthBanner
+        runId="run-1"
+        context={context}
+        client={client}
+        brokerStatus={externalAvailableBrokerStatus}
+      />,
+    );
+
+    expect((await screen.findByRole('alert')).textContent).toContain(expected);
+    expect(screen.queryByText(
+      'Reauthorization completed; the run has resumed.',
+    )).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
   it('prevents duplicate in-flight starts and exposes safe retry errors', async () => {

@@ -1,0 +1,20 @@
+{
+  "name": "@ai-crew-suite/token-broker-external-vault",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  },
+  "dependencies": {
+    "@ai-crew-suite/token-broker-client": "workspace:*",
+    "@ai-crew-suite/workflow-core": "workspace:*"
+  }
+}

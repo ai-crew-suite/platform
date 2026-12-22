@@ -200,6 +200,11 @@ __metadata:
     "@ai-crew-suite/storage-postgres": "workspace:*"
     "@ai-crew-suite/temporal-adapter": "workspace:*"
     "@ai-crew-suite/token-broker-client": "workspace:*"
+    "@ai-crew-suite/token-broker-external-aws": "workspace:*"
+    "@ai-crew-suite/token-broker-external-azure": "workspace:*"
+    "@ai-crew-suite/token-broker-external-gcp": "workspace:*"
+    "@ai-crew-suite/token-broker-external-oidc": "workspace:*"
+    "@ai-crew-suite/token-broker-external-vault": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
     "@opentelemetry/api": "npm:^1.10.0"
     "@opentelemetry/core": "npm:^3.1.2"
@@ -360,6 +365,89 @@ __metadata:
   resolution: "@ai-crew-suite/token-broker-client@workspace:packages/token-broker-client"
   dependencies:
     "@ai-crew-suite/workflow-core": "workspace:*"
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/token-broker-external-aws@workspace:*, @ai-crew-suite/token-broker-external-aws@workspace:packages/token-broker-external-aws":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-external-aws@workspace:packages/token-broker-external-aws"
+  dependencies:
+    "@ai-crew-suite/token-broker-client": "workspace:*"
+    "@ai-crew-suite/token-broker-external-testkit": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*"
+    vitest: "catalog:dev"
+  peerDependencies:
+    "@aws-sdk/client-secrets-manager": ^3.0.0
+  peerDependenciesMeta:
+    "@aws-sdk/client-secrets-manager":
+      optional: true
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/token-broker-external-azure@workspace:*, @ai-crew-suite/token-broker-external-azure@workspace:packages/token-broker-external-azure":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-external-azure@workspace:packages/token-broker-external-azure"
+  dependencies:
+    "@ai-crew-suite/token-broker-client": "workspace:*"
+    "@ai-crew-suite/token-broker-external-testkit": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*"
+    vitest: "catalog:dev"
+  peerDependencies:
+    "@azure/identity": ^4.14.1
+    "@azure/keyvault-secrets": ^4.10.0
+  peerDependenciesMeta:
+    "@azure/identity":
+      optional: true
+    "@azure/keyvault-secrets":
+      optional: true
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/token-broker-external-gcp@workspace:*, @ai-crew-suite/token-broker-external-gcp@workspace:packages/token-broker-external-gcp":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-external-gcp@workspace:packages/token-broker-external-gcp"
+  dependencies:
+    "@ai-crew-suite/token-broker-client": "workspace:*"
+    "@ai-crew-suite/token-broker-external-testkit": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*"
+    vitest: "catalog:dev"
+  peerDependencies:
+    "@google-cloud/secret-manager": ^6.0.0
+  peerDependenciesMeta:
+    "@google-cloud/secret-manager":
+      optional: true
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/token-broker-external-oidc@workspace:*, @ai-crew-suite/token-broker-external-oidc@workspace:packages/token-broker-external-oidc":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-external-oidc@workspace:packages/token-broker-external-oidc"
+  dependencies:
+    "@ai-crew-suite/token-broker-client": "workspace:*"
+    "@ai-crew-suite/token-broker-external-testkit": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*"
+    vitest: "catalog:dev"
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/token-broker-external-testkit@workspace:*, @ai-crew-suite/token-broker-external-testkit@workspace:packages/token-broker-external-testkit":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-external-testkit@workspace:packages/token-broker-external-testkit"
+  dependencies:
+    "@ai-crew-suite/token-broker-client": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*"
+    vitest: "catalog:dev"
+  languageName: unknown
+  linkType: soft
+
+"@ai-crew-suite/token-broker-external-vault@workspace:*, @ai-crew-suite/token-broker-external-vault@workspace:packages/token-broker-external-vault":
+  version: 0.0.0-use.local
+  resolution: "@ai-crew-suite/token-broker-external-vault@workspace:packages/token-broker-external-vault"
+  dependencies:
+    "@ai-crew-suite/token-broker-client": "workspace:*"
+    "@ai-crew-suite/token-broker-external-testkit": "workspace:*"
+    "@ai-crew-suite/workflow-core": "workspace:*"
+    vitest: "catalog:dev"
   languageName: unknown
   linkType: soft
 
