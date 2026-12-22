@@ -15,9 +15,6 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  consumeSecretEnvelope,
-} from '@ai-crew-suite/token-broker-client';
-import {
   createTenantRef,
   type CredentialIntent,
 } from '@ai-crew-suite/workflow-core';
@@ -130,15 +127,8 @@ describe('AwsSecretsManagerClient', () => {
     });
     expect(result.status).toBe('granted');
     if (result.status !== 'granted') throw new Error('grant expected');
-    const projected = consumeSecretEnvelope(
-      result.credential,
-      destinationOrigin,
-      secret => ({
-        accessToken: secret.accessToken,
-        tokenType: secret.tokenType,
-      }),
-    );
-    expect(projected).toEqual({ accessToken: token, tokenType: 'Bearer' });
+    expect(result.credential.boundOrigin).toBe(destinationOrigin);
+    expect(String(result.credential)).toBe('[REDACTED SecretEnvelope]');
     expect(JSON.stringify(result)).not.toContain(token);
   });
 

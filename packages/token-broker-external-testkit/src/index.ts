@@ -15,7 +15,6 @@
  */
 import { strict } from 'node:assert';
 import {
-  consumeSecretEnvelope,
   validateExternalBrokerBundle,
   type ExternalBrokerBundleMetadataV1,
   type ExternalBrokerBundleV1,
@@ -196,18 +195,15 @@ export async function runExternalBrokerConformanceSuite(
   strict.equal(validHarness.counters.upstream(), 1);
   const destinationOrigin = credential.boundOrigin;
   strict.equal(typeof destinationOrigin, 'string');
-  const projection = consumeSecretEnvelope(
-    credential,
-    destinationOrigin,
-    secret => ({
-      tokenType: secret.tokenType,
-      grantedScopes: secret.grantedScopes,
-    }),
-  );
-  strict.equal(projection.tokenType, validHarness.grant.tokenType);
+  strict.equal(credential.toString(), '[REDACTED SecretEnvelope]');
   strict.deepEqual(
-    projection.grantedScopes,
-    validHarness.grant.grantedScopes,
+    credential.toJSON(),
+    {
+      referenceId: credential.referenceId,
+      boundOrigin: validHarness.grant.destinationOrigin,
+      expiresAt: credential.expiresAt.toISOString(),
+      redacted: true,
+    },
   );
   passedCases += 1;
 

@@ -24,14 +24,14 @@ import {
 const maximumManifestBytes = 64 * 1024;
 const maximumSecretBytes = 16 * 1024;
 
-/** Closed environment or file reference for one non-inline startup secret. */
+/** Closed environment-variable or file reference for one startup secret. */
 export type ServiceCredentialSecretReference =
   | {
-      readonly kind: 'environment';
+      readonly kind: 'envVar';
       readonly name: string;
     }
   | {
-      readonly kind: 'file';
+      readonly kind: 'secretFile';
       readonly path: string;
     };
 
@@ -80,21 +80,21 @@ function parseSecretRef(value: unknown): ServiceCredentialSecretReference {
     throw new TypeError('Service credential seed reference is invalid');
   }
   if (
-    value['kind'] === 'environment' &&
+    value['kind'] === 'envVar' &&
     Object.keys(value).length === 2
   ) {
     const name = canonicalText(value['name'], 256);
     if (name === undefined || !/^[A-Z][A-Z0-9_]*$/u.test(name)) {
       throw new TypeError('Service credential seed environment reference is invalid');
     }
-    return Object.freeze({ kind: 'environment', name });
+    return Object.freeze({ kind: 'envVar', name });
   }
-  if (value['kind'] === 'file' && Object.keys(value).length === 2) {
+  if (value['kind'] === 'secretFile' && Object.keys(value).length === 2) {
     const path = canonicalText(value['path'], 4_096);
     if (path === undefined) {
       throw new TypeError('Service credential seed file reference is invalid');
     }
-    return Object.freeze({ kind: 'file', path });
+    return Object.freeze({ kind: 'secretFile', path });
   }
   throw new TypeError('Service credential seed reference is invalid');
 }
@@ -190,7 +190,7 @@ async function validateSecretReference(
   reference: ServiceCredentialSecretReference,
   environment: Readonly<Record<string, string | undefined>>,
 ): Promise<void> {
-  if (reference.kind === 'environment') {
+  if (reference.kind === 'envVar') {
     const value = environment[reference.name];
     if (value === undefined || value.length === 0) {
       throw new TypeError('Service credential seed environment secret is missing');

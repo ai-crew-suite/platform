@@ -38,11 +38,6 @@ interface ConfigSchema {
         allowedScopes: string[];
         pkceMethod: 'S256';
       }>;
-      /**
-       * Legacy P1 lookup URL. Remove after configuration migration in P11.
-       * @deprecated Use baseUrl with a mode and token.
-       */
-      connectionLookupUrl?: string;
       internalServiceToken?: string;
     };
   };

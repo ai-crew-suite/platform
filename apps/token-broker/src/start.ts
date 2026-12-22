@@ -45,6 +45,7 @@ import {
 } from './provider-startup-config.js';
 import {
   parseTokenBrokerHttpStartupConfig,
+  resolveTokenBrokerHost,
 } from './http-startup-config.js';
 import {
   authenticateTokenBrokerOperator,
@@ -88,6 +89,7 @@ if (
 }
 const regulatedMode = regulatedValue === 'true';
 const httpStartupConfig = parseTokenBrokerHttpStartupConfig(process.env);
+const host = resolveTokenBrokerHost(process.env);
 const kmsConfig = parseTokenBrokerKmsStartupConfig();
 const providerConfig = parseTokenBrokerProviderStartupConfig(process.env);
 const databaseConfig = parseTokenBrokerDatabaseStartupConfig(process.env);
@@ -254,7 +256,7 @@ try {
   });
   const server = await startTokenBroker({
     config,
-    host: '127.0.0.1',
+    host,
     pool,
     runStore,
     credentialStore,
@@ -265,6 +267,10 @@ try {
     auditLogSink,
     clock,
     runtimeOptions,
+    readiness: {
+      databaseRolePreflightComplete: true,
+      kmsStartupProbeComplete: true,
+    },
     routePolicy: {
       maxConcurrentExchanges: httpStartupConfig.maxConcurrentExchanges,
       uniformDenialFloorMs: httpStartupConfig.uniformDenialFloorMs,
@@ -380,7 +386,7 @@ try {
   };
   scheduleIdle();
   schedulePending();
-  console.info(`Token Broker listening on 127.0.0.1:${port}`);
+  console.info(`Token Broker listening on ${host}:${port}`);
   const shutdown = async () => {
     if (stopping) return;
     stopping = true;

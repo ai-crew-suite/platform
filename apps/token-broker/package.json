@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@ai-crew-suite/storage-postgres": "workspace:*",
+    "@ai-crew-suite/token-broker-client": "workspace:*",
     "@ai-crew-suite/token-broker-kms-aws": "workspace:*",
     "@ai-crew-suite/token-broker-kms-azure": "workspace:*",
     "@ai-crew-suite/token-broker-kms-gcp": "workspace:*",
@@ -22,6 +23,7 @@
   },
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json",
+    "container:build": "docker build --load --file Dockerfile --tag ai-crew-suite/token-broker:local ../..",
     "start": "yarn build && node dist/start.js",
     "typecheck": "node ../../node_modules/typescript/bin/tsc --build tsconfig.json --pretty false",
     "lint": "node ../../node_modules/eslint/bin/eslint.js src",

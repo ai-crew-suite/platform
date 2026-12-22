@@ -67,13 +67,10 @@ describe('idle credential sweep', () => {
     const consentStore: OAuthConsentFlowStore = {
       create: async () => undefined,
       getByConsentId: async () => undefined,
+      getByStateHash: async () => undefined,
       claimByConsentId: async () => 'not_found',
       completeByConsentId: async () => 'flow_mismatch',
       failByConsentId: async () => 'not_found',
-      get: async () => undefined,
-      claim: async () => 'not_found',
-      complete: async () => 'flow_mismatch',
-      fail: async () => 'not_found',
       pruneExpiredConsents: async () => [{ tenantId: tenantRef, consentId: 'c-1' }],
       hasExpiredConsents: async () => false,
     };
@@ -133,13 +130,10 @@ describe('idle credential sweep', () => {
     const consentStore = {
       create: async () => undefined,
       getByConsentId: async () => undefined,
+      getByStateHash: async () => undefined,
       claimByConsentId: async () => 'not_found',
       completeByConsentId: async () => 'flow_mismatch',
       failByConsentId: async () => 'not_found',
-      get: async () => undefined,
-      claim: async () => 'not_found',
-      complete: async () => 'flow_mismatch',
-      fail: async () => 'not_found',
     } satisfies OAuthConsentFlowStore;
     await expect(sweepIdleCredentials({ tenantRef }, {
       store,

@@ -20,15 +20,18 @@ import {
   createSecretEnvelope,
   type CredentialLease,
   type CustodyMode,
-  type ExternalBrokerBundleV1,
-  type ExternalSecretResolver,
-  type KeyContext,
   type SecretEnvelope,
-  type TokenBroker,
-  type TokenBrokerWireLease,
 } from '../governance/broker-contracts.js';
 
-declare const wireLease: TokenBrokerWireLease;
+declare const wireLease: {
+  readonly protocolVersion: string;
+  readonly issuedAtUtc: string;
+  readonly expiresAtUtc: string;
+  readonly accessToken: string;
+  readonly tokenType: string;
+  readonly destinationOrigin: string;
+  readonly grantedScopes: readonly string[];
+};
 declare const envelope: SecretEnvelope;
 declare const gateway: CapabilityGateway;
 
@@ -66,22 +69,6 @@ void envelope.accessToken;
 // @ts-expect-error legacy custody spelling is not accepted.
 const legacyMode: CustodyMode = 'ephemeral';
 
-// @ts-expect-error a partial key context is invalid.
-const partialContext: KeyContext = {
-  tenantId: 'tenant-p0',
-  purpose: 'provider-credential',
-};
-
-const fullContext = {
-  tenantId: 'tenant-p0',
-  connectionId: 'connection-p0-github',
-  principalKind: 'user',
-  principalId: 'user:default/alice',
-  providerInstanceId: 'github-enterprise',
-  purpose: 'oauth-pkce-verifier',
-  generation: 1,
-} satisfies KeyContext;
-
 const hydratedEnvelope = createSecretEnvelope(
   'lease-p0-positive',
   'https://api.github.example',
@@ -92,22 +79,6 @@ const hydratedLease = {
   credential: hydratedEnvelope,
   expiresAt: hydratedEnvelope.expiresAt,
 } satisfies CredentialLease;
-
-const externalAcquire = {
-  acquire: async () => ({
-    status: 'denied',
-    reason: 'binding_mismatch',
-  }),
-  resolve: async () => ({
-    status: 'denied',
-    reason: 'binding_mismatch',
-  }),
-} satisfies TokenBroker & ExternalSecretResolver;
-
-const externalBundle = {
-  protocolVersion: 1,
-  acquire: externalAcquire,
-} satisfies ExternalBrokerBundleV1;
 
 const modes = [
   'kms-envelope-custody',
@@ -138,11 +109,8 @@ const accessLossLeases = [
   },
 ] satisfies readonly CredentialLease[];
 
-void fullContext;
 void lease;
-void partialContext;
 void legacyMode;
 void hydratedLease;
-void externalBundle;
 void modes;
 void accessLossLeases;

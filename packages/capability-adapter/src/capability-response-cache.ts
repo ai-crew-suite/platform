@@ -138,15 +138,30 @@ export class CapabilityResponseCache {
 
   private invalidate(predicate: (scope: CapabilityResponseCacheScope) => boolean): void {
     for (const key of this.entries.keys()) {
-      const parsed = JSON.parse(key) as {
-        readonly tenantRef: string;
-        readonly principalOrServiceScope: string;
-        readonly connectionId: string;
-        readonly capabilityId: string;
-        readonly capabilityVersion: string;
-      };
+      const parsed: unknown = JSON.parse(key);
+      if (
+        parsed === null ||
+        typeof parsed !== 'object' ||
+        !('tenantRef' in parsed) ||
+        typeof parsed.tenantRef !== 'string' ||
+        !('principalOrServiceScope' in parsed) ||
+        typeof parsed.principalOrServiceScope !== 'string' ||
+        !('connectionId' in parsed) ||
+        typeof parsed.connectionId !== 'string' ||
+        !('capabilityId' in parsed) ||
+        typeof parsed.capabilityId !== 'string' ||
+        !('capabilityVersion' in parsed) ||
+        typeof parsed.capabilityVersion !== 'string'
+      ) {
+        this.entries.delete(key);
+        continue;
+      }
       if (predicate({
-        ...parsed,
+        tenantRef: parsed.tenantRef,
+        principalOrServiceScope: parsed.principalOrServiceScope,
+        connectionId: parsed.connectionId,
+        capabilityId: parsed.capabilityId,
+        capabilityVersion: parsed.capabilityVersion,
         effect: 'read',
       })) {
         this.entries.delete(key);

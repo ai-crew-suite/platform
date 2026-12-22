@@ -175,6 +175,32 @@ describe('local broker bootstrap', () => {
 
   });
 
+  it('accepts the explicit container bind only with container configuration', async () => {
+    stubBaseEnvironment();
+    vi.stubEnv('TOKEN_BROKER_HOST', '0.0.0.0');
+    vi.stubEnv('TOKEN_BROKER_CONTAINER', 'true');
+    vi.stubEnv('TOKEN_BROKER_PORT', '8085');
+    mocks.query.mockImplementation(async (query: string) => {
+      if (query.includes('probe_token_broker_kek_references')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [{ valid: true }], rowCount: 1 };
+    });
+    mocks.start.mockResolvedValue({ close: vi.fn() });
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+
+    await import('../start.js');
+
+    expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({
+      host: '0.0.0.0',
+      config: expect.objectContaining({ port: 8085 }),
+      readiness: {
+        databaseRolePreflightComplete: true,
+        kmsStartupProbeComplete: true,
+      },
+    }));
+  });
+
   it.each([
       ['TOKEN_BROKER_MAX_CONCURRENT_EXCHANGES', '0'],
       ['TOKEN_BROKER_MAX_CONCURRENT_EXCHANGES', '1025'],
@@ -243,6 +269,25 @@ describe('local broker bootstrap', () => {
     vi.stubEnv('TOKEN_BROKER_PROVIDER_INSTANCES_JSON', '{invalid');
     await expect(import('../start.js')).rejects.toThrow(
       'TOKEN_BROKER_STARTUP_PROVIDER_CONFIG_INVALID',
+    );
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty provider registry before database I/O', async () => {
+    stubBaseEnvironment();
+    vi.stubEnv('TOKEN_BROKER_PROVIDER_INSTANCES_JSON', '[]');
+    await expect(import('../start.js')).rejects.toThrow(
+      'PROVIDER_INSTANCES',
+    );
+    expect(mocks.query).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+
+  it('rejects a wildcard bind outside explicit container configuration', async () => {
+    stubBaseEnvironment();
+    vi.stubEnv('TOKEN_BROKER_HOST', '0.0.0.0');
+    await expect(import('../start.js')).rejects.toThrow(
+      'TOKEN_BROKER_HOST',
     );
     expect(mocks.query).not.toHaveBeenCalled();
   });

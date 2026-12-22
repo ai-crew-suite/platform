@@ -21,8 +21,6 @@ import {
 import type { CustodyMode } from '@ai-crew-suite/workflow-core';
 
 const CONFIG_PATH = 'aiCrewSuite.tokenBroker';
-const LOOKUP_SUFFIX = '/internal/v1/connections/lookup';
-// P1 legacy connectionLookupUrl configuration; remove after migration in P11.
 const KNOWN_KEYS = [
   'mode',
   'baseUrl',
@@ -32,7 +30,6 @@ const KNOWN_KEYS = [
   'allowLoopbackPostConnectRedirect',
   'maxPendingConsentsPerPrincipal',
   'providerInstances',
-  'connectionLookupUrl',
   'internalServiceToken',
 ];
 const PROVIDER_KEYS = [
@@ -47,7 +44,6 @@ const PROVIDER_KEYS = [
   'allowedScopes',
   'pkceMethod',
 ];
-let legacyWarningEmitted = false;
 
 /** Validated public token-broker client configuration used at plugin startup. */
 export interface TokenBrokerClientRuntimeConfig {
@@ -166,25 +162,6 @@ function pendingConsentLimit(section: Config): number {
   return value;
 }
 
-function baseFromLookupUrl(input: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(input);
-  } catch {
-    throw invalid('connectionLookupUrl must be absolute');
-  }
-  if (parsed.pathname !== LOOKUP_SUFFIX) {
-    throw invalid(`connectionLookupUrl must end with ${LOOKUP_SUFFIX}`);
-  }
-  const base = parsed.origin;
-  canonicalOrigin(base, true);
-  const canonicalLookup = new URL(LOOKUP_SUFFIX, base).toString();
-  if (canonicalLookup !== input) {
-    throw invalid('connectionLookupUrl is not canonical');
-  }
-  return base;
-}
-
 function parseProvider(
   config: Config,
 ): PublicOAuth2ProviderInstanceConfig {
@@ -230,7 +207,7 @@ function parseProvider(
   return provider;
 }
 
-/** Parses only the public and explicitly retained legacy token-broker keys. */
+/** Parses only canonical public token-broker client keys. */
 export function parseTokenBrokerClientConfig(
   config: Config,
 ): TokenBrokerClientRuntimeConfig | undefined {
@@ -238,32 +215,18 @@ export function parseTokenBrokerClientConfig(
   if (!section) return undefined;
   requireNoUnknownKeys(section, KNOWN_KEYS);
   const baseUrlInput = optionalNonBlank(section, 'baseUrl');
-  const lookupUrl = optionalNonBlank(section, 'connectionLookupUrl');
   const token = optionalNonBlank(section, 'internalServiceToken');
-  if (lookupUrl && !token) {
-    throw invalid(
-      'connectionLookupUrl and internalServiceToken must be configured together',
-    );
-  }
-  const lookupBase = lookupUrl ? baseFromLookupUrl(lookupUrl) : undefined;
   const baseUrl = baseUrlInput
     ? canonicalOrigin(baseUrlInput, true)
-    : lookupBase;
-  if (!baseUrlInput && token && lookupBase === undefined) {
-    throw invalid('legacy broker configuration is invalid');
-  }
+    : undefined;
   const rawMode = section.getOptionalString('mode');
-  const mode = rawMode ?? (
-    baseUrl && token
-      ? 'kms-envelope-custody'
-      : undefined
-  );
+  const mode = rawMode;
   if (
     mode !== 'kms-envelope-custody' &&
     mode !== 'external-broker' &&
     mode !== 'ephemeral-interactive'
   ) {
-    throw invalid('mode is required unless complete legacy configuration exists');
+    throw invalid('mode is required');
   }
   const externalProvider = optionalNonBlank(section, 'externalProvider');
   const externalConsentUrlInput =
@@ -302,19 +265,6 @@ export function parseTokenBrokerClientConfig(
     providerInstances.length
   ) {
     throw invalid('providerInstances IDs must be unique');
-  }
-  const usesLegacyConfig = baseUrlInput === undefined &&
-    lookupUrl !== undefined &&
-    token !== undefined;
-  if (usesLegacyConfig && !legacyWarningEmitted) {
-    legacyWarningEmitted = true;
-    process.emitWarning(
-      'Legacy token broker connection lookup configuration is in use',
-      {
-        code: 'AI_CREW_SUITE_LEGACY_TOKEN_BROKER_CONFIG',
-        type: 'DeprecationWarning',
-      },
-    );
   }
   return Object.freeze({
     mode,

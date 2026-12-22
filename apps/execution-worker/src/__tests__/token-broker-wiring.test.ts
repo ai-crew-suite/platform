@@ -143,7 +143,12 @@ function grantedLease(): Extract<CredentialLease, { readonly status: 'granted' }
       'lease-p2',
       'https://api.example.test',
       expiresAt,
-      'TOKEN-CANARY',
+      {
+        accessToken: 'TOKEN-CANARY',
+        tokenType: 'Bearer',
+        grantedScopes: ['read'],
+        issuedAt: new Date('2029-01-01T00:00:00.000Z'),
+      },
     ),
     expiresAt,
   };

@@ -15,12 +15,14 @@
  */
 import {
   mkdtemp,
+  readFile,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadServiceCredentialSeedManifest } from '../service-credential-seed.js';
 
@@ -49,7 +51,7 @@ describe('service credential seed manifest', () => {
         providerInstanceId: 'oauth-1',
         destinationOrigin: 'https://api.example',
         requiredScopes: ['repo:read'],
-        secretRef: { kind: 'environment', name: 'P8_SERVICE_SECRET' },
+        secretRef: { kind: 'envVar', name: 'P8_SERVICE_SECRET' },
       }],
     }));
     const manifest = await loadServiceCredentialSeedManifest(
@@ -70,7 +72,7 @@ describe('service credential seed manifest', () => {
         providerInstanceId: 'oauth-1',
         destinationOrigin: 'https://api.example',
         requiredScopes: ['repo:read'],
-        secretRef: { kind: 'environment', name: 'MISSING_SECRET' },
+        secretRef: { kind: 'envVar', name: 'MISSING_SECRET' },
         secret: 'startup-canary',
       }],
     }));
@@ -85,7 +87,7 @@ describe('service credential seed manifest', () => {
         providerInstanceId: 'oauth-1',
         destinationOrigin: 'https://api.example',
         requiredScopes: ['repo:read'],
-        secretRef: { kind: 'environment', name: 'MISSING_SECRET' },
+        secretRef: { kind: 'envVar', name: 'MISSING_SECRET' },
       }],
     }));
     await expect(loadServiceCredentialSeedManifest(missingPath, {}))
@@ -103,10 +105,80 @@ describe('service credential seed manifest', () => {
         providerInstanceId: 'oauth-1',
         destinationOrigin: 'https://api.example',
         requiredScopes: ['repo:read'],
-        secretRef: { kind: 'file', path: linkPath },
+        secretRef: { kind: 'secretFile', path: linkPath },
       }],
     }));
     await expect(loadServiceCredentialSeedManifest(symlinkPath, {}))
       .rejects.toThrow('regular file');
+  });
+
+  it('rejects the removed environment and file reference spellings', async () => {
+    const root = await directory();
+    for (const [index, kind] of ['environment', 'file'].entries()) {
+      const manifestPath = join(root, `${index}.json`);
+      await writeFile(manifestPath, JSON.stringify({
+        entries: [{
+          tenantRef: 'tenant-a',
+          principalId: 'service-1',
+          providerInstanceId: 'oauth-1',
+          destinationOrigin: 'https://api.example',
+          requiredScopes: ['repo:read'],
+          secretRef: kind === 'environment'
+            ? { kind, name: 'EXAMPLE_SECRET' }
+            : { kind, path: '/run/secrets/example' },
+        }],
+      }));
+      await expect(loadServiceCredentialSeedManifest(
+        manifestPath,
+        { EXAMPLE_SECRET: 'placeholder' },
+      )).rejects.toThrow('reference is invalid');
+    }
+  });
+
+  it('parses both non-secret operator examples', async () => {
+    const root = await directory();
+    const envPath = new URL(
+      '../../examples/service-credential-seed.env-var.example.json',
+      import.meta.url,
+    );
+    const envManifest = await loadServiceCredentialSeedManifest(
+      fileURLToPath(envPath),
+      {
+        TOKEN_BROKER_EXAMPLE_SERVICE_CREDENTIAL:
+          'operator-placeholder-only',
+      },
+    );
+    expect(envManifest.entries[0]?.secretRef).toEqual({
+      kind: 'envVar',
+      name: 'TOKEN_BROKER_EXAMPLE_SERVICE_CREDENTIAL',
+    });
+
+    const secretPath = join(root, 'operator-placeholder');
+    await writeFile(secretPath, 'operator-placeholder-only');
+    const fileExample: unknown = JSON.parse(await readFile(new URL(
+      '../../examples/service-credential-seed.secret-file.example.json',
+      import.meta.url,
+    ), 'utf8'));
+    if (
+      fileExample === null ||
+      typeof fileExample !== 'object' ||
+      !('entries' in fileExample) ||
+      !Array.isArray(fileExample.entries) ||
+      fileExample.entries[0] === null ||
+      typeof fileExample.entries[0] !== 'object'
+    ) {
+      throw new Error('secret-file seed example is invalid');
+    }
+    Reflect.set(fileExample.entries[0], 'secretRef', {
+      kind: 'secretFile',
+      path: secretPath,
+    });
+    const manifestPath = join(root, 'secret-file.example.json');
+    await writeFile(manifestPath, JSON.stringify(fileExample));
+    const fileManifest = await loadServiceCredentialSeedManifest(
+      manifestPath,
+      {},
+    );
+    expect(fileManifest.entries[0]?.secretRef.kind).toBe('secretFile');
   });
 });

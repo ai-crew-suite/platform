@@ -19,7 +19,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     fileParallelism: false,
-    include: ['**/src/**/__tests__/**/*.{test,spec}.{ts,tsx}'],
+    include: [
+      '**/src/**/__tests__/**/*.{test,spec}.{ts,tsx}',
+      'scripts/__tests__/**/*.test.mjs',
+    ],
     isolate: true,
     maxWorkers: 1,
     pool: 'forks',

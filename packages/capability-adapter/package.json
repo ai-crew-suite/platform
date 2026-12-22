@@ -7,15 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    },
-    "./broker": {
-      "types": "./dist/broker/index.d.ts",
-      "import": "./dist/broker/index.js"
     }
   },
   "dependencies": {
     "@ai-crew-suite/token-broker-client": "workspace:*",
-    "@ai-crew-suite/token-broker-runtime": "workspace:*",
     "@ai-crew-suite/workflow-core": "workspace:*",
     "express": "^4.22.3"
   },

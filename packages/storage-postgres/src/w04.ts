@@ -100,6 +100,11 @@ export interface OAuthConsentFlowStore {
     principalId: string,
     consentId: string,
   ): Promise<OAuthConsentFlow | undefined>;
+  getByStateHash(
+    tenantId: string,
+    principalId: string,
+    stateHash: string,
+  ): Promise<OAuthConsentFlow | undefined>;
   claimByConsentId(input: {
     readonly tenantId: string;
     readonly principalId: string;
@@ -146,40 +151,6 @@ export interface OAuthConsentFlowStore {
       readonly nowUtc: string;
     },
   ): Promise<boolean>;
-  /**
-   * @deprecated Use getByConsentId(...). Remove in Phase P11.
-   */
-  get(
-    tenantId: string,
-    principalId: string,
-    stateHash: string,
-  ): Promise<OAuthConsentFlow | undefined>;
-  /**
-   * @deprecated Use claimByConsentId(...). Remove in Phase P11.
-   */
-  claim(input: {
-    readonly tenantId: string;
-    readonly principalId: string;
-    readonly stateHash: string;
-    readonly leaseMs: number;
-  }): Promise<'claimed' | 'in_progress' | 'expired' | 'failed' | 'not_found'>;
-  /**
-   * @deprecated Use completeByConsentId(...). Remove in Phase P11.
-   */
-  complete(
-    flow: OAuthConsentFlow,
-    providerAccountId: string,
-    resultingConnectionId?: string,
-  ): Promise<'completed' | 'flow_mismatch' | 'connector_changed' | 'expired' | 'account_mismatch' | 'conflict'>;
-  /**
-   * @deprecated Use failByConsentId(...). Remove in Phase P11.
-   */
-  fail(input: {
-    readonly tenantId: string;
-    readonly principalId: string;
-    readonly stateHash: string;
-    readonly failureCode: string;
-  }): Promise<'failed' | 'conflict' | 'not_found'>;
 }
 
 /** PostgreSQL effect ledger implementation. */
@@ -530,8 +501,8 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
     );
   }
 
-  /** @deprecated Use getByConsentId(...). Remove in Phase P11. */
-  public async get(
+  /** Resolves a tenant- and principal-scoped callback by its persisted hash. */
+  public async getByStateHash(
     tenantId: string,
     principalId: string,
     stateHash: string,
@@ -582,23 +553,6 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
       input.principalId,
       'consent_id',
       input.consentId,
-      input.leaseMs,
-    );
-  }
-
-  /** @deprecated Use claimByConsentId(...). Remove in Phase P11. */
-  public async claim(input: {
-    readonly tenantId: string;
-    readonly principalId: string;
-    readonly stateHash: string;
-    readonly leaseMs: number;
-  }): Promise<'claimed' | 'in_progress' | 'expired' | 'failed' | 'not_found'> {
-    assertStateHash(input.stateHash);
-    return this.claimByIdentifier(
-      input.tenantId,
-      input.principalId,
-      'state_hash',
-      input.stateHash,
       input.leaseMs,
     );
   }
@@ -703,22 +657,6 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
       providerAccountId,
       'consent_id',
       flow.consentId,
-      resultingConnectionId,
-    );
-  }
-
-  /** @deprecated Use completeByConsentId(...). Remove in Phase P11. */
-  public async complete(
-    flow: OAuthConsentFlow,
-    providerAccountId: string,
-    resultingConnectionId?: string,
-  ): Promise<'completed' | 'flow_mismatch' | 'connector_changed' | 'expired' | 'account_mismatch' | 'conflict'> {
-    assertStateHash(flow.stateHash);
-    return this.completeByIdentifier(
-      flow,
-      providerAccountId,
-      'state_hash',
-      flow.stateHash,
       resultingConnectionId,
     );
   }
@@ -991,23 +929,6 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
       this.transactionOptions,
     );
     return result.rowCount === 1;
-  }
-
-  /** @deprecated Use failByConsentId(...). Remove in Phase P11. */
-  public async fail(input: {
-    readonly tenantId: string;
-    readonly principalId: string;
-    readonly stateHash: string;
-    readonly failureCode: string;
-  }): Promise<'failed' | 'conflict' | 'not_found'> {
-    assertStateHash(input.stateHash);
-    return this.failByIdentifier(
-      input.tenantId,
-      input.principalId,
-      'state_hash',
-      input.stateHash,
-      input.failureCode,
-    );
   }
 
   private async failByIdentifier(

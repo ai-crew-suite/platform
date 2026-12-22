@@ -65,10 +65,11 @@ describe('worker optional telemetry and readiness', () => {
       exportTimeoutMillis: 100,
     }, counter);
 
-    processor.onEnd({} as ReadableSpan);
-    processor.onEnd({} as ReadableSpan);
-    processor.onEnd({} as ReadableSpan);
-    processor.onEnd({} as ReadableSpan);
+    const span = Object.freeze({});
+    Reflect.apply(processor.onEnd, processor, [span]);
+    Reflect.apply(processor.onEnd, processor, [span]);
+    Reflect.apply(processor.onEnd, processor, [span]);
+    Reflect.apply(processor.onEnd, processor, [span]);
     expect(batches).toHaveLength(1);
     expect(drops).toEqual([{ count: 1, reason: 'queue_full' }]);
 

@@ -1,3 +1,3 @@
-import type { KeyContext } from '@ai-crew-suite/workflow-core';
+import type { CredentialIntent } from '@ai-crew-suite/workflow-core';
 
-export type RuntimeKeyContext = KeyContext;
+export type RuntimeCredentialIntent = CredentialIntent;

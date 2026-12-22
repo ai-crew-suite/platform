@@ -192,10 +192,7 @@ async function createHarness() {
     claimByConsentId: async () => state.claim,
     completeByConsentId: async () => 'completed',
     failByConsentId: async () => 'failed',
-    get: async () => undefined,
-    claim: async () => 'claimed',
-    complete: async () => 'completed',
-    fail: async () => 'failed',
+    getByStateHash: async () => undefined,
   };
   const audit = vi.fn<AuditLogSink['append']>(async entry => {
     if (state.auditFailure) throw new Error('audit canary');

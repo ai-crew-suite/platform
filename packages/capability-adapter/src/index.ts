@@ -38,7 +38,6 @@ import {
   standingKind,
 } from '@ai-crew-suite/workflow-core';
 
-export * from './broker-client.js';
 export * from './capability-response-cache.js';
 export * from './gitops-trust.js';
 export * from './safe-execution.js';

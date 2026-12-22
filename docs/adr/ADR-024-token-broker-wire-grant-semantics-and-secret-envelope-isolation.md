@@ -65,7 +65,7 @@ AI Crew Suite adopts **Option 1 (Short-Lived Raw Access Token Over Authenticated
 ## Sources
 
 - `TOKEN_BROKER_ANALYSIS.md` — Wire-level grant semantics and `SecretEnvelope` transport analysis
-- `packages/capability-adapter/src/broker-client.ts` — `HttpTokenBrokerClient` and `POST /internal/v1/tokens/exchange`
+- `packages/token-broker-client/src/http-client.ts` — `HttpTokenBrokerClient` and `POST /internal/v1/tokens/exchange`
 - `packages/workflow-core/src/governance/broker-contracts.ts` — `CredentialLease` and `SecretEnvelope` in-memory contract
 - `apps/token-broker/src/main.ts` — Broker exchange route and workload authentication
 - `docs/adr/ADR-007-capability-governance-and-approval-authority.md` — Capability governance and approval authority

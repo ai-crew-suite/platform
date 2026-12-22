@@ -42,13 +42,10 @@ function consentStore(): OAuthConsentFlowStore {
   return {
     create: async () => undefined,
     getByConsentId: async () => undefined,
+    getByStateHash: async () => undefined,
     claimByConsentId: async () => 'not_found',
     completeByConsentId: async () => 'flow_mismatch',
     failByConsentId: async () => 'not_found',
-    get: async () => undefined,
-    claim: async () => 'not_found',
-    complete: async () => 'flow_mismatch',
-    fail: async () => 'not_found',
     prunePrincipalConsents: async () => ({
       prunedCount: 0,
       hasMore: false,

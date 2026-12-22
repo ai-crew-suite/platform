@@ -168,7 +168,7 @@ function parseAccessLoss(value: unknown): CredentialLease | undefined {
   };
 }
 
-/** Isolated broker exchange client using the sole wire rehydration boundary. */
+/** Isolated broker exchange client using the closed wire rehydration boundary. */
 export class HttpTokenBrokerClient implements TokenBroker, ExternalSecretResolver {
   private readonly transport: HardenedHttpClient;
 

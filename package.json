@@ -32,6 +32,9 @@
     "test:release-gates:contracts": "node scripts/run-release-gates.mjs --contracts-only",
     "test:release-gates:workbench": "node scripts/run-release-gates.mjs --workbench",
     "collect:release-evidence": "node scripts/collect-release-evidence.mjs",
+    "broker:dev-up": "docker compose --profile broker up",
+    "broker:dev-down": "docker compose --profile broker down",
+    "broker:db-preflight": "node scripts/token-broker-postgres-preflight.mjs",
     "typecheck": "turbo typecheck"
   },
   "devDependencies": {

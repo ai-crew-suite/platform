@@ -17,7 +17,6 @@ import type {
   PrincipalRef,
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
-import type { KeyProtectionProvider } from './key-protection.js';
 
 /** Persisted broker connection availability state. */
 export type ConnectionStatus =
@@ -333,9 +332,4 @@ export interface CredentialStore {
     connectionId: string,
     holderId: string,
   ): Promise<void>;
-  rewrapSecret?(
-    tenantRef: TenantRef,
-    connectionId: string,
-    keyProvider: KeyProtectionProvider,
-  ): Promise<'ok' | 'not_found'>;
 }

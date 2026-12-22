@@ -13,6 +13,29 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { TokenBrokerEngine } from '@ai-crew-suite/token-broker-runtime';
+const port = process.env['TOKEN_BROKER_PORT'] ?? '8085';
+const controller = new AbortController();
+const timeout = setTimeout(() => controller.abort(), 2_000);
+timeout.unref();
 
-void TokenBrokerEngine;
+try {
+  const response = await fetch(
+    `http://127.0.0.1:${port}/readyz`,
+    {
+      cache: 'no-store',
+      redirect: 'error',
+      signal: controller.signal,
+    },
+  );
+  if (!response.ok) {
+    process.stderr.write('NOT READY\n');
+    process.exitCode = 1;
+  } else {
+    process.stdout.write('READY\n');
+  }
+} catch {
+  process.stderr.write('NOT READY\n');
+  process.exitCode = 1;
+} finally {
+  clearTimeout(timeout);
+}

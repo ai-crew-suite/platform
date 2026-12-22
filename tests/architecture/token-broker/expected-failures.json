@@ -151,6 +151,11 @@
       "dependencyRules": ["broker-implementation-deep-paths"]
     },
     {
+      "path": "forbidden-deep-paths/capability-imports-broker-subpath.ts",
+      "eslintRules": ["no-restricted-imports"],
+      "dependencyRules": ["broker-implementation-deep-paths"]
+    },
+    {
       "path": "forbidden-deep-paths/storage-imports-broker-source.ts",
       "eslintRules": ["no-restricted-imports"],
       "dependencyRules": ["broker-implementation-deep-paths"]
@@ -187,6 +192,21 @@
     },
     {
       "path": "forbidden-manifests/token-broker-client-forbidden-runtime/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/capability-adapter-broker-export/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/capability-adapter-runtime-dependency/package.json",
+      "eslintRules": [],
+      "dependencyRules": ["manifest-checker"]
+    },
+    {
+      "path": "forbidden-manifests/capability-adapter-non-root-export/package.json",
       "eslintRules": [],
       "dependencyRules": ["manifest-checker"]
     },

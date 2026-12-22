@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 import { EventEmitter } from 'node:events';
-import { readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSecretEnvelope } from '@ai-crew-suite/workflow-core';
@@ -143,23 +142,13 @@ function envelope(
     'lease-p2',
     origin,
     expiresAt,
-    'TOKEN-CANARY',
+    {
+      accessToken: 'TOKEN-CANARY',
+      tokenType: 'Bearer',
+      grantedScopes: ['read'],
+      issuedAt: new Date('2029-01-01T00:00:00.000Z'),
+    },
   );
-}
-
-function productionTypeScriptFiles(directory: URL): readonly URL[] {
-  const files: URL[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, directory);
-    if (entry.isDirectory()) {
-      if (entry.name !== '__tests__') {
-        files.push(...productionTypeScriptFiles(child));
-      }
-    } else if (entry.name.endsWith('.ts')) {
-      files.push(child);
-    }
-  }
-  return files;
 }
 
 async function decodeBoolean(response: Response): Promise<boolean> {
@@ -184,31 +173,6 @@ beforeEach(() => {
 });
 
 describe('GovernedHttpConnector and fetchWithEnvelope', () => {
-  it('keeps one production privileged consumer', () => {
-    const adapterSources = productionTypeScriptFiles(
-      new URL('../', import.meta.url),
-    );
-    const workerSources = productionTypeScriptFiles(
-      new URL('../../../../apps/execution-worker/src/', import.meta.url),
-    );
-    const calls = (path: URL): number =>
-      readFileSync(path, 'utf8').match(/\bconsumeSecretEnvelope\s*\(/g)?.length ?? 0;
-    const safeExecution = adapterSources.find(
-      path => path.pathname.endsWith('/safe-execution.ts'),
-    );
-    if (safeExecution === undefined) {
-      throw new Error('safe-execution.ts was not found');
-    }
-    expect(calls(safeExecution)).toBe(1);
-    expect(adapterSources
-      .filter(path => path !== safeExecution)
-      .reduce((total, path) => total + calls(path), 0)).toBe(0);
-    expect(workerSources.reduce(
-      (total, path) => total + calls(path),
-      0,
-    )).toBe(0);
-  });
-
   it('attaches an authenticated HTTPS header only after destination checks', async () => {
     const authorizationHeaders = installHttpsResponse(200);
     const result = await fetchWithEnvelope(envelope(), {

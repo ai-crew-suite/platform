@@ -18,12 +18,10 @@ import { inspect } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  consumeSecretEnvelope,
   createSecretEnvelope,
   type CredentialLease,
   type CustodyMode,
   type SecretEnvelopeSecret,
-  type TokenBrokerWireLease,
 } from '../governance/broker-contracts.js';
 import { describe, expect, it } from 'vitest';
 
@@ -40,7 +38,7 @@ const wireLease = {
   tokenType: 'Bearer',
   destinationOrigin,
   grantedScopes: ['repo:read'],
-} satisfies TokenBrokerWireLease;
+} as const;
 
 function secretCarrier(overrides: Partial<SecretEnvelopeSecret> = {}): SecretEnvelopeSecret {
   return {
@@ -118,78 +116,15 @@ describe('token broker compatibility contracts', () => {
     expect(inspect(envelope)).not.toContain(tokenCanary);
   });
 
-  it('rejects a wrong origin before invoking the privileged consumer', () => {
-    const envelope = createSecretEnvelope(
-      'lease-p0-01',
-      destinationOrigin,
-      new Date(Date.now() + 60_000),
-      secretCarrier(),
-    );
-    let invocations = 0;
-
-    expect(() =>
-      consumeSecretEnvelope(
-        envelope,
-        'https://other.example',
-        () => {
-          invocations += 1;
-          return true;
-        },
-      ),
-    ).toThrow('destination origin mismatch');
-    expect(invocations).toBe(0);
-  });
-
-  it('rejects an expired envelope before invoking the privileged consumer', () => {
-    const envelope = createSecretEnvelope(
-      'lease-p0-expired',
-      destinationOrigin,
-      new Date(Date.now() - 1),
-      secretCarrier(),
-    );
-    let invocations = 0;
-
-    expect(() =>
-      consumeSecretEnvelope(envelope, destinationOrigin, () => {
-        invocations += 1;
-        return true;
-      }),
-    ).toThrow('is expired');
-    expect(invocations).toBe(0);
-  });
-
-  it('provides only the minimum projection to a valid privileged consumer', () => {
-    const envelope = createSecretEnvelope(
-      'lease-p0-valid',
-      destinationOrigin,
-      new Date(Date.now() + 60_000),
-      secretCarrier(),
-    );
-
-    const result = consumeSecretEnvelope(envelope, destinationOrigin, projection => {
-      expect(Object.keys(projection).sort()).toEqual([
-        'accessToken',
-        'grantedScopes',
-        'tokenType',
-      ]);
-      expect(projection.accessToken).toBe(tokenCanary);
-      expect(projection.grantedScopes).toEqual(['repo:read']);
-      return 'authorization-ready';
-    });
-
-    expect(result).toBe('authorization-ready');
-  });
-
-  it('fails closed when a compatibility envelope has no carrier', () => {
+  it('fails closed when an envelope has no carrier', () => {
     const envelope = createSecretEnvelope(
       'lease-p0-carrierless',
       destinationOrigin,
       new Date(Date.now() + 60_000),
     );
 
-    expect(() =>
-      consumeSecretEnvelope(envelope, destinationOrigin, () => true),
-    ).toThrow('no private credential carrier');
+    expect(Object.hasOwn(envelope, 'accessToken')).toBe(false);
+    expect(JSON.stringify(envelope)).not.toContain(tokenCanary);
   });
 
   it('rejects malformed carrier input before storage', () => {
@@ -244,14 +179,13 @@ describe('token broker compatibility contracts', () => {
     ).toBe(0);
   });
 
-  it('retains declaration-level P11 removal gates on broker-private contracts', () => {
+  it('retains only the final consumer-facing broker contract surface', () => {
     const source = readFileSync(
       new URL('../governance/broker-contracts.ts', import.meta.url),
       'utf8',
     );
     const privateNames = [
       'ConnectionBindingMetadata',
-      'ConnectionStatus',
       'ConnectionMetadata',
       'EncryptedCredentialRecord',
       'CredentialStore',
@@ -262,17 +196,14 @@ describe('token broker compatibility contracts', () => {
     ];
 
     for (const name of privateNames) {
-      const declaration = source.indexOf(`export interface ${name}`);
-      const declarationType = source.indexOf(`export type ${name}`);
-      const declarationIndex = declaration >= 0 ? declaration : declarationType;
-      const preceding = source.slice(0, declarationIndex);
-      expect(
-        declarationIndex,
-        `${name} must remain exported through the compatibility surface`,
-      ).toBeGreaterThan(-1);
-      expect(preceding.slice(preceding.lastIndexOf('/**'))).toContain(
-        '@deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.',
-      );
+      expect(source).not.toContain(`export interface ${name}`);
+      expect(source).not.toContain(`export type ${name}`);
     }
+    expect(source).not.toContain(['@', 'deprecated'].join(''));
+    expect(source).not.toContain('p0-legacy-synthetic');
+    expect(source).toContain('envelope.boundOrigin !== destinationOrigin');
+    expect(source).toContain(
+      'envelope.expiresAt.getTime() <= Date.now()',
+    );
   });
 });

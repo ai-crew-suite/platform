@@ -689,12 +689,14 @@ export function createConnectionsRouter(
       }
       const stateHash =
         (dependencies.hashState ?? defaultStateHash)(callback.state);
-      const flow = await consentStore.get(
+      const flow = await consentStore.getByStateHash(
         ingress.tenantRef,
         principalId(ingress.principalRef),
         stateHash,
       );
-      if (!flow) throw new PlatformError('NOT_FOUND');
+      if (!flow || flow.stateHash !== stateHash) {
+        throw new PlatformError('NOT_FOUND');
+      }
       const provider = providerById(
         dependencies.config,
         flow.connectorId,

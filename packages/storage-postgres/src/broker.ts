@@ -23,8 +23,6 @@ import type {
   CredentialStore,
   EncryptedCredentialRecord,
   KekReferenceEvidence,
-  KeyProtectionProvider,
-  KeyContext,
   LifecycleConnectionCandidate,
   OAuthCallbackCustodyCommit,
   OwnedConnectionSummaryMetadata,
@@ -35,9 +33,7 @@ import type {
   UpsertConnectionResult,
 } from '@ai-crew-suite/token-broker-runtime';
 import {
-  encodeCanonicalEnvelopeAad,
   parseAndValidateCredentialEnvelopeV1,
-  validateCredentialEnvelopeForProvider,
 } from '@ai-crew-suite/token-broker-runtime';
 import type { PrincipalRef } from '@ai-crew-suite/workflow-core';
 import type { AuditLogSink } from '@ai-crew-suite/workflow-core';
@@ -812,69 +808,6 @@ export class PostgresCredentialStore implements CredentialStore {
         generation: number(row, 'generation'),
       };
     });
-  }
-
-  /** Rewraps only historical key metadata and leaves payload bytes unchanged. */
-  public async rewrapSecret(
-    tenantRef: string,
-    connectionId: string,
-    keyProvider: KeyProtectionProvider,
-  ): Promise<'ok' | 'not_found'> {
-    const candidate = await this.readRewrapCandidate(
-      tenantRef,
-      connectionId,
-    );
-    if (!candidate) return 'not_found';
-    const validated = validateCredentialEnvelopeForProvider(
-      candidate.encryptedCredential.envelope,
-      keyProvider,
-    );
-    const metadata = await this.getMetadata(tenantRef, connectionId);
-    if (!metadata) return 'not_found';
-    const context: KeyContext = {
-      tenantId: tenantRef,
-      connectionId,
-      principalKind: metadata.principal.kind,
-      principalId: inputPrincipalId(metadata.principal),
-      providerInstanceId: metadata.providerInstanceId,
-      purpose: 'provider-credential',
-      generation: metadata.generation,
-    };
-    const rewrapped = await keyProvider.rewrapKey({
-      wrappedKey: {
-        kekProvider: validated.envelope.kekProvider,
-        kekId: validated.envelope.kekId,
-        kekVersion: validated.envelope.kekVersion,
-        kekWrapAlgorithm: validated.envelope.kekWrapAlgorithm,
-        wrappedDek: validated.envelope.wrappedDek,
-      },
-      context,
-      canonicalAad: encodeCanonicalEnvelopeAad(context),
-    });
-    const result = await this.compareAndSwapRewrappedSecret({
-      candidate,
-      encryptedCredential: {
-        ...candidate.encryptedCredential,
-        envelope: JSON.stringify({
-          ...validated.envelope,
-          kekProvider: rewrapped.kekProvider,
-          kekId: rewrapped.kekId,
-          kekVersion: rewrapped.kekVersion,
-          kekWrapAlgorithm: rewrapped.kekWrapAlgorithm,
-          wrappedDek: rewrapped.wrappedDek,
-        }),
-      },
-    });
-    return result === 'ok' ? 'ok' : 'not_found';
-  }
-
-  /** Alias for composition roots that describe the operation as KEK rewrap. */
-  public async rewrapCredentialSecret(
-    tenantRef: string,
-    connectionId: string,
-    keyProvider: KeyProtectionProvider,
-  ): Promise<'ok' | 'not_found'> {
-    return this.rewrapSecret(tenantRef, connectionId, keyProvider);
   }
 
   public async compareAndSwapSecret(

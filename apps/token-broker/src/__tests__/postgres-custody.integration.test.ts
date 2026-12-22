@@ -684,7 +684,7 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
     const claims = await Promise.all([attempt(), attempt()]);
     expect(claims.sort()).toEqual(['claimed', 'in_progress']);
     expect(exchangeCount).toBe(1);
-    await expect(store.get(
+    await expect(store.getByStateHash(
       tenantB,
       'user:oauth',
       hash,

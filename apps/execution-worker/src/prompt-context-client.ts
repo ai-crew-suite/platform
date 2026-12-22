@@ -18,6 +18,34 @@ import type {
   PromptContextRequest,
 } from '@ai-crew-suite/plugin-prompt-context-common';
 
+function isRecord(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isAssembledPromptContext(
+  value: unknown,
+): value is AssembledPromptContext {
+  if (!isRecord(value)) return false;
+  const attachment = value['attachmentCompleteness'];
+  return value['projectionVersion'] === 1 &&
+    typeof value['tenantId'] === 'string' &&
+    typeof value['runId'] === 'string' &&
+    typeof value['turnId'] === 'string' &&
+    Array.isArray(value['records']) &&
+    Array.isArray(value['provenance']) &&
+    (
+      value['degradation'] === 'none' ||
+      value['degradation'] === 'partial_degraded'
+    ) &&
+    Array.isArray(value['omissions']) &&
+    isRecord(attachment) &&
+    typeof attachment['complete'] === 'boolean' &&
+    typeof attachment['expected'] === 'number' &&
+    typeof attachment['loaded'] === 'number';
+}
+
 /** Dependencies for calling the prompt-context Backstage service. */
 export interface PromptContextClientOptions {
   readonly baseUrl: string;
@@ -83,6 +111,10 @@ export class PromptContextClient {
         `Prompt-context backend request failed with status ${response.status}`,
       );
     }
-    return await response.json() as AssembledPromptContext;
+    const value: unknown = await response.json();
+    if (!isAssembledPromptContext(value)) {
+      throw new TypeError('Prompt-context backend response is invalid');
+    }
+    return value;
   }
 }

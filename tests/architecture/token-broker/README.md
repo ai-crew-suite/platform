@@ -1,47 +1,16 @@
 # Token Broker Boundary Fixtures
 
-The positive fixtures demonstrate the only approved package edges, including
-composition-root-only AWS, GCP, and Azure KMS adapter ownership. They also
-prove that apps/token-broker is the only production composition root for the
-OAuth2 provider implementation. Capability-adapter cannot reach provider
-implementation code, including through its compatibility shim. Every
-source fixture under `forbidden-imports/` and `forbidden-deep-paths/` is an
-intentional negative gate and MUST produce both a named ESLint diagnostic and a
-named dependency-cruiser diagnostic. Manifest fixtures MUST be rejected by the
-manifest checker.
+These fixtures permanently enforce the terminal package graph. They are not transition exemptions.
 
-The `@ai-crew-suite/storage-postgres/broker` entrypoint and the underlying
-`packages/storage-postgres/src/broker.ts` implementation are broker-app-only.
-The former storage compatibility exception for P6 has been removed; consumers
-must use the approved root ports instead.
+- `capability-adapter` has root-only exports and depends only on its capability, client, and workflow public surfaces. It has no runtime/provider ownership and the `/broker` subpath is forbidden.
+- `workflow-core` owns consumer contracts and `SecretEnvelope`; it cannot expose broker-runtime custody/KMS/storage types.
+- `token-broker-client` owns the wire lease and external-broker ports. It does not export the secret-envelope consumer.
+- `token-broker-runtime`, `token-broker-providers`, and each KMS adapter retain only the approved final DAG.
+- `@ai-crew-suite/storage-postgres/broker` is the ADR-022 broker-app-only entrypoint. The package root remains general storage; custody migrations remain in `apps/token-broker/migrations/`.
+- `consumeSecretEnvelope` has exactly two production consumers: capability safe egress and broker wire-lease serialization.
 
-The P10 package allowlist is deliberately closed:
+Positive fixtures prove the allowed roots for client, runtime, provider, KMS, external, storage, worker, platform, and broker composition. `valid/capability-imports-client-and-workflow.ts` records the capability-adapter final edge.
 
-| Package | Approved internal production edges |
-| --- | --- |
-| `token-broker-external-testkit` | `token-broker-client`, `workflow-core` |
-| `token-broker-external-oidc` | `token-broker-client`, `workflow-core` |
-| `token-broker-external-vault` | `token-broker-client`, `workflow-core` |
-| `token-broker-external-aws` | `token-broker-client`, `workflow-core` |
-| `token-broker-external-gcp` | `token-broker-client`, `workflow-core` |
-| `token-broker-external-azure` | `token-broker-client`, `workflow-core` |
+Every file under `forbidden-imports/` and `forbidden-deep-paths/` is a permanent negative gate. It must fail for the exact named ESLint and dependency-cruiser rules in `expected-failures.json`. Every `forbidden-manifests/` directory must fail the closed-export and dependency checker. There are no P0–P10 transition exemptions, no skip/xfail/timeout allowance, and no broad ignore.
 
-The external testkit is additionally a test-only edge for the five adapters.
-AWS Secrets Manager, GCP Secret Manager, and Azure Key Vault Secrets SDKs are
-owned only by their matching external cloud package and must be optional peers
-with optional peer metadata. Client, runtime, testkit, OIDC, and Vault own none
-of those SDKs.
-
-The P10 positive matrix has one public-root fixture per external package.
-Negative fixtures cover, for every external package, runtime/provider/storage,
-broker-only storage, KMS, broker-app, and cross-adapter imports plus vendor-SDK
-misownership. Six package-deep-path fixtures reject source, dist, and private
-paths, while platform-backend and execution-worker fixtures reject adapter
-implementation paths from composition surfaces. Manifest fixtures reject
-forbidden internal edges, client/runtime/testkit cloud SDKs, missing or
-unconditional optional peers, wrong cloud ownership, and non-closed exports.
-
-An exact source fixture listed in `expected-failures.json` is never an expected
-success. Negative fixtures MUST NOT be skipped, xfailed, ignored by a broad
-pattern, or converted to a passing case. Timeouts and killed tool processes are
-test failures.
+AWS, GCP, Azure, and Azure identity SDK ownership remains package-exact. Broker storage remains an exact permanent allowlist rather than a compatibility exception.

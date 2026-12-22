@@ -14,14 +14,16 @@
  * limitations under the License.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { createWorkflow } from '@ai-crew-suite/workflow-core';
+import {
+  createTenantRef,
+  createWorkflow,
+} from '@ai-crew-suite/workflow-core';
 import type {
   JsonObject,
   JsonSchema,
   RunEventEnvelope,
   RunIdentity,
   RunStore,
-  StepPromptContextSpec,
 } from '@ai-crew-suite/workflow-core';
 import type {
   AssembledPromptContext,
@@ -34,7 +36,7 @@ import {
 
 const identity: RunIdentity = {
   identityVersion: 1,
-  tenantRef: 'tenant-a' as RunIdentity['tenantRef'],
+  tenantRef: createTenantRef('tenant-a'),
   initiator: { kind: 'user', entityRef: 'user:default/alice' },
   connectionBindings: [],
 };
@@ -46,6 +48,36 @@ const stateSchema: JsonSchema = {
   required: ['count'],
   additionalProperties: false,
 };
+
+function testRunStore(overrides: Partial<RunStore> = {}): RunStore {
+  const unavailable = async (): Promise<never> => {
+    throw new Error('RunStore method is not available in this test');
+  };
+  return {
+    findAdmission: overrides.findAdmission ?? unavailable,
+    insertAdmission: overrides.insertAdmission ?? unavailable,
+    transitionDispatch: overrides.transitionDispatch ?? unavailable,
+    reconcileProjection: overrides.reconcileProjection ?? unavailable,
+    checkpoint: overrides.checkpoint ?? unavailable,
+    ...(overrides.getRun === undefined ? {} : { getRun: overrides.getRun }),
+    ...(overrides.appendNextEvent === undefined
+      ? {}
+      : { appendNextEvent: overrides.appendNextEvent }),
+  };
+}
+
+function workerActivity(
+  activities: Readonly<Record<string, unknown>>,
+  name: string,
+): (input: Readonly<Record<string, unknown>>) => Promise<unknown> {
+  const operation = Reflect.get(activities, name);
+  if (typeof operation !== 'function') {
+    throw new TypeError(`Worker activity ${name} is unavailable`);
+  }
+  return async input => await Promise.resolve(
+    Reflect.apply(operation, undefined, [input]),
+  );
+}
 
 describe('execution worker Track 4 runtime wiring', () => {
   it('resolves only credential-free primitive prompt-context placeholders', () => {
@@ -102,11 +134,9 @@ describe('execution worker Track 4 runtime wiring', () => {
       inputSchema: { type: 'object' },
       stateSchema,
     }).addStep('increment', state => ({ count: state.count + 1 })).compile();
-    const execute = createWorkerActivities(fixture, {
-      runStore: { appendNextEvent } as unknown as RunStore,
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const execute = workerActivity(createWorkerActivities(fixture, {
+      runStore: testRunStore({ appendNextEvent }),
+    }), 'executeStepActivity');
 
     await expect(execute({
       definitionRef: {
@@ -160,11 +190,9 @@ describe('execution worker Track 4 runtime wiring', () => {
     }).addStep('fail', () => {
       throw new Error('password=hunter2');
     }).compile();
-    const execute = createWorkerActivities(fixture, {
-      runStore: { appendNextEvent } as unknown as RunStore,
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const execute = workerActivity(createWorkerActivities(fixture, {
+      runStore: testRunStore({ appendNextEvent }),
+    }), 'executeStepActivity');
 
     await expect(execute({
       definitionRef: {
@@ -199,11 +227,10 @@ describe('execution worker Track 4 runtime wiring', () => {
       inputSchema: { type: 'object' },
       stateSchema,
     }).addStep('increment', state => ({ count: state.count + 1 })).compile();
-    const execute = createWorkerActivities(fixture, {
-      runStore: {} as RunStore,
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const execute = workerActivity(
+      createWorkerActivities(fixture),
+      'executeStepActivity',
+    );
 
     await expect(execute({
       definitionRef: {
@@ -234,9 +261,7 @@ describe('execution worker Track 4 runtime wiring', () => {
         handler: state => {
           order.push('handler');
           expect(Object.isFrozen(state)).toBe(true);
-          expect(() => {
-            (state as { count: number }).count = 9;
-          }).toThrow();
+          expect(Reflect.set(state, 'count', 9)).toBe(false);
           return { count: state.count + 1 };
         },
       })
@@ -265,9 +290,10 @@ describe('execution worker Track 4 runtime wiring', () => {
         },
       })
       .compile();
-    const execute = createWorkerActivities(fixture)['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const execute = workerActivity(
+      createWorkerActivities(fixture),
+      'executeStepActivity',
+    );
 
     await expect(execute({
       definitionRef: {
@@ -298,11 +324,13 @@ describe('execution worker Track 4 runtime wiring', () => {
       inputSchema: { type: 'object' },
       stateSchema,
     }).addStep('invalid', {
-      handler: () => ({ unexpected: true } as unknown as { count: number }),
+      // @ts-expect-error Deliberately violates the declared step state contract.
+      handler: () => ({ unexpected: true }),
     }).compile();
-    const invalidActivity = createWorkerActivities(rejectInvalidDelta)['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const invalidActivity = workerActivity(
+      createWorkerActivities(rejectInvalidDelta),
+      'executeStepActivity',
+    );
     await expect(invalidActivity({
       definitionRef: {
         definitionId: rejectInvalidDelta.manifest.definitionId,
@@ -332,9 +360,10 @@ describe('execution worker Track 4 runtime wiring', () => {
         return { count: state.count };
       },
     }).compile();
-    const execute = createWorkerActivities(fixture)['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const execute = workerActivity(
+      createWorkerActivities(fixture),
+      'executeStepActivity',
+    );
 
     await expect(execute({
       definitionRef: {
@@ -365,13 +394,11 @@ describe('execution worker Track 4 runtime wiring', () => {
       kind: 'capability',
       capability: 'synthetic.read',
     }).compile();
-    const execute = createWorkerActivities(fixture, {
+    const execute = workerActivity(createWorkerActivities(fixture, {
       agentContext: {
         capability: { dispatch },
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }), 'executeStepActivity');
 
     await expect(execute({
       definitionRef: {
@@ -472,17 +499,22 @@ describe('execution worker Track 4 runtime wiring', () => {
     };
     const assemble = vi.fn(async () => assembled);
     const invoke = vi.fn(async () => ({ count: 2 }));
-    const execute = createWorkerActivities(fixture, {
+    const promptContext = fixture.manifest.graphIR.nodes[0]?.config?.[
+      'promptContext'
+    ];
+    if (
+      promptContext === null ||
+      typeof promptContext !== 'object' ||
+      !('sources' in promptContext)
+    ) {
+      throw new Error('promptContext fixture is missing');
+    }
+    const execute = workerActivity(createWorkerActivities(fixture, {
       promptContext: { assemble },
       agentContext: {
         model: { invoke },
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
-    const promptContext = fixture.manifest.graphIR.nodes[0]?.config?.[
-      'promptContext'
-    ] as unknown as StepPromptContextSpec;
+    }), 'executeStepActivity');
 
     await expect(execute({
       definitionRef: {
@@ -553,13 +585,11 @@ describe('execution worker Track 4 runtime wiring', () => {
         }],
       },
     }).compile();
-    const execute = createWorkerActivities(fixture, {
+    const execute = workerActivity(createWorkerActivities(fixture, {
       agentContext: {
         model: { invoke: async () => ({ count: 2 }) },
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }), 'executeStepActivity');
 
     await expect(execute({
       definitionRef: {
@@ -618,11 +648,9 @@ describe('execution worker Track 4 runtime wiring', () => {
       })
       .compile();
     const activities = createWorkerActivities(fixture, {
-      runStore: { checkpoint } as unknown as RunStore,
+      runStore: testRunStore({ checkpoint }),
     });
-    const milestone = activities['checkpointMilestoneActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const milestone = workerActivity(activities, 'checkpointMilestoneActivity');
     const request = {
       identity,
       runId: 'run-milestone',
@@ -667,17 +695,15 @@ describe('execution worker Track 4 runtime wiring', () => {
           mode: 'chat',
           inputSchema: { type: 'object' },
           skillRef: 'skills/review@sha256:abc',
-          metadata: { visible: true } as JsonObject,
+          metadata: { visible: true } satisfies JsonObject,
         }],
       }],
     }).addStep('noop', {
       handler: state => ({ count: state.count }),
     }).compile();
-    const execute = createWorkerActivities(fixture, {
+    const execute = workerActivity(createWorkerActivities(fixture, {
       promptProvenanceObserver: observer,
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }), 'executeStepActivity');
 
     await execute({
       definitionRef: {
@@ -698,7 +724,20 @@ describe('execution worker Track 4 runtime wiring', () => {
     });
 
     expect(observer).toHaveBeenCalledOnce();
-    const attributes = observer.mock.calls[0]![0] as Readonly<Record<string, string>>;
+    const call = observer.mock.calls[0];
+    if (call === undefined) throw new Error('observer was not called');
+    const candidate: unknown = call[0];
+    if (
+      candidate === null ||
+      typeof candidate !== 'object'
+    ) {
+      throw new Error('observer attributes are invalid');
+    }
+    const attributes = Object.fromEntries(
+      Object.entries(candidate).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    );
     expect(attributes['gen_ai.prompt.hash']).toMatch(/^sha256:/);
     expect(attributes['gen_ai.prompt.version']).toBe('review-prompts:7');
     expect(attributes['gen_ai.skill.digest']).toMatch(/^sha256:/);

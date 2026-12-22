@@ -15,7 +15,6 @@
  */
 export {
   createGcpExternalBrokerBundle,
-  type GcpExternalBrokerBundleOptions,
   type GcpExternalBrokerOptions,
 } from './bundle.js';
 export type {

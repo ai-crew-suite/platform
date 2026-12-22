@@ -41,9 +41,6 @@ export interface GcpExternalBrokerOptions extends GcpExternalBrokerConfig {
   readonly sdkLoader?: GcpSecretManagerSdkLoader;
 }
 
-/** Backwards-compatible descriptive alias used by P10 cloud adapters. */
-export type GcpExternalBrokerBundleOptions = GcpExternalBrokerOptions;
-
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -113,11 +110,7 @@ function sdkLoaderFromOptions(
 ): GcpSecretManagerSdkLoader | undefined {
   if (!isRecord(options)) return undefined;
   const sdkLoader = options['sdkLoader'];
-  const loadSdk = options['loadSdk'];
-  if (sdkLoader !== undefined && loadSdk !== undefined) {
-    throw new TypeError('EXTERNAL_ADAPTER_CONFIG_INVALID:sdkLoader');
-  }
-  const loader = sdkLoader ?? loadSdk;
+  const loader = sdkLoader;
   if (loader === undefined) return undefined;
   if (typeof loader !== 'function') {
     throw new TypeError('EXTERNAL_ADAPTER_CONFIG_INVALID:sdkLoader');

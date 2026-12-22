@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { ConfigReader } from '@backstage/config';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { parseTokenBrokerClientConfig } from '../token-broker-config.js';
 
 const token = 'broker-token';
@@ -29,32 +29,20 @@ function reader(tokenBroker: unknown): ConfigReader {
 }
 
 describe('token broker client configuration', () => {
-  it('preserves complete legacy local configuration with one redacted warning', () => {
-    const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+  it('rejects the removed lookup key with a redacted diagnostic', () => {
     const legacy = {
       connectionLookupUrl:
         'http://127.0.0.1:7010/internal/v1/connections/lookup',
       internalServiceToken: token,
     };
-    expect(parseTokenBrokerClientConfig(reader(legacy))).toEqual({
-      mode: 'kms-envelope-custody',
-      baseUrl: 'http://127.0.0.1:7010',
-      internalServiceToken: token,
-      allowedPostConnectOrigins: [],
-      allowLoopbackPostConnectRedirect: false,
-      maxPendingConsentsPerPrincipal: 10,
-      providerInstances: [],
-    });
-    parseTokenBrokerClientConfig(reader(legacy));
-    expect(warning).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(warning.mock.calls)).not.toContain(token);
-    warning.mockRestore();
-    expect(parseTokenBrokerClientConfig(reader({
-      baseUrl: 'http://127.0.0.1:7010',
-      connectionLookupUrl:
-        'http://127.0.0.1:7010/internal/v1/connections/lookup',
-      internalServiceToken: token,
-    }))?.baseUrl).toBe('http://127.0.0.1:7010');
+    let diagnostic = '';
+    try {
+      parseTokenBrokerClientConfig(reader(legacy));
+    } catch (error) {
+      diagnostic = String(error);
+    }
+    expect(diagnostic).toContain('unknown key connectionLookupUrl');
+    expect(diagnostic).not.toContain(token);
   });
 
   it('accepts public local and external configurations', () => {
@@ -86,6 +74,9 @@ describe('token broker client configuration', () => {
       mode: 'external-broker',
       externalProvider: 'enterprise-broker',
     });
+    expect(parseTokenBrokerClientConfig(reader({
+      mode: 'ephemeral-interactive',
+    }))?.mode).toBe('ephemeral-interactive');
   });
 
   it.each([
@@ -117,21 +108,22 @@ describe('token broker client configuration', () => {
       baseUrl: 'https://broker.example.test',
       internalServiceToken: token,
     }))).toThrow('cannot mix');
-    expect(parseTokenBrokerClientConfig(reader({
+    expect(() => parseTokenBrokerClientConfig(reader({
+      mode: 'kms-envelope-custody',
       baseUrl: 'https://first.example.test',
       connectionLookupUrl:
         'https://second.example.test/internal/v1/connections/lookup',
       internalServiceToken: token,
-    }))?.baseUrl).toBe('https://first.example.test');
+    }))).toThrow('unknown key');
     expect(() => parseTokenBrokerClientConfig(reader({
       mode: 'kms-envelope-custody',
       baseUrl: 'https://user:pass@broker.example.test',
       internalServiceToken: token,
     }))).toThrow('URL is not canonical');
     expect(() => parseTokenBrokerClientConfig(reader({
-      connectionLookupUrl:
-        'https://broker.example.test/internal/v1/connections/lookup',
-    }))).toThrow('configured together');
+      baseUrl: 'https://broker.example.test',
+      internalServiceToken: token,
+    }))).toThrow('mode is required');
     expect(() => parseTokenBrokerClientConfig(reader({
       mode: 'external-broker',
       externalProvider: 'enterprise-broker',

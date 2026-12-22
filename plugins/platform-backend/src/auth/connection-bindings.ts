@@ -15,13 +15,13 @@
  */
 import type {
   CapabilityDescriptor,
-  ConnectionBindingMetadata,
   ConnectionStatus,
   PrincipalRef,
   RunIdentity,
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
 import type {
+  ConnectionBindingMetadata,
   ConnectionBindingPort,
 } from '@ai-crew-suite/token-broker-client';
 import {

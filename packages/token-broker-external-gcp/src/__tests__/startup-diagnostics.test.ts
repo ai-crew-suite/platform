@@ -82,6 +82,13 @@ function mapping() {
 }
 
 describe('createGcpExternalBrokerBundle startup', () => {
+  it('rejects the removed loadSdk spelling as unknown configuration', async () => {
+    const candidate = options();
+    Reflect.set(candidate, 'loadSdk', async () => ({}));
+    await expect(createGcpExternalBrokerBundle(candidate))
+      .rejects.toThrow('EXTERNAL_ADAPTER_CONFIG_INVALID');
+  });
+
   it('registers frozen exact metadata and exposes only acquire', async () => {
     const transport = new StartupTransport();
     const bundle = await createGcpExternalBrokerBundle(options(transport));

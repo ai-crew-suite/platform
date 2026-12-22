@@ -15,15 +15,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  registerKeyProtectionPolicy,
   type CredentialEnvelopeValidationPolicy,
-  type KeyHealth,
-  type KeyHealthRequest,
-  type KeyProtectionProvider,
-  type KeyReference,
-  type RewrapKeyInput,
-  type UnwrapKeyInput,
-  type WrapKeyInput,
 } from '@ai-crew-suite/token-broker-runtime';
 import {
   PostgresCredentialStore,
@@ -154,42 +146,6 @@ function poolReturning(
   };
 }
 
-class RecordingProvider implements KeyProtectionProvider {
-  public readonly providerId = 'test-kms';
-  public rewrapCalls = 0;
-
-  public constructor() {
-    registerKeyProtectionPolicy(this, policy);
-  }
-
-  public async wrapKey(_input: WrapKeyInput): Promise<KeyReference> {
-    throw new Error('unused');
-  }
-
-  public async unwrapKey(_input: UnwrapKeyInput): Promise<Uint8Array> {
-    throw new Error('unused');
-  }
-
-  public async rewrapKey(input: RewrapKeyInput): Promise<KeyReference> {
-    this.rewrapCalls += 1;
-    return {
-      kekProvider: 'test-kms',
-      kekId: input.wrappedKey.kekId,
-      kekVersion: 'v2',
-      kekWrapAlgorithm: 'KMS-MANAGED',
-      wrappedDek: Buffer.alloc(32, 11).toString('base64url'),
-    };
-  }
-
-  public async getKeyHealth(_input: KeyHealthRequest): Promise<KeyHealth> {
-    return {
-      kekId: 'kek-1',
-      kekVersion: 'v2',
-      enabled: true,
-    };
-  }
-}
-
 describe('PostgresCredentialStore canonical envelope', () => {
   it('reconstructs and validates one canonical persisted envelope', async () => {
     const { pool } = poolReturning(() => [row()]);
@@ -212,16 +168,31 @@ describe('PostgresCredentialStore canonical envelope', () => {
       .toHaveLength(16);
   });
 
-  it('rewraps only wrapping metadata after exact pre-crypto validation', async () => {
+  it('selects and converges canonical candidate rewrap without payload mutation', async () => {
     const { pool, client } = poolReturning(() => [row()]);
-    const provider = new RecordingProvider();
     const store = new PostgresCredentialStore(pool, policy);
-    await expect(store.rewrapSecret(
-      'tenant-a',
-      'connection-1',
-      provider,
-    )).resolves.toBe('ok');
-    expect(provider.rewrapCalls).toBe(1);
+    const candidates = await store.listDeprecatedCredentialCandidates({
+      tenantRef: 'tenant-a',
+      activeKekId: 'kek-1',
+      activeKekVersion: 'v2',
+      limit: 10,
+    });
+    expect(candidates).toHaveLength(1);
+    const candidate = candidates[0];
+    if (candidate === undefined) throw new Error('candidate expected');
+    const currentEnvelope = JSON.parse(candidate.encryptedCredential.envelope);
+    const result = await store.compareAndSwapRewrappedSecret({
+      candidate,
+      encryptedCredential: {
+        ...candidate.encryptedCredential,
+        envelope: JSON.stringify({
+          ...currentEnvelope,
+          kekVersion: 'v2',
+          wrappedDek: Buffer.alloc(32, 11).toString('base64url'),
+        }),
+      },
+    });
+    expect(result).toBe('ok');
     const update = client.calls.find(call =>
       call.text.includes('UPDATE public.credential_payloads'));
     const assignment = update?.text.split('WHERE')[0] ?? '';
@@ -231,15 +202,44 @@ describe('PostgresCredentialStore canonical envelope', () => {
     expect(assignment).not.toContain('generation =');
   });
 
-  it('denies an unknown historical version before provider dispatch', async () => {
+  it('denies an unknown historical version during candidate validation', async () => {
     const { pool } = poolReturning(() => [row('v9')]);
-    const provider = new RecordingProvider();
     const store = new PostgresCredentialStore(pool, policy);
-    await expect(store.rewrapSecret(
-      'tenant-a',
-      'connection-1',
-      provider,
-    )).rejects.toThrow();
-    expect(provider.rewrapCalls).toBe(0);
+    const candidates = await store.listDeprecatedCredentialCandidates({
+      tenantRef: 'tenant-a',
+      activeKekId: 'kek-1',
+      activeKekVersion: 'v2',
+      limit: 10,
+    });
+    const candidate = candidates[0];
+    if (candidate === undefined) throw new Error('candidate expected');
+    await expect(store.compareAndSwapRewrappedSecret({
+      candidate,
+      encryptedCredential: candidate.encryptedCredential,
+    })).rejects.toThrow('TOKEN_BROKER_CREDENTIAL_ENVELOPE_INVALID');
+  });
+
+  it('returns a generation conflict without installing stale metadata', async () => {
+    const { pool, client } = poolReturning(() => [row()]);
+    const store = new PostgresCredentialStore(pool, policy);
+    const [candidate] = await store.listDeprecatedCredentialCandidates({
+      tenantRef: 'tenant-a',
+      activeKekId: 'kek-1',
+      activeKekVersion: 'v2',
+      limit: 10,
+    });
+    if (candidate === undefined) throw new Error('candidate expected');
+    const result = await store.compareAndSwapRewrappedSecret({
+      candidate,
+      encryptedCredential: {
+        ...candidate.encryptedCredential,
+        generation: candidate.encryptedCredential.generation + 1,
+        envelope: candidate.encryptedCredential.envelope,
+      },
+    });
+    expect(result).toBe('conflict');
+    expect(client.calls.some(call =>
+      call.text.includes('UPDATE public.credential_payloads')
+    )).toBe(false);
   });
 });

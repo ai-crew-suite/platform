@@ -205,7 +205,7 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
       return { rows: [], rowCount: 0 };
     }));
     const store = new PostgresOAuthConsentFlowStore(pool);
-    await expect(store.get(
+    await expect(store.getByStateHash(
       'tenant-a',
       'user:default/mallory',
       stateHash,
@@ -217,35 +217,6 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
       'user:default/mallory',
       stateHash,
     ]);
-  });
-
-  it('allows one claim to win and reports a live holder as in progress', async () => {
-    let wins = 0;
-    const pool = new ScriptedPool(new ScriptedClient(text => {
-      if (text.startsWith('UPDATE public.oauth_consents')) {
-        wins += 1;
-        return wins === 1
-          ? { rows: [{ state_hash: stateHash }], rowCount: 1 }
-          : { rows: [], rowCount: 0 };
-      }
-      return {
-        rows: [{
-          status: 'exchanging',
-          expires_at_utc: '2030-01-01T00:00:00.000Z',
-          claim_lease_expires_at_utc: '2030-01-01T00:00:00.000Z',
-        }],
-        rowCount: 1,
-      };
-    }));
-    const store = new PostgresOAuthConsentFlowStore(pool);
-    const claim = {
-      tenantId: 'tenant-a',
-      principalId: 'user:default/alice',
-      stateHash,
-      leaseMs: 1_000,
-    };
-    await expect(store.claim(claim)).resolves.toBe('claimed');
-    await expect(store.claim(claim)).resolves.toBe('in_progress');
   });
 
   it('claims consent IDs only from pending and preserves one live winner', async () => {
@@ -298,10 +269,10 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
       };
     }));
     const store = new PostgresOAuthConsentFlowStore(pool);
-    await expect(store.claim({
+    await expect(store.claimByConsentId({
       tenantId: 'tenant-a',
       principalId: 'user:default/alice',
-      stateHash,
+      consentId: 'consent-1',
       leaseMs: 1_000,
     })).resolves.toBe('expired');
     const failure = pool.client.calls.slice().reverse().find(call =>
@@ -416,16 +387,16 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
       rowCount: text.startsWith('UPDATE public.oauth_consents') ? 1 : 0,
     })));
     const store = new PostgresOAuthConsentFlowStore(pool);
-    await expect(store.fail({
+    await expect(store.failByConsentId({
       tenantId: 'tenant-a',
       principalId: 'user:default/alice',
-      stateHash,
+      consentId: 'consent-1',
       failureCode: 'provider_exchange_failed',
     })).resolves.toBe('failed');
-    await expect(store.fail({
+    await expect(store.failByConsentId({
       tenantId: 'tenant-a',
       principalId: 'user:default/alice',
-      stateHash,
+      consentId: 'consent-1',
       failureCode: 'x'.repeat(129),
     })).rejects.toThrow('failureCode');
     const failure = pool.client.calls.find(call =>

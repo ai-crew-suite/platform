@@ -38,7 +38,7 @@ describe('Track 5 execution Activities', () => {
       offset: 10,
       length: 16,
       topK: 1,
-    } as const;
+    } satisfies Parameters<typeof inspectLargeOutput>[0];
 
     await expect(inspectLargeOutput(inline)).resolves.toMatchObject({
       chunks: [{
@@ -224,7 +224,9 @@ describe('Track 5 execution Activities', () => {
   });
 
   it('advances only authorized included sources to cited', async () => {
-    const transition = vi.fn(async () => 'advanced' as const);
+    const transition = vi.fn(
+      async (): Promise<'advanced'> => 'advanced',
+    );
     const result = await recordPromptContextCitations({
       tenantId: 'tenant-a',
       runId: 'run-a',

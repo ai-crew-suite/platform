@@ -202,10 +202,15 @@ export function parseTokenBrokerKmsStartupConfig(
   if (
     provider === 'local-node' &&
     environment['NODE_ENV'] !== 'development' &&
-    environment['NODE_ENV'] !== 'test'
+    environment['NODE_ENV'] !== 'test' &&
+    !(
+      environment['NODE_ENV'] === 'production' &&
+      environment['TOKEN_BROKER_CONTAINER'] === 'true' &&
+      environment['TOKEN_BROKER_ALLOW_LOCAL_KMS_IN_CONTAINER'] === 'true'
+    )
   ) {
     throw new TypeError(
-      'LocalNodeCryptoKeyProvider is limited to development and test',
+      'LocalNodeCryptoKeyProvider requires development/test or explicit container development',
     );
   }
   const activeKekId = required(environment, 'TOKEN_BROKER_KEY_ID');

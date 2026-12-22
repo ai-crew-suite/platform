@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 import type {
-  ConnectionBindingMetadata,
   ConnectionListResult,
   ConnectionUnavailableResult,
   CredentialIntent,
@@ -24,6 +23,20 @@ import type {
   TenantRef,
   TokenBroker,
 } from '@ai-crew-suite/workflow-core';
+
+/** Consumer-safe, non-secret connection binding metadata. */
+export interface ConnectionBindingMetadata {
+  readonly connectionId: string;
+  readonly tenantRef: TenantRef;
+  readonly principal: PrincipalRef;
+  readonly providerInstanceId: string;
+  readonly status:
+    | 'connected'
+    | 'insufficient_permission'
+    | 'expired'
+    | 'revoked'
+    | 'reconnect_required';
+}
 
 /** Closed JSON protocol-v1 lease accepted only at the client transport boundary. */
 export interface TokenBrokerWireLease {

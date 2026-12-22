@@ -304,7 +304,13 @@ export interface WorkerRuntimePorts {
     readonly nowIso?: () => string;
   };
   readonly vector?: {
-    resolve(store: string, embeddingProfile: string): PgVectorStore;
+    resolve(
+      store: string,
+      embeddingProfile: string,
+    ): {
+      readonly search?: PgVectorStore['search'];
+      readonly upsert?: PgVectorStore['upsert'];
+    };
     embed: EmbeddingProvider['embed'];
     readonly scope?: (
       identity: RunIdentity,
@@ -1890,6 +1896,9 @@ async function executeVectorWorkerStep(
   rejectVectorScopeOverrides(args);
 
   if (input.kind === 'vector_search') {
+    if (vectorStore.search === undefined) {
+      throw new TypeError('VECTOR_SEARCH_ACTIVITY_PORT_UNBOUND');
+    }
     const payload = asJsonObject(args);
     const query = stringField(payload, 'query');
     const topK = spec['topK'] ?? 5;
@@ -1933,6 +1942,10 @@ async function executeVectorWorkerStep(
 
   const existing = receipts.get(input.operationRef);
   if (existing) return existing;
+  if (vectorStore.upsert === undefined) {
+    throw new TypeError('VECTOR_UPSERT_ACTIVITY_PORT_UNBOUND');
+  }
+  const upsert = vectorStore.upsert;
   const receipt = (async () => {
     const values = spec['values'];
     if (!Array.isArray(values) || values.length === 0) {
@@ -1955,7 +1968,7 @@ async function executeVectorWorkerStep(
       ...value,
       embedding: embeddings[index]!,
     }));
-    await vectorStore.upsert(scope, store, chunks);
+    await upsert(scope, store, chunks);
     return Object.freeze({
       [input.nodeId]: Object.freeze({
         upserted: chunks.length,

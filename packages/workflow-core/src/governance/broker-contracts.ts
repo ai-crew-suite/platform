@@ -79,21 +79,6 @@ export interface TokenBroker {
   acquire(intent: CredentialIntent, signal: AbortSignal): Promise<CredentialLease>;
 }
 
-/**
- * JSON-only protocol-v1 transport lease owned temporarily for P0 compatibility.
- *
- * @deprecated P1 moves this DTO to @ai-crew-suite/token-broker-client; remove in Phase P11.
- */
-export interface TokenBrokerWireLease {
-  readonly protocolVersion: string;
-  readonly issuedAtUtc: string;
-  readonly expiresAtUtc: string;
-  readonly accessToken: string;
-  readonly tokenType: string;
-  readonly destinationOrigin: string;
-  readonly grantedScopes: string[];
-}
-
 /** In-memory redacted secret envelope with origin and expiry binding. */
 export interface SecretEnvelope {
   readonly referenceId: string;
@@ -205,30 +190,12 @@ function copyEnvelopeSecret(secret: SecretEnvelopeSecret): SecretEnvelopeSecret 
   } satisfies SecretEnvelopeSecret;
 }
 
-/**
- * Creates a validated redacted envelope with optional P0 compatibility custody.
- */
+/** Creates a validated redacted credential envelope. */
 export function createSecretEnvelope(
   referenceId: string,
   boundOrigin: string,
   expiresAt: Date,
   secret?: SecretEnvelopeSecret,
-): SecretEnvelope;
-/**
- * @deprecated P0 string-only compatibility is limited to synthetic legacy callers. Remove the overload in Phase P11 after those callers migrate.
- */
-export function createSecretEnvelope(
-  referenceId: string,
-  boundOrigin: string,
-  expiresAt: Date,
-  secret?: string,
-): SecretEnvelope;
-/** Implements the typed factory and narrowly retained P0 synthetic overload. */
-export function createSecretEnvelope(
-  referenceId: string,
-  boundOrigin: string,
-  expiresAt: Date,
-  secret?: SecretEnvelopeSecret | string,
 ): SecretEnvelope {
   validateEnvelopeMetadata(referenceId, boundOrigin, expiresAt);
   const envelope = new PrivateSecretEnvelope(
@@ -236,22 +203,7 @@ export function createSecretEnvelope(
     boundOrigin,
     new Date(expiresAt.getTime()),
   ) satisfies SecretEnvelope;
-  if (typeof secret === 'string') {
-    if (secret.trim().length === 0) {
-      throw new TypeError('SecretEnvelope access token is required');
-    }
-    const legacySecret = {
-      accessToken: secret,
-      tokenType: 'Bearer',
-      grantedScopes: ['p0-legacy-synthetic'],
-      issuedAt: new Date(),
-    } satisfies SecretEnvelopeSecret;
-    const secretCopy = copyEnvelopeSecret(legacySecret);
-    if (referenceId.includes(secretCopy.accessToken)) {
-      throw new TypeError('SecretEnvelope referenceId must not contain secret material');
-    }
-    secretEnvelopeSecrets.set(envelope, secretCopy);
-  } else if (secret) {
+  if (secret) {
     const secretCopy = copyEnvelopeSecret(secret);
     if (referenceId.includes(secretCopy.accessToken)) {
       throw new TypeError('SecretEnvelope referenceId must not contain secret material');
@@ -295,11 +247,7 @@ export function consumeSecretEnvelope<T>(
   return result;
 }
 
-/**
- * Current durable connection state retained temporarily in the compatibility package.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
+/** Consumer-safe durable connection state. */
 export type ConnectionStatus =
   | 'connected'
   | 'insufficient_permission'
@@ -307,231 +255,11 @@ export type ConnectionStatus =
   | 'revoked'
   | 'reconnect_required';
 
-/**
- * Safe connection metadata retained temporarily for run-binding consumers.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface ConnectionBindingMetadata {
-  readonly connectionId: string;
-  readonly tenantRef: TenantRef;
-  readonly principal: PrincipalRef;
-  readonly providerInstanceId: string;
-  readonly status: ConnectionStatus;
-}
-
 /** Supported credential custody ownership modes. */
 export type CustodyMode =
   | 'kms-envelope-custody'
   | 'external-broker'
   | 'ephemeral-interactive';
-
-/**
- * Non-secret broker connection metadata retained temporarily for custody code.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface ConnectionMetadata {
-  readonly connectionId: string;
-  readonly tenantRef: TenantRef;
-  readonly principal: PrincipalRef;
-  readonly providerInstanceId: string;
-  readonly providerAccountId: string;
-  readonly status: ConnectionStatus;
-  readonly generation: number;
-  readonly grantedPermissions: readonly string[];
-}
-
-/**
- * Encrypted broker record retained temporarily for custody compatibility.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface EncryptedCredentialRecord {
-  readonly connectionId: string;
-  readonly tenantRef: TenantRef;
-  readonly envelope: string;
-  readonly generation: number;
-}
-
-/**
- * Broker-private credential lifecycle port retained during package extraction.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface CredentialStore {
-  getMetadata(
-    tenantRef: TenantRef,
-    connectionId: string,
-  ): Promise<ConnectionMetadata | undefined>;
-  listBindingMetadata?(
-    tenantRef: TenantRef,
-    principal: PrincipalRef,
-  ): Promise<readonly ConnectionBindingMetadata[]>;
-  readSecret(
-    tenantRef: TenantRef,
-    connectionId: string,
-  ): Promise<EncryptedCredentialRecord | undefined>;
-  compareAndSwapSecret(
-    record: EncryptedCredentialRecord,
-    expectedGeneration: number,
-  ): Promise<'ok' | 'conflict'>;
-  advanceCredentialGenerationFence?(
-    tenantRef: TenantRef,
-    connectorId: string,
-    fenceGeneration: number,
-  ): Promise<'ok' | 'conflict'>;
-  setStatus(
-    tenantRef: TenantRef,
-    connectionId: string,
-    status: ConnectionStatus,
-  ): Promise<void>;
-  purge(tenantRef: TenantRef, connectionId: string): Promise<void>;
-  acquireRefreshLease?(
-    tenantRef: TenantRef,
-    connectionId: string,
-    holderId: string,
-    generation: number,
-    leaseMs: number,
-  ): Promise<'acquired' | 'held'>;
-  releaseRefreshLease?(
-    tenantRef: TenantRef,
-    connectionId: string,
-    holderId: string,
-  ): Promise<void>;
-  rewrapSecret?(
-    tenantRef: TenantRef,
-    connectionId: string,
-    keyProvider: KeyProtectionProvider,
-  ): Promise<'ok' | 'not_found'>;
-}
-
-/**
- * Provider-neutral broker exchange seam retained during package extraction.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface CredentialExchangeAdapter {
-  readonly providerId: string;
-  exchange(intent: CredentialIntent, signal: AbortSignal): Promise<CredentialLease>;
-}
-
-/**
- * Canonical key identity plus narrowly retained P0 compatibility aliases.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface KeyContext {
-  readonly tenantId: string;
-  readonly connectionId: string;
-  readonly principalKind: 'user' | 'service';
-  readonly principalId: string;
-  readonly providerInstanceId: string;
-  readonly purpose:
-    | 'provider-credential'
-    | 'workflow-payload'
-    | 'checkpoint'
-    | 'oauth-pkce-verifier';
-  readonly generation: number;
-}
-
-/**
- * Wrapped DEK representation retained during key-provider extraction.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export type KekWrapAlgorithm =
-  | 'AES-256-GCM'
-  | 'RSA-OAEP-256'
-  | 'HMAC-SHA256-KDF'
-  | 'KMS-MANAGED';
-
-/**
- * Exact wrapping metadata retained for one protected data-encryption key.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface KeyReference {
-  readonly kekId: string;
-  readonly kekVersion: string;
-  readonly kekProvider: string;
-  readonly kekWrapAlgorithm: KekWrapAlgorithm;
-  readonly wrappedDek: string;
-}
-
-/**
- * Inputs for wrapping a caller-owned 32-byte DEK.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface WrapKeyInput {
-  readonly plaintextDek: Uint8Array;
-  readonly context: KeyContext;
-  readonly canonicalAad: Uint8Array;
-  readonly signal?: AbortSignal;
-}
-
-/**
- * Inputs for exact historical unwrapping.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface UnwrapKeyInput {
-  readonly wrappedKey: KeyReference;
-  readonly context: KeyContext;
-  readonly canonicalAad: Uint8Array;
-  readonly signal?: AbortSignal;
-}
-
-/**
- * Inputs for exact historical rewrapping.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface RewrapKeyInput {
-  readonly wrappedKey: KeyReference;
-  readonly context: KeyContext;
-  readonly canonicalAad: Uint8Array;
-  readonly targetKekVersion?: string;
-  readonly signal?: AbortSignal;
-}
-
-/**
- * Exact historical or active key health query.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface KeyHealthRequest {
-  readonly kekId: string;
-  readonly kekVersion?: string;
-  readonly signal?: AbortSignal;
-}
-
-/**
- * Secret-free KEK availability and deletion-window result.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface KeyHealth {
-  readonly kekId: string;
-  readonly kekVersion: string;
-  readonly enabled: boolean;
-  readonly scheduledDeletionAtUtc?: string;
-  readonly deletionWindowEndsAtUtc?: string;
-}
-
-/**
- * Broker-private envelope-key protection port retained during P0.
- *
- * @deprecated P3 moves this broker-private contract to @ai-crew-suite/token-broker-runtime; remove in Phase P11.
- */
-export interface KeyProtectionProvider {
-  readonly providerId: string;
-  wrapKey(input: WrapKeyInput): Promise<KeyReference>;
-  unwrapKey(input: UnwrapKeyInput): Promise<Uint8Array>;
-  rewrapKey(input: RewrapKeyInput): Promise<KeyReference>;
-  getKeyHealth(input: KeyHealthRequest): Promise<KeyHealth>;
-}
 
 /** A non-enumerating denial for connection lookup and management operations. */
 export type ConnectionUnavailableResult = {
@@ -583,110 +311,6 @@ export type OAuthCallbackExchangeResult =
       readonly status: 'denied';
       readonly reason: 'oauth_callback_denied';
     };
-
-/**
- * External secret-acquisition port retained temporarily in the compatibility package.
- *
- * @deprecated P1 moves external-broker ports to @ai-crew-suite/token-broker-client; remove in Phase P11.
- */
-export interface ExternalSecretResolver {
-  resolve(intent: CredentialIntent, signal: AbortSignal): Promise<CredentialLease>;
-}
-
-/**
- * External broker connection-binding operations for lookup and reauth.
- *
- * @deprecated P1 moves external-broker ports to @ai-crew-suite/token-broker-client; remove in Phase P11.
- */
-export interface ConnectionBindingPort {
-  lookupConnection(
-    input: {
-      readonly tenantRef: TenantRef;
-      readonly principal: PrincipalRef;
-      readonly connectionIds: readonly string[];
-    },
-    signal: AbortSignal,
-  ): Promise<ConnectionBindingMetadata | ConnectionUnavailableResult>;
-  verifyReauth(
-    input: {
-      readonly runId: string;
-      readonly tenantRef: TenantRef;
-      readonly principal: PrincipalRef;
-      readonly connectionId: string;
-      readonly consentRef: string;
-      readonly providerInstanceId: string;
-    },
-    signal: AbortSignal,
-  ): Promise<{
-    readonly outcome:
-      | 'verified'
-      | 'not_completed'
-      | 'access_revoked'
-      | 'account_mismatch';
-  }>;
-}
-
-/**
- * External broker self-service connection-management operations.
- *
- * @deprecated P1 moves external-broker ports to @ai-crew-suite/token-broker-client; remove in Phase P11.
- */
-export interface ConnectionManagementPort {
-  listConnections(
-    input: {
-      readonly tenantRef: TenantRef;
-      readonly principal: PrincipalRef;
-    },
-    signal: AbortSignal,
-  ): Promise<ConnectionListResult>;
-  revokeConnection(
-    input: {
-      readonly tenantRef: TenantRef;
-      readonly principal: PrincipalRef;
-      readonly connectionId: string;
-    },
-    signal: AbortSignal,
-  ): Promise<RevocationResult>;
-}
-
-/**
- * Optional external consent URL or explicit unsupported-result port.
- *
- * @deprecated P1 moves external-broker ports to @ai-crew-suite/token-broker-client; remove in Phase P11.
- */
-export interface ExternalConsentPort {
-  createAuthorizationUrl(
-    input: {
-      readonly tenantRef: TenantRef;
-      readonly principal: PrincipalRef;
-      readonly providerInstanceId: string;
-      readonly postConnectRedirectUri?: string;
-    },
-    signal: AbortSignal,
-  ): Promise<
-    | {
-        readonly status: 'external_consent';
-        readonly authorizationUrl: string;
-      }
-    | {
-        readonly status: 'unsupported';
-        readonly reason: 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE';
-      }
-  >;
-}
-
-/**
- * Versioned external-broker compatibility bundle frozen for P0.
- *
- * @deprecated P1 moves external-broker ports to @ai-crew-suite/token-broker-client; remove in Phase P11.
- */
-export interface ExternalBrokerBundleV1 {
-  readonly protocolVersion: 1;
-  readonly acquire: TokenBroker & ExternalSecretResolver;
-  readonly binding?: ConnectionBindingPort;
-  readonly management?: ConnectionManagementPort;
-  readonly consent?: ExternalConsentPort;
-}
 
 /** Normalizes standing for validation. */
 function standingKind(standing: StandingMode): 'user' | 'service' | 'service+actor' {

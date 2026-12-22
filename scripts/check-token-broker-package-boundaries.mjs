@@ -59,13 +59,7 @@ const expectedExports = {
   '@ai-crew-suite/token-broker-kms-aws': rootExport,
   '@ai-crew-suite/token-broker-kms-gcp': rootExport,
   '@ai-crew-suite/token-broker-kms-azure': rootExport,
-  '@ai-crew-suite/capability-adapter': {
-    ...rootExport,
-    './broker': {
-      types: './dist/broker/index.d.ts',
-      import: './dist/broker/index.js',
-    },
-  },
+  '@ai-crew-suite/capability-adapter': rootExport,
   '@ai-crew-suite/storage-postgres': {
     ...rootExport,
     './broker': {
@@ -126,7 +120,6 @@ const allowedInternalDependencies = {
   ]),
   '@ai-crew-suite/capability-adapter': new Set([
     '@ai-crew-suite/token-broker-client',
-    '@ai-crew-suite/token-broker-runtime',
     '@ai-crew-suite/workflow-core',
   ]),
   '@ai-crew-suite/storage-postgres': new Set([
@@ -135,6 +128,7 @@ const allowedInternalDependencies = {
   ]),
   '@ai-crew-suite/token-broker': new Set([
     '@ai-crew-suite/storage-postgres',
+    '@ai-crew-suite/token-broker-client',
     '@ai-crew-suite/token-broker-providers',
     '@ai-crew-suite/token-broker-runtime',
     '@ai-crew-suite/token-broker-kms-aws',
@@ -499,34 +493,19 @@ function checkProductionStorageBrokerBoundaries(errors) {
   }
 }
 
-function checkCapabilityShimBoundary(errors) {
+function checkCapabilityRuntimeBoundary(errors) {
   const sourceRoot = join(
     repositoryRoot,
     'packages/capability-adapter/src',
   );
-  const shim = join(sourceRoot, 'broker/index.ts');
-  const shimText = readFileSync(shim, 'utf8');
-  if (
-    /\b(?:class|interface|function)\s+\w+/.test(
-      shimText.replace(/\/\*[\s\S]*?\*\//g, ''),
-    ) ||
-    /node:crypto|credentialStore|exchangeCode|refreshCredential|token-broker-providers/.test(shimText)
-  ) {
-    errors.push(
-      'packages/capability-adapter/src/broker/index.ts: P11 shim must contain only re-exports',
-    );
-  }
   for (const path of collectFiles(sourceRoot)) {
-    if (path === shim) {
-      continue;
-    }
     const source = readFileSync(path, 'utf8');
     if (
       source.includes('@ai-crew-suite/token-broker-runtime') ||
       source.includes('@ai-crew-suite/token-broker-providers')
     ) {
       errors.push(
-        `${path.slice(repositoryRoot.length + 1)}: broker runtime/provider import is limited to the exact P11 shim`,
+        `${path.slice(repositoryRoot.length + 1)}: broker runtime/provider import is forbidden`,
       );
     }
   }
@@ -551,7 +530,7 @@ for (const path of manifestPaths) {
 
 }
 
-checkCapabilityShimBoundary(errors);
+checkCapabilityRuntimeBoundary(errors);
 checkProductionStorageBrokerBoundaries(errors);
 
 for (const path of manifestPaths) {

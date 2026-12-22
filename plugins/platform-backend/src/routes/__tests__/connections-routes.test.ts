@@ -94,7 +94,7 @@ class MemoryConsentStore implements OAuthConsentFlowStore {
     return this.flow?.consentId === consentId ? this.flow : undefined;
   }
 
-  public async get(
+  public async getByStateHash(
     _tenantId: string,
     _principalId: string,
     candidateStateHash: string,
@@ -111,14 +111,6 @@ class MemoryConsentStore implements OAuthConsentFlowStore {
     if (this.flow.status !== 'pending') return 'in_progress';
     this.flow = { ...this.flow, status: 'exchanging' };
     return 'claimed';
-  }
-
-  public async claim(input: {
-    readonly stateHash: string;
-  }): Promise<'claimed' | 'in_progress' | 'expired' | 'failed' | 'not_found'> {
-    return input.stateHash === this.flow?.stateHash
-      ? 'claimed'
-      : 'not_found';
   }
 
   public async completeByConsentId(
@@ -139,18 +131,6 @@ class MemoryConsentStore implements OAuthConsentFlowStore {
     return 'completed';
   }
 
-  public async complete(
-    flow: OAuthConsentFlow,
-    providerAccountId: string,
-    resultingConnectionId?: string,
-  ) {
-    return this.completeByConsentId(
-      flow,
-      providerAccountId,
-      resultingConnectionId,
-    );
-  }
-
   public async failByConsentId(input: {
     readonly consentId: string;
     readonly failureCode: string;
@@ -165,14 +145,6 @@ class MemoryConsentStore implements OAuthConsentFlowStore {
     return 'failed';
   }
 
-  public async fail(input: {
-    readonly stateHash: string;
-    readonly failureCode: string;
-  }): Promise<'failed' | 'conflict' | 'not_found'> {
-    if (this.flow?.stateHash !== input.stateHash) return 'not_found';
-    this.failCount += 1;
-    return 'failed';
-  }
 }
 
 class AuthenticationError extends Error {

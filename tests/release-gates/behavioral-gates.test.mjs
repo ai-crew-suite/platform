@@ -36,13 +36,13 @@ import {
   createInternalRouter,
   createTokenBrokerConnectionLookup,
 } from '@ai-crew-suite/plugin-platform-backend';
-import { createTokenBrokerApp } from '@ai-crew-suite/token-broker';
+import { createTokenBrokerHttpApp } from '@ai-crew-suite/token-broker';
 import {
   deriveWorkflowId,
 } from '@ai-crew-suite/temporal-adapter/client';
 import { createReauthVerificationActivity } from '@ai-crew-suite/temporal-adapter/worker';
 import { PostgresFinOpsLedgerStore } from '@ai-crew-suite/storage-postgres';
-import { TokenBrokerEngine } from '@ai-crew-suite/capability-adapter/broker';
+import { TokenBrokerEngine } from '@ai-crew-suite/token-broker-runtime';
 import {
   CooldownRegistry,
   createModelUsage,
@@ -2100,7 +2100,7 @@ test('[S3][REQ-414][REQ-415][REQ-416][REQ-417][REQ-608] pins OAuth custody and d
     ];
     const store = new ReleaseGateRunStore();
     const brokerExchanges = [];
-    const brokerApp = createTokenBrokerApp({
+    const brokerApp = createTokenBrokerHttpApp({
       config: {
         port: 8080,
         internalServiceToken: 'worker-token',

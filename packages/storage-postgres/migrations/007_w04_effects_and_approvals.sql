@@ -175,6 +175,20 @@ BEGIN
     SELECT conname
     FROM pg_constraint
     WHERE conrelid = 'public.oauth_consents'::regclass
+      AND contype = 'p'
+      AND pg_get_constraintdef(oid) ~ '(callback_nonce|expires_at)'
+  LOOP
+    EXECUTE format(
+      'ALTER TABLE public.oauth_consents DROP CONSTRAINT %I',
+      constraint_record.conname
+    );
+  END LOOP;
+  FOR constraint_record IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'public.oauth_consents'::regclass
+      AND contype <> 'n'
+      AND contype <> 'p'
       AND pg_get_constraintdef(oid) ~
         '(callback_nonce|expires_at|status.*pending)'
   LOOP

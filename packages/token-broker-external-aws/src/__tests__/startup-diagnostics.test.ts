@@ -41,6 +41,18 @@ const baseOptions: AwsExternalBrokerBundleOptions = {
 };
 
 describe('AWS external broker startup', () => {
+  it.each(['cloudAccountScope', 'loadSdk'])(
+    'rejects the removed %s spelling as unknown configuration',
+    async key => {
+      const candidate = { ...baseOptions };
+      Reflect.set(candidate, key, key === 'cloudAccountScope'
+        ? '123456789012'
+        : async () => ({}));
+      await expect(createAwsExternalBrokerBundle(candidate))
+        .rejects.toThrow('EXTERNAL_ADAPTER_AWS_CONFIG_INVALID');
+    },
+  );
+
   it('classifies a missing optional peer with exact guidance', async () => {
     let observed: unknown;
     try {

@@ -21,9 +21,12 @@ import { spawn } from 'node:child_process';
 import type { ClientRequest, OutgoingHttpHeaders } from 'node:http';
 import { isIP } from 'node:net';
 import type { LookupFunction } from 'node:net';
-import type { ArtifactRef, ArtifactSink } from '@ai-crew-suite/workflow-core';
-import type { SecretEnvelope } from '@ai-crew-suite/token-broker-client';
-import { consumeSecretEnvelope } from '@ai-crew-suite/token-broker-client';
+import {
+  consumeSecretEnvelope,
+  type ArtifactRef,
+  type ArtifactSink,
+  type SecretEnvelope,
+} from '@ai-crew-suite/workflow-core';
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const CREDENTIAL_HEADERS = new Set([

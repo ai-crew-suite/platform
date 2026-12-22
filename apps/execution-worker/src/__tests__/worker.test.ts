@@ -82,7 +82,7 @@ describe('execution worker boot and health contracts', () => {
     internalServiceToken: 'internal-token',
     tokenBrokerVerificationUrl: 'http://broker/internal/v1/connections/verify-reauth',
     authorizationEvaluateUrl: 'http://control/internal/v1/authorize/evaluate',
-  } as const;
+  } satisfies Parameters<typeof validateWorkerRuntimeConfig>[0];
 
   it('[REQ-022] applies safe boot defaults and rejects an empty required queue set', () => {
     const validated = validateWorkerRuntimeConfig(config);

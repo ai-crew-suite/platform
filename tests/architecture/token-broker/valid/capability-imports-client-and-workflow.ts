@@ -13,13 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/**
- * P1 compatibility entrypoint; import from @ai-crew-suite/token-broker-client.
- * Remove in P11.
- *
- * @deprecated Import from @ai-crew-suite/token-broker-client.
- */
-export {
-  HttpTokenBrokerClient,
-  type TokenBrokerClientConfig,
-} from '@ai-crew-suite/token-broker-client';
+import type { TokenBrokerClientConfig } from '@ai-crew-suite/token-broker-client';
+import type { CredentialIntent } from '@ai-crew-suite/workflow-core';
+
+declare const config: TokenBrokerClientConfig;
+declare const intent: CredentialIntent;
+
+void config;
+void intent;

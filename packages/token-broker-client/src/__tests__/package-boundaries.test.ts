@@ -15,14 +15,9 @@
  */
 import { spawnSync } from 'node:child_process';
 import {
-  mkdtempSync,
   readFileSync,
   readdirSync,
-  rmdirSync,
-  unlinkSync,
-  writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -58,13 +53,7 @@ const exactExports: Readonly<Record<string, object>> = {
   '@ai-crew-suite/token-broker-kms-aws': rootExport,
   '@ai-crew-suite/token-broker-kms-gcp': rootExport,
   '@ai-crew-suite/token-broker-kms-azure': rootExport,
-  [capabilityPackageName]: {
-    ...rootExport,
-    './broker': {
-      types: './dist/broker/index.d.ts',
-      import: './dist/broker/index.js',
-    },
-  },
+  [capabilityPackageName]: rootExport,
   '@ai-crew-suite/storage-postgres': {
     ...rootExport,
     './broker': {
@@ -200,109 +189,34 @@ describe('token broker package boundaries', () => {
   });
 
   it(
-    'proves the P3/P6 ESLint allowlist removal targets fail closed',
+    'proves permanent capability private imports fail closed',
     () => {
-      const privateImportsRule = JSON.stringify([
-        'error',
-        {
-          paths: [
-            {
-              name: '@ai-crew-suite/workflow-core',
-              importNames: [
-                'ConnectionBindingMetadata',
-                'ConnectionMetadata',
-                'ConnectionStatus',
-                'CredentialExchangeAdapter',
-                'CredentialStore',
-                'EncryptedCredentialRecord',
-                'KeyContext',
-                'KeyProtectionProvider',
-                'KeyReference',
-              ],
-            },
-            {
-              name: '@ai-crew-suite/token-broker-runtime',
-              importNames: [
-                'ConnectionBindingMetadata',
-                'ConnectionMetadata',
-                'ConnectionStatus',
-                'CredentialStore',
-                'EncryptedCredentialRecord',
-                'KeyContext',
-                'KeyProtectionProvider',
-                'KeyReference',
-              ],
-            },
-          ],
-        },
+      const result = runNode([
+        'node_modules/eslint/bin/eslint.js',
+        '--no-ignore',
+        'tests/architecture/token-broker/forbidden-imports/capability-imports-runtime.ts',
       ]);
-      for (const path of [
-        'packages/capability-adapter/src/broker/index.ts',
-        'packages/storage-postgres/src/broker.ts',
-      ]) {
-        const result = runNode([
-          'node_modules/eslint/bin/eslint.js',
-          '--no-ignore',
-          '--rule',
-          `no-restricted-imports:${privateImportsRule}`,
-          path,
-        ]);
-        expect(result.status, `${path}\n${result.stdout}\n${result.stderr}`)
-          .toBeGreaterThan(0);
-        expect(`${result.stdout}\n${result.stderr}`).toContain(
-          'no-restricted-imports',
-        );
-      }
+      expect(result.status, `${result.stdout}\n${result.stderr}`)
+        .toBeGreaterThan(0);
+      expect(`${result.stdout}\n${result.stderr}`).toContain(
+        'boundaries/dependencies',
+      );
     },
     60_000,
   );
 
   it(
-    'proves the dependency allowlist removal targets fail closed',
+    'rejects a capability runtime manifest dependency',
     () => {
-      const temporaryDirectory = mkdtempSync(
-        join(tmpdir(), 'token-broker-boundary-'),
+      const result = runNode([
+        'scripts/check-token-broker-package-boundaries.mjs',
+        'tests/architecture/token-broker/forbidden-manifests/capability-adapter-runtime-dependency/package.json',
+      ]);
+      expect(result.status, `${result.stdout}\n${result.stderr}`)
+        .toBeGreaterThan(0);
+      expect(`${result.stdout}\n${result.stderr}`).toContain(
+        'forbidden internal dependency @ai-crew-suite/token-broker-runtime',
       );
-      const configPath = join(temporaryDirectory, 'dependency-config.cjs');
-      writeFileSync(
-        configPath,
-        `module.exports = {
-  forbidden: [
-    {
-      name: 'broker-private-removal-proof',
-      severity: 'error',
-      from: {
-        path: '^(packages/capability-adapter/src/broker/(?:index|adapters|local-node-crypto-key-provider)\\\\.ts|packages/storage-postgres/src/broker\\\\.ts)$'
-      },
-      to: { path: '^@ai-crew-suite/workflow-core$' }
-    }
-  ],
-  options: {
-    doNotFollow: { path: 'node_modules' },
-    tsConfig: { fileName: 'tsconfig.json' },
-    tsPreCompilationDeps: true
-  }
-};
-`,
-      );
-
-      try {
-        const result = runNode([
-          'node_modules/dependency-cruiser/bin/dependency-cruiser.mjs',
-          '--config',
-          configPath,
-          'packages/capability-adapter/src/broker/index.ts',
-          'packages/storage-postgres/src/broker.ts',
-        ]);
-        expect(result.status, `${result.stdout}\n${result.stderr}`)
-          .toBeGreaterThan(0);
-        expect(`${result.stdout}\n${result.stderr}`).toContain(
-          'broker-private-removal-proof',
-        );
-      } finally {
-        unlinkSync(configPath);
-        rmdirSync(temporaryDirectory);
-      }
     },
     60_000,
   );

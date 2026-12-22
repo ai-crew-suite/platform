@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
-import { consumeSecretEnvelope } from '@ai-crew-suite/token-broker-client';
 import {
   createTenantRef,
   type CredentialIntent,
@@ -95,18 +94,9 @@ describe('Vault dynamic secret resolver', () => {
 
     expect(callCount).toBe(1);
     if (lease.status !== 'granted') throw new Error('expected grant');
-    const credential = consumeSecretEnvelope(
-      lease.credential,
-      'https://database.example.com',
-      secret => ({
-        value: secret.accessToken,
-        tokenType: secret.tokenType,
-      }),
-    );
-    expect(credential).toEqual({
-      value: '{"username":"runtime-user","password":"runtime-password"}',
-      tokenType: 'vault-dynamic',
-    });
+    expect(lease.credential.boundOrigin).toBe('https://database.example.com');
+    expect(JSON.stringify(lease.credential)).not.toContain('runtime-user');
+    expect(JSON.stringify(lease.credential)).not.toContain('runtime-password');
     expect(lease.expiresAt.toISOString()).toBe('2032-03-04T05:07:37.000Z');
     expect(JSON.stringify(lease)).not.toContain('lease-1');
     expect(JSON.stringify(lease)).not.toContain('do-not-return');

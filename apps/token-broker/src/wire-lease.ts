@@ -16,8 +16,8 @@
 import {
   consumeSecretEnvelope,
   type CredentialLease,
-  type TokenBrokerWireLease,
 } from '@ai-crew-suite/workflow-core';
+import type { TokenBrokerWireLease } from '@ai-crew-suite/token-broker-client';
 
 /** Serializes a one-time broker grant without exposing its SecretEnvelope. */
 export function serializeTokenBrokerWireLease(

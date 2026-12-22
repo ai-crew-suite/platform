@@ -36,7 +36,7 @@ import {
 } from '@ai-crew-suite/workflow-core';
 import {
   classifyTokenBrokerRouteFailure,
-  createTokenBrokerApp,
+  createTokenBrokerHttpApp,
   validateTokenBrokerRuntimeConfig,
 } from '../main.js';
 
@@ -203,11 +203,7 @@ describe('token broker reauthentication verification', () => {
     });
     const oauthConsentFlowStore: OAuthConsentFlowStore = {
       create: async () => undefined,
-      getByConsentId: async () => undefined,
-      claimByConsentId: async () => 'claimed',
-      completeByConsentId: async () => 'completed',
-      failByConsentId: async () => 'failed',
-      get: async () => ({
+      getByConsentId: async () => ({
         tenantId: 'tenant-a',
         principalId: 'user:user:default/alice',
         consentId: 'consent-1',
@@ -220,11 +216,12 @@ describe('token broker reauthentication verification', () => {
         providerAccountId: 'account-1',
         status: 'completed',
       }),
-      claim: async () => 'claimed',
-      complete: async () => 'completed',
-      fail: async () => 'failed',
+      getByStateHash: async () => undefined,
+      claimByConsentId: async () => 'claimed',
+      completeByConsentId: async () => 'completed',
+      failByConsentId: async () => 'failed',
     };
-    const app = createTokenBrokerApp({
+    const app = createTokenBrokerHttpApp({
       config: {
         port: 8080,
         internalServiceToken: 'worker-token',

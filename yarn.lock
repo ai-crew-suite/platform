@@ -66,7 +66,6 @@ __metadata:
   resolution: "@ai-crew-suite/capability-adapter@workspace:packages/capability-adapter"
   dependencies:
     "@ai-crew-suite/token-broker-client": "workspace:*"
-    "@ai-crew-suite/token-broker-runtime": "workspace:*"
     "@ai-crew-suite/workflow-core": "workspace:*"
     "@types/express": "npm:^4.17.25"
     express: "npm:^4.22.3"
@@ -513,6 +512,7 @@ __metadata:
   resolution: "@ai-crew-suite/token-broker@workspace:apps/token-broker"
   dependencies:
     "@ai-crew-suite/storage-postgres": "workspace:*"
+    "@ai-crew-suite/token-broker-client": "workspace:*"
     "@ai-crew-suite/token-broker-kms-aws": "workspace:*"
     "@ai-crew-suite/token-broker-kms-azure": "workspace:*"
     "@ai-crew-suite/token-broker-kms-gcp": "workspace:*"

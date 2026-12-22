@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 import type {
-  ConnectionBindingMetadata,
   ConnectionUnavailableResult,
   PrincipalRef,
   TenantRef,
 } from '@ai-crew-suite/workflow-core';
-import type { ConnectionBindingPort } from './contracts.js';
+import type {
+  ConnectionBindingMetadata,
+  ConnectionBindingPort,
+} from './contracts.js';
 import { protocolError, unavailableError } from './errors.js';
 import {
   HardenedHttpClient,

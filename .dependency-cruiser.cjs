@@ -159,10 +159,10 @@ module.exports = {
       },
     },
     {
-      name: 'capability-shim-no-provider-implementations',
+      name: 'capability-adapter-no-provider-implementations',
       severity: 'error',
       comment:
-        'The compatibility shim and capability sources cannot reach OAuth provider implementation code.',
+        'Capability adapter sources cannot reach OAuth provider implementation code.',
       from: {
         path: '^packages/capability-adapter/src',
       },
@@ -364,7 +364,6 @@ module.exports = {
         'Capability adapter cannot own broker runtime/provider implementation or depend on the broker application.',
       from: {
         path: '^(packages/capability-adapter/src|tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)/capability-)',
-        pathNot: '^packages/capability-adapter/src/broker/index\\.ts$',
       },
       to: {
         path: '(^|/)(@ai-crew-suite/)?token-broker-(runtime|providers)(/|$)|^@ai-crew-suite/token-broker$|(^|/)apps/token-broker(/|$)',
@@ -433,7 +432,7 @@ module.exports = {
         path: '^tests/architecture/token-broker/(forbidden-imports|forbidden-deep-paths|valid)',
       },
       to: {
-        path: '(^|/)(@ai-crew-suite/)?token-broker-(client|runtime|providers|kms-aws|kms-gcp|kms-azure|external-(testkit|oidc|vault|aws|gcp|azure))/(src|dist|private|routes|migrations)(/|$)|^(@ai-crew-suite/storage-postgres/(migrations|private|routes)|@ai-crew-suite/capability-adapter/broker/private)(/|$)|(^|/)apps/token-broker/src/(private|routes)(/|$)|(^|/)apps/token-broker/src/main\\.(ts|js)$',
+        path: '(^|/)(@ai-crew-suite/)?token-broker-(client|runtime|providers|kms-aws|kms-gcp|kms-azure|external-(testkit|oidc|vault|aws|gcp|azure))/(src|dist|private|routes|migrations)(/|$)|^(@ai-crew-suite/storage-postgres/(migrations|private|routes)|@ai-crew-suite/capability-adapter/broker)(/|$)|(^|/)apps/token-broker/src/(private|routes)(/|$)|(^|/)apps/token-broker/src/main\\.(ts|js)$',
       },
     },
     {

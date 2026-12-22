@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 import {
-  consumeSecretEnvelope,
   type CredentialLease,
   type SecretEnvelope,
   type TokenBrokerWireLease,
@@ -26,9 +25,6 @@ declare const runtimeEnvelope: SecretEnvelope;
 
 // @ts-expect-error wire JSON must be rehydrated before runtime lease use.
 const runtimeLease: CredentialLease = wireLease;
-
-// @ts-expect-error wire JSON cannot become an in-memory envelope.
-void consumeSecretEnvelope(wireLease, wireLease.destinationOrigin, () => true);
 
 // @ts-expect-error protocol runtime envelopes do not expose token carriers.
 void runtimeEnvelope.accessToken;

@@ -28,7 +28,6 @@ const MAXIMUM_SECRET_BYTES = 65_536;
 
 const OPTION_KEYS = [
   'accountId',
-  'cloudAccountScope',
   'region',
   'allowedRegions',
   'pinnedSecretManagerEndpoint',
@@ -42,7 +41,6 @@ const OPTION_KEYS = [
   'allowPrivateEndpointOrigins',
   'transport',
   'sdkLoader',
-  'loadSdk',
   'consent',
 ];
 
@@ -65,15 +63,9 @@ export interface AwsSecretProviderMapping {
   readonly destinationOrigin: string;
 }
 
-/**
- * Startup configuration for the AWS external broker.
- *
- * `cloudAccountScope` is accepted as the configuration-compatible alias of
- * `accountId`. Exactly one account spelling may be present.
- */
+/** Startup configuration for the AWS external broker. */
 export interface AwsExternalBrokerBundleOptions {
-  readonly accountId?: string;
-  readonly cloudAccountScope?: string;
+  readonly accountId: string;
   readonly region: string;
   readonly allowedRegions: readonly string[];
   readonly pinnedSecretManagerEndpoint: string;
@@ -87,8 +79,6 @@ export interface AwsExternalBrokerBundleOptions {
   readonly allowPrivateEndpointOrigins?: readonly string[];
   readonly transport?: AwsSecretsManagerTransport;
   readonly sdkLoader?: AwsSecretsManagerSdkLoader;
-  /** Alternate spelling for tests and composition roots. */
-  readonly loadSdk?: AwsSecretsManagerSdkLoader;
   readonly consent?: ExternalConsentPort;
 }
 
@@ -365,15 +355,8 @@ export function freezeAwsExternalBrokerConfig(
   options: AwsExternalBrokerBundleOptions,
 ): FrozenAwsExternalBrokerConfig {
   const record = exactKeys(options, OPTION_KEYS);
-  const accountId = record['accountId'] === undefined
-    ? boundedString(record['cloudAccountScope'], 12)
-    : boundedString(record['accountId'], 12);
-  if (
-    !/^\d{12}$/u.test(accountId) ||
-    (record['accountId'] !== undefined &&
-      record['cloudAccountScope'] !== undefined &&
-      record['accountId'] !== record['cloudAccountScope'])
-  ) {
+  const accountId = boundedString(record['accountId'], 12);
+  if (!/^\d{12}$/u.test(accountId)) {
     invalidConfig();
   }
   const region = boundedString(record['region'], 64);
@@ -412,11 +395,10 @@ export function freezeAwsExternalBrokerConfig(
   if (transport !== undefined && !isAwsSecretsManagerTransport(transport)) {
     invalidConfig();
   }
-  const sdkLoader = record['sdkLoader'] ?? record['loadSdk'];
+  const sdkLoader = record['sdkLoader'];
   if (
     sdkLoader !== undefined &&
-    (!isAwsSecretsManagerSdkLoader(sdkLoader) ||
-      (record['sdkLoader'] !== undefined && record['loadSdk'] !== undefined))
+    !isAwsSecretsManagerSdkLoader(sdkLoader)
   ) {
     invalidConfig();
   }

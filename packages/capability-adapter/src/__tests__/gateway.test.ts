@@ -326,7 +326,12 @@ function grantedLease(
       'lease-p2',
       boundOrigin,
       expiresAt,
-      'TOKEN-CANARY',
+      {
+        accessToken: 'TOKEN-CANARY',
+        tokenType: 'Bearer',
+        grantedScopes: ['read'],
+        issuedAt: new Date('2029-01-01T00:00:00.000Z'),
+      },
     ),
     expiresAt: leaseExpiresAt,
   };

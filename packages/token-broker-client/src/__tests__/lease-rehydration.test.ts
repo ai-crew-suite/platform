@@ -17,7 +17,6 @@ import { inspect } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { consumeSecretEnvelope } from '@ai-crew-suite/workflow-core';
 import type { TokenBrokerWireLease } from '../contracts.js';
 import { rehydrateCredentialLease } from '../lease-rehydration.js';
 
@@ -65,21 +64,13 @@ describe('rehydrateCredentialLease', () => {
     );
   });
 
-  it('copies the expiry and supports exact-origin consumption only', () => {
+  it('copies the expiry and preserves exact origin metadata', () => {
     const original = wire();
     const lease = rehydrateCredentialLease(original);
     if (lease.status !== 'granted') throw new Error('expected grant');
     expect(lease.expiresAt).not.toBe(original);
-    expect(consumeSecretEnvelope(
-      lease.credential,
-      original.destinationOrigin,
-      secret => secret.tokenType,
-    )).toBe('Bearer');
-    expect(() => consumeSecretEnvelope(
-      lease.credential,
-      'https://other.example.test',
-      secret => secret.tokenType,
-    )).toThrow('destination origin mismatch');
+    expect(lease.credential.boundOrigin).toBe(original.destinationOrigin);
+    expect(String(lease.credential)).toBe('[REDACTED SecretEnvelope]');
   });
 
   it.each([

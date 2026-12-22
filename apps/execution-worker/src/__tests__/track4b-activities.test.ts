@@ -16,13 +16,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type {
   PgVectorChunk,
-  PgVectorStore,
 } from '@ai-crew-suite/memory-manager';
 import {
   StreamingStepFailure,
   canonicalJsonStringify,
   compileGoalRevision,
   createGoalReconciliationState,
+  createTenantRef,
   createWorkflow,
   sha256Hex,
 } from '@ai-crew-suite/workflow-core';
@@ -31,6 +31,7 @@ import type {
   GoalContract,
   GoalObservationVector,
   JsonObject,
+  JsonSchema,
   RunEventEnvelope,
   RunIdentity,
   RunStore,
@@ -39,7 +40,7 @@ import { createWorkerActivities } from '../main.js';
 
 const identity: RunIdentity = {
   identityVersion: 1,
-  tenantRef: 'tenant-a' as RunIdentity['tenantRef'],
+  tenantRef: createTenantRef('tenant-a'),
   initiator: { kind: 'user', entityRef: 'user:default/alice' },
   connectionBindings: [],
 };
@@ -48,7 +49,37 @@ const stateSchema = {
   properties: { count: { type: 'number' } },
   required: ['count'],
   additionalProperties: false,
-} as const;
+} satisfies JsonSchema;
+
+function testRunStore(overrides: Partial<RunStore> = {}): RunStore {
+  const unavailable = async (): Promise<never> => {
+    throw new Error('RunStore method is not available in this test');
+  };
+  return {
+    findAdmission: overrides.findAdmission ?? unavailable,
+    insertAdmission: overrides.insertAdmission ?? unavailable,
+    transitionDispatch: overrides.transitionDispatch ?? unavailable,
+    reconcileProjection: overrides.reconcileProjection ?? unavailable,
+    checkpoint: overrides.checkpoint ?? unavailable,
+    ...(overrides.getRun === undefined ? {} : { getRun: overrides.getRun }),
+    ...(overrides.appendNextEvent === undefined
+      ? {}
+      : { appendNextEvent: overrides.appendNextEvent }),
+  };
+}
+
+function workerActivity(
+  activities: Readonly<Record<string, unknown>>,
+  name = 'executeStepActivity',
+): (input: Readonly<Record<string, unknown>>) => Promise<unknown> {
+  const operation = Reflect.get(activities, name);
+  if (typeof operation !== 'function') {
+    throw new TypeError(`Worker activity ${name} is unavailable`);
+  }
+  return async input => await Promise.resolve(
+    Reflect.apply(operation, undefined, [input]),
+  );
+}
 
 describe('Track 4B execution Activities', () => {
   it('binds cumulative curried helpers into the governed step context', async () => {
@@ -67,9 +98,7 @@ describe('Track 4B execution Activities', () => {
         count: context.helpers.sum(context.helpers.increment(state.count), 1),
       }))
       .compile();
-    const execute = createWorkerActivities(fixture)['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const execute = workerActivity(createWorkerActivities(fixture));
 
     await expect(execute(stepInput(fixture.manifest.handlersDigest, {
       nodeId: 'total',
@@ -106,8 +135,8 @@ describe('Track 4B execution Activities', () => {
         finalResultSchema: stateSchema,
       },
     ).compile();
-    const execute = createWorkerActivities(fixture, {
-      runStore: { appendNextEvent } as unknown as RunStore,
+    const execute = workerActivity(createWorkerActivities(fixture, {
+      runStore: testRunStore({ appendNextEvent }),
       streaming: {
         attempt: 4,
         signal: new AbortController().signal,
@@ -116,9 +145,7 @@ describe('Track 4B execution Activities', () => {
         },
         nowIso: () => '2026-01-01T00:00:00.000Z',
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }));
 
     await expect(execute(stepInput(fixture.manifest.handlersDigest, {
       nodeId: 'stream',
@@ -166,16 +193,14 @@ describe('Track 4B execution Activities', () => {
         finalResultSchema: stateSchema,
       },
     ).compile();
-    const execute = createWorkerActivities(fixture, {
-      runStore: { appendNextEvent } as unknown as RunStore,
+    const execute = workerActivity(createWorkerActivities(fixture, {
+      runStore: testRunStore({ appendNextEvent }),
       streaming: {
         attempt: 2,
         signal: new AbortController().signal,
         nowIso: () => '2026-01-01T00:00:00.000Z',
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }));
 
     await expect(execute(stepInput(fixture.manifest.handlersDigest, {
       nodeId: 'stream',
@@ -222,15 +247,13 @@ describe('Track 4B execution Activities', () => {
     const cancelled = new AbortController();
     cancelled.abort();
     const discardFixture = createStreamingFailureFixture('discard');
-    const discard = createWorkerActivities(discardFixture, {
+    const discard = workerActivity(createWorkerActivities(discardFixture, {
       streaming: {
         attempt: 2,
         signal: cancelled.signal,
         emit: vi.fn(),
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }));
     await expect(discard(failureInput(discardFixture, 'discard')))
       .rejects.toMatchObject({
         name: 'StreamingStepFailure',
@@ -238,21 +261,19 @@ describe('Track 4B execution Activities', () => {
       });
 
     const exposeFixture = createStreamingFailureFixture('expose-incomplete');
-    const expose = createWorkerActivities(exposeFixture, {
+    const expose = workerActivity(createWorkerActivities(exposeFixture, {
       streaming: {
         attempt: 3,
         signal: new AbortController().signal,
         emit: vi.fn(),
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }));
     try {
       await expose(failureInput(exposeFixture, 'expose-incomplete'));
       throw new Error('Expected streaming failure');
     } catch (error) {
-      expect(error).toBeInstanceOf(StreamingStepFailure);
-      expect((error as StreamingStepFailure).partialOutput?.map(chunk =>
+      if (!(error instanceof StreamingStepFailure)) throw error;
+      expect(error.partialOutput?.map(chunk =>
         chunk.cursor.seq)).toEqual([1]);
     }
   });
@@ -282,18 +303,16 @@ describe('Track 4B execution Activities', () => {
       inputSchema: { type: 'object' },
       stateSchema,
     }).addStep('noop', () => ({ count: 1 })).compile();
-    const execute = createWorkerActivities(fixture, {
+    const execute = workerActivity(createWorkerActivities(fixture, {
       vector: {
-        resolve: () => ({ search } as unknown as PgVectorStore),
+        resolve: () => ({ search }),
         embed: vi.fn(async () => [[0.1, 0.2]]),
         artifactSink: {
           put: vi.fn(async input => input),
           publish,
         },
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }));
     const result = await execute(stepInput(fixture.manifest.handlersDigest, {
       nodeId: 'search',
       handlerRef: 'vector_search:search',
@@ -329,14 +348,12 @@ describe('Track 4B execution Activities', () => {
       inputSchema: { type: 'object' },
       stateSchema,
     }).addStep('noop', () => ({ count: 1 })).compile();
-    const execute = createWorkerActivities(fixture, {
+    const execute = workerActivity(createWorkerActivities(fixture, {
       vector: {
-        resolve: () => ({ upsert } as unknown as PgVectorStore),
+        resolve: () => ({ upsert }),
         embed: vi.fn(async () => [[0.1], [0.2]]),
       },
-    })['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    }));
     const request = stepInput(fixture.manifest.handlersDigest, {
       nodeId: 'upsert',
       handlerRef: 'vector_upsert:upsert',
@@ -368,10 +385,17 @@ describe('Track 4B execution Activities', () => {
     await execute(request);
     await execute(request);
     expect(upsert).toHaveBeenCalledOnce();
+    const requestStepConfig = request['stepConfig'];
+    if (
+      requestStepConfig === null ||
+      typeof requestStepConfig !== 'object'
+    ) {
+      throw new Error('stepConfig fixture is invalid');
+    }
     await expect(execute({
       ...request,
       stepConfig: {
-        ...(request['stepConfig'] as JsonObject),
+        ...requestStepConfig,
         tenantId: 'tenant-b',
       },
     })).rejects.toThrow('VECTOR_SCOPE_OVERRIDE_FORBIDDEN');
@@ -379,7 +403,10 @@ describe('Track 4B execution Activities', () => {
 
   it('executes an approved goal-reconciliation Activity to exact terminal state', async () => {
     const contract = goalContract();
-    const spec = { contract, repairEntry: 'repair' } as const;
+    const spec = { contract, repairEntry: 'repair' } satisfies {
+      readonly contract: GoalContract;
+      readonly repairEntry: 'repair';
+    };
     const revision = compileGoalRevision(spec);
     const fixture = createWorkflow<unknown, { readonly count: number }>({
       definitionId: 'worker-goal',
@@ -388,9 +415,7 @@ describe('Track 4B execution Activities', () => {
     }).goalReconcile('reconcile', spec).compile();
     const candidateDigest = `sha256:${'d'.repeat(64)}`;
     const state = createGoalReconciliationState(revision, candidateDigest);
-    const execute = createWorkerActivities(fixture)['executeStepActivity'] as (
-      input: Readonly<Record<string, unknown>>,
-    ) => Promise<unknown>;
+    const execute = workerActivity(createWorkerActivities(fixture));
 
     await expect(execute(stepInput(fixture.manifest.handlersDigest, {
       nodeId: 'reconcile',

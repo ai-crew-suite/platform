@@ -14,6 +14,14 @@ x-postgres-env: &postgres-env
   POSTGRES_HOST: pgvector
   POSTGRES_PORT: "5432"
 
+x-broker-client-examples:
+  platform-backend:
+    baseUrl: http://token-broker:8085
+    allowInsecureHttpInDev: true
+  execution-worker:
+    baseUrl: http://token-broker:8085
+    allowInsecureHttpInDev: true
+
 name: workbench
 
 services:
@@ -34,8 +42,6 @@ services:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: mysecurepassword
       GF_AUTH_DISABLE_LOGIN_FORM: false
-    ports:
-      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
     healthcheck:
       <<: *healthcheck
       test:
@@ -64,19 +70,34 @@ services:
     depends_on:
       tempo:
         condition: service_started
-    ports:
-      - "127.0.0.1:${OTEL_GRPC_PORT:-4317}:4317"
-      - "127.0.0.1:${OTEL_HTTP_PORT:-4318}:4318"
     command: ["--config=/etc/otel-collector-config.yaml"]
 
   pgvector:
     image: pgvector/pgvector:pg18
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-15432}:5432"
     volumes:
       - pgdata_volume:/var/lib/postgresql
+      - ./packages/storage-postgres/migrations/001_roles_and_extensions.sql:/docker-entrypoint-initdb.d/001_storage_roles.sql:ro
+      - ./packages/storage-postgres/migrations/002_core_runs_and_events.sql:/docker-entrypoint-initdb.d/002_storage_runs.sql:ro
+      - ./packages/storage-postgres/migrations/003_sessions_artifacts_and_catalog.sql:/docker-entrypoint-initdb.d/003_storage_sessions.sql:ro
+      - ./packages/storage-postgres/migrations/004_finops_and_audit.sql:/docker-entrypoint-initdb.d/004_storage_audit.sql:ro
+      - ./packages/storage-postgres/migrations/005_broker_custody.sql:/docker-entrypoint-initdb.d/005_storage_connections.sql:ro
+      - ./packages/storage-postgres/migrations/006_w05_governance.sql:/docker-entrypoint-initdb.d/006_storage_governance.sql:ro
+      - ./packages/storage-postgres/migrations/007_w04_effects_and_approvals.sql:/docker-entrypoint-initdb.d/007_storage_effects.sql:ro
+      - ./packages/storage-postgres/migrations/009_track1_persistence.sql:/docker-entrypoint-initdb.d/009_storage_track1.sql:ro
+      - ./packages/storage-postgres/migrations/010_control_plane.sql:/docker-entrypoint-initdb.d/010_storage_control.sql:ro
+      - ./packages/storage-postgres/migrations/011_track3_control_plane.sql:/docker-entrypoint-initdb.d/011_storage_track3.sql:ro
+      - ./packages/storage-postgres/migrations/012_track5_launch_closure.sql:/docker-entrypoint-initdb.d/012_storage_track5.sql:ro
+      - ./packages/storage-postgres/migrations/013_vector_chunk_metadata.sql:/docker-entrypoint-initdb.d/013_storage_vector.sql:ro
+      - ./packages/storage-postgres/migrations/014_kubernetes_prompt_context_source.sql:/docker-entrypoint-initdb.d/014_storage_prompt_context.sql:ro
+      - ./apps/token-broker/migrations/001_broker_custody.sql:/docker-entrypoint-initdb.d/101_broker_custody.sql:ro
+      - ./apps/token-broker/migrations/002_route_lifecycle.sql:/docker-entrypoint-initdb.d/102_broker_routes.sql:ro
+      - ./apps/token-broker/migrations/003_break_glass_and_lifecycle.sql:/docker-entrypoint-initdb.d/103_broker_lifecycle.sql:ro
     environment:
       <<: *postgres-credentials
+      POSTGRES_HOST_AUTH_METHOD: trust
+    networks:
+      - default
+      - broker-network
     healthcheck:
       <<: *healthcheck
       test:
@@ -85,8 +106,6 @@ services:
   prometheus:
     image: "${REGISTRY:-localhost:32443/ai-crew-suite}/prometheus-container:${IMAGE_TAG:-latest}"
     pull_policy: always
-    ports:
-      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090"]
@@ -106,8 +125,6 @@ services:
     depends_on:
       pgvector:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
     environment:
       <<: *postgres-env
       TEMPORAL_VISIBILITY_DB: "${TEMPORAL_VISIBILITY_DB:-temporal_visibility}"
@@ -130,8 +147,6 @@ services:
       JAVA_OPTS: "-Dotel.traces.exporter=otlp -Dotel.exporter.otlp.endpoint=http://otel-collector:4317 -Dotel.service.name=wiremock"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
       OTEL_TRACES_EXPORTER: "otlp"
-    ports:
-      - "127.0.0.1:${WIREMOCK_PORT:-8080}:8080"
     command:
       - --global-response-templating
       - --async-response-enabled=true
@@ -140,6 +155,47 @@ services:
       <<: *healthcheck
       test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
 
+  token-broker:
+    profiles: [broker]
+    image: ai-crew-suite/token-broker:local
+    build:
+      context: .
+      dockerfile: apps/token-broker/Dockerfile
+    depends_on:
+      pgvector:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TOKEN_BROKER_CONTAINER: "true"
+      TOKEN_BROKER_ALLOW_LOCAL_KMS_IN_CONTAINER: "true"
+      TOKEN_BROKER_HOST: 0.0.0.0
+      TOKEN_BROKER_PORT: "8085"
+      TOKEN_BROKER_DATABASE_URL: postgres://token_broker@pgvector:5432/postgres_workbench
+      TOKEN_BROKER_INTERNAL_SERVICE_TOKEN: LOCAL-DEVELOPMENT-ONLY-NOT-A-PRODUCTION-SECRET
+      TOKEN_BROKER_KMS_PROVIDER: local-node
+      TOKEN_BROKER_KEY_ID: local-development-kek
+      TOKEN_BROKER_KEY_VERSION: local-development-v1
+      TOKEN_BROKER_LOCAL_MASTER_KEY_BASE64: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+      TOKEN_BROKER_AUDIT_HMAC_KEY_VERSION: local-development-v1
+      TOKEN_BROKER_AUDIT_HMAC_KEY_BASE64: CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=
+      TOKEN_BROKER_PROVIDER_INSTANCES_JSON: '[{"configKind":"broker-custom","providerInstanceId":"local-development","displayName":"Local Development Provider","providerType":"oauth2","allowedApiOrigins":["https://local.invalid"],"requestTimeoutMs":1000,"totalOperationTimeoutMs":2000,"maxConcurrentUpstreamRequests":2}]'
+      TOKEN_BROKER_OAUTH2_CLIENT_SECRETS_JSON: "{}"
+      TOKEN_BROKER_TICKET_REF_PATTERN: "P11-[A-Z0-9-]{1,64}"
+      TOKEN_BROKER_REGULATED_MODE: "false"
+    networks:
+      - broker-network
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+
 volumes:
   grafana_data_volume:
   pgdata_volume:
+
+networks:
+  broker-network:
+    internal: true

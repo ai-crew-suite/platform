@@ -108,7 +108,10 @@ interface HttpHarness {
   readonly state: HarnessState;
 }
 
-async function createHarness(): Promise<HttpHarness> {
+async function createHarness(options: {
+  readonly emptyProviders?: boolean;
+  readonly startupReady?: boolean;
+} = {}): Promise<HttpHarness> {
   const state: HarnessState = {
     status: 'connected',
     available: true,
@@ -166,7 +169,7 @@ async function createHarness(): Promise<HttpHarness> {
     }),
   };
   const providers = new InMemoryBrokerCredentialProviderRegistry([provider]);
-  const providerInstances = new ProviderInstanceRegistry([{
+  const providerInstances = new ProviderInstanceRegistry(options.emptyProviders === true ? [] : [{
     configKind: 'broker-oauth2',
     providerInstanceId: 'github-enterprise',
     displayName: 'GitHub Enterprise',
@@ -326,18 +329,19 @@ async function createHarness(): Promise<HttpHarness> {
   >;
   const consentStore: OAuthConsentFlowStore = {
     create: async () => undefined,
-    getByConsentId: async () => flow,
-    claimByConsentId: async () => state.claim,
-    completeByConsentId: async () => 'completed',
-    failByConsentId: async () => 'failed',
-    get: async () => ({
+    getByConsentId: async () => ({
       ...flow,
       status: state.flowStatus,
       providerAccountId: state.flowAccountId,
     }),
-    claim: async () => 'claimed',
-    complete: async () => 'completed',
-    fail: async () => 'failed',
+    getByStateHash: async () => ({
+      ...flow,
+      status: state.flowStatus,
+      providerAccountId: state.flowAccountId,
+    }),
+    claimByConsentId: async () => state.claim,
+    completeByConsentId: async () => 'completed',
+    failByConsentId: async () => 'failed',
   };
   const runtime = createBrokerRuntime({
     runStore,
@@ -364,6 +368,14 @@ async function createHarness(): Promise<HttpHarness> {
     auditLogSink,
     clock,
     runtime,
+    ...(options.startupReady === false
+      ? {}
+      : {
+          readiness: {
+            databaseRolePreflightComplete: true,
+            kmsStartupProbeComplete: true,
+          },
+        }),
     routePolicy: {
       maxConcurrentExchanges: 64,
       uniformDenialFloorMs: 5,
@@ -403,6 +415,36 @@ describe('token broker golden HTTP routes', () => {
     await Promise.all(servers.splice(0).map(close));
   });
 
+  it('reports both health endpoints not ready without a provider instance', async () => {
+    const harness = await createHarness({ emptyProviders: true });
+    servers.push(harness.server);
+    for (const path of ['/healthz', '/readyz']) {
+      const response = await fetch(`${harness.origin}${path}`);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        status: 'not_ready',
+        broker: 'b2',
+        workerPolling: false,
+        providerInstanceCount: 0,
+      });
+    }
+  });
+
+  it('reports ready only after provider and startup preflights', async () => {
+    const harness = await createHarness();
+    servers.push(harness.server);
+    for (const path of ['/healthz', '/readyz']) {
+      const response = await fetch(`${harness.origin}${path}`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        status: 'ready',
+        broker: 'b2',
+        workerPolling: false,
+        providerInstanceCount: 1,
+      });
+    }
+  });
+
   it('matches the P0 exchange, lookup, list, revoke, callback, and verify fixtures', async () => {
     const harness = await createHarness();
     servers.push(harness.server);
@@ -439,6 +481,9 @@ describe('token broker golden HTTP routes', () => {
       ],
     ] satisfies ReadonlyArray<readonly [string, string, string]>;
     for (const [path, requestPath, responsePath] of cases) {
+      if (path.includes('/oauth/exchange-callback')) {
+        harness.state.flowStatus = 'pending';
+      }
       const result = await post(harness.origin, path, fixture(requestPath));
       expect(result.status, path).toBe(200);
       expect(result.body, path).toEqual(fixture(responsePath));
@@ -557,6 +602,7 @@ describe('token broker golden HTTP routes', () => {
     );
     harness.state.available = true;
 
+    harness.state.flowStatus = 'pending';
     harness.state.claim = 'in_progress';
     const inProgress = await post(
       harness.origin,

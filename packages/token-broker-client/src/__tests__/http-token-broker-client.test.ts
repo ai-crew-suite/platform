@@ -20,7 +20,7 @@ import {
   createTenantRef,
   type CredentialIntent,
 } from '@ai-crew-suite/workflow-core';
-import { HttpTokenBrokerClient } from '../http-token-broker-client.js';
+import { HttpTokenBrokerClient } from '../http-client.js';
 
 const fixtureRoot = new URL(
   '../../test-fixtures/v1/exchange/',

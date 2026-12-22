@@ -84,14 +84,6 @@ const zoneRules = {
     'boundaries/elements': [
       { type: 'platform-backend-tests', pattern: 'plugins/platform-backend/src/**/__tests__/**' },
       { type: 'worker-tests', pattern: 'apps/execution-worker/src/**/__tests__/**' },
-      {
-        type: 'capability-broker-shim',
-        pattern: 'packages/capability-adapter/src/broker/index.ts',
-      },
-      {
-        type: 'capability-broker-compat-tests',
-        pattern: 'packages/capability-adapter/src/__tests__/broker.test.ts',
-      },
       { type: 'capability-tests', pattern: 'packages/capability-adapter/src/**/__tests__/**' },
       { type: 'token-broker-client', pattern: 'packages/token-broker-client/src/**' },
       { type: 'token-broker-client', pattern: 'packages/token-broker-client/dist/**' },
@@ -212,35 +204,6 @@ const zoneRules = {
           {
             from: { element: { type: 'token-broker-kms-azure' } },
             allow: { to: { element: { type: 'token-broker-runtime' } } },
-          },
-          {
-            from: { element: { type: 'capability-broker-shim' } },
-            allow: {
-              to: {
-                element: {
-                  types: [
-                    'token-broker-runtime',
-                    'token-broker-kms-aws',
-                    'token-broker-kms-gcp',
-                    'token-broker-kms-azure',
-                  ],
-                },
-              },
-            },
-          },
-          {
-            from: { element: { type: 'capability-broker-compat-tests' } },
-            allow: {
-              to: {
-                element: {
-                  types: [
-                    'workflow-core',
-                    'token-broker-runtime',
-                    'capability-adapter',
-                  ],
-                },
-              },
-            },
           },
           {
             from: { element: { type: 'capability-adapter' } },
@@ -705,7 +668,6 @@ const tokenBrokerFixtureFiles = [
   { pattern: 'tests/architecture/token-broker/*/workflow-core-*', category: 'workflow-core' },
   { pattern: 'tests/architecture/token-broker/*/capability-*', category: 'capability-adapter' },
   { pattern: 'tests/architecture/token-broker/*/storage-*', category: 'storage-postgres' },
-  { pattern: 'tests/architecture/token-broker/valid/broker-shim-*', category: 'broker-root' },
   { pattern: 'tests/architecture/token-broker/*/platform-backend-*', category: 'platform-backend' },
   { pattern: 'tests/architecture/token-broker/*/execution-worker-*', category: 'worker-root' },
   { pattern: 'tests/architecture/token-broker/*/app-*', category: 'broker-root' },
@@ -1090,25 +1052,6 @@ const tokenBrokerExternalAzureRules = createExternalAdapterRules('azure', [
   '@azure/identity',
 ]);
 
-const brokerPrivateWorkflowImports = [
-  'ConnectionBindingMetadata',
-  'ConnectionStatus',
-  'ConnectionMetadata',
-  'EncryptedCredentialRecord',
-  'CredentialStore',
-  'CredentialExchangeAdapter',
-  'KeyContext',
-  'KeyReference',
-  'KeyProtectionProvider',
-];
-
-const capabilityBrokerPrivateRestriction = {
-  name: '@ai-crew-suite/workflow-core',
-  importNames: brokerPrivateWorkflowImports,
-  message:
-    'Broker-private workflow contracts are P0 compatibility imports limited to exact P3 legacy files.',
-};
-
 const capabilityAdapterRules = {
   files: [
     'packages/capability-adapter/src/**/*.{ts,tsx}',
@@ -1127,34 +1070,11 @@ const capabilityAdapterRules = {
               '@ai-crew-suite/token-broker-runtime',
               '@ai-crew-suite/token-broker-providers',
               '@ai-crew-suite/token-broker',
+              '@ai-crew-suite/capability-adapter/broker',
               'apps/token-broker',
             ],
             message:
-              'Capability adapter must use token-broker-client compatibility ports, never broker runtime ownership.',
-          },
-        ],
-      },
-    ],
-  },
-};
-
-const capabilityBrokerP11ShimRules = {
-  files: ['packages/capability-adapter/src/broker/index.ts'],
-  rules: {
-    // P11 removal owner: this exact compatibility shim is the sole exception.
-    'no-restricted-imports': [
-      'error',
-      {
-        patterns: [
-          deepSubpathRestriction,
-          storageBrokerRestriction,
-          {
-            group: [
-              '@ai-crew-suite/token-broker',
-              'apps/token-broker',
-            ],
-            message:
-              'The P11 broker compatibility shim cannot import a composition root.',
+              'Capability adapter must use token-broker-client public ports, never broker runtime ownership.',
           },
         ],
       },
@@ -1319,32 +1239,105 @@ const p10TypeSafetyRules = {
   },
 };
 
-const secretEnvelopeConsumerRestrictions = [
-  {
-    name: '@ai-crew-suite/workflow-core',
-    importNames: ['consumeSecretEnvelope'],
-    message:
-      'SecretEnvelope consumption is isolated to capability-adapter safe-execution.ts.',
-  },
-  {
-    name: '@ai-crew-suite/token-broker-client',
-    importNames: ['consumeSecretEnvelope'],
-    message:
-      'SecretEnvelope consumption is isolated to capability-adapter safe-execution.ts.',
-  },
-];
-
-const secretEnvelopeConsumerIsolation = {
+const p11TokenBrokerTypeSafetyRules = {
   files: [
     'packages/capability-adapter/src/**/*.{ts,tsx}',
+    'packages/workflow-core/src/governance/**/*.{ts,tsx}',
+    'packages/token-broker-client/src/**/*.{ts,tsx}',
+    'packages/token-broker-runtime/src/**/*.{ts,tsx}',
+    'packages/token-broker-providers/src/**/*.{ts,tsx}',
+    'packages/token-broker-kms-*/src/**/*.{ts,tsx}',
+    'packages/token-broker-external-*/src/**/*.{ts,tsx}',
+    'packages/storage-postgres/src/broker.ts',
+    'packages/storage-postgres/src/w04.ts',
+    'packages/storage-postgres/src/**/__tests__/**/*.ts',
+    'apps/token-broker/src/**/*.{ts,tsx}',
     'apps/execution-worker/src/**/*.{ts,tsx}',
+    'plugins/platform-backend/src/token-broker-config.ts',
+    'plugins/platform-backend/src/routes/connections-routes.ts',
+    'plugins/platform-backend/src/**/__tests__/token-broker-config.test.ts',
+    'plugins/platform-backend/src/routes/__tests__/connections-routes.test.ts',
+    'tests/architecture/token-broker/**/*.{ts,tsx}',
+    'tests/release-gates/**/*.{ts,tsx,mjs,js}',
   ],
-  ignores: ['packages/capability-adapter/src/safe-execution.ts'],
   rules: {
-    'no-restricted-imports': [
+    '@typescript-eslint/no-explicit-any': 'error',
+    'no-restricted-syntax': [
       'error',
       {
-        paths: secretEnvelopeConsumerRestrictions,
+        selector: 'TSAsExpression',
+        message: 'P11 token-broker code must narrow values with guards, not assertions.',
+      },
+      {
+        selector: 'TSTypeAssertion',
+        message: 'P11 token-broker code must narrow values with guards, not assertions.',
+      },
+      {
+        selector:
+          'ImportDeclaration[source.value="@ai-crew-suite/workflow-core"] ImportSpecifier[imported.name="consumeSecretEnvelope"]',
+        message:
+          'SecretEnvelope consumption is isolated to the two approved production consumers.',
+      },
+    ],
+  },
+};
+
+const p11ApprovedSecretConsumersTypeSafetyRules = {
+  files: [
+    'packages/capability-adapter/src/safe-execution.ts',
+    'apps/token-broker/src/wire-lease.ts',
+  ],
+  rules: {
+    '@typescript-eslint/no-explicit-any': 'error',
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector: 'TSAsExpression',
+        message: 'P11 token-broker code must narrow values with guards, not assertions.',
+      },
+      {
+        selector: 'TSTypeAssertion',
+        message: 'P11 token-broker code must narrow values with guards, not assertions.',
+      },
+    ],
+  },
+};
+
+const p11SecretConsumerIsolationRules = {
+  files: [
+    'packages/**/*.{ts,tsx,mjs,js}',
+    'apps/**/*.{ts,tsx,mjs,js}',
+    'plugins/**/*.{ts,tsx,mjs,js}',
+    'tests/**/*.{ts,tsx,mjs,js}',
+  ],
+  ignores: [
+    'packages/capability-adapter/src/**/*.{ts,tsx}',
+    'packages/workflow-core/src/governance/**/*.{ts,tsx}',
+    'packages/token-broker-client/src/**/*.{ts,tsx}',
+    'packages/token-broker-runtime/src/**/*.{ts,tsx}',
+    'packages/token-broker-providers/src/**/*.{ts,tsx}',
+    'packages/token-broker-kms-*/src/**/*.{ts,tsx}',
+    'packages/token-broker-external-*/src/**/*.{ts,tsx}',
+    'packages/storage-postgres/src/broker.ts',
+    'packages/storage-postgres/src/w04.ts',
+    'packages/storage-postgres/src/**/__tests__/**/*.ts',
+    'apps/token-broker/src/**/*.{ts,tsx}',
+    'apps/execution-worker/src/**/*.{ts,tsx}',
+    'plugins/platform-backend/src/token-broker-config.ts',
+    'plugins/platform-backend/src/routes/connections-routes.ts',
+    'plugins/platform-backend/src/**/__tests__/token-broker-config.test.ts',
+    'plugins/platform-backend/src/routes/__tests__/connections-routes.test.ts',
+    'tests/architecture/token-broker/**/*.{ts,tsx}',
+    'tests/release-gates/**/*.{ts,tsx,mjs,js}',
+  ],
+  rules: {
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector:
+          'ImportDeclaration[source.value="@ai-crew-suite/workflow-core"] ImportSpecifier[imported.name="consumeSecretEnvelope"]',
+        message:
+          'SecretEnvelope consumption is isolated to the two approved production consumers.',
       },
     ],
   },
@@ -1492,8 +1485,6 @@ export default [
   ...tokenBrokerExternalGcpRules,
   ...tokenBrokerExternalAzureRules,
   capabilityAdapterRules,
-  capabilityBrokerP11ShimRules,
-  secretEnvelopeConsumerIsolation,
   storagePostgresRules,
   tokenBrokerBoundaryTests,
   p8ProductionTypeSafetyRules,
@@ -1505,4 +1496,10 @@ export default [
   executionWorkerBrokerRules,
   brokerStorageBoundaryRules,
   otherPackageDeepPathRules,
+  zoneA,
+  zoneB,
+  promptContextCommon,
+  p11TokenBrokerTypeSafetyRules,
+  p11ApprovedSecretConsumersTypeSafetyRules,
+  p11SecretConsumerIsolationRules,
 ];

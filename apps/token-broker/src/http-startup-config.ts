@@ -40,6 +40,26 @@ export interface TokenBrokerHttpStartupConfig {
 
 type StartupEnvironment = Readonly<Record<string, string | undefined>>;
 
+/** Resolves loopback binding or an explicitly enabled container wildcard. */
+export function resolveTokenBrokerHost(
+  environment: StartupEnvironment,
+): string {
+  const configured = environment['TOKEN_BROKER_HOST'];
+  if (configured === undefined) return '127.0.0.1';
+  if (configured === '127.0.0.1' || configured === '::1') {
+    return configured;
+  }
+  if (
+    (configured === '0.0.0.0' || configured === '::') &&
+    environment['TOKEN_BROKER_CONTAINER'] === 'true'
+  ) {
+    return configured;
+  }
+  throw new TypeError(
+    'TOKEN_BROKER_HOST is limited to loopback or an explicit container bind',
+  );
+}
+
 function canonicalInteger(
   environment: StartupEnvironment,
   name: string,

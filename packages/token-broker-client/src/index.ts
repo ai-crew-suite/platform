@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 export {
-  consumeSecretEnvelope,
   createSecretEnvelope,
   type ConnectionListResult,
   type ConnectionSummary,
@@ -35,6 +34,7 @@ export {
   ConnectionManagementClient,
 } from './connection-management-client.js';
 export type {
+  ConnectionBindingMetadata,
   ConnectionBindingPort,
   ConnectionManagementPort,
   ExternalBrokerBundleV1,
@@ -46,7 +46,7 @@ export type {
 export {
   HttpTokenBrokerClient,
   type TokenBrokerClientConfig,
-} from './http-token-broker-client.js';
+} from './http-client.js';
 export {
   rehydrateCredentialLease,
 } from './lease-rehydration.js';

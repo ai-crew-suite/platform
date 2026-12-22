@@ -9,6 +9,7 @@
     { "path": "../../packages/workflow-core" },
     { "path": "../../packages/storage-postgres" },
     { "path": "../../packages/token-broker-runtime" },
+    { "path": "../../packages/token-broker-client" },
     { "path": "../../packages/token-broker-providers" },
     { "path": "../../packages/token-broker-kms-aws" },
     { "path": "../../packages/token-broker-kms-gcp" },

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
-import { consumeSecretEnvelope } from '@ai-crew-suite/token-broker-client';
 import {
   createTenantRef,
   type CredentialIntent,
@@ -103,16 +102,11 @@ describe('Vault KV v2 resolver', () => {
     expect(new Headers(requests[0]?.headers).get('x-vault-namespace'))
       .toBe('namespace-a');
     if (lease.status !== 'granted') throw new Error('expected grant');
-    const projected = consumeSecretEnvelope(
-      lease.credential,
+    expect(lease.credential.boundOrigin).toBe(
       'https://payments.example.com',
-      secret => ({
-        accessToken: secret.accessToken,
-      }),
     );
-    expect(projected).toEqual({
-      accessToken: 'projected-secret',
-    });
+    expect(String(lease.credential)).toBe('[REDACTED SecretEnvelope]');
+    expect(JSON.stringify(lease.credential)).not.toContain('projected-secret');
     expect(lease.expiresAt.toISOString()).toBe('2031-02-03T04:06:06.000Z');
     expect(JSON.stringify(lease)).not.toContain('not-runtime-credential');
   });

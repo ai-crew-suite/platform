@@ -130,6 +130,10 @@ export interface TokenBrokerHttpAppOptions {
   readonly authenticateWorkload?: TokenBrokerWorkloadAuthenticator;
   readonly routePolicy: TokenBrokerHttpRoutePolicy;
   readonly adminOptions?: TokenBrokerAdminRouteOptions;
+  readonly readiness?: {
+    readonly databaseRolePreflightComplete: true;
+    readonly kmsStartupProbeComplete: true;
+  };
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -369,6 +373,37 @@ function responseAbortSignal(response: Response): AbortSignal {
   return controller.signal;
 }
 
+function exchangeReadiness(
+  options: TokenBrokerHttpAppOptions,
+): Readonly<{
+  ready: boolean;
+  providerInstanceCount: number;
+}> {
+  const providerInstances = options.providerInstances ??
+    options.runtimeOptions?.providerInstances;
+  const providerInstanceCount = providerInstances?.all().length ?? 0;
+  return Object.freeze({
+    ready:
+      providerInstanceCount > 0 &&
+      options.readiness?.databaseRolePreflightComplete === true &&
+      options.readiness?.kmsStartupProbeComplete === true,
+    providerInstanceCount,
+  });
+}
+
+function requireExchangeReadiness(options: TokenBrokerHttpAppOptions): void {
+  if (!options.readiness) {
+    throw new TypeError('TOKEN_BROKER_STARTUP_PREFLIGHT_INCOMPLETE');
+  }
+  const readiness = exchangeReadiness(options);
+  if (readiness.providerInstanceCount === 0) {
+    throw new TypeError('TOKEN_BROKER_PROVIDER_INSTANCE_REQUIRED');
+  }
+  if (!readiness.ready) {
+    throw new TypeError('TOKEN_BROKER_EXCHANGE_NOT_READY');
+  }
+}
+
 interface LookupRequest {
   readonly tenantRef: TenantRef;
   readonly principal: PrincipalRef;
@@ -506,8 +541,9 @@ export function createTokenBrokerHttpApp(
       : undefined);
   if (!runtime) throw new TypeError('A composed BrokerRuntime is required');
   if (
+    credentialStore.listDeprecatedCredentialCandidates !== undefined &&
+    credentialStore.compareAndSwapRewrappedSecret !== undefined &&
     keyProtectionProvider &&
-    credentialStore.rewrapSecret !== undefined &&
     !(keyProtectionProvider instanceof BoundedKeyProtectionProvider)
   ) {
     throw new TypeError(
@@ -518,8 +554,20 @@ export function createTokenBrokerHttpApp(
     bearerAuthenticator(config.internalServiceToken);
   const app = express();
   app.disable('x-powered-by');
-  app.get('/healthz', (_request, response) => {
-    response.status(200).json({ status: 'ok', broker: 'b2', workerPolling: false });
+  const readiness = exchangeReadiness(options);
+  const readinessHandler = (_request: Request, response: Response): void => {
+    response.status(readiness.ready ? 200 : 503).json({
+      status: readiness.ready ? 'ready' : 'not_ready',
+      broker: 'b2',
+      workerPolling: false,
+      providerInstanceCount: readiness.providerInstanceCount,
+    });
+  };
+  app.get('/healthz', readinessHandler);
+  app.get('/readyz', readinessHandler);
+  app.use((request, response, next) => {
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
   });
   app.use('/internal/v1', (request, response, next) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -764,7 +812,7 @@ export function createTokenBrokerHttpApp(
       response.status(200).json({ outcome: 'not_completed' });
       return;
     }
-    const flow = await oauthConsentFlowStore.get(
+    const flow = await oauthConsentFlowStore.getByConsentId(
       verify.tenantId,
       durablePrincipalId,
       verify.consentRef,
@@ -914,19 +962,11 @@ export function createTokenBrokerHttpApp(
   return app;
 }
 
-/**
- * @deprecated Use createTokenBrokerHttpApp(...). Remove in Phase P11.
- */
-export function createTokenBrokerApp(
-  options: TokenBrokerHttpAppOptions,
-): express.Express {
-  return createTokenBrokerHttpApp(options);
-}
-
 /** Starts the B2 broker listener and never initializes a Temporal poller. */
 export async function startTokenBroker(
   options: TokenBrokerHttpAppOptions & { readonly host?: string },
 ): Promise<Server> {
+  requireExchangeReadiness(options);
   const app = createTokenBrokerHttpApp(options);
   const config = validateTokenBrokerRuntimeConfig(
     options.config,

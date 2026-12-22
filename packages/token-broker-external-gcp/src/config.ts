@@ -57,7 +57,6 @@ export interface GcpExternalBrokerConfig {
   readonly allowLoopbackDevelopment?: boolean;
   readonly transport?: GcpSecretManagerTransport;
   readonly sdkLoader?: GcpSecretManagerSdkLoader;
-  readonly loadSdk?: GcpSecretManagerSdkLoader;
   readonly consent?: ExternalConsentPort;
 }
 
@@ -422,7 +421,6 @@ export function parseGcpExternalBrokerConfig(
       'secretMappings',
       'transport',
       'sdkLoader',
-      'loadSdk',
       'consent',
     ],
     'bundle',
@@ -580,11 +578,9 @@ export function parseGcpExternalBrokerConfig(
     throw new TypeError('EXTERNAL_ADAPTER_CONFIG_INVALID:transport');
   }
   const sdkLoader = record['sdkLoader'];
-  const loadSdk = record['loadSdk'];
   if (
-    (sdkLoader !== undefined && typeof sdkLoader !== 'function') ||
-    (loadSdk !== undefined && typeof loadSdk !== 'function') ||
-    (sdkLoader !== undefined && loadSdk !== undefined)
+    sdkLoader !== undefined &&
+    typeof sdkLoader !== 'function'
   ) {
     throw new TypeError('EXTERNAL_ADAPTER_CONFIG_INVALID:sdkLoader');
   }
