@@ -27,6 +27,7 @@ import { platformApiRef } from './api/platform-api.js';
 import { PlatformClient } from './api/platform-client.js';
 import { PlatformPluginPage } from './components/PlatformPage.js';
 import { EntityAiWorkflowsContent } from './components/EntityAiWorkflowsContent.js';
+import { ConnectedAccountsPluginPage } from './components/ConnectionsPage.js';
 
 export {
   PlatformClient,
@@ -36,6 +37,9 @@ export {
 } from './api/platform-client.js';
 export type {
   CapabilityPreflightResult,
+  ConnectionListResponse,
+  ConnectionProviderOption,
+  ConnectionSummary,
   ContextProvenanceProjection,
   FollowUpSuggestionResult,
   FollowUpSuggestionsResponse,
@@ -46,6 +50,12 @@ export type {
   PlatformErrorEnvelope,
   PlatformRunEvidenceReader,
   PlatformRunStreamPart,
+  ReauthContext,
+  ReauthResumeInput,
+  ReauthResumeResponse,
+  OAuthStartInput,
+  OAuthStartResponse,
+  RevokeConnectionResponse,
   ResolvedMention,
   RunNotificationDispatch,
   RunSourceClientRecord,
@@ -64,6 +74,7 @@ export type {
   VoiceStatusResponse,
   WorkflowDiscoveryItem,
 } from './api/platform-client.js';
+export { isReauthContext } from './api/platform-client.js';
 export { platformApiRef } from './api/platform-api.js';
 export { RunInspector } from './components/RunInspector.js';
 export type {
@@ -111,6 +122,15 @@ export {
   PlatformPluginPage,
 } from './components/PlatformPage.js';
 export type { PlatformPageProps } from './components/PlatformPage.js';
+export {
+  ConnectionsPage,
+  ConnectedAccountsPluginPage,
+} from './components/ConnectionsPage.js';
+export type { ConnectionsPageProps } from './components/ConnectionsPage.js';
+export { AwaitingReauthBanner } from './components/AwaitingReauthBanner.js';
+export type {
+  AwaitingReauthBannerProps,
+} from './components/AwaitingReauthBanner.js';
 export { EntityAiWorkflowsContent } from './components/EntityAiWorkflowsContent.js';
 export {
   PromptContextAttachmentBar,
@@ -143,6 +163,13 @@ export default createFrontendPlugin({
       params: {
         path: '/ai-crew-suite/runs',
         loader: async () => React.createElement(PlatformPluginPage),
+      },
+    }),
+    PageBlueprint.make({
+      name: 'connected-accounts',
+      params: {
+        path: '/ai-crew-suite/connections',
+        loader: async () => React.createElement(ConnectedAccountsPluginPage),
       },
     }),
     EntityContentBlueprint.make({

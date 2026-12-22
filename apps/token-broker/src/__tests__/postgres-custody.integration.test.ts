@@ -494,13 +494,15 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
     );
     await ownerPool.query(
       `INSERT INTO public.oauth_consents (
-         tenant_id, principal_id, connector_id,
+         tenant_id, principal_id, consent_id, connector_id,
          connector_revision_digest, requested_scopes, state_hash,
-         expires_at_utc, status
+         redirect_uri, expires_at_utc, status
        ) VALUES
-         ($1, 'user:a', 'github', 'revision', '[]'::jsonb, $2,
+         ($1, 'user:a', 'consent-visible-a', 'github', 'revision',
+          '[]'::jsonb, $2, 'https://broker.test/oauth/callback',
           clock_timestamp() + interval '1 hour', 'pending'),
-         ($3, 'user:b', 'github', 'revision', '[]'::jsonb, $4,
+         ($3, 'user:b', 'consent-visible-b', 'github', 'revision',
+          '[]'::jsonb, $4, 'https://broker.test/oauth/callback',
           clock_timestamp() + interval '1 hour', 'pending')`,
       [tenantA, stateA, tenantB, stateB],
     );
@@ -651,9 +653,10 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
     expect(omitted.rows).toHaveLength(0);
   });
 
-  it('claims one OAuth state hash atomically and hides it cross-tenant', async () => {
+  it('Scenario 6 - claims one OAuth callback atomically with one exchange', async () => {
     const store = new PostgresOAuthConsentFlowStore(appPool);
     const hash = 'c'.repeat(64);
+    const ciphertext = Buffer.from([1, 2, 3, 4]);
     await store.create({
       tenantId: tenantA,
       principalId: 'user:oauth',
@@ -662,38 +665,42 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
       connectorRevisionDigest: 'sha256:revision',
       requestedScopes: ['repo'],
       stateHash: hash,
+      codeVerifierCiphertext: ciphertext,
       redirectUri: 'https://broker.test/oauth/callback',
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
       status: 'pending',
     });
-    const claims = await Promise.all([
-      store.claim({
+    let exchangeCount = 0;
+    const attempt = async () => {
+      const claim = await store.claimByConsentId({
         tenantId: tenantA,
         principalId: 'user:oauth',
-        stateHash: hash,
+        consentId: 'consent-oauth-1',
         leaseMs: 5_000,
-      }),
-      store.claim({
-        tenantId: tenantA,
-        principalId: 'user:oauth',
-        stateHash: hash,
-        leaseMs: 5_000,
-      }),
-    ]);
+      });
+      if (claim === 'claimed') exchangeCount += 1;
+      return claim;
+    };
+    const claims = await Promise.all([attempt(), attempt()]);
     expect(claims.sort()).toEqual(['claimed', 'in_progress']);
+    expect(exchangeCount).toBe(1);
     await expect(store.get(
       tenantB,
       'user:oauth',
       hash,
     )).resolves.toBeUndefined();
-    const flow = await store.get(tenantA, 'user:oauth', hash);
+    const flow = await store.getByConsentId(
+      tenantA,
+      'user:oauth',
+      'consent-oauth-1',
+    );
     if (flow === undefined) throw new Error('claimed OAuth flow is missing');
-    await expect(store.complete(
+    await expect(store.completeByConsentId(
       flow,
       'account-oauth',
       'connection-oauth',
     )).resolves.toBe('completed');
-    await expect(store.complete(
+    await expect(store.completeByConsentId(
       flow,
       'account-oauth',
       'connection-oauth',
@@ -717,6 +724,60 @@ describe.skipIf(!runPgTests)('PostgreSQL broker custody integration', () => {
       status: 'completed',
       resulting_connection_id: 'connection-oauth',
     });
+  });
+
+  it('Scenario 7 - purges verifier custody on terminal callback failure', async () => {
+    const store = new PostgresOAuthConsentFlowStore(appPool);
+    const hash = 'd'.repeat(64);
+    await store.create({
+      tenantId: tenantA,
+      principalId: 'user:oauth-failure',
+      consentId: 'consent-oauth-failure-1',
+      connectorId: 'github',
+      connectorRevisionDigest: 'sha256:revision',
+      requestedScopes: ['repo'],
+      stateHash: hash,
+      codeVerifierCiphertext: Buffer.from([9, 8, 7, 6]),
+      redirectUri: 'https://broker.test/oauth/callback',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      status: 'pending',
+    });
+    await expect(store.claimByConsentId({
+      tenantId: tenantA,
+      principalId: 'user:oauth-failure',
+      consentId: 'consent-oauth-failure-1',
+      leaseMs: 5_000,
+    })).resolves.toBe('claimed');
+    await expect(store.failByConsentId({
+      tenantId: tenantA,
+      principalId: 'user:oauth-failure',
+      consentId: 'consent-oauth-failure-1',
+      failureCode: 'provider_callback_rejected',
+    })).resolves.toBe('failed');
+    const row = await ownerPool.query<{
+      readonly status: string;
+      readonly failure_code: string;
+      readonly code_verifier_ciphertext: Buffer | null;
+      readonly claim_lease_expires_at_utc: Date | null;
+    }>(
+      `SELECT status, failure_code, code_verifier_ciphertext,
+              claim_lease_expires_at_utc
+       FROM public.oauth_consents
+       WHERE tenant_id = $1 AND state_hash = $2`,
+      [tenantA, hash],
+    );
+    expect(row.rows[0]).toMatchObject({
+      status: 'failed',
+      failure_code: 'provider_callback_rejected',
+      code_verifier_ciphertext: null,
+      claim_lease_expires_at_utc: null,
+    });
+    await expect(store.failByConsentId({
+      tenantId: tenantA,
+      principalId: 'user:oauth-failure',
+      consentId: 'consent-oauth-failure-1',
+      failureCode: 'provider_callback_rejected',
+    })).resolves.toBe('conflict');
   });
 
   it('admits one credential CAS transition from a generation', async () => {

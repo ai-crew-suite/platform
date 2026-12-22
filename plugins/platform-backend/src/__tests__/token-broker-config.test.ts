@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { ConfigReader } from '@backstage/config';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseTokenBrokerClientConfig } from '../token-broker-config.js';
 
 const token = 'broker-token';
@@ -29,17 +29,26 @@ function reader(tokenBroker: unknown): ConfigReader {
 }
 
 describe('token broker client configuration', () => {
-  it('preserves complete legacy local configuration', () => {
-    expect(parseTokenBrokerClientConfig(reader({
+  it('preserves complete legacy local configuration with one redacted warning', () => {
+    const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    const legacy = {
       connectionLookupUrl:
         'http://127.0.0.1:7010/internal/v1/connections/lookup',
       internalServiceToken: token,
-    }))).toEqual({
+    };
+    expect(parseTokenBrokerClientConfig(reader(legacy))).toEqual({
       mode: 'kms-envelope-custody',
       baseUrl: 'http://127.0.0.1:7010',
       internalServiceToken: token,
+      allowedPostConnectOrigins: [],
+      allowLoopbackPostConnectRedirect: false,
+      maxPendingConsentsPerPrincipal: 10,
       providerInstances: [],
     });
+    parseTokenBrokerClientConfig(reader(legacy));
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warning.mock.calls)).not.toContain(token);
+    warning.mockRestore();
     expect(parseTokenBrokerClientConfig(reader({
       baseUrl: 'http://127.0.0.1:7010',
       connectionLookupUrl:
@@ -81,7 +90,15 @@ describe('token broker client configuration', () => {
 
   it.each([
     { clientSecret: 'secret' },
+    { refreshToken: 'secret' },
+    { accessToken: 'secret' },
+    { dek: 'secret' },
+    { kek: 'secret' },
     { kmsKeyId: 'key' },
+    { kmsProvider: 'aws' },
+    { privateKey: 'secret' },
+    { databaseUrl: 'postgres://secret' },
+    { password: 'secret' },
     { vaultSecretPath: 'secret/path' },
     { undocumented: true },
   ])('fails closed for forbidden or unknown token-broker keys', extra => {
@@ -93,19 +110,19 @@ describe('token broker client configuration', () => {
     }))).toThrow('unknown key');
   });
 
-  it('rejects external fallback, mismatched bases, unsafe URLs, and incomplete legacy config', () => {
+  it('rejects external fallback, unsafe URLs, and incomplete legacy config', () => {
     expect(() => parseTokenBrokerClientConfig(reader({
       mode: 'external-broker',
       externalProvider: 'enterprise-broker',
       baseUrl: 'https://broker.example.test',
       internalServiceToken: token,
     }))).toThrow('cannot mix');
-    expect(() => parseTokenBrokerClientConfig(reader({
+    expect(parseTokenBrokerClientConfig(reader({
       baseUrl: 'https://first.example.test',
       connectionLookupUrl:
         'https://second.example.test/internal/v1/connections/lookup',
       internalServiceToken: token,
-    }))).toThrow('origins differ');
+    }))?.baseUrl).toBe('https://first.example.test');
     expect(() => parseTokenBrokerClientConfig(reader({
       mode: 'kms-envelope-custody',
       baseUrl: 'https://user:pass@broker.example.test',
@@ -115,6 +132,58 @@ describe('token broker client configuration', () => {
       connectionLookupUrl:
         'https://broker.example.test/internal/v1/connections/lookup',
     }))).toThrow('configured together');
+  });
+
+  it.each([1, 100])('accepts pending-consent capacity %s', capacity => {
+    expect(parseTokenBrokerClientConfig(reader({
+      mode: 'kms-envelope-custody',
+      baseUrl: 'https://broker.example.test',
+      internalServiceToken: token,
+      maxPendingConsentsPerPrincipal: capacity,
+    }))?.maxPendingConsentsPerPrincipal).toBe(capacity);
+  });
+
+  it.each([0, 101, 1.5])('rejects invalid pending-consent capacity %s', capacity => {
+    expect(() => parseTokenBrokerClientConfig(reader({
+      mode: 'kms-envelope-custody',
+      baseUrl: 'https://broker.example.test',
+      internalServiceToken: token,
+      maxPendingConsentsPerPrincipal: capacity,
+    }))).toThrow('integer from 1 to 100');
+  });
+
+  it('canonicalizes exact post-connect origins and permits explicit loopback only', () => {
+    expect(parseTokenBrokerClientConfig(reader({
+      mode: 'external-broker',
+      externalProvider: 'enterprise-broker',
+      allowedPostConnectOrigins: [
+        'https://app.example.test',
+        'http://127.0.0.1:3000',
+      ],
+      allowLoopbackPostConnectRedirect: true,
+    }))?.allowedPostConnectOrigins).toEqual([
+      'https://app.example.test',
+      'http://127.0.0.1:3000',
+    ]);
+    for (const origin of [
+      'https://*.example.test',
+      'https://user:pass@app.example.test',
+      'https://app.example.test/path',
+      'https://app.example.test?next=1',
+      'http://127.0.0.1:3000',
+    ]) {
+      expect(() => parseTokenBrokerClientConfig(reader({
+        mode: 'external-broker',
+        externalProvider: 'enterprise-broker',
+        allowedPostConnectOrigins: [origin],
+      }))).toThrow('invalid origin');
+    }
+  });
+
+  it('rejects unsupported custody modes', () => {
+    expect(() => parseTokenBrokerClientConfig(reader({
+      mode: 'ephemeral',
+    }))).toThrow('mode is required');
   });
 
   it('rejects duplicate provider IDs and non-S256 provider entries', () => {

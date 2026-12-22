@@ -47,6 +47,21 @@ function readinessLabel(readiness: string): string {
   return 'Ready';
 }
 
+function selectedRunFromLocation(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const runId = new URLSearchParams(window.location.search).get('run');
+  return runId && runId.length <= 256 ? runId : undefined;
+}
+
+function oauthReturnError(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const code = new URLSearchParams(window.location.search).get('oauthError');
+  if (code === 'session_expired') return 'The OAuth session expired. Reconnect the provider and retry.';
+  if (code === 'consent_expired') return 'The OAuth consent expired. Start again.';
+  if (code === 'oauth_failed') return 'The provider connection was not completed.';
+  return undefined;
+}
+
 /** Backstage control-plane page with discovery, launch, inspection, and operations. */
 export function PlatformPage({
   client,
@@ -62,7 +77,9 @@ export function PlatformPage({
     readonly items: readonly Readonly<Record<string, unknown>>[];
     readonly nextCursor?: string;
   }>({ items: [] });
-  const [selectedRunId, setSelectedRunId] = React.useState<string>();
+  const [selectedRunId, setSelectedRunId] = React.useState<string | undefined>(
+    selectedRunFromLocation,
+  );
   const [selectedWorkflow, setSelectedWorkflow] =
     React.useState<WorkflowDiscoveryItem>();
   const [prompt, setPrompt] = React.useState('');
@@ -164,6 +181,12 @@ export function PlatformPage({
       <Header title="AI Crew platform" />
       <Content>
         <main aria-label="AI Crew platform">
+          <nav aria-label="Platform management">
+            <a href="/ai-crew-suite/connections">Connected Accounts</a>
+          </nav>
+          {oauthReturnError() && (
+            <p role="alert">{oauthReturnError()}</p>
+          )}
           <section aria-labelledby="workflow-heading">
         <h1 id="workflow-heading">AI Crew workflows</h1>
         {workflows.length === 0 ? (

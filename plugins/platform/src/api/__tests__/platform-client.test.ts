@@ -28,6 +28,187 @@ function createClient(fetch: typeof globalThis.fetch) {
 }
 
 describe('PlatformClient', () => {
+  it('[REQ-430] maps connected-account routes with closed response guards', async () => {
+    const responses = [
+      {
+        connections: [{
+          connectionId: 'connection-1',
+          providerInstanceId: 'github-main',
+          displayName: 'GitHub',
+          providerAccountDisplay: 'octo***@example.test',
+          standing: 'user',
+          status: 'connected',
+          grantedScopes: ['repo:read'],
+          lastUsedAtUtc: '2026-01-02T03:04:05.000Z',
+        }],
+        providers: [{
+          providerInstanceId: 'github-main',
+          displayName: 'GitHub',
+          consentMode: 'available',
+        }],
+      },
+      {
+        authorizationUrl: 'https://github.example.test/oauth/authorize?state=opaque',
+        consentId: 'consent-1',
+      },
+      {
+        status: 'revocation_pending',
+        connectionId: 'connection-1',
+        retryable: true,
+      },
+      {
+        status: 'verification_pending',
+        resumed: false,
+      },
+    ];
+    const fetch = vi.fn(async (
+      _input: string | URL | Request,
+      _init?: RequestInit,
+    ) => new Response(
+      JSON.stringify(responses.shift()),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
+    const client = createClient(fetch);
+
+    await expect(client.listConnections()).resolves.toMatchObject({
+      connections: [{ displayName: 'GitHub' }],
+    });
+    await client.startOAuthConsent({
+      providerInstanceId: 'github-main',
+      postConnectRedirectUri: '/ai-crew-suite/connections',
+    });
+    await expect(client.revokeConnection('connection-1')).resolves.toEqual({
+      status: 'revocation_pending',
+      connectionId: 'connection-1',
+      retryable: true,
+    });
+    await client.resumeRunAfterReauth('run-1', {
+      connectionId: 'connection-1',
+      consentId: 'consent-1',
+    });
+
+    expect(fetch.mock.calls.map(call => String(call[0]))).toEqual([
+      'http://platform.test/api/ai-crew-suite/connections',
+      'http://platform.test/api/ai-crew-suite/connections/oauth/start',
+      'http://platform.test/api/ai-crew-suite/connections/connection-1/revoke',
+      'http://platform.test/api/ai-crew-suite/runs/run-1/reauth/resume',
+    ]);
+    expect(fetch.mock.calls[1]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({
+        providerInstanceId: 'github-main',
+        postConnectRedirectUri: '/ai-crew-suite/connections',
+      }),
+    });
+    expect(fetch.mock.calls[3]?.[1]?.body).toBe(JSON.stringify({
+      connectionId: 'connection-1',
+      consentId: 'consent-1',
+    }));
+  });
+
+  it('[REQ-430] rejects malformed or unexpected OAuth start responses', async () => {
+    const malformed = [
+      {
+        authorizationUrl: 'javascript:alert(1)',
+        consentId: 'consent-1',
+      },
+      {
+        authorizationUrl: 'https://user:secret@provider.example.test/oauth',
+        consentId: 'consent-1',
+      },
+      {
+        authorizationUrl: 'https://provider.example.test/oauth#fragment',
+        consentId: 'consent-1',
+      },
+      {
+        authorizationUrl: 'https://provider.example.test/oauth',
+        consentId: 'consent-1',
+        providerDiagnostic: 'secret',
+      },
+    ];
+    for (const response of malformed) {
+      const fetch = vi.fn(async (
+        _input: string | URL | Request,
+        _init?: RequestInit,
+      ) => new Response(JSON.stringify(response)));
+      await expect(createClient(fetch).startOAuthConsent({
+        providerInstanceId: 'provider-1',
+      })).rejects.toThrow('invalid response');
+    }
+    const fetch = vi.fn(async (
+      _input: string | URL | Request,
+      _init?: RequestInit,
+    ) => new Response(JSON.stringify({
+      authorizationUrl: 'https://provider.example.test/oauth',
+      consentId: 'consent-1',
+    })));
+    await expect(createClient(fetch).startOAuthConsent({
+      providerInstanceId: 'provider-1',
+      postConnectRedirectUri: '//evil.example.test',
+    })).rejects.toThrow('Invalid OAuth start request');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('[REQ-430] preserves unsupported consent without a navigation side effect', async () => {
+    const fetch = vi.fn(async (
+      _input: string | URL | Request,
+      _init?: RequestInit,
+    ) => new Response(JSON.stringify({
+      status: 'unsupported',
+      reason: 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE',
+    })));
+
+    await expect(createClient(fetch).startOAuthConsent({
+      providerInstanceId: 'external-provider',
+    })).resolves.toEqual({
+      status: 'unsupported',
+      reason: 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE',
+    });
+  });
+
+  it('[REQ-432] distinguishes exact revoked and retryable pending responses', async () => {
+    const revokedFetch = vi.fn(async () => new Response(JSON.stringify({
+      status: 'revoked',
+      connectionId: 'connection-1',
+    }), { status: 200 }));
+    const pendingFetch = vi.fn(async () => new Response(JSON.stringify({
+      status: 'revocation_pending',
+      connectionId: 'connection-1',
+      retryable: true,
+    }), { status: 202 }));
+
+    await expect(createClient(revokedFetch).revokeConnection('connection-1'))
+      .resolves.toEqual({ status: 'revoked', connectionId: 'connection-1' });
+    await expect(createClient(pendingFetch).revokeConnection('connection-1'))
+      .resolves.toEqual({
+        status: 'revocation_pending',
+        connectionId: 'connection-1',
+        retryable: true,
+      });
+  });
+
+  it('[REQ-430] preserves sanitized 429 retry metadata', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      code: 'RATE_LIMITED',
+      message: 'Try again later.',
+      retryable: true,
+      retryAfterSeconds: 30,
+      correlationId: 'p9-rate-limit',
+      diagnostic: 'broker secret',
+    }), { status: 429 }));
+
+    await expect(createClient(fetch).listConnections()).rejects.toMatchObject({
+      status: 429,
+      payload: {
+        code: 'RATE_LIMITED',
+        message: 'Try again later.',
+        retryable: true,
+        retryAfterSeconds: 30,
+        correlationId: 'p9-rate-limit',
+      },
+    });
+  });
+
   it('[REQ-327] offers diagnostics a read-only, caller-authenticated evidence client', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({
       code: 'FORBIDDEN',

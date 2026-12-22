@@ -315,7 +315,7 @@ function collectFiles(directory) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       files.push(...collectFiles(path));
-    } else if (entry.name.endsWith('.ts')) {
+    } else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) {
       files.push(path);
     }
   }
@@ -354,6 +354,19 @@ function checkProductionStorageBrokerBoundaries(errors) {
       ) {
         errors.push(
           `${relative}: direct storage broker source import is forbidden`,
+        );
+      }
+      if (
+        (
+          relative.startsWith('plugins/platform-backend/src/') ||
+          relative.startsWith('plugins/platform/src/')
+        ) &&
+        /@ai-crew-suite\/(?:storage-postgres\/broker|token-broker-(?:runtime|providers|kms-(?:aws|gcp|azure|testkit)))|@aws-sdk\/|@google-cloud\/|@azure\/|(?:^|['"])(?:\.\.\/)*apps\/token-broker\/src\//m.test(
+          source,
+        )
+      ) {
+        errors.push(
+          `${relative}: P9 Backstage source contains a broker-private or KMS import`,
         );
       }
     }

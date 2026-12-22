@@ -14,6 +14,13 @@ Application artifact writes use AES-256-GCM with tenant-derived keys. Boot requi
 a JSON object in `AI_CREW_SUITE_ARTIFACT_RETIRED_KEYS_JSON`; writes never use a
 retired key.
 
+The root storage entrypoint also owns the Backstage OAuth consent state machine.
+`PostgresOAuthConsentFlowStore` persists only state hashes and opaque bounded
+verifier ciphertext, atomically enforces the per-principal pending-consent
+ceiling, and purges ciphertext on completed or failed terminal transitions. It
+does not own a cipher key, KMS adapter, plaintext verifier, or broker credential
+payload.
+
 ## Responsibilities
 
 - **Greenfield PostgreSQL DDL & RLS Migrations (`migrations/` — Layer 0 `L0.6`):**

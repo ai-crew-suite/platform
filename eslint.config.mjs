@@ -964,6 +964,58 @@ const p8TestTypeSafetyRules = {
   },
 };
 
+const p9FrontendTypeSafetyRules = {
+  files: [
+    'plugins/platform/src/api/platform-client.ts',
+    'plugins/platform/src/api/__tests__/platform-client.test.ts',
+    'plugins/platform/src/components/ConnectionsPage.tsx',
+    'plugins/platform/src/components/AwaitingReauthBanner.tsx',
+    'plugins/platform/src/components/RunInspector.tsx',
+    'plugins/platform/src/components/PlatformPage.tsx',
+    'plugins/platform/src/components/__tests__/ConnectionsPage.test.tsx',
+    'plugins/platform/src/components/__tests__/AwaitingReauthBanner.test.tsx',
+    'plugins/platform/src/components/__tests__/RunInspector.test.tsx',
+  ],
+  rules: {
+    '@typescript-eslint/no-explicit-any': 'error',
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector: 'TSAsExpression',
+        message: 'P9 frontend code must narrow boundaries with type guards.',
+      },
+      {
+        selector: 'TSTypeAssertion',
+        message: 'P9 frontend code must narrow boundaries with type guards.',
+      },
+    ],
+  },
+};
+
+const p9BackendTypeSafetyRules = {
+  files: [
+    'plugins/platform-backend/src/oauth/**/*.ts',
+    'plugins/platform-backend/src/routes/connections-routes.ts',
+    'plugins/platform-backend/src/routes/__tests__/connections-routes.test.ts',
+    'plugins/platform-backend/src/token-broker-config.ts',
+    'plugins/platform-backend/src/__tests__/token-broker-config.test.ts',
+  ],
+  rules: {
+    '@typescript-eslint/no-explicit-any': 'error',
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector: 'TSAsExpression',
+        message: 'P9 backend code must narrow boundaries with type guards.',
+      },
+      {
+        selector: 'TSTypeAssertion',
+        message: 'P9 backend code must narrow boundaries with type guards.',
+      },
+    ],
+  },
+};
+
 const secretEnvelopeConsumerRestrictions = [
   {
     name: '@ai-crew-suite/workflow-core',
@@ -1137,6 +1189,8 @@ export default [
   tokenBrokerBoundaryTests,
   p8ProductionTypeSafetyRules,
   p8TestTypeSafetyRules,
+  p9BackendTypeSafetyRules,
+  p9FrontendTypeSafetyRules,
   storageBrokerConsumerRules,
   executionWorkerBrokerRules,
   brokerStorageBoundaryRules,

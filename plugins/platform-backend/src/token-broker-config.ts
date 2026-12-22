@@ -28,6 +28,9 @@ const KNOWN_KEYS = [
   'baseUrl',
   'externalProvider',
   'externalConsentUrl',
+  'allowedPostConnectOrigins',
+  'allowLoopbackPostConnectRedirect',
+  'maxPendingConsentsPerPrincipal',
   'providerInstances',
   'connectionLookupUrl',
   'internalServiceToken',
@@ -44,6 +47,7 @@ const PROVIDER_KEYS = [
   'allowedScopes',
   'pkceMethod',
 ];
+let legacyWarningEmitted = false;
 
 /** Validated public token-broker client configuration used at plugin startup. */
 export interface TokenBrokerClientRuntimeConfig {
@@ -52,6 +56,9 @@ export interface TokenBrokerClientRuntimeConfig {
   readonly internalServiceToken?: string;
   readonly externalProvider?: string;
   readonly externalConsentUrl?: string;
+  readonly allowedPostConnectOrigins: readonly string[];
+  readonly allowLoopbackPostConnectRedirect: boolean;
+  readonly maxPendingConsentsPerPrincipal: number;
   readonly providerInstances: readonly PublicOAuth2ProviderInstanceConfig[];
 }
 
@@ -108,6 +115,46 @@ function optionalNonBlank(
   const value = config.getOptionalString(key);
   if (value === undefined) return undefined;
   if (value.trim().length === 0) throw invalid(`${key} must not be blank`);
+  return value;
+}
+
+function parsePostConnectOrigin(input: string, allowLoopback: boolean): string {
+  if (
+    input.includes('*') ||
+    input.includes('\\') ||
+    input.trim() !== input
+  ) {
+    throw invalid('allowedPostConnectOrigins contains an invalid origin');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(input);
+  } catch {
+    throw invalid('allowedPostConnectOrigins must contain absolute origins');
+  }
+  const loopback = parsed.hostname === 'localhost' ||
+    parsed.hostname === '127.0.0.1' ||
+    parsed.hostname === '[::1]';
+  if (
+    parsed.origin !== input ||
+    parsed.pathname !== '/' ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0 ||
+    (parsed.protocol !== 'https:' &&
+      !(allowLoopback && parsed.protocol === 'http:' && loopback))
+  ) {
+    throw invalid('allowedPostConnectOrigins contains an invalid origin');
+  }
+  return parsed.origin;
+}
+
+function pendingConsentLimit(section: Config): number {
+  const value = section.getOptionalNumber('maxPendingConsentsPerPrincipal') ?? 10;
+  if (!Number.isInteger(value) || value < 1 || value > 100) {
+    throw invalid('maxPendingConsentsPerPrincipal must be an integer from 1 to 100');
+  }
   return value;
 }
 
@@ -194,8 +241,8 @@ export function parseTokenBrokerClientConfig(
   const baseUrl = baseUrlInput
     ? canonicalOrigin(baseUrlInput, true)
     : lookupBase;
-  if (lookupBase && baseUrl && lookupBase !== baseUrl) {
-    throw invalid('baseUrl and connectionLookupUrl origins differ');
+  if (!baseUrlInput && token && lookupBase === undefined) {
+    throw invalid('legacy broker configuration is invalid');
   }
   const rawMode = section.getOptionalString('mode');
   const mode = rawMode ?? (
@@ -216,6 +263,18 @@ export function parseTokenBrokerClientConfig(
   const externalConsentUrl = externalConsentUrlInput
     ? canonicalOrigin(externalConsentUrlInput, false)
     : undefined;
+  const allowLoopbackPostConnectRedirect =
+    section.getOptionalBoolean('allowLoopbackPostConnectRedirect') ?? false;
+  const allowedPostConnectOriginInputs =
+    section.getOptionalStringArray('allowedPostConnectOrigins') ?? [];
+  const allowedPostConnectOrigins = Object.freeze(
+    allowedPostConnectOriginInputs.map(origin =>
+      parsePostConnectOrigin(origin, allowLoopbackPostConnectRedirect),
+    ),
+  );
+  if (new Set(allowedPostConnectOrigins).size !== allowedPostConnectOrigins.length) {
+    throw invalid('allowedPostConnectOrigins must not contain duplicates');
+  }
   if (mode === 'kms-envelope-custody' && (!baseUrl || !token)) {
     throw invalid(
       'kms-envelope-custody requires baseUrl and internalServiceToken',
@@ -236,8 +295,24 @@ export function parseTokenBrokerClientConfig(
   ) {
     throw invalid('providerInstances IDs must be unique');
   }
+  const usesLegacyConfig = baseUrlInput === undefined &&
+    lookupUrl !== undefined &&
+    token !== undefined;
+  if (usesLegacyConfig && !legacyWarningEmitted) {
+    legacyWarningEmitted = true;
+    process.emitWarning(
+      'Legacy token broker connection lookup configuration is in use',
+      {
+        code: 'AI_CREW_SUITE_LEGACY_TOKEN_BROKER_CONFIG',
+        type: 'DeprecationWarning',
+      },
+    );
+  }
   return Object.freeze({
     mode,
+    allowedPostConnectOrigins,
+    allowLoopbackPostConnectRedirect,
+    maxPendingConsentsPerPrincipal: pendingConsentLimit(section),
     providerInstances: Object.freeze(providerInstances),
     ...(baseUrl === undefined ? {} : { baseUrl }),
     ...(token === undefined ? {} : { internalServiceToken: token }),

@@ -7,7 +7,7 @@
 
 ## Frontend Extensions
 
-The plugin registers two Backstage New Frontend System extensions:
+The plugin registers three Backstage New Frontend System extensions:
 
 - `page:ai-crew-suite/run-inspector` at `/ai-crew-suite/runs` renders the control-plane
   workflow launcher and Run Inspector.
@@ -15,6 +15,10 @@ The plugin registers two Backstage New Frontend System extensions:
   Catalog entity pages at `/ai-workflows`, with the title **AI Workflows**.
   The tab reads the active entity with `useEntity()` and pre-populates its
   Catalog entity, TechDocs, and Kubernetes context.
+- `page:ai-crew-suite/connected-accounts` at
+  `/ai-crew-suite/connections` renders principal-owned provider connections,
+  connect/reconnect actions, and honest `Disconnected` versus
+  `Revocation Pending` results.
 
 Legacy `createApp` applications can mount the exported component directly:
 
@@ -54,7 +58,7 @@ Catalog is required, while TechDocs and Kubernetes are optional.
   - Renders memoized `graphIR` DAG topology from the run's pinned `DefinitionManifest` separately from high-frequency per-occurrence execution overlays (`pending`, `running`, `completed`, `failed`, `failed_but_handled`, `skipped`, `compensating`, `retrying`, `awaiting_approval`, `awaiting_reauth`).
   - Explicitly distinguishes all five required UI states (`loading`, `error`, `empty`, `not_found`, `forbidden`), displays `dispatch_outcome_unknown` confirmation banners (`WB33`), renders middleware extension badges (`ExtensionManifestEntry`), and surfaces config-gated OpenTelemetry `traceId` deep-links with graceful fallback (`ADR-003`).
 - **Human-in-the-Loop Approval, Clarification & Re-Consent Surfaces (`ADR-007` / `ADR-021` / `WB35`):**
-  - Renders `ApprovalRequest` staged previews, clarification prompts, and OAuth `AWAITING_REAUTH` reconnection cards (`3.6.PL-20`), submitting signed user decisions against the 5-stage `ApprovalDecision` envelope.
+  - Renders `ApprovalRequest` staged previews, clarification prompts, connected-account management, and authoritative OAuth `AWAITING_REAUTH` reconnection cards (`3.6.PL-20`). Reauthorization resumes only with validated connection/consent metadata and never receives OAuth code, state, verifier, or token material.
 - **FinOps, Goals, Feedback & Operator Fleet Views (`ADR-009` / `ADR-012` / `ADR-013` / `ADR-016` / `ADR-020`):**
   - Displays tenant-scoped token/spend summaries (`UNKNOWN` usage badges preserved), opt-in goal reconciliation timelines, developer trust feedback widgets, voice session controls (`ADR-016`), and operator fleet drainage/retention controls (`3.6.PL-09.1`).
 

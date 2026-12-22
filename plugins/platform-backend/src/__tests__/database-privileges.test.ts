@@ -48,6 +48,11 @@ describe('platform backend database privilege verifier', () => {
     expect(pool.statement).toContain('to_regclass(name) IS NOT NULL');
     expect(pool.statement).toContain('has_table_privilege');
     expect(pool.statement).toContain('rolbypassrls');
+    expect(pool.statement).toContain("to_regclass('public.oauth_consents')");
+    expect(pool.statement).toContain("'public.oauth_consents', 'SELECT'");
+    expect(pool.statement).toContain("'public.oauth_consents', 'INSERT'");
+    expect(pool.statement).toContain("'public.oauth_consents', 'UPDATE'");
+    expect(pool.statement).toContain("NOT has_table_privilege");
   });
 
   it.each([

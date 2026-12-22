@@ -23,6 +23,9 @@ interface ConfigSchema {
       baseUrl?: string;
       externalProvider?: string;
       externalConsentUrl?: string;
+      allowedPostConnectOrigins?: string[];
+      allowLoopbackPostConnectRedirect?: boolean;
+      maxPendingConsentsPerPrincipal?: number;
       providerInstances?: Array<{
         providerInstanceId: string;
         displayName: string;

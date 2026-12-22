@@ -30,7 +30,23 @@ aiCrewSuite:
     tls: ${TEMPORAL_TLS:-false}
     allowInsecurePlaintext: ${TEMPORAL_ALLOW_INSECURE_PLAINTEXT:-true}
   tokenBroker:
-    connectionLookupUrl: ${TOKEN_BROKER_CONNECTION_LOOKUP_URL:-http://127.0.0.1:7010/internal/v1/connections/lookup}
+    mode: kms-envelope-custody
+    baseUrl: ${TOKEN_BROKER_BASE_URL:-http://127.0.0.1:7010}
     internalServiceToken: ${TOKEN_BROKER_INTERNAL_SERVICE_TOKEN}
+    allowedPostConnectOrigins:
+      - http://localhost:3000
+    allowLoopbackPostConnectRedirect: true
+    maxPendingConsentsPerPrincipal: 10
+    providerInstances:
+      - providerInstanceId: github
+        displayName: GitHub
+        dialectId: github
+        clientId: ${GITHUB_OAUTH_CLIENT_ID:-github-public-client-id}
+        authorizationUrl: https://github.com/login/oauth/authorize
+        issuer: https://github.com
+        redirectUri: http://localhost:7007/api/ai-crew-suite/connections/oauth/callback
+        defaultScopes: [repo, read:user]
+        allowedScopes: [repo, read:user, user:email]
+        pkceMethod: S256
   observability:
     otlpEndpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}

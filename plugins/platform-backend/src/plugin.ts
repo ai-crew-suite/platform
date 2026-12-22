@@ -42,6 +42,7 @@ import {
   ConnectionBindingClient,
   ConnectionManagementClient,
   HttpTokenBrokerClient,
+  OAuthCallbackExchangeClient,
   type ExternalBrokerBundleV1,
 } from '@ai-crew-suite/token-broker-client';
 import {
@@ -50,6 +51,7 @@ import {
   PostgresArtifactSink,
   PostgresControlPlaneStore,
   PostgresFinOpsLedgerStore,
+  PostgresOAuthConsentFlowStore,
   PostgresRevisionCatalogStore,
   PostgresRunStore,
   PostgresRunSourceProvenanceStore,
@@ -69,6 +71,7 @@ import {
   resolveIngress,
   validateIngressBindings,
   validateInternalServiceToken,
+  type ResolvedIngress,
 } from './auth/ingress.js';
 import { createTokenBrokerConnectionLookup } from './auth/connection-bindings.js';
 import { parseTokenBrokerClientConfig } from './token-broker-config.js';
@@ -81,6 +84,16 @@ import {
   readRateLimitConfig,
 } from './auth/rate-limit.js';
 import { verifyPlatformBackendDatabasePrivileges } from './database-privileges.js';
+import { createConnectionsRouter } from './routes/connections-routes.js';
+import {
+  createOAuthVerifierCustody,
+  parseOAuthVerifierCustodyKey,
+  type OAuthVerifierCustody,
+} from './oauth/oauth-verifier-custody.js';
+import {
+  createOAuthCallbackResume,
+  type OAuthCallbackResume,
+} from './oauth/oauth-callback-resume.js';
 
 /** Runtime store registrations exposed by the fixed Backstage store extension point. */
 export interface RuntimeStoreExtensionPoint {
@@ -287,6 +300,9 @@ export default createBackendPlugin({
         lifecycle.addShutdownHook(async () => temporal.close());
         const brokerRuntime = parseTokenBrokerClientConfig(config);
         let selectedBundle: ExternalBrokerBundleV1 | undefined;
+        let callbackExchange: OAuthCallbackExchangeClient | undefined;
+        let verifierCustody: OAuthVerifierCustody | undefined;
+        let callbackResume: OAuthCallbackResume | undefined;
         if (brokerRuntime?.mode === 'kms-envelope-custody') {
           if (externalBundle) {
             throw new Error(
@@ -305,6 +321,12 @@ export default createBackendPlugin({
             binding: new ConnectionBindingClient(clientConfig),
             management: new ConnectionManagementClient(clientConfig),
           };
+          callbackExchange = new OAuthCallbackExchangeClient(clientConfig);
+          const verifierKey = parseOAuthVerifierCustodyKey(
+            process.env['AI_CREW_SUITE_OAUTH_VERIFIER_KEY'],
+          );
+          verifierCustody = createOAuthVerifierCustody(verifierKey);
+          callbackResume = createOAuthCallbackResume(verifierKey);
         } else if (brokerRuntime?.mode === 'external-broker') {
           if (!externalBundle) {
             throw new Error(
@@ -430,6 +452,75 @@ export default createBackendPlugin({
             rateLimiter.dispose();
           });
         }
+        const consentStore = new PostgresOAuthConsentFlowStore(pool, {
+          lockTimeoutMs: 5_000,
+          statementTimeoutMs: 15_000,
+        });
+        const resolveVerifiedIngress = async (
+          req: express.Request,
+        ): Promise<ResolvedIngress> => {
+          let credentials: Awaited<ReturnType<typeof httpAuth.credentials>>;
+          try {
+            credentials = await httpAuth.credentials(req, {
+              allow: ['user', 'service'],
+            });
+          } catch (error) {
+            throw classifyHttpAuthFailure(error);
+          }
+          const principalValue = 'principal' in credentials
+            ? credentials.principal
+            : undefined;
+          const principal = typeof principalValue === 'object' &&
+            principalValue !== null
+            ? principalValue
+            : undefined;
+          const principalType = principal && 'type' in principal &&
+            typeof principal.type === 'string'
+            ? principal.type
+            : undefined;
+          const userEntityRef = principal && 'userEntityRef' in principal &&
+            typeof principal.userEntityRef === 'string'
+            ? principal.userEntityRef
+            : undefined;
+          const subject = principal && 'subject' in principal &&
+            typeof principal.subject === 'string'
+            ? principal.subject
+            : undefined;
+          return resolveIngress(
+            {
+              principal: userEntityRef
+                ? { type: 'user', userEntityRef }
+                : undefined,
+              token: 'token' in credentials ? String(credentials.token) : undefined,
+            },
+            tenantResolver,
+            {
+              ...(principalType === 'service' && subject
+                ? { servicePrincipalId: subject }
+                : {}),
+            },
+          );
+        };
+        const auditAction = async (
+          ingress: ResolvedIngress,
+          eventType: string,
+          payload: Readonly<Record<string, unknown>>,
+        ): Promise<void> => {
+          const actor: PrincipalRef = ingress.principalRef.kind === 'user'
+            ? { kind: 'user', entityRef: ingress.principalRef.entityRef }
+            : {
+                kind: 'service',
+                servicePrincipalId: ingress.principalRef.servicePrincipalId,
+              };
+          await auditSink.append(createAuditLogEntry({
+            tenantRef: ingress.tenantRef,
+            eventId: randomUUID(),
+            eventType,
+            occurredAt: new Date().toISOString(),
+            actor,
+            payload,
+          }));
+        };
         const publicRouter = createPublicRouter({
           runStore,
           sessionStore,
@@ -454,69 +545,12 @@ export default createBackendPlugin({
           capabilityCatalog,
           finOpsSummary: async (tenantRef, logicalRunId) =>
             await finOpsStore.getUsageSummary(tenantRef, logicalRunId),
-          resolveIngress: async (req: express.Request) => {
-            let credentials: Awaited<ReturnType<typeof httpAuth.credentials>>;
-            try {
-              credentials = await httpAuth.credentials(req, {
-                allow: ['user', 'service'],
-              });
-            } catch (error) {
-              throw classifyHttpAuthFailure(error);
-            }
-            const principalValue = 'principal' in credentials
-              ? credentials.principal
-              : undefined;
-            const principal = typeof principalValue === 'object' &&
-              principalValue !== null
-              ? principalValue
-              : undefined;
-            const principalType = principal && 'type' in principal &&
-              typeof principal.type === 'string'
-              ? principal.type
-              : undefined;
-            const userEntityRef = principal && 'userEntityRef' in principal &&
-              typeof principal.userEntityRef === 'string'
-              ? principal.userEntityRef
-              : undefined;
-            const subject = principal && 'subject' in principal &&
-              typeof principal.subject === 'string'
-              ? principal.subject
-              : undefined;
-            return resolveIngress(
-              {
-                principal: userEntityRef
-                  ? { type: 'user', userEntityRef }
-                  : undefined,
-                token: 'token' in credentials ? String(credentials.token) : undefined,
-              },
-              tenantResolver,
-              {
-                ...(principalType === 'service' && subject
-                  ? { servicePrincipalId: subject }
-                  : {}),
-              },
-            );
-          },
+          resolveIngress: resolveVerifiedIngress,
           verifyWebhook: async (req, adapter) => {
             const binding = webhookBindings.find(value => value.adapter === adapter);
             return verifyHmacWebhook(req, binding);
           },
-          auditAction: async (ingress, eventType, payload) => {
-            const actor: PrincipalRef = ingress.principalRef.kind === 'user'
-              ? { kind: 'user', entityRef: ingress.principalRef.entityRef }
-              : {
-                  kind: 'service',
-                  servicePrincipalId: ingress.principalRef.servicePrincipalId,
-                };
-            await auditSink.append(createAuditLogEntry({
-              tenantRef: ingress.tenantRef,
-              eventId: randomUUID(),
-              eventType,
-              occurredAt: new Date().toISOString(),
-              actor,
-              payload,
-            }));
-          },
+          auditAction,
           sessionSummarizer: {
             summarize: async input => {
               const content = input.transcript
@@ -552,6 +586,37 @@ export default createBackendPlugin({
               ? temporal
               : undefined,
         });
+        const connectionsRouter = brokerRuntime
+          ? createConnectionsRouter({
+              config: {
+                mode: brokerRuntime.mode,
+                providerInstances: brokerRuntime.providerInstances,
+                allowedPostConnectOrigins:
+                  brokerRuntime.allowedPostConnectOrigins,
+                allowLoopbackPostConnectRedirect:
+                  brokerRuntime.allowLoopbackPostConnectRedirect,
+                maxPendingConsentsPerPrincipal:
+                  brokerRuntime.maxPendingConsentsPerPrincipal,
+              },
+              resolveIngress: resolveVerifiedIngress,
+              authorize,
+              consentStore,
+              verifierCustody,
+              callbackResume,
+              management: selectedBundle?.management,
+              callbackExchange,
+              externalBundle:
+                brokerRuntime.mode === 'external-broker'
+                  ? selectedBundle
+                  : undefined,
+              rateLimiter,
+              getRun: (tenantRef, runId) =>
+                runStore.getRun(tenantRef, runId),
+              temporal,
+              auditAction,
+              logger,
+            })
+          : undefined;
 
         const internalRouter = createInternalRouter({
           revisionStore,
@@ -585,6 +650,7 @@ export default createBackendPlugin({
 
         httpRouter.addAuthPolicy({ path: '/internal/v1', allow: 'unauthenticated' });
         httpRouter.use(internalRouter);
+        if (connectionsRouter) httpRouter.use(connectionsRouter);
         httpRouter.use(publicRouter);
         logger.info('AI Crew Suite client-only control plane initialized');
       },

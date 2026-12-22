@@ -61,6 +61,13 @@ class ScriptedClient implements PgClient {
     }
     const response = this.script(text, values);
     const rows: Row[] = JSON.parse(JSON.stringify(response.rows));
+    response.rows.forEach((source, index) => {
+      const ciphertext = source['code_verifier_ciphertext'];
+      const destination = rows[index];
+      if (ciphertext instanceof Uint8Array && destination !== undefined) {
+        Object.assign(destination, { code_verifier_ciphertext: ciphertext });
+      }
+    });
     return { rows, rowCount: response.rowCount };
   }
 }
@@ -135,7 +142,7 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
     expect(insert?.values).not.toContain(rawStateCanary);
     expect(insert?.values[2]).toBe('consent-1');
     expect(insert?.values[6]).toBe(stateHash);
-    expect(insert?.values[7]).toBe('https://broker.test/oauth/callback');
+    expect(insert?.values[8]).toBe('https://broker.test/oauth/callback');
     const tenantCall = pool.client.calls.findIndex(call =>
       call.text.includes("set_config('app.tenant_id'"));
     const timeoutCall = pool.client.calls.findIndex(call =>
@@ -156,6 +163,7 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
             connector_revision_digest: 'sha256:revision',
             requested_scopes: ['repo'],
             state_hash: stateHash,
+            code_verifier_ciphertext: Uint8Array.of(1, 2, 3),
             redirect_uri: 'https://broker.test/oauth/callback',
             expires_at_utc: '2030-01-01T00:00:00.000Z',
             provider_account_id: 'account-1',
@@ -175,6 +183,7 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
       'consent-1',
     )).resolves.toMatchObject({
       consentId: 'consent-1',
+      codeVerifierCiphertext: Uint8Array.of(1, 2, 3),
       redirectUri: 'https://broker.test/oauth/callback',
       status: 'pending',
     });
@@ -422,5 +431,69 @@ describe('PostgresOAuthConsentFlowStore hashed state', () => {
     const failure = pool.client.calls.find(call =>
       call.text.includes("failure_code = $4"));
     expect(failure?.text).toContain('code_verifier_ciphertext = NULL');
+  });
+
+  it('persists bounded verifier ciphertext with a principal cap', async () => {
+    const ciphertext = Uint8Array.of(5, 4, 3, 2, 1);
+    const pool = new ScriptedPool(new ScriptedClient(text => {
+      if (text.includes('pending_count')) {
+        return { rows: [{ pending_count: 2 }], rowCount: 1 };
+      }
+      if (text.includes('RETURNING consent_id')) {
+        return { rows: [{ consent_id: 'consent-1' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }));
+    const store = new PostgresOAuthConsentFlowStore(pool);
+    await expect(store.createWithinPrincipalLimit({
+      ...flow(),
+      codeVerifierCiphertext: ciphertext,
+    }, 3)).resolves.toBe('created');
+    const calls = pool.client.calls;
+    const lock = calls.findIndex(call =>
+      call.text.includes('pg_advisory_xact_lock'));
+    const prune = calls.findIndex(call =>
+      call.text.includes("failure_code = CASE"));
+    const count = calls.findIndex(call =>
+      call.text.includes('pending_count'));
+    const insert = calls.find(call =>
+      call.text.includes('INSERT INTO public.oauth_consents'));
+    expect(lock).toBeLessThan(prune);
+    expect(prune).toBeLessThan(count);
+    expect(insert?.values[7]).toBe(ciphertext);
+    expect(insert?.text).toContain('code_verifier_ciphertext');
+  });
+
+  it('returns capacity exhausted before inserting after pruning expired flows', async () => {
+    const pool = new ScriptedPool(new ScriptedClient(text => ({
+      rows: text.includes('pending_count') ? [{ pending_count: 10 }] : [],
+      rowCount: text.includes('pending_count') ? 1 : 0,
+    })));
+    const store = new PostgresOAuthConsentFlowStore(pool);
+    await expect(store.createWithinPrincipalLimit({
+      ...flow(),
+      codeVerifierCiphertext: Uint8Array.of(1),
+    }, 10)).resolves.toBe('capacity_exhausted');
+    const prune = pool.client.calls.findIndex(call =>
+      call.text.includes("failure_code = CASE"));
+    const count = pool.client.calls.findIndex(call =>
+      call.text.includes('pending_count'));
+    expect(prune).toBeLessThan(count);
+    expect(pool.client.calls.some(call =>
+      call.text.includes('INSERT INTO public.oauth_consents'),
+    )).toBe(false);
+  });
+
+  it.each([0, 101, 1.5])('rejects invalid capacity %s before SQL', async capacity => {
+    const pool = new ScriptedPool(new ScriptedClient(() => ({
+      rows: [],
+      rowCount: 0,
+    })));
+    const store = new PostgresOAuthConsentFlowStore(pool);
+    await expect(store.createWithinPrincipalLimit({
+      ...flow(),
+      codeVerifierCiphertext: Uint8Array.of(1),
+    }, capacity)).rejects.toThrow('integer from 1 to 100');
+    expect(pool.connectCount).toBe(0);
   });
 });

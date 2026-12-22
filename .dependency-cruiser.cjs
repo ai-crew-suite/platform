@@ -102,6 +102,17 @@ module.exports = {
       to: { path: '(^|/)(@temporalio/worker|execution-worker|handler-bundle)(/|$)' },
     },
     {
+      name: 'p9-backstage-no-broker-private-or-kms-imports',
+      severity: 'error',
+      comment:
+        'P9 Backstage browser code consumes only public client contracts and root storage, never broker implementations or KMS custody.',
+      from: { path: '^plugins/(platform|platform-backend)/src' },
+      to: {
+        path:
+          '^(@ai-crew-suite/storage-postgres/broker|@ai-crew-suite/token-broker-(runtime|providers|kms-(aws|gcp|azure|testkit))|@aws-sdk/|@google-cloud/|@azure/)|(^|/)apps/token-broker/src(/|$)',
+      },
+    },
+    {
       name: 'backstage-host-no-worker-or-broker-imports',
       severity: 'error',
       comment:

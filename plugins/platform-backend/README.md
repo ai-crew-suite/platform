@@ -77,12 +77,36 @@ Backstage service principal and cannot by itself authorize a re-consent operatio
 that requires verified Backstage service credentials. Configure an appropriate
 verified identity integration before using that operation.
 
+## Browser OAuth and connection management
+
+The plugin is the browser-facing OAuth front door. It exposes:
+
+- `POST /api/ai-crew-suite/connections/oauth/start`
+- `GET | POST /api/ai-crew-suite/connections/oauth/callback`
+- `GET /api/ai-crew-suite/connections`
+- `POST /api/ai-crew-suite/connections/:connectionId/revoke`
+- `POST /api/ai-crew-suite/runs/:runId/reauth/resume`
+
+Local custody mode constructs only public S256 authorization requests and stores
+hash-only state plus Backstage-encrypted verifier custody. It requires
+`AI_CREW_SUITE_OAUTH_VERIFIER_KEY` as 32 base64url-encoded random bytes. This
+process key is dedicated to Backstage OAuth continuation/verifier custody; it
+must not reuse artifact encryption, broker DEK/KEK, or KMS material. The broker
+remains the only process that receives OAuth token-exchange credentials and
+stores access or refresh material.
+
+External-broker mode delegates consent and management to the registered
+`ExternalBrokerBundleV1` capabilities. Missing capabilities and unsupported
+operations fail explicitly with `UNSUPPORTED_IN_EXTERNAL_BROKER_MODE`; the
+Backstage plugin never synthesizes a local broker authorization URL fallback.
+
 ## Boundary Rules
 
 Per `SD-02`, `ADR-019`, `ADR-020`, `WB30`, and `3.7.PL-17`:
 
 - **Client-Only Control Plane:** Imports `@ai-crew-suite/temporal-adapter/client` (`@temporalio/client`) ONLY. Must **never** import `@temporalio/worker`, native worker binaries, `@ai-crew-suite/temporal-adapter/worker`, or workflow handler packages (`WB30`).
 - **No Custody Store Access:** Must **never** import `@ai-crew-suite/storage-postgres/broker` or `@ai-crew-suite/capability-adapter/broker` (`ADR-015` / `ADR-021`).
+- **No Broker Implementation Access:** Must **never** import broker runtime/provider/KMS packages, vendor KMS SDKs, or `apps/token-broker` source. Only public token-broker client contracts and the root storage entrypoint are permitted.
 - **Scope Discipline:** Excludes `agentWorkflowExtensionPointRef` (retired by `ADR-020` Q4), embedded workers (`SD-02`), and email ingress (`OOS-15`).
 
 ## Related Specifications

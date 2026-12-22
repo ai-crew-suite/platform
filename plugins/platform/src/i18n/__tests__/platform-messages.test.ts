@@ -46,4 +46,13 @@ describe('platform messages', () => {
     expect(COMPLIANCE_POSTURE).toBe('Designed-For Regulated Deployments');
     expect(COMPLIANCE_DISCLAIMER).toContain('not a certification');
   });
+
+  it('exposes non-secret P9 connection and reauthorization messages', () => {
+    const messages = getPlatformMessages('en');
+
+    expect(messages.connectedAccounts).toBe('Connected Accounts');
+    expect(messages.revocationPending).toBe('Revocation Pending');
+    expect(messages.externalConsentUnsupported).toContain('not supported');
+    expect(messages.reauthRequired('GitHub')).toContain('GitHub');
+  });
 });

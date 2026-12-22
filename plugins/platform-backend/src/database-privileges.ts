@@ -39,6 +39,23 @@ export async function verifyPlatformBackendDatabasePrivileges(
         (SELECT NOT rolsuper AND NOT rolbypassrls
          FROM pg_roles
          WHERE rolname = current_user)
+        AND (
+          to_regclass('public.oauth_consents') IS NULL
+          OR (
+            has_table_privilege(
+              current_user, 'public.oauth_consents', 'SELECT'
+            )
+            AND has_table_privilege(
+              current_user, 'public.oauth_consents', 'INSERT'
+            )
+            AND has_table_privilege(
+              current_user, 'public.oauth_consents', 'UPDATE'
+            )
+            AND NOT has_table_privilege(
+              current_user, 'public.oauth_consents', 'DELETE'
+            )
+          )
+        )
         AND NOT EXISTS (
           SELECT 1
           FROM custody_relations

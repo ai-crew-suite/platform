@@ -33,15 +33,104 @@ export interface PlatformErrorEnvelope {
   readonly retryAfterSeconds?: number;
   readonly correlationId: string;
   readonly activeRunId?: string;
+  readonly reauth?: ReauthContext;
 }
+
+/** Bounded, non-secret context for an authoritative suspended reauthorization. */
+export interface ReauthContext {
+  readonly providerInstanceId: string;
+  readonly providerDisplayName?: string;
+  readonly connectionId: string;
+  readonly consentId?: string;
+}
+
+/** Browser-safe summary of a caller-owned connected account. */
+export interface ConnectionSummary {
+  readonly connectionId: string;
+  readonly providerInstanceId: string;
+  readonly displayName: string;
+  readonly providerAccountDisplay: string;
+  readonly standing: 'user' | 'service' | 'service+actor';
+  readonly status:
+    | 'connected'
+    | 'insufficient_permission'
+    | 'expired'
+    | 'revoked'
+    | 'reconnect_required';
+  readonly grantedScopes: readonly string[];
+  readonly lastUsedAtUtc: string;
+}
+
+/** Public provider catalog entry exposed for self-service connection actions. */
+export interface ConnectionProviderOption {
+  readonly providerInstanceId: string;
+  readonly displayName: string;
+  readonly consentMode: 'available' | 'external_managed' | 'unsupported';
+}
+
+/** Closed response for owned connected-account discovery. */
+export interface ConnectionListResponse {
+  readonly connections: readonly ConnectionSummary[];
+  readonly providers?: readonly ConnectionProviderOption[];
+}
+
+/** Validated input for starting a provider OAuth consent. */
+export interface OAuthStartInput {
+  readonly providerInstanceId: string;
+  readonly requestedScopes?: readonly string[];
+  readonly postConnectRedirectUri?: string;
+}
+
+/** Successful or explicitly unsupported OAuth consent start response. */
+export type OAuthStartResponse =
+  | {
+      readonly authorizationUrl: string;
+      readonly consentId: string;
+    }
+  | {
+      readonly status: 'unsupported';
+      readonly reason: 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE';
+    };
+
+/** Exact 200/202 semantics returned by connection revocation. */
+export type RevokeConnectionResponse =
+  | {
+      readonly status: 'revoked';
+      readonly connectionId: string;
+    }
+  | {
+      readonly status: 'revocation_pending';
+      readonly connectionId: string;
+      readonly retryable: true;
+    };
+
+/** Authorized non-secret metadata submitted when resuming a suspended run. */
+export interface ReauthResumeInput {
+  readonly connectionId: string;
+  readonly consentId: string;
+}
+
+/** Closed acknowledgement for a reauthorization resume request. */
+export type ReauthResumeResponse =
+  | {
+      readonly status: 'resumed';
+      readonly resumed: true;
+    }
+  | {
+      readonly status: 'verification_pending';
+      readonly resumed: false;
+    };
 
 /** Snapshot and dispatch state exposed by the run inspector API. */
 export interface RunSnapshot {
   readonly run: RunRecord;
   readonly manifest?: DefinitionManifest;
-  readonly status: RunRecord['temporalProjection']['status'];
+  readonly status:
+    | RunRecord['temporalProjection']['status']
+    | 'AWAITING_REAUTH';
   readonly terminalOutcome?: RunRecord['temporalProjection']['terminalOutcome'];
   readonly events: readonly AgentStreamPart[];
+  readonly reauth?: ReauthContext;
 }
 
 /** A snapshot transition emitted after an expired cursor is resynchronized. */
@@ -302,11 +391,273 @@ export interface PlatformRunEvidenceReader {
   ): AsyncGenerator<PlatformRunStreamPart>;
 }
 
-const ERROR_CODES = new Set<string>(PLATFORM_ERROR_CODES);
+const ERROR_CODES = new Set<string>([
+  ...PLATFORM_ERROR_CODES,
+  'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE',
+]);
 const SAFE_ERROR_MESSAGE = 'The request could not be completed. Please try again.';
+const MAX_IDENTIFIER_LENGTH = 256;
+const MAX_AUTHORIZATION_URL_LENGTH = 2_048;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOnlyKeys(
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+): boolean {
+  const keys = Object.keys(value);
+  return keys.length <= allowed.length &&
+    keys.every(key => allowed.includes(key));
+}
+
+function isBoundedIdentifier(value: unknown): value is string {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_IDENTIFIER_LENGTH;
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) &&
+    value.every(item => typeof item === 'string' && item.length <= 512);
+}
+
+/** Guards the non-secret projection carried by authoritative reauth errors. */
+export function isReauthContext(value: unknown): value is ReauthContext {
+  if (!isRecord(value) || !hasOnlyKeys(value, [
+    'providerInstanceId',
+    'providerDisplayName',
+    'connectionId',
+    'consentId',
+  ])) {
+    return false;
+  }
+  return isBoundedIdentifier(value['providerInstanceId']) &&
+    isBoundedIdentifier(value['connectionId']) &&
+    (
+      value['providerDisplayName'] === undefined ||
+      isBoundedIdentifier(value['providerDisplayName'])
+    ) &&
+    (
+      value['consentId'] === undefined ||
+      isBoundedIdentifier(value['consentId'])
+    );
+}
+
+function isConnectionSummary(value: unknown): value is ConnectionSummary {
+  if (!isRecord(value) || !hasOnlyKeys(value, [
+    'connectionId',
+    'providerInstanceId',
+    'displayName',
+    'providerAccountDisplay',
+    'standing',
+    'status',
+    'grantedScopes',
+    'lastUsedAtUtc',
+  ])) {
+    return false;
+  }
+  const validStatuses = [
+    'connected',
+    'insufficient_permission',
+    'expired',
+    'revoked',
+    'reconnect_required',
+  ];
+  const validStanding = ['user', 'service', 'service+actor'];
+  return isBoundedIdentifier(value['connectionId']) &&
+    isBoundedIdentifier(value['providerInstanceId']) &&
+    isBoundedIdentifier(value['displayName']) &&
+    typeof value['providerAccountDisplay'] === 'string' &&
+    value['providerAccountDisplay'].length <= 512 &&
+    typeof value['standing'] === 'string' &&
+    validStanding.includes(value['standing']) &&
+    typeof value['status'] === 'string' &&
+    validStatuses.includes(value['status']) &&
+    isStringArray(value['grantedScopes']) &&
+    typeof value['lastUsedAtUtc'] === 'string' &&
+    value['lastUsedAtUtc'].length <= 64 &&
+    Number.isFinite(Date.parse(value['lastUsedAtUtc']));
+}
+
+function isConnectionProviderOption(
+  value: unknown,
+): value is ConnectionProviderOption {
+  if (!isRecord(value) || !hasOnlyKeys(value, [
+    'providerInstanceId',
+    'displayName',
+    'consentMode',
+  ])) {
+    return false;
+  }
+  return isBoundedIdentifier(value['providerInstanceId']) &&
+    isBoundedIdentifier(value['displayName']) &&
+    (
+      value['consentMode'] === 'available' ||
+      value['consentMode'] === 'external_managed' ||
+      value['consentMode'] === 'unsupported'
+    );
+}
+
+function isConnectionListResponse(
+  value: unknown,
+): value is ConnectionListResponse {
+  return isRecord(value) &&
+    hasOnlyKeys(value, ['connections', 'providers']) &&
+    Array.isArray(value['connections']) &&
+    value['connections'].every(isConnectionSummary) &&
+    (
+      value['providers'] === undefined ||
+      (
+        Array.isArray(value['providers']) &&
+        value['providers'].every(isConnectionProviderOption)
+      )
+    );
+}
+
+/** Validates a relative post-connect route before it is sent to the backend. */
+export function isSafePostConnectRedirect(value: string): boolean {
+  if (
+    value.length === 0 ||
+    value.length > MAX_AUTHORIZATION_URL_LENGTH ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\') ||
+    /%(?:2f|5c)/iu.test(value) ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value, 'https://backstage.invalid');
+    return parsed.origin === 'https://backstage.invalid' &&
+      parsed.hash === '' &&
+      parsed.pathname.startsWith('/') &&
+      !parsed.pathname.startsWith('//');
+  } catch {
+    return false;
+  }
+}
+
+/** Guards the single HTTPS browser-navigation boundary for OAuth consent. */
+export function isSafeAuthorizationUrl(value: unknown): value is string {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > MAX_AUTHORIZATION_URL_LENGTH ||
+    value.trim() !== value ||
+    value.includes('\\') ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' &&
+      parsed.username.length === 0 &&
+      parsed.password.length === 0 &&
+      parsed.hash.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+function isOAuthStartResponse(value: unknown): value is OAuthStartResponse {
+  if (!isRecord(value)) return false;
+  if (
+    hasOnlyKeys(value, ['authorizationUrl', 'consentId']) &&
+    isSafeAuthorizationUrl(value['authorizationUrl']) &&
+    isBoundedIdentifier(value['consentId'])
+  ) {
+    return true;
+  }
+  return hasOnlyKeys(value, ['status', 'reason']) &&
+    value['status'] === 'unsupported' &&
+    value['reason'] === 'UNSUPPORTED_IN_EXTERNAL_BROKER_MODE';
+}
+
+function isRevokeConnectionResponse(
+  value: unknown,
+): value is RevokeConnectionResponse {
+  if (!isRecord(value)) return false;
+  if (
+    hasOnlyKeys(value, ['status', 'connectionId']) &&
+    value['status'] === 'revoked' &&
+    isBoundedIdentifier(value['connectionId'])
+  ) {
+    return true;
+  }
+  return hasOnlyKeys(value, ['status', 'connectionId', 'retryable']) &&
+    value['status'] === 'revocation_pending' &&
+    isBoundedIdentifier(value['connectionId']) &&
+    value['retryable'] === true;
+}
+
+function isReauthResumeResponse(
+  value: unknown,
+): value is ReauthResumeResponse {
+  return isRecord(value) &&
+    hasOnlyKeys(value, ['status', 'resumed']) &&
+    (
+      (
+        value['status'] === 'resumed' &&
+        value['resumed'] === true
+      ) ||
+      (
+        value['status'] === 'verification_pending' &&
+        value['resumed'] === false
+      )
+    );
+}
+
+function isResolvedMention(value: unknown): value is ResolvedMention {
+    if (!isRecord(value) || typeof value['kind'] !== 'string') return false;
+    if (value['kind'] === 'run') {
+      return hasOnlyKeys(value, [
+        'kind',
+        'reference',
+        'runId',
+        'status',
+      ]) &&
+        isBoundedIdentifier(value['reference']) &&
+        isBoundedIdentifier(value['runId']) &&
+        typeof value['status'] === 'string';
+    }
+    return hasOnlyKeys(value, ['kind', 'reference', 'id', 'title', 'summary']) &&
+      ['catalog', 'techdocs', 'kubernetes', 'artifact', 'attachment', 'external']
+        .includes(value['kind']) &&
+      isBoundedIdentifier(value['reference']) &&
+      isBoundedIdentifier(value['id']) &&
+      isBoundedIdentifier(value['title']) &&
+      (
+        value['summary'] === undefined ||
+        typeof value['summary'] === 'string'
+      );
+}
+
+function isPlatformRunStreamPart(
+    value: unknown,
+): value is PlatformRunStreamPart {
+    if (!isRecord(value) || typeof value['type'] !== 'string') return false;
+    if (value['type'] === 'run.resync') {
+      return isRecord(value['snapshot']) &&
+        isRecord(value['snapshot']['run']);
+    }
+    if (value['type'] === 'run.error') {
+      return isRecord(value['error']) &&
+        typeof value['error']['code'] === 'string' &&
+        typeof value['error']['message'] === 'string' &&
+        typeof value['error']['retryable'] === 'boolean' &&
+        typeof value['error']['correlationId'] === 'string' &&
+        (
+          value['error']['reauth'] === undefined ||
+          isReauthContext(value['error']['reauth'])
+        );
+    }
+    return typeof value['eventId'] === 'string' &&
+      typeof value['seq'] === 'number' &&
+      Number.isSafeInteger(value['seq']);
 }
 
 function fallbackEnvelope(
@@ -350,6 +701,10 @@ export function parsePlatformErrorEnvelope(
     (
       value['activeRunId'] !== undefined &&
       typeof value['activeRunId'] !== 'string'
+    ) ||
+    (
+      value['reauth'] !== undefined &&
+      !isReauthContext(value['reauth'])
     )
   ) {
     return fallback;
@@ -365,6 +720,9 @@ export function parsePlatformErrorEnvelope(
     ...(value['activeRunId'] === undefined
       ? {}
       : { activeRunId: value['activeRunId'] }),
+    ...(value['reauth'] === undefined
+      ? {}
+      : { reauth: value['reauth'] }),
   };
 }
 
@@ -399,7 +757,8 @@ export class PlatformClient {
     let parsed: unknown;
     try {
       const text = await response.text();
-      parsed = text ? JSON.parse(text) as unknown : undefined;
+      const decoded: unknown = text ? JSON.parse(text) : undefined;
+      parsed = decoded;
     } catch {
       parsed = undefined;
     }
@@ -417,7 +776,101 @@ export class PlatformClient {
       ? await this.deps.fetchApi.fetch(`${await this.baseUrl()}${path}`)
       : await this.deps.fetchApi.fetch(`${await this.baseUrl()}${path}`, init);
     if (!response.ok) throw await this.parseError(response);
-    return await response.json() as T;
+    return await response.json();
+  }
+
+  private async requestValidated<T>(
+    path: string,
+    guard: (value: unknown) => value is T,
+    init?: RequestInit,
+  ): Promise<T> {
+    const response = init === undefined
+      ? await this.deps.fetchApi.fetch(`${await this.baseUrl()}${path}`)
+      : await this.deps.fetchApi.fetch(`${await this.baseUrl()}${path}`, init);
+    if (!response.ok) throw await this.parseError(response);
+    const value: unknown = await response.json();
+    if (!guard(value)) {
+      throw new Error('The platform returned an invalid response.');
+    }
+    return value;
+  }
+
+  /** Lists caller-owned connected accounts and public provider actions. */
+  public async listConnections(): Promise<ConnectionListResponse> {
+    return await this.requestValidated(
+      '/connections',
+      isConnectionListResponse,
+    );
+  }
+
+  /** Starts a validated OAuth consent and never performs browser navigation. */
+  public async startOAuthConsent(
+    input: OAuthStartInput,
+  ): Promise<OAuthStartResponse> {
+    if (
+      !isBoundedIdentifier(input.providerInstanceId) ||
+      (
+        input.requestedScopes !== undefined &&
+        (
+          !Array.isArray(input.requestedScopes) ||
+          input.requestedScopes.length === 0 ||
+          input.requestedScopes.length > 64 ||
+          !input.requestedScopes.every(isBoundedIdentifier)
+        )
+      ) ||
+      (
+        input.postConnectRedirectUri !== undefined &&
+        !isSafePostConnectRedirect(input.postConnectRedirectUri)
+      )
+    ) {
+      throw new Error('Invalid OAuth start request.');
+    }
+    return await this.requestValidated(
+      '/connections/oauth/start',
+      isOAuthStartResponse,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      },
+    );
+  }
+
+  /** Revokes one owned connection and preserves 200 versus 202 semantics. */
+  public async revokeConnection(
+    connectionId: string,
+  ): Promise<RevokeConnectionResponse> {
+    if (!isBoundedIdentifier(connectionId)) {
+      throw new Error('Invalid connection ID.');
+    }
+    return await this.requestValidated(
+      `/connections/${encodeURIComponent(connectionId)}/revoke`,
+      isRevokeConnectionResponse,
+      { method: 'POST' },
+    );
+  }
+
+  /** Resumes an authorized run with only non-secret consent metadata. */
+  public async resumeRunAfterReauth(
+    runId: string,
+    input: ReauthResumeInput,
+  ): Promise<ReauthResumeResponse> {
+    if (
+      !isBoundedIdentifier(runId) ||
+      !isBoundedIdentifier(input.connectionId) ||
+      !isBoundedIdentifier(input.consentId)
+    ) {
+      throw new Error('Invalid reauthorization resume request.');
+    }
+    return await this.requestValidated(
+      `/runs/${encodeURIComponent(runId)}/reauth/resume`,
+      isReauthResumeResponse,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      },
+    );
   }
 
   /** Admits a run and returns the stable server-issued run identity. */
@@ -556,7 +1009,11 @@ export class PlatformClient {
       `${baseUrl}/mentions/resolve?${params.toString()}`,
     );
     if (!response.ok) throw await this.parseError(response);
-    return await response.json() as ResolvedMention;
+    const value: unknown = await response.json();
+    if (!isResolvedMention(value)) {
+      throw new Error('The platform returned an invalid mention.');
+    }
+    return value;
   }
 
   /** Reads whether metadata-only voice control is currently available. */
@@ -804,7 +1261,11 @@ export class PlatformClient {
             .map(line => line.slice(6))
             .join('\n');
           if (!data) continue;
-          const parsed = JSON.parse(data) as PlatformRunStreamPart;
+          const decoded: unknown = JSON.parse(data);
+          if (!isPlatformRunStreamPart(decoded)) {
+            throw new Error('The platform returned an invalid event.');
+          }
+          const parsed = decoded;
           yield parsed;
           terminal =
             parsed.type === 'run.completed' ||

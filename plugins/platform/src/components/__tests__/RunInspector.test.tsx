@@ -15,14 +15,51 @@
  */
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import axe from 'axe-core';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RunSnapshot } from '../../api/platform-client.js';
+import { createTenantRef } from '@ai-crew-suite/workflow-core';
+import {
+  PlatformClient,
+  type RunSourceClientRecord,
+  type RunSnapshot,
+} from '../../api/platform-client.js';
 import { RunInspector } from '../RunInspector.js';
 
 afterEach(() => cleanup());
+
+function completedSnapshot(): RunSnapshot {
+  return {
+    run: {
+      applicationOwned: {
+        tenantRef: 'tenant-a',
+        runId: 'run-1',
+        principalRef: 'user:default/test',
+        admissionIdempotencyKey: 'admission-1',
+        requestPayloadDigest: 'sha256:request',
+        runIdentity: {
+          identityVersion: 1,
+          tenantRef: createTenantRef('tenant-a'),
+          initiator: {
+            kind: 'user',
+            entityRef: 'user:default/test',
+          },
+          connectionBindings: [],
+        },
+        approvalState: {},
+        policySnapshot: {},
+        pinnedManifestRef: 'sha256:manifest',
+      },
+      temporalProjection: {
+        status: 'waiting_for_human_or_reauth',
+        lastEventSeq: 2,
+      },
+    },
+    status: 'waiting_for_human_or_reauth',
+    events: [],
+  };
+}
 
 describe('RunInspector', () => {
   it('[REQ-308/309] distinguishes loading, empty, not-found, forbidden, and error states accessibly', () => {
@@ -40,18 +77,25 @@ describe('RunInspector', () => {
   });
 
   it('renders authoritative source and context states with localized display text', async () => {
-    const snapshot = {
-      run: {},
+    const snapshot: RunSnapshot = {
+      ...completedSnapshot(),
       status: 'completed',
-      terminalOutcome: 'succeeded',
-      events: [],
-    } as unknown as RunSnapshot;
-    const source = {
+      terminalOutcome: 'completed',
+      run: {
+        ...completedSnapshot().run,
+        temporalProjection: {
+          ...completedSnapshot().run.temporalProjection,
+          status: 'completed',
+          terminalOutcome: 'completed',
+        },
+      },
+    };
+    const source: RunSourceClientRecord = {
       sourceId: 'catalog:service',
       sourceRevision: 'sha256:revision',
-      sourceKind: 'catalog' as const,
-      stage: 'available' as const,
-      state: 'excluded' as const,
+      sourceKind: 'catalog',
+      stage: 'available',
+      state: 'excluded',
       exclusionReason: 'policy_filtered',
       omissionReason: 'optional_over_budget',
       stageRevision: 3,
@@ -97,5 +141,36 @@ describe('RunInspector', () => {
       },
     });
     expect(results.violations).toEqual([]);
+  });
+
+  it('renders the authoritative AWAITING_REAUTH banner instead of terminal error UI', () => {
+    const client = new PlatformClient({
+      discoveryApi: { getBaseUrl: async () => 'http://platform.test/api' },
+      fetchApi: { fetch: async () => new Response('{}') },
+    });
+    const snapshot: RunSnapshot = {
+      ...completedSnapshot(),
+      status: 'AWAITING_REAUTH',
+      reauth: {
+        providerInstanceId: 'github-main',
+        providerDisplayName: 'GitHub Enterprise',
+        connectionId: 'connection-1',
+      },
+    };
+
+    render(
+      <RunInspector
+        state="error"
+        client={client}
+        snapshot={snapshot}
+        errorMessage="Ordinary terminal error"
+      />,
+    );
+
+    expect(screen.getByRole('heading', {
+      name: 'Reauthorization required',
+    })).toBeTruthy();
+    expect(screen.queryByText('Ordinary terminal error')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Re-authorize' })).toBeTruthy();
   });
 });

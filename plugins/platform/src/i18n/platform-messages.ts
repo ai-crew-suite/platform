@@ -116,6 +116,41 @@ export interface PlatformMessages {
   readonly unableToDeleteMemory: string;
   readonly followUpSuggestions: string;
   readonly suggestionsUnavailable: string;
+  readonly connectedAccounts: string;
+  readonly loadingConnections: string;
+  readonly noConnections: string;
+  readonly providerInstance: string;
+  readonly providerAccount: string;
+  readonly standing: string;
+  readonly grantedScopes: string;
+  readonly lastUsed: string;
+  readonly connectProvider: string;
+  readonly connecting: string;
+  readonly reconnect: string;
+  readonly disconnect: string;
+  readonly disconnecting: string;
+  readonly disconnected: string;
+  readonly confirmDisconnect: string;
+  readonly disconnectConfirmation: (providerName: string) => string;
+  readonly cancel: string;
+  readonly retry: string;
+  readonly revocationPending: string;
+  readonly revocationPendingRetry: string;
+  readonly externalConsentManaged: string;
+  readonly externalConsentUnsupported: string;
+  readonly unsupportedConsentMode: string;
+  readonly connectionsNetworkError: string;
+  readonly connectionActionFailed: string;
+  readonly redirectingForConsent: string;
+  readonly awaitingReauth: string;
+  readonly reauthRequired: (providerName: string) => string;
+  readonly reauthStarting: string;
+  readonly reauthResuming: string;
+  readonly reauthVerificationPending: string;
+  readonly reauthResumed: string;
+  readonly reauthStartFailed: string;
+  readonly reauthResumeFailed: string;
+  readonly reauthorizing: string;
 }
 
 const en: PlatformMessages = {
@@ -212,6 +247,45 @@ const en: PlatformMessages = {
   unableToDeleteMemory: 'Unable to delete memory.',
   followUpSuggestions: 'Follow-up suggestions',
   suggestionsUnavailable: 'Follow-up suggestions are temporarily unavailable.',
+  connectedAccounts: 'Connected Accounts',
+  loadingConnections: 'Loading connected accounts…',
+  noConnections: 'No connected accounts.',
+  providerInstance: 'Provider instance',
+  providerAccount: 'Provider account',
+  standing: 'Standing',
+  grantedScopes: 'Granted scopes',
+  lastUsed: 'Last used',
+  connectProvider: 'Connect Provider',
+  connecting: 'Connecting…',
+  reconnect: 'Reconnect',
+  disconnect: 'Disconnect',
+  disconnecting: 'Disconnecting…',
+  disconnected: 'Disconnected',
+  confirmDisconnect: 'Disconnect provider?',
+  disconnectConfirmation: providerName =>
+    `Disconnect ${providerName}? The account can be connected again later.`,
+  cancel: 'Cancel',
+  retry: 'Retry',
+  revocationPending: 'Revocation Pending',
+  revocationPendingRetry:
+    'Revocation is still pending. Retry when the provider is available.',
+  externalConsentManaged: 'External consent is managed by the configured provider.',
+  externalConsentUnsupported: 'This provider is not supported for browser consent.',
+  unsupportedConsentMode: 'Unsupported mode',
+  connectionsNetworkError: 'Unable to load connected accounts.',
+  connectionActionFailed: 'Unable to update the connected account.',
+  redirectingForConsent: 'Opening the provider authorization page…',
+  awaitingReauth: 'Reauthorization required',
+  reauthRequired: providerName =>
+    `The run is suspended until ${providerName} is reauthorized.`,
+  reauthStarting: 'Starting provider reauthorization…',
+  reauthResuming: 'Verifying the provider connection and resuming the run…',
+  reauthVerificationPending:
+    'The connection is being verified. You can retry this check.',
+  reauthResumed: 'Reauthorization completed; the run has resumed.',
+  reauthStartFailed: 'Unable to start provider reauthorization.',
+  reauthResumeFailed: 'Unable to resume the run after reauthorization.',
+  reauthorizing: 'Reauthorizing…',
 };
 
 const es: PlatformMessages = {

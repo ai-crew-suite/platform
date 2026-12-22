@@ -18,10 +18,14 @@ import type {
   ContextProvenanceProjection,
   PlatformClient,
   PlatformRunStreamPart,
+  ReauthContext,
   RunSnapshot,
   RunSourcesResponse,
 } from '../api/platform-client.js';
-import { PlatformApiError } from '../api/platform-client.js';
+import {
+  isReauthContext,
+  PlatformApiError,
+} from '../api/platform-client.js';
 import {
   getPlatformMessages,
   platformLanguageDirection,
@@ -29,6 +33,7 @@ import {
 } from '../i18n/platform-messages.js';
 import { CompliancePosture } from './CompliancePosture.js';
 import { TraceLink } from './TraceLink.js';
+import { AwaitingReauthBanner } from './AwaitingReauthBanner.js';
 
 /** Presentation state controlled by callers or derived from the live API. */
 export type RunInspectorState =
@@ -63,6 +68,33 @@ export interface RunInspectorProps {
   readonly contextProvenance?: ContextProvenanceProjection;
   /** BCP 47 display locale; it does not alter identifiers or policy data. */
   readonly locale?: string;
+  /** Authoritative bounded reauth projection supplied by a controlled caller. */
+  readonly reauthContext?: ReauthContext;
+}
+
+function eventReauthContext(event: AgentStreamPart): ReauthContext | undefined {
+  const payload = event.payload;
+  if (
+    event.type !== 'run.error' ||
+    typeof payload !== 'object' ||
+    payload === null ||
+    !('code' in payload) ||
+    payload.code !== 'AWAITING_REAUTH' ||
+    !('reauth' in payload) ||
+    !isReauthContext(payload.reauth)
+  ) {
+    return undefined;
+  }
+  return payload.reauth;
+}
+
+function isSerializedGraphIR(value: unknown): value is SerializedGraphIR {
+  return typeof value === 'object' &&
+    value !== null &&
+    'nodes' in value &&
+    Array.isArray(value.nodes) &&
+    'edges' in value &&
+    Array.isArray(value.edges);
 }
 
 /** Renders persisted graph topology and ordered run event outcomes. */
@@ -82,6 +114,7 @@ export function RunInspector({
   sources,
   contextProvenance,
   locale,
+  reauthContext,
 }: RunInspectorProps): JSX.Element {
   const messages = getPlatformMessages(locale);
   const controlled = client === undefined || runId === undefined;
@@ -101,17 +134,18 @@ export function RunInspector({
   const [usage, setUsage] = React.useState<unknown>();
   const [goals, setGoals] = React.useState<Readonly<Record<string, unknown>>>({});
   const [liveSources, setLiveSources] = React.useState<RunSourcesResponse>();
+  const [liveReauth, setLiveReauth] = React.useState<ReauthContext>();
 
   React.useEffect(() => {
     if (!client || !runId) return;
     const controller = new AbortController();
     let active = true;
-    const classify = (error: unknown) => {
+    const classify = (error: unknown): RunInspectorState => {
       if (error instanceof PlatformApiError) {
-        if (error.status === 403) return 'forbidden' as const;
-        if (error.status === 404) return 'not_found' as const;
+        if (error.status === 403) return 'forbidden';
+        if (error.status === 404) return 'not_found';
       }
-      return 'error' as const;
+      return 'error';
     };
     const load = async () => {
       setLiveState('loading');
@@ -136,6 +170,7 @@ export function RunInspector({
         setUsage(nextUsage);
         setGoals(nextGoals);
         setLiveSources(nextSources);
+        setLiveReauth(nextSnapshot.reauth);
         setLiveState('ready');
         for await (const part of client.streamRunEvents(
           runId,
@@ -158,10 +193,20 @@ export function RunInspector({
     const consumeEvent = (part: PlatformRunStreamPart) => {
       if (part.type === 'run.resync') {
         setLiveSnapshot(part.snapshot);
+        setLiveReauth(part.snapshot.reauth);
         setLiveEvents([]);
       } else if (part.type === 'run.error' && 'error' in part) {
-        setLiveError(part.error.message);
-        setLiveState('error');
+        if (
+          part.error.code === 'AWAITING_REAUTH' &&
+          part.error.reauth !== undefined
+        ) {
+          setLiveReauth(part.error.reauth);
+          setLiveState('ready');
+          setLiveError(undefined);
+        } else {
+          setLiveError(part.error.message);
+          setLiveState('error');
+        }
       } else {
         setLiveEvents(current => [
           ...current.filter(event =>
@@ -183,11 +228,18 @@ export function RunInspector({
   const resolvedEvents = controlled ? events : liveEvents;
   const resolvedError = controlled ? errorMessage : liveError;
   const resolvedSources = controlled ? sources : liveSources;
+  const resolvedReauth = controlled
+    ? reauthContext ?? resolvedSnapshot?.reauth ??
+      resolvedEvents.map(eventReauthContext).find(Boolean)
+    : liveReauth;
   const orderedEvents = useMemo(
     () => [...resolvedEvents].sort((a, b) => a.seq - b.seq),
     [resolvedEvents],
   );
-  const liveGraph = effectiveConfig['graphIR'] as SerializedGraphIR | undefined;
+  const graphCandidate = effectiveConfig['graphIR'];
+  const liveGraph = isSerializedGraphIR(graphCandidate)
+    ? graphCandidate
+    : undefined;
   const graphNodes = useMemo(
     () => (graphIR ?? liveGraph)?.nodes ?? [],
     [graphIR, liveGraph],
@@ -211,7 +263,7 @@ export function RunInspector({
       <CompliancePosture locale={locale} />
     </>
   );
-  if (resolvedState === 'error') {
+  if (resolvedState === 'error' && resolvedReauth === undefined) {
     return (
       <>
         <div role="alert" lang={platformLanguageTag(locale)}>
@@ -232,13 +284,31 @@ export function RunInspector({
     );
   }
 
-  const sourceStages = resolvedSources ? [
-    [messages.availableSources, resolvedSources.availableSources],
-    [messages.selectedSources, resolvedSources.selectedSources],
-    [messages.retrievedSources, resolvedSources.retrievedSources],
-    [messages.promptIncludedSources, resolvedSources.promptIncludedSources],
-    [messages.citedSources, resolvedSources.citedSources],
-  ] as const : [];
+  const sourceStages: readonly {
+    readonly label: string;
+    readonly records: readonly RunSourcesResponse['availableSources'][number][];
+  }[] = resolvedSources ? [
+    {
+      label: messages.availableSources,
+      records: resolvedSources.availableSources,
+    },
+    {
+      label: messages.selectedSources,
+      records: resolvedSources.selectedSources,
+    },
+    {
+      label: messages.retrievedSources,
+      records: resolvedSources.retrievedSources,
+    },
+    {
+      label: messages.promptIncludedSources,
+      records: resolvedSources.promptIncludedSources,
+    },
+    {
+      label: messages.citedSources,
+      records: resolvedSources.citedSources,
+    },
+  ] : [];
 
   return (
     <section
@@ -252,6 +322,14 @@ export function RunInspector({
           {' '}{messages.reconcilingDispatch}
         </div>
       )}
+      {resolvedReauth !== undefined && client !== undefined ? (
+        <AwaitingReauthBanner
+          runId={runId ?? resolvedSnapshot.run.applicationOwned.runId}
+          client={client}
+          context={resolvedReauth}
+          locale={locale}
+        />
+      ) : null}
       {traceId && (
         <TraceLink
           traceId={traceId}
@@ -283,7 +361,7 @@ export function RunInspector({
       {resolvedSources && (
         <section aria-labelledby="run-sources-heading">
           <h2 id="run-sources-heading">{messages.sourcesAndCitations}</h2>
-          {sourceStages.map(([label, records]) => (
+          {sourceStages.map(({ label, records }) => (
             <section key={label} aria-label={label}>
               <h3>{label}</h3>
               {records.length === 0 ? (

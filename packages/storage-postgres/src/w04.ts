@@ -75,6 +75,7 @@ export interface OAuthConsentFlow {
   readonly connectorRevisionDigest: string;
   readonly requestedScopes: readonly string[];
   readonly stateHash: string;
+  readonly codeVerifierCiphertext?: Uint8Array | Buffer;
   readonly redirectUri: string;
   readonly expiresAt: string;
   readonly providerAccountId?: string;
@@ -88,6 +89,12 @@ export interface OAuthConsentFlow {
 /** Durable OAuth callback and re-consent pin store. */
 export interface OAuthConsentFlowStore {
   create(flow: OAuthConsentFlow): Promise<void>;
+  createWithinPrincipalLimit?(
+    flow: OAuthConsentFlow & {
+      readonly codeVerifierCiphertext: Uint8Array | Buffer;
+    },
+    maxPendingConsentsPerPrincipal: number,
+  ): Promise<'created' | 'capacity_exhausted'>;
   getByConsentId(
     tenantId: string,
     principalId: string,
@@ -391,19 +398,15 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
   }
 
   public async create(flow: OAuthConsentFlow): Promise<void> {
-    assertStateHash(flow.stateHash);
-    assertConsentId(flow.consentId);
-    assertRedirectUri(flow.redirectUri);
-    if (flow.status !== 'pending') {
-      throw new TypeError('New OAuth consent flows must be pending');
-    }
+    assertPendingFlow(flow);
     await inTenantTransaction(this.pool, flow.tenantId, async client => {
       await client.query(
         `INSERT INTO public.oauth_consents (
            tenant_id, principal_id, consent_id, connector_id,
            connector_revision_digest, requested_scopes, state_hash,
-           redirect_uri, expires_at_utc, provider_account_id, status
-         ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11)
+           code_verifier_ciphertext, redirect_uri, expires_at_utc,
+           provider_account_id, status
+         ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12)
          ON CONFLICT (tenant_id, state_hash) DO NOTHING`,
         [
           flow.tenantId,
@@ -413,12 +416,103 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
           flow.connectorRevisionDigest,
           toJson(flow.requestedScopes),
           flow.stateHash,
+          flow.codeVerifierCiphertext ?? null,
           flow.redirectUri,
           flow.expiresAt,
           flow.providerAccountId ?? null,
           flow.status,
         ],
       );
+    }, this.transactionOptions);
+  }
+
+  public async createWithinPrincipalLimit(
+    flow: OAuthConsentFlow & {
+      readonly codeVerifierCiphertext: Uint8Array | Buffer;
+    },
+    maxPendingConsentsPerPrincipal: number,
+  ): Promise<'created' | 'capacity_exhausted'> {
+    assertPendingFlow(flow);
+    assertVerifierCiphertext(flow.codeVerifierCiphertext);
+    if (
+      !Number.isInteger(maxPendingConsentsPerPrincipal) ||
+      maxPendingConsentsPerPrincipal < 1 ||
+      maxPendingConsentsPerPrincipal > 100
+    ) {
+      throw new TypeError(
+        'maxPendingConsentsPerPrincipal must be an integer from 1 to 100',
+      );
+    }
+    return inTenantTransaction(this.pool, flow.tenantId, async client => {
+      await client.query(
+        `SELECT pg_advisory_xact_lock(
+           hashtextextended($1 || ':' || $2, 0)
+         )`,
+        [flow.tenantId, flow.principalId],
+      );
+      await client.query(
+        `UPDATE public.oauth_consents
+         SET status = 'failed',
+             failure_code = CASE
+               WHEN status = 'pending' THEN 'expired'
+               ELSE 'exchange_lease_expired'
+             END,
+             claim_lease_expires_at_utc = NULL,
+             code_verifier_ciphertext = NULL
+         WHERE tenant_id = $1
+           AND principal_id = $2
+           AND (
+             (status = 'pending' AND expires_at_utc <= clock_timestamp())
+             OR (
+               status = 'exchanging'
+               AND (
+                 claim_lease_expires_at_utc IS NULL
+                 OR claim_lease_expires_at_utc <= clock_timestamp()
+               )
+             )
+           )`,
+        [flow.tenantId, flow.principalId],
+      );
+      const pending = await client.query(
+        `SELECT count(*)::integer AS pending_count
+         FROM public.oauth_consents
+         WHERE tenant_id = $1
+           AND principal_id = $2
+           AND status = 'pending'
+           AND expires_at_utc > clock_timestamp()`,
+        [flow.tenantId, flow.principalId],
+      );
+      if (
+        Number(pending.rows[0]?.['pending_count'] ?? 0) >=
+        maxPendingConsentsPerPrincipal
+      ) {
+        return 'capacity_exhausted';
+      }
+      const inserted = await client.query(
+        `INSERT INTO public.oauth_consents (
+           tenant_id, principal_id, consent_id, connector_id,
+           connector_revision_digest, requested_scopes, state_hash,
+           code_verifier_ciphertext, redirect_uri, expires_at_utc,
+           provider_account_id, status
+         ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT (tenant_id, state_hash) DO NOTHING
+         RETURNING consent_id`,
+        [
+          flow.tenantId,
+          flow.principalId,
+          flow.consentId,
+          flow.connectorId,
+          flow.connectorRevisionDigest,
+          toJson(flow.requestedScopes),
+          flow.stateHash,
+          flow.codeVerifierCiphertext,
+          flow.redirectUri,
+          flow.expiresAt,
+          flow.providerAccountId ?? null,
+          flow.status,
+        ],
+      );
+      return inserted.rowCount === 1 ? 'created' : 'capacity_exhausted';
     }, this.transactionOptions);
   }
 
@@ -461,7 +555,7 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
       const result = await client.query(
         `SELECT tenant_id, principal_id, consent_id, connector_id,
                 connector_revision_digest, requested_scopes, state_hash,
-                redirect_uri,
+                code_verifier_ciphertext, redirect_uri,
                 expires_at_utc, provider_account_id, status,
                 claim_lease_expires_at_utc, completed_at_utc,
                 resulting_connection_id, failure_code
@@ -955,6 +1049,30 @@ export class PostgresOAuthConsentFlowStore implements OAuthConsentFlowStore {
   }
 }
 
+function assertPendingFlow(flow: OAuthConsentFlow): void {
+  assertStateHash(flow.stateHash);
+  assertConsentId(flow.consentId);
+  assertRedirectUri(flow.redirectUri);
+  if (flow.status !== 'pending') {
+    throw new TypeError('New OAuth consent flows must be pending');
+  }
+  if (flow.codeVerifierCiphertext !== undefined) {
+    assertVerifierCiphertext(flow.codeVerifierCiphertext);
+  }
+}
+
+function assertVerifierCiphertext(value: Uint8Array | Buffer): void {
+  if (
+    !(value instanceof Uint8Array) ||
+    value.byteLength === 0 ||
+    value.byteLength > 4_096
+  ) {
+    throw new TypeError(
+      'codeVerifierCiphertext must contain from 1 to 4096 bytes',
+    );
+  }
+}
+
 function assertConsentId(value: string): void {
   if (
     value.length === 0 ||
@@ -1013,6 +1131,7 @@ function parseOAuthConsentStatus(value: unknown): OAuthConsentFlow['status'] {
 function parseOAuthConsentFlow(
   row: Readonly<Record<string, unknown>>,
 ): OAuthConsentFlow {
+  const codeVerifierCiphertext = row['code_verifier_ciphertext'];
   const providerAccountId = row['provider_account_id'];
   const claimLeaseExpiresAt = row['claim_lease_expires_at_utc'];
   const completedAt = row['completed_at_utc'];
@@ -1029,6 +1148,12 @@ function parseOAuthConsentFlow(
     redirectUri: text(row, 'redirect_uri'),
     expiresAt: timestamp(row['expires_at_utc']).toISOString(),
     status: parseOAuthConsentStatus(row['status']),
+    ...(codeVerifierCiphertext === null || codeVerifierCiphertext === undefined
+      ? {}
+      : {
+          codeVerifierCiphertext:
+            verifierCiphertext(codeVerifierCiphertext),
+        }),
     ...(providerAccountId === null
       ? {}
       : { providerAccountId: String(providerAccountId) }),
@@ -1045,6 +1170,14 @@ function parseOAuthConsentFlow(
       ? {}
       : { failureCode: String(failureCode) }),
   };
+}
+
+function verifierCiphertext(value: unknown): Uint8Array | Buffer {
+  if (!(value instanceof Uint8Array)) {
+    throw new TypeError('OAuth consent verifier ciphertext is invalid');
+  }
+  assertVerifierCiphertext(value);
+  return value;
 }
 
 function isRecord(
