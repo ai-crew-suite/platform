@@ -262,7 +262,7 @@
   - **Method:** Integration Test
 - **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Strict PostgreSQL governed memory Scoping & Non-Authoritative Context Guardrails
 - **Links:** ADR-001, ADR-006, ADR-021, RFC-501, RFC-201, 3.5.PL-07
-- **Notes:** Entity relevance metadata is not a substitute for Catalog RBAC.
+- **Notes:** Entity relevance metadata is not a substitute for Catalog RBAC. REQ-542 mandates SQL pre-ranking ACL, lifecycle, and expiry enforcement for every retrieval channel.
 
 ### REQ-516: Tiered PostgreSQL governed memory Provenance Write-Gates
 
@@ -482,7 +482,7 @@
   - **Method:** Fault-Injection Test
 - **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Database-Agnostic RAG Abstraction Layer (`@vectorstores/*`)
 - **Links:** ADR-002, RFC-500, RFC-002, 3.5.UR-02
-- **Notes:** Per-query, per-chunk, aggregate, and top-k thresholds `[TBD: threshold]` are operator-configured.
+- **Notes:** Per-query, per-chunk, aggregate, and top-k thresholds `[TBD: threshold]` are operator-configured. The bounded `top_k` shall be applied only after the SQL predicates required by REQ-542.
 
 ### REQ-530: Embedding Profile Compatibility
 
@@ -665,6 +665,22 @@
 - **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Subsystem 05 Architectural Decision Matrix - Consolidated Summary
 - **Links:** ADR-002, ADR-006, RFC-500, RFC-501, 3.5.UR-05.1, 3.5.UR-05.3, 3.5.UR-06, DF-07, DF-08, DF-23, DF-24, DF-25
 - **Notes:** This guard preserves post-launch seams without promoting them to launch scope.
+
+### REQ-542: Strict Pre-Ranking SQL ACL, Lifecycle, and Expiry Predicates
+
+- **Type:** FR
+- **Scope:** Launch
+- **Scope Basis:** Confirmed
+- **Priority:** P0
+- **Statement:** Every retrieval channel—including dense `pgvector` ANN search, sparse `tsvector` lexical search, and metadata lookups—shall enforce tenant, workspace/scope ACL, active lifecycle status (`status = 'active'`, `superseded_by IS NULL`), and expiration (`expires_at IS NULL OR expires_at > $now`) predicates inside the SQL query (`WHERE` clauses backed by composite/partial indexes and/or PostgreSQL Row-Level Security) prior to similarity ranking, `LIMIT top_k` truncation, and Reciprocal Rank Fusion (RRF).
+- **Verification:**
+  - **Scenario:** Integration tests contain authorized, active records plus higher-similarity unauthorized, expired, or superseded records across dense, sparse, metadata, and fused retrieval paths.
+  - **Expected Result:** `top_k` authorized, active records are returned at full cardinality for every retrieval channel; query plans confirm scope, lifecycle, and expiry predicates filter candidate sets before or during index evaluation.
+  - **Failure Behavior:** Post-retrieval or post-fusion application-layer filtering, including hydration of global candidates followed by TypeScript pruning, shall fail validation because it risks cross-tenant exposure and `top_k` recall starvation.
+  - **Method:** Integration Test and `EXPLAIN`
+- **Source:** `docs/discovery/05-context-memory-and-rag.md` - §Mandatory Pre-ANN Isolation & Selective-Filter Recall
+- **Links:** ADR-001, ADR-002, ADR-006, ADR-021, RFC-500, RFC-501, 3.5.UR-02
+- **Notes:** This is a mandatory P0 Launch requirement. SQL filtering is required before ranking, `LIMIT top_k`, and RRF; RLS or other database isolation is defense in depth and does not replace explicit scope predicates.
 
 ## 3. Contract Stubs Raised
 
